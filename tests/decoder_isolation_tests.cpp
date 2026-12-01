@@ -68,12 +68,15 @@ int wmain(int argc,wchar_t** argv){
         std::vector<std::byte> read_request(1+name.size()*sizeof(wchar_t));
         read_request[0]=std::byte{8};
         std::memcpy(read_request.data()+1,name.data(),name.size()*sizeof(wchar_t));
+        std::cout<<"[strict] private file read denial"<<std::endl;
         require(media::decode_bmp_in_worker(abnormal,evidence,workspace.path,read_request,12,limits).rgb.size()==3,
             "AppContainer private read denial");
+        std::cout<<"[strict] parent loopback positive control"<<std::endl;
         Network network;
         const auto port=network.listen_local();
         std::array<std::byte,5> network_request{};network_request[0]=std::byte{9};
         media::wire_write(network_request,1,port);
+        std::cout<<"[strict] worker loopback denial (exit 89 = probe timeout, not denial)"<<std::endl;
         require(media::decode_bmp_in_worker(abnormal,evidence,workspace.path,network_request,12,limits).rgb.size()==3,
             "AppContainer loopback denial");
         require(media::fingerprint(sentinel).sha256==initial.sha256,"Private sentinel changed");
@@ -81,13 +84,16 @@ int wmain(int argc,wchar_t** argv){
         put(bmp,0,0x4d42,2);put(bmp,2,58,4);put(bmp,10,54,4);put(bmp,14,40,4);
         put(bmp,18,1,4);put(bmp,22,1,4);put(bmp,26,1,2);put(bmp,28,24,2);put(bmp,34,4,4);
         bmp[56]=std::byte{255};
+        std::cout<<"[strict] production BMP decoder"<<std::endl;
         const auto decoded=media::decode_bmp_in_worker(normal,artifact(normal),workspace.path,bmp,3,limits);
         require(decoded.rgb==std::vector<std::byte>{std::byte{255},std::byte{0},std::byte{0}},"Isolated real decoder failed");
+        std::cout<<"[strict] intentional worker crash"<<std::endl;
         const std::array crash_request{std::byte{4}};
         bool crashed=false;
         try{static_cast<void>(media::decode_bmp_in_worker(abnormal,evidence,workspace.path,crash_request,12,limits));}
         catch(const std::runtime_error& error){crashed=std::string_view(error.what())=="Decoder exited with code 78";}
         require(crashed,"Intentional strict worker termination did not reach crash checkpoint");
+        std::cout<<"[strict] decode after worker crash"<<std::endl;
         require(media::decode_bmp_in_worker(normal,artifact(normal),workspace.path,bmp,3,limits).rgb==decoded.rgb,
             "Strict decoder recovery after worker crash");
         std::cout<<"AppContainer private read and loopback denial, real BMP decode and crash recovery passed.\n";return 0;
