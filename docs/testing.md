@@ -1,6 +1,6 @@
 # Verification and failure scenarios
 
-Every native change is compiled with warnings treated as errors on Windows and Linux. Linux also runs AddressSanitizer and UndefinedBehaviorSanitizer with three repetitions of every test. CTest runs independent inventory, foundation, stress, transaction, cache, batch, budget, transfer, index, stream, recovery catalog, scheduler and process gate executables.
+Every native change is compiled with warnings treated as errors on Windows and Linux. Linux also runs AddressSanitizer and UndefinedBehaviorSanitizer with three repetitions of every test. CTest runs independent inventory, foundation, stress, transaction, cache, batch, budget, transfer, index, stream, recovery catalog, scheduler, process gate and watcher executables.
 
 ## Automated scenarios
 
@@ -25,6 +25,7 @@ Every native change is compiled with warnings treated as errors on Windows and L
 | Process coordination | Actual child-process exclusion, release and abandoned-owner recovery on Windows, recursion rejection on Linux |
 | Duplicate publication | Repeated path rejection, incomplete inventory rejection and suppression of all groups after a candidate disappears |
 | Cancellation regression | 128 repeated concurrent cancellation workloads, direct external stop observation and pre-cancelled workload |
+| Native directory watcher | Idle timeout, recursive creation, rename, write, rearm, pre-cancellation, pending cancellation, missing and non-directory roots; unsupported platforms reject construction |
 | Unsupported platform | Mutation fails closed on Linux |
 
 Fixtures are generated in isolated temporary directories. No test touches user media. Symlink and hardlink fixtures report when unavailable. The Windows transaction tests require local NTFS.
