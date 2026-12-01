@@ -58,6 +58,19 @@ struct CheckpointResult {
     int log_frames{}, checkpointed_frames{};
 };
 
+enum class DiagnosticOperation { inventory, rebuild };
+enum class DiagnosticOutcome { started, succeeded, failed, cancelled };
+struct DiagnosticEvent {
+    DiagnosticOperation operation{};
+    DiagnosticOutcome outcome{};
+    std::uint64_t items{}, elapsed_ms{};
+    int native_code{};
+};
+struct DiagnosticRecord {
+    std::uint64_t sequence{};
+    DiagnosticEvent event;
+};
+
 struct CachedFingerprint {
     Fingerprint fingerprint;
     bool hit{};
@@ -109,6 +122,9 @@ public:
     // Explicit offline compaction of this reconstructible cache. Does not
     // delete or replace an unrelated database, or automatically rebuild one.
     void compact_database();
+    // Bounded, path-free diagnostics; not authenticated transaction evidence.
+    void record_diagnostic(const DiagnosticEvent& event,std::size_t retain=1024);
+    [[nodiscard]] std::vector<DiagnosticRecord> recent_diagnostics(std::size_t limit=128) const;
     // SQLite page allocation limit for this connection. Does not bound WAL or physical disk use.
     [[nodiscard]] std::uint64_t set_database_page_limit(std::uint64_t pages);
 private:

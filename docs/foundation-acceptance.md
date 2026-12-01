@@ -4,17 +4,17 @@ No component is production-certified solely because its CI passes. The table dis
 
 | Domain | Implemented mechanism | Remaining gate |
 | --- | --- | --- |
-| Trusted workspace | Exclusive private directory creation, exact owner and protected ACL validation, managed cache/model/receipt/diagnostics/temp layout, strict reopen; enforced for recovery claims and worker working directories | Integrate all app-owned stores, hostile parent defense |
+| Trusted workspace | Exclusive private directory creation, exact owner and protected ACL validation, managed cache/model/receipt/diagnostics/temp layout, strict reopen; enforced for recovery claims and worker directories; managed CLI indexing uses private cache and diagnostics | Model and temporary store integration, hostile parent defense |
 | Transaction history | DPAPI path-bound intents, recovery catalog, optional single-use recovery claims and completion receipts | Mandatory application approval path, full history integration and receipt-store rollback/deletion resistance |
 | Decoder isolation | Digest-pinned worker, Windows Job Object, no inherited handles, timeout and cancellation | Restricted identity, filesystem and network isolation, real decoder IPC |
 | Metadata | Primary stream bytes, timestamp/attribute verification, reject mismatching owner/group/DACL and named streams | Full NTFS stream, SACL, extended attribute and archival copy policy |
 | Storage faults | Capacity preflight, native error classification and fail-closed write checks | Actual full volume, device removal, ACL and I/O fault integration tests |
 | Global resources | Shared buffer and volume admission, copy buffer reservation, global 64-worker admission for native parallel groups | Process-wide RSS, handle and third-party thread limits |
 | Integrity | Digest-pinned artifact validation and primary-stream identity audit | Integrate operation-wide authenticated audit records |
-| Database maintenance | Schema/integrity checks, scoped pruning, page and payload accounting, SQLite page quota, SQLITE_FULL rollback fixture, passive checkpoint and explicit VACUUM | Safe rebuild and physical disk quota/fault tests |
+| Database maintenance | Schema/integrity checks, scoped pruning, page and payload accounting, SQLite page quota, SQLITE_FULL rollback fixture, passive checkpoint and explicit VACUUM | Explicit isolated index rebuild without touching original; physical disk quota/fault tests and verified promotion remain open |
 | Hardware | Logical CPU/memory/AVX2/capacity, best-effort Windows volume extents and NVMe/seek-penalty detection | Independent real-device tests, CPU cache topology and non-Windows device discovery |
 | Scheduling | CPU/memory and detected storage-aware CLI admission, safe runtime limit changes | Automatic live feedback, priority policy and shared physical-disk scheduling across volumes |
-| Diagnostics | Structured storage error classification | Structured task/transaction records and privacy policy |
+| Diagnostics | Structured storage error classification, bounded path-free persistent index/rebuild start and result records | Complete operation correlation, detailed error chains, audit authentication and retention policy |
 | Tasks | Synchronized lifecycle, controlled parallel work-item admission, cooperative pause/resume/cancellation and in-flight completion accounting | Durable resume and integration with every engine |
 | Features | Content/model/preprocessing/dimension keyed SQLite BLOBs, atomic quota-bound batches, streaming exact top-k with deterministic ties | ANN index, physical quota, migration and real inference |
 | Model integrity | Trusted expected size and SHA-256 check, canonical P-256 signed manifest verified against independently pinned public key | Production key provisioning, secure model loader, format/operator limits |

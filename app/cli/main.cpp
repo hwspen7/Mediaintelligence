@@ -2,6 +2,7 @@
 #include "media/platform_resources.hpp"
 #include "media/io_scheduler.hpp"
 #include "media/rename_plan.hpp"
+#include "media/workspace_index.hpp"
 #include <charconv>
 #include <iostream>
 #include <stdexcept>
@@ -29,6 +30,21 @@ unsigned worker_count(const fs::path& argument) {
     return value;
 }
 int run(const std::vector<fs::path>& args) {
+    if(args.size()==2&&args[0]=="workspace-init"){
+        static_cast<void>(media::create_workspace_layout(args[1]));
+        std::cout<<"Private workspace created.\n";
+        return 0;
+    }
+    if((args.size()==3&&args[0]=="workspace-index")||(args.size()==4&&args[0]=="workspace-rebuild")){
+        const auto result=args.size()==3?media::refresh_workspace_index(args[1],args[2]):
+            media::rebuild_workspace_index(args[1],args[2],args[3].string());
+        std::cout<<"Index published: "<<(result.refresh.published?"yes":"no")
+                 <<"\nGeneration: "<<result.refresh.generation<<"\n";
+        issues(result.refresh.issues);
+        if(!result.completion_recorded)std::cerr<<"Completion diagnostic was not persisted.\n";
+        if(result.refresh.published){std::cout<<"Database: ";print_path(std::cout,result.database);std::cout<<'\n';}
+        return result.refresh.published&&result.completion_recorded?0:1;
+    }
     if (args.size() == 1 || (args.size() == 2 && args[0] == "scan")) {
         const auto result = media::scan(args.back());
         std::size_t images = 0, videos = 0, other = 0;
