@@ -48,6 +48,9 @@ int wmain(int argc,wchar_t** argv){
         try{static_cast<void>(media::observe_video(worker,artifact,workspace.path,bad,1000,limits));}
         catch(const std::exception&){rejected=true;}
         require(rejected,"Malformed video accepted");
+        const auto recovered=media::observe_video(worker,artifact,workspace.path,source,1000,limits);
+        require(media::compare_video(dense,recovered,.99,6).alignment.frames==6,
+            "Video worker failed to recover after malformed source");
         require(media::fingerprint(source).sha256==before.sha256,"Media was modified");
         std::cout<<"Native H.264 RGB/timestamp oracle: 6 dense + 2 coarse samples, repeat and malformed checks passed.\n";return 0;
     }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
