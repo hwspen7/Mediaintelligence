@@ -49,11 +49,14 @@ int main(int argc,char** argv){
             if(file!=INVALID_HANDLE_VALUE){CloseHandle(file);return 79;}
             if(GetLastError()!=ERROR_ACCESS_DENIED)return 80;
         }
-        if(mode==8){
+        if(mode==8||mode==10){
             if(args.empty()||args.size()%sizeof(wchar_t)||args.size()>8192)return 81;
             std::wstring path(args.size()/sizeof(wchar_t),L'\0');
             std::memcpy(path.data(),args.data(),args.size());
-            const auto file=CreateFileW(path.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,0,nullptr);
+            // Request write authority without modifying a byte, even if the
+            // security policy were incorrectly configured.
+            const auto file=CreateFileW(path.c_str(),mode==8?GENERIC_READ:GENERIC_WRITE,
+                FILE_SHARE_READ,nullptr,OPEN_EXISTING,0,nullptr);
             if(file!=INVALID_HANDLE_VALUE){CloseHandle(file);return 82;}
             if(GetLastError()!=ERROR_ACCESS_DENIED)return 83;
         }
@@ -103,6 +106,29 @@ int main(int argc,char** argv){
                 else if(err==0)response[40]=std::byte{3};
                 else return 87;
             }
+        }
+        if(mode==11){
+            if(!args.empty())return 92;
+            wchar_t self[32768]{};
+            const auto length=GetModuleFileNameW(nullptr,self,static_cast<DWORD>(std::size(self)));
+            if(!length||length>=std::size(self))return 93;
+            std::wstring command=L"\""+std::wstring(self,length)+L"\"";
+            STARTUPINFOW startup{};startup.cb=sizeof(startup);
+            PROCESS_INFORMATION child{};
+            if(CreateProcessW(self,command.data(),nullptr,nullptr,FALSE,CREATE_SUSPENDED,
+                nullptr,nullptr,&startup,&child)){
+                TerminateProcess(child.hProcess,99);WaitForSingleObject(child.hProcess,5000);
+                CloseHandle(child.hThread);CloseHandle(child.hProcess);
+                return 94; // No code from the unexpected child was executed.
+            }
+            const auto error=GetLastError();
+            if(error!=ERROR_ACCESS_DENIED&&error!=ERROR_NOT_ENOUGH_QUOTA)return 95;
+        }
+        if(mode==12){
+            if(!args.empty())return 96;
+            SetLastError(ERROR_SUCCESS);
+            if(GetEnvironmentVariableW(L"MEDIAINTELLIGENCE_TEST_SECRET",nullptr,0)!=0||
+               GetLastError()!=ERROR_ENVVAR_NOT_FOUND)return 97;
         }
         media::seal_frame(response,media::rgb_frame_kind,27);
         if(mode==6)response[40]^=std::byte{1};
