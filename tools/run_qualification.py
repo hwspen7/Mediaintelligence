@@ -156,7 +156,7 @@ def quick(session, with_ai):
         session.save()
 
 
-def media_runtime(session):
+def media_runtime(session, native_ffmpeg=None):
     if os.name != "nt":
         raise RuntimeError("Native media runtime profile requires Windows")
     session.run("media-targeted-unit", ["ctest", "--test-dir", session.build, "-C", "Release",
@@ -169,6 +169,24 @@ def media_runtime(session):
     session.run("strict-isolation", [session.record_executable("media_decoder_isolation_tests"),
                 session.record_executable("media_bmp_worker"), session.record_executable("media_abnormal_bmp_worker")], 300)
     session.run("strict-video", [video, worker, fixture, "strict"], 300)
+    if native_ffmpeg is None:
+        session.report.setdefault("not_run", []).append("generated image/video transform qualification")
+        session.save()
+    else:
+        cli = session.record_executable("media_cli")
+        image_worker = session.record_executable("media_bmp_worker")
+        for isolation in ("restricted", "appcontainer"):
+            result = session.path / f"native-media-{isolation}.json"
+            session.run(f"native-media-{isolation}", [sys.executable, "tools/verify_native_media.py",
+                        "--cli", cli, "--image-worker", image_worker, "--video-worker", worker,
+                        "--ffmpeg", native_ffmpeg, "--scratch", session.temp, "--output", result,
+                        "--isolation", isolation], 7200)
+            def verify_report():
+                data = json.loads(result.read_text(encoding="utf-8"))
+                if data.get("passed") is not True or data.get("isolation") != isolation:
+                    raise ValueError("Native media qualification evidence incomplete")
+                return data
+            session.validate(f"native-media-{isolation}-oracle", verify_report)
 
 
 def scale(session, count, timeout):
@@ -228,6 +246,8 @@ def main():
     parser.add_argument("--scratch", required=True, type=Path,
                         help="Existing dedicated scratch directory; creates a unique child")
     parser.add_argument("--with-ai", action="store_true", help="Provision signed ONNX SDK, pinned HNSW and isolated CPU Python dependencies")
+    parser.add_argument("--native-media-ffmpeg", type=Path,
+                        help="Explicit trusted FFmpeg fixture encoder for the Windows media profile")
     parser.add_argument("--jobs", type=int, default=4)
     parser.add_argument("--scale-files", type=int, choices=(100000, 1000000, 10000000), default=1000000)
     parser.add_argument("--scale-timeout", type=int, default=21600)
@@ -235,6 +255,12 @@ def main():
     parser.add_argument("--soak-files", type=int, default=10000)
     parser.add_argument("--workers", type=int, default=8)
     args = parser.parse_args()
+    if args.native_media_ffmpeg is not None:
+        if os.name != "nt" or args.profile != "media":
+            parser.error("--native-media-ffmpeg requires the Windows media profile")
+        args.native_media_ffmpeg = args.native_media_ffmpeg.resolve(strict=True)
+        if not args.native_media_ffmpeg.is_file():
+            parser.error("An explicit FFmpeg executable is required")
     if not 1 <= args.jobs <= 16 or not 1 <= args.workers <= 8 or not 60 <= args.scale_timeout <= 172800:
         parser.error("Invalid execution limits")
     if not math.isfinite(args.soak_hours) or not 0 < args.soak_hours <= 168:
@@ -261,7 +287,7 @@ def main():
         if args.profile == "quick":
             quick(session, args.with_ai)
         elif args.profile == "media":
-            media_runtime(session)
+            media_runtime(session, args.native_media_ffmpeg)
         elif args.profile == "scale":
             scale(session, args.scale_files, args.scale_timeout)
         else:
