@@ -31,7 +31,7 @@ struct Attributes{
 // not AppContainer and does not revoke all read or network authority.
 void make_decoder_token(Handle& restricted){
     Handle original;
-    if(!OpenProcessToken(GetCurrentProcess(),TOKEN_QUERY|TOKEN_DUPLICATE|TOKEN_ASSIGN_PRIMARY,&original.value))
+    if(!OpenProcessToken(GetCurrentProcess(),TOKEN_QUERY|TOKEN_DUPLICATE|TOKEN_ASSIGN_PRIMARY|TOKEN_ADJUST_DEFAULT,&original.value))
         fail("Open decoder source token");
     if(!CreateRestrictedToken(original.value,DISABLE_MAX_PRIVILEGE|LUA_TOKEN,0,nullptr,0,nullptr,0,nullptr,&restricted.value))
         fail("Create restricted decoder token");
