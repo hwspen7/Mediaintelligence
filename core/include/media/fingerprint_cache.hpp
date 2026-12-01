@@ -1,7 +1,25 @@
 #pragma once
 #include "media/file_reader.hpp"
+#include "media/inventory.hpp"
 
 namespace media {
+struct IndexedMedia {
+    MediaFile file;
+    std::string identity_key;
+};
+struct MediaSnapshot {
+    bool exists{};
+    std::uint64_t generation{};
+    std::vector<IndexedMedia> files;
+};
+struct IndexRefresh {
+    bool published{};
+    bool cancelled{};
+    std::uint64_t generation{};
+    std::size_t added{}, changed{}, unchanged{}, removed{}, skipped_links{};
+    std::vector<ScanIssue> issues;
+};
+
 struct CachedFingerprint {
     Fingerprint fingerprint;
     bool hit{};
@@ -17,6 +35,13 @@ public:
     FingerprintCache& operator=(const FingerprintCache&) = delete;
     [[nodiscard]] CachedFingerprint get(const std::filesystem::path& path,
                                         std::stop_token stop = {});
+    // A successful refresh atomically publishes one complete root snapshot.
+    // Incomplete and cancelled scans leave the previous snapshot unchanged.
+    // The database must be outside the indexed root.
+    [[nodiscard]] IndexRefresh refresh_inventory(const std::filesystem::path& root,
+                                                  std::stop_token stop = {});
+    // Historical observations only; never use these records to authorize mutation.
+    [[nodiscard]] MediaSnapshot inventory_snapshot(const std::filesystem::path& root) const;
 private:
     struct State;
     std::unique_ptr<State> state_;

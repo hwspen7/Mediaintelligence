@@ -8,6 +8,7 @@ A native Windows media management project designed around safety, accuracy, and 
 - Operating-system file handles and file identity validation.
 - SHA-256 candidate fingerprinting using Windows CNG or OpenSSL.
 - Exact duplicate grouping with full byte comparison, hardlink alias exclusion and bounded hashing concurrency.
+- Transactional persistent per-root media inventory snapshots, generation tracking, incremental change accounting and removal pruning.
 - Optional persistent fingerprint cache using Windows system SQLite or Linux SQLite, with file identity validation and independent byte verification on exact matches.
 - Internal verified copy and same-volume cross-directory relocation with exclusive staging, no-replace publication and read-only intent inspection. Copies preserve the source and basic timestamps; general backup, cross-volume moves and automatic transfer recovery remain unsupported.
 - Shared cancellable working-buffer budget with RAII reservations for hashing and exact comparison.
@@ -35,7 +36,7 @@ Linux single-configuration builds normally place the CLI at `build/native/media_
 
 ## Product direction
 
-C++ is the primary implementation language. Python supports model development and evaluation; Go is reserved for optional future network and background utilities. Qt Widgets will provide a simple Windows desktop interface. Near-duplicate recognition, general transactional file execution, full persistent media indexing, video library management, and link downloading are not yet implemented.
+C++ is the primary implementation language. Python supports model development and evaluation; Go is reserved for optional future network and background utilities. Qt Widgets will provide a simple Windows desktop interface. Near-duplicate recognition, general transactional file execution, filesystem notification and streaming indexing, video library management, and link downloading are not yet implemented.
 
 See [architecture](docs/architecture.md) and [verification](docs/testing.md) for boundaries and acceptance requirements.
 

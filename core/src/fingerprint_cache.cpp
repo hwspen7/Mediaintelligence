@@ -1,6 +1,7 @@
 #include "media/fingerprint_cache.hpp"
 #include "media/path_policy.hpp"
 #include <algorithm>
+#include <charconv>
 #include <cstring>
 #include <limits>
 #include <mutex>
@@ -104,6 +105,13 @@ public:
         check(db_, sqlite3_bind_text(value, index, text.data(), static_cast<int>(text.size()),
                                     SQLITE_TRANSIENT), "Bind database parameter");
     }
+    void bind(int index, sqlite3_int64 number) {
+        check(db_, sqlite3_bind_int64(value, index, number), "Bind integer");
+    }
+    void reset() {
+        check(db_, sqlite3_reset(value), "Reset statement");
+        check(db_, sqlite3_clear_bindings(value), "Clear statement");
+    }
     int step() {
         const auto result = sqlite3_step(value);
         if (result != SQLITE_ROW && result != SQLITE_DONE)
@@ -129,12 +137,14 @@ void check_cancelled(std::stop_token stop) {
 
 struct FingerprintCache::State {
     sqlite3* db{};
+    fs::path path;
     std::mutex lock;
     ~State() { if (db) sqlite3_close(db); }
 };
 
 FingerprintCache::FingerprintCache(const fs::path& input) : state_(std::make_unique<State>()) {
     const auto database = checked_absolute_path(input);
+    state_->path = database;
     require_real_directory_chain(database.parent_path());
     if (database.extension() != ".sqlite")
         throw std::runtime_error("Cache database must have the .sqlite extension");
@@ -186,6 +196,24 @@ FingerprintCache::FingerprintCache(const fs::path& input) : state_(std::make_uni
     execute(db, "PRAGMA synchronous=FULL");
     Statement validate(db, "SELECT path, identity, digest FROM fingerprints LIMIT 0");
     static_cast<void>(validate.step());
+    execute(db, "PRAGMA foreign_keys=ON");
+    execute(db, "BEGIN IMMEDIATE");
+    try {
+        execute(db, "CREATE TABLE IF NOT EXISTS media_roots("
+                    "root TEXT PRIMARY KEY, generation INTEGER NOT NULL CHECK(generation>0)) WITHOUT ROWID");
+        execute(db, "CREATE TABLE IF NOT EXISTS media_inventory("
+                    "root TEXT NOT NULL REFERENCES media_roots(root), path TEXT NOT NULL,"
+                    "kind INTEGER NOT NULL CHECK(kind BETWEEN 0 AND 2), size TEXT NOT NULL,"
+                    "identity TEXT NOT NULL, generation INTEGER NOT NULL CHECK(generation>0),"
+                    "PRIMARY KEY(root,path)) WITHOUT ROWID");
+        execute(db, "COMMIT");
+    } catch (...) {
+        static_cast<void>(sqlite3_exec(db, "ROLLBACK", nullptr, nullptr, nullptr));
+        throw;
+    }
+    Statement validate_inventory(db,
+        "SELECT root,path,kind,size,identity,generation FROM media_inventory LIMIT 0");
+    static_cast<void>(validate_inventory.step());
 }
 FingerprintCache::~FingerprintCache() = default;
 
@@ -228,4 +256,167 @@ CachedFingerprint FingerprintCache::get(const fs::path& input, std::stop_token s
     }
     return {std::move(result), false};
 }
+
+namespace {
+class DatabaseTransaction {
+    sqlite3* db_;
+    bool committed_{};
+public:
+    DatabaseTransaction(sqlite3* db, const char* begin) : db_(db) { execute(db_, begin); }
+    ~DatabaseTransaction() {
+        if (!committed_) static_cast<void>(sqlite3_exec(db_, "ROLLBACK", nullptr, nullptr, nullptr));
+    }
+    DatabaseTransaction(const DatabaseTransaction&) = delete;
+    DatabaseTransaction& operator=(const DatabaseTransaction&) = delete;
+    void commit() { execute(db_, "COMMIT"); committed_ = true; }
+};
+sqlite3_int64 generation_of(sqlite3* db, const std::string& root) {
+    Statement stmt(db, "SELECT generation FROM media_roots WHERE root=?");
+    stmt.bind(1, root);
+    if (stmt.step() == SQLITE_DONE) return 0;
+    const auto value = sqlite3_column_int64(stmt.value, 0);
+    if (value <= 0) throw std::runtime_error("Invalid inventory generation");
+    return value;
+}
+void done(Statement& stmt) {
+    if (stmt.step() != SQLITE_DONE) throw std::runtime_error("Unexpected database result");
+}
+std::uintmax_t parse_size(const std::string& value) {
+    std::uintmax_t number{};
+    const auto result = std::from_chars(value.data(), value.data() + value.size(), number);
+    if (result.ec != std::errc{} || result.ptr != value.data() + value.size())
+        throw std::runtime_error("Invalid indexed file size");
+    return number;
+}
+fs::path from_utf8(const std::string& value) {
+    const auto* first = reinterpret_cast<const char8_t*>(value.data());
+    return fs::path(std::u8string(first, first + value.size()));
+}
+void require_database_outside(const fs::path& db, const fs::path& root) {
+    for (auto parent = db.parent_path(); !parent.empty();) {
+        if (fs::equivalent(root, parent))
+            throw std::runtime_error("Index database must be outside the media root");
+        const auto next = parent.parent_path();
+        if (next == parent) break;
+        parent = next;
+    }
+}
+}
+
+IndexRefresh FingerprintCache::refresh_inventory(const fs::path& input, std::stop_token stop) {
+    IndexRefresh report;
+    try {
+        check_cancelled(stop);
+        const auto root = checked_absolute_path(input);
+        require_real_directory_chain(root);
+        require_database_outside(state_->path, root);
+        const auto name = utf8(root);
+        std::lock_guard guard(state_->lock);
+        auto* db = state_->db;
+        DatabaseTransaction transaction(db, "BEGIN IMMEDIATE");
+        const auto previous = generation_of(db, name);
+        if (previous == (std::numeric_limits<sqlite3_int64>::max)())
+            throw std::runtime_error("Inventory generation exhausted");
+        const auto generation = previous + 1;
+        const auto inventory = scan(root, stop);
+        report.skipped_links = inventory.skipped_links;
+        report.issues = inventory.issues;
+        if (inventory.cancelled || stop.stop_requested()) {
+            report.cancelled = true;
+            return report;
+        }
+        if (!inventory.complete()) return report;
+        {
+            Statement update(db, "INSERT OR REPLACE INTO media_roots(root,generation) VALUES(?,?)");
+            // Updating the parent row without replacement avoids foreign key cascades.
+            if (previous) {
+                Statement existing(db, "UPDATE media_roots SET generation=? WHERE root=?");
+                existing.bind(1, generation);
+                existing.bind(2, name);
+                done(existing);
+            } else {
+                update.bind(1, name);
+                update.bind(2, generation);
+                done(update);
+            }
+        }
+        Statement lookup(db, "SELECT identity,kind,size FROM media_inventory WHERE root=? AND path=?");
+        Statement store(db, "INSERT OR REPLACE INTO media_inventory(root,path,kind,size,identity,generation)"
+                            " VALUES(?,?,?,?,?,?)");
+        for (const auto& file : inventory.files) {
+            check_cancelled(stop);
+            FileReader reader(file.path);
+            const auto identity = reader.identity();
+            if (identity.size != file.size) throw std::runtime_error("Indexed file changed since scan");
+            const auto path = utf8(file.path);
+            const auto key = identity_key(identity);
+            const auto size = std::to_string(file.size);
+            const auto kind = static_cast<sqlite3_int64>(file.kind);
+            lookup.bind(1, name);
+            lookup.bind(2, path);
+            if (lookup.step() == SQLITE_ROW) {
+                if (column_text(lookup.value, 0) == key &&
+                    sqlite3_column_int64(lookup.value, 1) == kind &&
+                    column_text(lookup.value, 2) == size) ++report.unchanged;
+                else ++report.changed;
+            } else ++report.added;
+            lookup.reset();
+            store.bind(1, name);
+            store.bind(2, path);
+            store.bind(3, kind);
+            store.bind(4, size);
+            store.bind(5, key);
+            store.bind(6, generation);
+            done(store);
+            store.reset();
+            if (reader.identity() != identity) throw std::runtime_error("Indexed file changed during refresh");
+        }
+        check_cancelled(stop);
+        Statement prune(db, "DELETE FROM media_inventory WHERE root=? AND generation<>?");
+        prune.bind(1, name);
+        prune.bind(2, generation);
+        done(prune);
+        const auto removed = sqlite3_changes(db);
+        if (removed < 0) throw std::runtime_error("Invalid inventory change count");
+        report.removed = static_cast<std::size_t>(removed);
+        check_cancelled(stop);
+        transaction.commit();
+        report.generation = static_cast<std::uint64_t>(generation);
+        report.published = true;
+    } catch (const Cancelled&) {
+        report.cancelled = true;
+    } catch (const std::exception& error) {
+        report.issues.push_back({input, error.what()});
+    }
+    if (!report.published) {
+        report.added = report.changed = report.unchanged = report.removed = 0;
+    }
+    return report;
+}
+MediaSnapshot FingerprintCache::inventory_snapshot(const fs::path& input) const {
+    const auto root = utf8(checked_absolute_path(input));
+    std::lock_guard guard(state_->lock);
+    auto* db = state_->db;
+    DatabaseTransaction transaction(db, "BEGIN");
+    MediaSnapshot result;
+    const auto generation = generation_of(db, root);
+    if (generation) {
+        result.exists = true;
+        result.generation = static_cast<std::uint64_t>(generation);
+        Statement rows(db, "SELECT path,kind,size,identity FROM media_inventory "
+                           "WHERE root=? AND generation=? ORDER BY path");
+        rows.bind(1, root);
+        rows.bind(2, generation);
+        while (rows.step() == SQLITE_ROW) {
+            const auto kind = sqlite3_column_int64(rows.value, 1);
+            if (kind < 0 || kind > 2) throw std::runtime_error("Invalid indexed media kind");
+            result.files.push_back({{from_utf8(column_text(rows.value, 0)),
+                static_cast<MediaKind>(kind), parse_size(column_text(rows.value, 2))},
+                column_text(rows.value, 3)});
+        }
+    }
+    transaction.commit();
+    return result;
+}
+
 }

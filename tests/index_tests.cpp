@@ -1,0 +1,93 @@
+#include "media/fingerprint_cache.hpp"
+#include <chrono>
+#include <fstream>
+#include <iostream>
+#include <stdexcept>
+
+namespace fs = std::filesystem;
+namespace {
+void require(bool ok, const char* message) {
+    if (!ok) throw std::runtime_error(message);
+}
+struct Sandbox {
+    fs::path path;
+    Sandbox() {
+        const auto seed = std::chrono::steady_clock::now().time_since_epoch().count();
+        for (int i = 0; i < 100; ++i) {
+            auto p = fs::temp_directory_path() /
+                ("media-index-" + std::to_string(seed) + "-" + std::to_string(i));
+            if (fs::create_directory(p)) { path = std::move(p); return; }
+        }
+        throw std::runtime_error("Cannot create test directory");
+    }
+    ~Sandbox() { std::error_code ec; fs::remove_all(path, ec); }
+};
+void write(const fs::path& path, const std::string& bytes) {
+    std::ofstream out(path, std::ios::binary);
+    out << bytes;
+    out.close();
+    require(static_cast<bool>(out), "Fixture write failed");
+}
+}
+int main() {
+    try {
+        Sandbox sandbox;
+        const auto root = sandbox.path / "library", other = sandbox.path / "other";
+        fs::create_directory(root);
+        fs::create_directory(other);
+        const auto db = sandbox.path / "index.sqlite";
+        write(root / "a.jpg", "one");
+        write(root / "b.mp4", "two");
+        write(root / "c.txt", "three");
+        {
+            media::FingerprintCache cache(db);
+            require(!cache.inventory_snapshot(root).exists, "Unindexed root found");
+            auto first = cache.refresh_inventory(root);
+            require(first.published && first.added == 3 && first.generation == 1, "Initial refresh");
+            auto snap = cache.inventory_snapshot(root);
+            require(snap.exists && snap.files.size() == 3 && snap.generation == 1, "Initial snapshot");
+            auto warm = cache.refresh_inventory(root);
+            require(warm.published && warm.unchanged == 3 && warm.added == 0 && warm.generation == 2,
+                    "Unchanged refresh");
+            fs::remove(root / "c.txt");
+            write(root / "a.jpg", "changed");
+            write(root / fs::path(u8"\u7167\u7247.png"), "image");
+            auto update = cache.refresh_inventory(root);
+            require(update.published && update.added == 1 && update.changed == 1 &&
+                    update.unchanged == 1 && update.removed == 1 && update.generation == 3,
+                    "Incremental refresh accounting");
+            require(cache.inventory_snapshot(root).files.size() == 3, "Pruned snapshot");
+            auto empty = cache.refresh_inventory(other);
+            require(empty.published && empty.added == 0 && cache.inventory_snapshot(other).exists &&
+                    cache.inventory_snapshot(other).files.empty(), "Empty root snapshot");
+            require(!cache.refresh_inventory(sandbox.path).published, "Database inside root accepted");
+            std::stop_source stop;
+            stop.request_stop();
+            fs::remove(root / "b.mp4");
+            auto cancelled = cache.refresh_inventory(root, stop.get_token());
+            require(cancelled.cancelled && !cancelled.published, "Cancelled refresh published");
+            require(cache.inventory_snapshot(root).generation == 3 &&
+                    cache.inventory_snapshot(root).files.size() == 3, "Cancelled refresh lost prior snapshot");
+            fs::rename(root, sandbox.path / "missing-root");
+            require(!cache.refresh_inventory(root).published &&
+                    cache.inventory_snapshot(root).generation == 3, "Missing root erased prior snapshot");
+            fs::rename(sandbox.path / "missing-root", root);
+        }
+        {
+            media::FingerprintCache cache(db);
+            auto snap = cache.inventory_snapshot(root);
+            require(snap.generation == 3 && snap.files.size() == 3, "Snapshot not persistent");
+            const auto update = cache.refresh_inventory(root);
+            require(update.published && update.removed == 1 && update.generation == 4,
+                    "Reopened refresh failed");
+            require(cache.inventory_snapshot(other).generation == 1, "Independent root changed");
+            for (int i = 0; i < 1024; ++i)
+                write(root / (std::to_string(i) + ".jpg"), "fixture");
+            const auto bulk = cache.refresh_inventory(root);
+            require(bulk.published && bulk.added == 1024 && bulk.unchanged == 2 &&
+                    cache.inventory_snapshot(root).files.size() == 1026, "Bulk refresh mismatch");
+        }
+        std::cout << "Persistent media inventory tests passed.\n";
+        return 0;
+    } catch (const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }
+}
