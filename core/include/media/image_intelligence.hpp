@@ -8,7 +8,7 @@ namespace media {
 using ImagePixelVisitor=std::function<void(RgbView,const std::string&,const std::string&)>;
 void visit_image_pixels(const std::filesystem::path& workspace,const std::filesystem::path& source,
     const std::filesystem::path& worker,const ArtifactExpectation& artifact,
-    const ImagePixelVisitor& visitor,std::stop_token stop={});
+    const ImagePixelVisitor& visitor,std::stop_token stop={},WorkerLimits limits={});
 struct ImageObservation {
     ImageSignature signature;
     std::string source_sha256;
@@ -18,5 +18,5 @@ struct ImageObservation {
 // the existing strict bounded BMP parser, not a general-purpose codec.
 [[nodiscard]] ImageObservation observe_image(const std::filesystem::path& workspace,
     const std::filesystem::path& source,const std::filesystem::path& worker={},
-    const ArtifactExpectation& artifact={},std::stop_token stop={});
+    const ArtifactExpectation& artifact={},std::stop_token stop={},WorkerLimits limits={});
 }
