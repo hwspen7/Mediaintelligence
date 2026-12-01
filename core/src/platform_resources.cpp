@@ -14,6 +14,7 @@
 #include <winioctl.h>
 #else
 #include <unistd.h>
+#include <sys/stat.h>
 #endif
 
 namespace media {
@@ -210,6 +211,27 @@ MemoryPressure MemoryPressureController::observe(const HardwareResources& hw) no
         }
     }
     return level_;
+}
+
+std::optional<std::uint64_t> discover_volume_identity(const std::filesystem::path& directory){
+    const auto path=checked_absolute_path(directory);
+    require_real_directory_chain(path);
+#ifdef _WIN32
+    const auto handle=CreateFileW(path.c_str(),FILE_READ_ATTRIBUTES,
+        FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,nullptr,OPEN_EXISTING,
+        FILE_FLAG_BACKUP_SEMANTICS|FILE_FLAG_OPEN_REPARSE_POINT,nullptr);
+    if(handle==INVALID_HANDLE_VALUE)return {};
+    FILE_ID_INFO id{};FILE_BASIC_INFO basic{};
+    const auto ok=GetFileInformationByHandleEx(handle,FileIdInfo,&id,sizeof(id))&&
+        GetFileInformationByHandleEx(handle,FileBasicInfo,&basic,sizeof(basic))&&
+        (basic.FileAttributes&FILE_ATTRIBUTE_DIRECTORY)&&!(basic.FileAttributes&FILE_ATTRIBUTE_REPARSE_POINT);
+    CloseHandle(handle);
+    if(ok)return id.VolumeSerialNumber;
+#else
+    struct stat info{};
+    if(lstat(path.c_str(),&info)==0&&S_ISDIR(info.st_mode))return static_cast<std::uint64_t>(info.st_dev);
+#endif
+    return {};
 }
 
 }

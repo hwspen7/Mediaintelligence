@@ -84,7 +84,13 @@ int run(const std::vector<fs::path>& args) {
     if ((args.size() == 2 || args.size() == 3) && args[0] == "duplicates") {
         const auto hardware=media::discover_hardware();
         const auto workers = args.size() == 3 ? worker_count(args[2]) : media::recommended_workers(hardware);
-        const auto io=media::recommended_io_limits(hardware,media::discover_storage_topology(args[1]));
+        const auto topology=media::discover_storage_topology(args[1]);
+        const auto io=media::recommended_io_limits(hardware,topology);
+        if(const auto volume=media::discover_volume_identity(args[1]);volume&&topology.complete){
+            std::vector<std::uint32_t> disks;
+            for(const auto& disk:topology.disks)disks.push_back(disk.disk_number);
+            media::shared_io_scheduler().register_volume_disks(*volume,disks);
+        }
         media::shared_io_scheduler().update_limits(io.global,io.per_volume);
         const auto inventory = media::scan(args[1]);
         const auto report = media::find_exact_duplicates(inventory, workers);

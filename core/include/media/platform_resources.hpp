@@ -4,6 +4,7 @@
 #include <string_view>
 #include <system_error>
 #include <vector>
+#include <optional>
 
 namespace media {
 enum class FaultKind { permission, capacity, missing, conflict, unavailable, io, unknown };
@@ -38,6 +39,7 @@ struct StorageTopology {
 };
 // Best-effort read-only Windows volume extent and device property query.
 // Unknown/unsupported/permission-denied devices remain unknown.
+[[nodiscard]] std::optional<std::uint64_t> discover_volume_identity(const std::filesystem::path& directory);
 [[nodiscard]] StorageTopology discover_storage_topology(const std::filesystem::path& directory);
 struct IoLimits { unsigned global{},per_volume{}; };
 [[nodiscard]] IoLimits recommended_io_limits(const HardwareResources& hardware,

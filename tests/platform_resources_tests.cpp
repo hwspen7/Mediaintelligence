@@ -30,6 +30,8 @@ int main(){
         require(media::recommended_io_limits(ample,{true,{{0,media::StorageMedium::solid_state}}}).per_volume==2,"SSD policy");
         require(media::recommended_io_limits(ample,{true,{{0,media::StorageMedium::nvme},{1,media::StorageMedium::rotating}}}).per_volume==1,"Mixed topology policy");
         require(media::recommended_io_limits(ample,{}).per_volume==1,"Unknown topology policy");
+        require(media::discover_volume_identity(std::filesystem::temp_directory_path()).has_value(),
+                "Volume identity unavailable");
         const auto observed=media::discover_storage_topology(std::filesystem::temp_directory_path());
         if(observed.complete)require(!observed.disks.empty(),"Empty complete topology");
         constexpr std::uint64_t gib=1024ull*1024*1024,mib=1024ull*1024;

@@ -39,3 +39,4 @@ Mutations remain internal. The worker mechanism is resource containment, not a h
 | Evidence verification | Path-bound authenticated claim/completion validation and exact action/plan evidence | Append-only history with independently anchored tip |
 | Configuration | Typed bounded settings, transactional compare-and-swap, external database page limit | UI and all-engine integration |
 | Schema migration | Atomic additive migration from prior cache schema, strict complete current schema, reject future schemas | Migration crash and full historical fixture corpus |
+| Storage topology | Windows volume identity and physical disk mapping, shared disk admission for registered volumes | Dynamic topology invalidation, removable devices, Linux physical mapping and real multi-disk validation |

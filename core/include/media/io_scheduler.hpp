@@ -6,7 +6,7 @@
 #include <stop_token>
 
 namespace media {
-// Cooperative process-local admission by filesystem volume, not physical disk.
+// Cooperative process-local admission by filesystem volume and registered physical disks.
 // Requests acquire all distinct volumes atomically. A FIFO queue prevents
 // starvation; head-of-line blocking is an intentional conservative tradeoff.
 class IoScheduler {
@@ -34,6 +34,9 @@ public:
                                 std::stop_token stop = {}) const;
     // Shrink without revoking active leases; no further admission until under limit.
     void update_limits(unsigned global_limit,unsigned volume_limit);
+    // Topology changes require a quiescent scheduler. Unknown volumes retain
+    // their independent volume limit; no physical-sharing guarantee for them.
+    void register_volume_disks(std::uint64_t volume,std::span<const std::uint32_t> disks);
     // Independent pressure cap; never raises configured limits or revokes leases.
     void update_pressure_cap(unsigned cap);
     [[nodiscard]] unsigned effective_limit() const;

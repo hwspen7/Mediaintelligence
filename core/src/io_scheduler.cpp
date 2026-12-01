@@ -14,6 +14,7 @@
 namespace media {
 struct IoScheduler::Lease::Reservation {
     std::vector<std::uint64_t> volumes;
+    std::vector<std::uint32_t> disks;
 };
 struct IoScheduler::State {
     State(unsigned global, unsigned volume, std::size_t waiters)
@@ -25,6 +26,8 @@ struct IoScheduler::State {
     std::condition_variable_any changed;
     unsigned active{}, peak{};
     std::map<std::uint64_t, unsigned> usage;
+    std::map<std::uint32_t,unsigned> disk_usage;
+    std::map<std::uint64_t,std::vector<std::uint32_t>> topology;
     std::list<const Lease::Reservation*> queue;
 };
 
@@ -50,6 +53,10 @@ void IoScheduler::Lease::release() noexcept {
             const auto it = state_->usage.find(volume);
             if (--it->second == 0) state_->usage.erase(it);
         }
+        for(const auto disk:reservation_->disks){
+            const auto it=state_->disk_usage.find(disk);
+            if(--it->second==0)state_->disk_usage.erase(it);
+        }
         --state_->active;
     }
     state_->changed.notify_all();
@@ -74,6 +81,13 @@ IoScheduler::Lease IoScheduler::acquire(std::span<const std::uint64_t> volumes,
     std::unique_lock lock(state_->mutex);
     if (state_->queue.size() >= state_->max_waiters)
         throw std::runtime_error("I/O admission queue is full");
+    for(const auto volume:reservation->volumes){
+        const auto found=state_->topology.find(volume);
+        if(found!=state_->topology.end())
+            reservation->disks.insert(reservation->disks.end(),found->second.begin(),found->second.end());
+    }
+    std::ranges::sort(reservation->disks);
+    reservation->disks.erase(std::unique(reservation->disks.begin(),reservation->disks.end()),reservation->disks.end());
     const auto position = state_->queue.insert(state_->queue.end(), reservation.get());
     const auto remove_waiter = [&] {
         state_->queue.erase(position);
@@ -87,20 +101,30 @@ IoScheduler::Lease IoScheduler::acquire(std::span<const std::uint64_t> volumes,
                 const auto it = state_->usage.find(volume);
                 if (it != state_->usage.end() && it->second >= std::min(state_->volume_limit,state_->pressure_cap)) return false;
             }
+            for(const auto disk:reservation->disks){
+                const auto it=state_->disk_usage.find(disk);
+                if(it!=state_->disk_usage.end()&&it->second>=std::min(state_->volume_limit,state_->pressure_cap))return false;
+            }
             return true;
         };
         if (!state_->changed.wait(lock, stop, ready) || stop.stop_requested()) throw Cancelled{};
         // Allocate every map entry before modifying any counters.
         try {
             for (const auto volume : reservation->volumes) state_->usage.try_emplace(volume, 0);
+            for(const auto disk:reservation->disks)state_->disk_usage.try_emplace(disk,0);
         } catch (...) {
             for (const auto volume : reservation->volumes) {
                 const auto it = state_->usage.find(volume);
                 if (it != state_->usage.end() && it->second == 0) state_->usage.erase(it);
             }
+            for(const auto disk:reservation->disks){
+                const auto it=state_->disk_usage.find(disk);
+                if(it!=state_->disk_usage.end()&&!it->second)state_->disk_usage.erase(it);
+            }
             throw;
         }
         for (const auto volume : reservation->volumes) ++state_->usage.find(volume)->second;
+        for(const auto disk:reservation->disks)++state_->disk_usage.find(disk)->second;
         ++state_->active;
         state_->peak = std::max(state_->peak, state_->active);
     } catch (...) {
@@ -109,6 +133,17 @@ IoScheduler::Lease IoScheduler::acquire(std::span<const std::uint64_t> volumes,
     }
     remove_waiter();
     return Lease(state_, std::move(reservation));
+}
+void IoScheduler::register_volume_disks(std::uint64_t volume,std::span<const std::uint32_t> disks){
+    if(disks.empty()||disks.size()>64)throw std::invalid_argument("Invalid physical disk mapping");
+    std::vector<std::uint32_t> values(disks.begin(),disks.end());
+    std::ranges::sort(values);
+    values.erase(std::unique(values.begin(),values.end()),values.end());
+    std::lock_guard lock(state_->mutex);
+    if(state_->active||!state_->queue.empty())throw std::runtime_error("Topology update requires quiescence");
+    if(!state_->topology.contains(volume)&&state_->topology.size()>=256)
+        throw std::runtime_error("Volume mapping limit exceeded");
+    state_->topology.insert_or_assign(volume,std::move(values));
 }
 void IoScheduler::update_limits(unsigned global,unsigned volume){
     if(!global||global>64||!volume||volume>global)
