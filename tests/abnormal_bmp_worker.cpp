@@ -67,9 +67,29 @@ int main(int argc,char** argv){
             else{
                 sockaddr_in address{};address.sin_family=AF_INET;address.sin_addr.s_addr=htonl(INADDR_LOOPBACK);
                 address.sin_port=htons(static_cast<u_short>(port));
+                // A blocking connect can outlive the entire worker budget.
+                // Bound it explicitly, and never treat a timeout as denial.
+                u_long nonblocking=1;
+                if(ioctlsocket(sock,FIONBIO,&nonblocking)==SOCKET_ERROR){
+                    closesocket(sock);WSACleanup();return 88;
+                }
                 const auto rc=connect(sock,reinterpret_cast<const sockaddr*>(&address),sizeof(address));
-                const auto err=WSAGetLastError();closesocket(sock);WSACleanup();
-                if(rc==0||err!=WSAEACCES)return 87;
+                int err=rc==SOCKET_ERROR?WSAGetLastError():0;
+                if(err==WSAEWOULDBLOCK||err==WSAEINPROGRESS||err==WSAEALREADY){
+                    fd_set writable,exceptional;
+                    FD_ZERO(&writable);FD_ZERO(&exceptional);
+                    FD_SET(sock,&writable);FD_SET(sock,&exceptional);
+                    timeval deadline{3,0};
+                    const auto ready=select(0,nullptr,&writable,&exceptional,&deadline);
+                    if(ready==0){closesocket(sock);WSACleanup();return 89;}
+                    if(ready==SOCKET_ERROR){closesocket(sock);WSACleanup();return 90;}
+                    int length=sizeof(err);
+                    if(getsockopt(sock,SOL_SOCKET,SO_ERROR,reinterpret_cast<char*>(&err),&length)==SOCKET_ERROR){
+                        closesocket(sock);WSACleanup();return 91;
+                    }
+                }
+                closesocket(sock);WSACleanup();
+                if(err!=WSAEACCES)return 87;
             }
         }
         media::seal_frame(response,media::rgb_frame_kind,27);
