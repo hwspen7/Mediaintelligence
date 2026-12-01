@@ -396,6 +396,10 @@ struct RecoveryClaim {
 std::unique_ptr<RecoveryClaim> claim_recovery(const RecoveryRequest* request,
     const fs::path& journal,const std::string& digest,std::string_view goal) {
     if(!request)return {};
+    const auto action=goal=="batch-apply"?RecoveryAction::batch_apply:
+        goal=="batch-undo"?RecoveryAction::batch_undo:
+        goal=="transfer-apply"?RecoveryAction::transfer_apply:RecoveryAction::transfer_undo;
+    if(request->action!=action)throw std::runtime_error("Recovery action differs from approved action");
     if(!request_id_valid(request->request_id)||!sha_valid(request->expected_journal_sha256)||
        request->expected_journal_sha256!=digest)
         throw std::runtime_error("Invalid or stale recovery request");

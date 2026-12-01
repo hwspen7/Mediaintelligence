@@ -5,7 +5,7 @@ No component is production-certified solely because its CI passes. The table dis
 | Domain | Implemented mechanism | Remaining gate |
 | --- | --- | --- |
 | Trusted workspace | Exclusive private directory creation, exact owner and protected ACL validation, managed cache/model/receipt/diagnostics/temp layout, strict reopen; enforced for recovery claims and worker directories; managed CLI indexing uses private cache and diagnostics | Model and temporary store integration, hostile parent defense |
-| Transaction history | DPAPI path-bound intents, recovery catalog, optional single-use recovery claims and completion receipts | Mandatory application approval path, full history integration and receipt-store rollback/deletion resistance |
+| Transaction history | DPAPI path-bound intents, recovery catalog, optional single-use action-bound recovery claims and completion receipts | Mandatory application approval path, full history integration and receipt-store rollback/deletion resistance |
 | Decoder isolation | Digest-pinned worker, Windows Job Object, no inherited handles, timeout and cancellation | Restricted identity, filesystem and network isolation, real decoder IPC |
 | Metadata | Primary stream bytes, timestamp/attribute verification, reject mismatching owner/group/DACL and named streams | Full NTFS stream, SACL, extended attribute and archival copy policy |
 | Storage faults | Capacity preflight, native error classification and fail-closed write checks | Actual full volume, device removal, ACL and I/O fault integration tests |
@@ -19,8 +19,8 @@ No component is production-certified solely because its CI passes. The table dis
 | Features | Content/model/preprocessing/dimension keyed SQLite BLOBs, atomic quota-bound batches, streaming exact top-k with deterministic ties | ANN index, physical quota, migration and real inference |
 | Model integrity | Trusted expected size and SHA-256 check, canonical P-256 signed manifest verified against independently pinned public key | Production key provisioning, secure model loader, format/operator limits |
 | Numerics | Bounded finite feature validation, stable norm/cosine, canonical encoding | Inference integration and independent numerical corpus |
-| Fuzzing | Coverage-guided image-header and feature payload smoke target | Long-running campaigns and full decoder fuzzing |
-| Benchmarking | Generated file fixture, exact group oracle, cold/warm timings | Representative 100k/1M workload, RSS/handles, 72-hour soak |
+| Fuzzing | Coverage-guided image-header and feature payload smoke and extended campaign workflow | Complete decoder fuzzing and longer verified campaigns |
+| Benchmarking | Generated file fixture, independent pair-membership oracle, cold/warm timings and peak RSS, extended 100k/1M workflow and local soak runner | Verify extended workloads and actual 72-hour run; representative real media and peak handle tracking |
 | Dependencies | Checkout pinned by full commit SHA; checkout credentials not persisted | Complete SBOM, dependency locking, vulnerability and license review, signed distribution |
 
 Mutations remain internal. The worker mechanism is resource containment, not a hostile-code sandbox. A metadata mismatch must reject copy rather than silently weakening permissions. Recorded recovery binds a fresh request ID and expected encrypted journal digest to a durable exclusive DPAPI-protected claim. The completion marker is separate; an interrupted claim is ambiguous and cannot be retried with the same ID. The internal unrecorded recovery entrypoints remain available for trusted reconciliation. This does not prevent deletion/rollback of the receipt store or same-user forgery. No automatic permanent deletion is authorized.

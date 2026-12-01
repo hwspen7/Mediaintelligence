@@ -223,15 +223,19 @@ int wmain(int argc, wchar_t** argv) {
         // Relocation recovery is explicit and idempotent in either direction.
         const auto receipts=media::create_private_workspace(sandbox.path/"receipts");
         const auto journal_digest=media::fingerprint(m.journal).sha256;
-        media::RecoveryRequest request{receipts,std::string(32,'a'),journal_digest};
+        media::RecoveryRequest request{receipts,std::string(32,'a'),journal_digest,media::RecoveryAction::transfer_undo};
         require(media::inspect_recovery_receipt(receipts,request.request_id)==media::RecoveryReceiptState::missing,
                 "New request unexpectedly exists");
+        must_fail([&]{media::recover_transfer(m.journal,media::TransferGoal::apply,{},nullptr,&request);});
+        require(media::inspect_recovery_receipt(receipts,request.request_id)==media::RecoveryReceiptState::missing&&
+                fs::exists(m.destination),"Wrong-action request was consumed or mutated files");
         media::recover_transfer(m.journal,media::TransferGoal::undo,{},nullptr,&request);
         require(media::inspect_recovery_receipt(receipts,request.request_id)==media::RecoveryReceiptState::completed,
                 "Recovery completion receipt missing");
         must_fail([&]{media::recover_transfer(m.journal,media::TransferGoal::apply,{},nullptr,&request);});
+        must_fail([&]{media::recover_transfer(m.journal,media::TransferGoal::undo,{},nullptr,&request);});
         require(fs::exists(m.source)&&!fs::exists(m.destination),"Repeated approval mutated media");
-        media::RecoveryRequest stale{receipts,std::string(32,'b'),std::string(64,'0')};
+        media::RecoveryRequest stale{receipts,std::string(32,'b'),std::string(64,'0'),media::RecoveryAction::transfer_apply};
         must_fail([&]{media::recover_transfer(m.journal,media::TransferGoal::apply,{},nullptr,&stale);});
         require(media::inspect_recovery_receipt(receipts,stale.request_id)==media::RecoveryReceiptState::missing,
                 "Stale request was recorded");
@@ -239,7 +243,14 @@ int wmain(int argc, wchar_t** argv) {
         require(media::inspect_transfer(m.journal) == media::TransferState::original &&
                 media::fingerprint(m.source).identity.same_object(m.fingerprint.identity),
                 "Relocation undo failed");
-        media::recover_transfer(m.journal, media::TransferGoal::apply);
+        media::RecoveryRequest interrupted{receipts,std::string(32,'c'),journal_digest,media::RecoveryAction::transfer_apply};
+        must_fail([&]{media::recover_transfer(m.journal,media::TransferGoal::apply,{},
+            [](media::TransferCheckpoint checkpoint,std::uint64_t){
+                if(checkpoint==media::TransferCheckpoint::published)throw std::runtime_error("Injected receipt interruption");
+            },&interrupted);});
+        require(media::inspect_recovery_receipt(receipts,interrupted.request_id)==media::RecoveryReceiptState::claimed&&
+                media::inspect_transfer(m.journal)==media::TransferState::relocated,"Ambiguous completion not retained");
+        must_fail([&]{media::recover_transfer(m.journal,media::TransferGoal::apply,{},nullptr,&interrupted);});
         media::recover_transfer(m.journal, media::TransferGoal::apply);
         require(media::inspect_transfer(m.journal) == media::TransferState::relocated,
                 "Relocation replay failed");

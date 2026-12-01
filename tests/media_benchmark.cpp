@@ -6,6 +6,15 @@
 #include <iostream>
 #include <stdexcept>
 #include <string_view>
+#include <vector>
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#include <psapi.h>
+#else
+#include <sys/resource.h>
+#endif
 namespace fs=std::filesystem;
 namespace {
 struct Fixture{
@@ -22,6 +31,35 @@ struct Fixture{
 };
 double seconds(std::chrono::steady_clock::time_point t){
     return std::chrono::duration<double>(std::chrono::steady_clock::now()-t).count();
+}
+std::uint64_t peak_rss_bytes(){
+#ifdef _WIN32
+    PROCESS_MEMORY_COUNTERS info{};
+    if(!GetProcessMemoryInfo(GetCurrentProcess(),&info,sizeof(info)))
+        throw std::runtime_error("Read process memory counters failed");
+    return static_cast<std::uint64_t>(info.PeakWorkingSetSize);
+#else
+    rusage usage{};
+    if(getrusage(RUSAGE_SELF,&usage)!=0||usage.ru_maxrss<0)
+        throw std::runtime_error("Read process RSS failed");
+    return static_cast<std::uint64_t>(usage.ru_maxrss)*1024;
+#endif
+}
+void verify_groups(const media::DuplicateReport& report,unsigned count){
+    if(!report.complete()||report.groups.size()!=count/2)throw std::runtime_error("Benchmark group count mismatch");
+    std::vector<bool> seen(count);
+    for(const auto& group:report.groups){
+        if(group.files.size()!=2)throw std::runtime_error("Benchmark group size mismatch");
+        unsigned indices[2]{};
+        for(std::size_t i=0;i<2;++i){
+            const auto text=group.files[i].path.stem().string();
+            const auto parsed=std::from_chars(text.data(),text.data()+text.size(),indices[i]);
+            if(parsed.ec!=std::errc{}||parsed.ptr!=text.data()+text.size()||
+               indices[i]>=count||seen[indices[i]])throw std::runtime_error("Benchmark member mismatch");
+            seen[indices[i]]=true;
+        }
+        if(indices[0]/2!=indices[1]/2)throw std::runtime_error("Benchmark false duplicate match");
+    }
 }
 }
 int main(int argc,char** argv){
@@ -59,13 +97,12 @@ int main(int argc,char** argv){
         start=std::chrono::steady_clock::now();
         const auto warm=media::find_exact_duplicates(inventory,8,{},&cache);
         const auto warm_seconds=seconds(start);
-        if(!cold.complete()||!warm.complete()||cold.groups.size()!=count/2||
-           warm.groups.size()!=count/2||warm.cache_hits!=count)
-            throw std::runtime_error("Benchmark accuracy mismatch");
+        verify_groups(cold,count);verify_groups(warm,count);
+        if(warm.cache_hits!=count)throw std::runtime_error("Benchmark cache hit mismatch");
         std::cout<<"{\"files\":"<<count<<",\"groups\":"<<warm.groups.size()
                  <<",\"scan_seconds\":"<<scan_seconds<<",\"index_seconds\":"<<index_seconds
                  <<",\"cold_seconds\":"<<cold_seconds<<",\"warm_seconds\":"<<warm_seconds
-                 <<",\"cache_hits\":"<<warm.cache_hits<<"}\n";
+                 <<",\"cache_hits\":"<<warm.cache_hits<<",\"peak_rss_bytes\":"<<peak_rss_bytes()<<"}\n";
         return 0;
     }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
 }
