@@ -12,6 +12,14 @@ on:
       - core/src/bmp_worker_ipc.cpp
       - core/src/video_intelligence.cpp
       - core/include/media/video_intelligence.hpp
+      - core/include/media/video_review.hpp
+      - core/include/media/video_sampling_clock.hpp
+      - core/include/media/video_geometry.hpp
+      - tests/video_intelligence_tests.cpp
+      - tools/verify_advanced_media.py
+      - tools/verify_image_corpus.py
+      - tools/build_disc21_pairs.py
+      - tools/run_qualification.py
       - core/include/media/worker_containment.hpp
       - core/include/media/binary_protocol.hpp
       - tests/decoder_isolation_tests.cpp
@@ -73,3 +81,26 @@ jobs:
             }
           }
           if ((Get-FileHash $fixture -Algorithm SHA256).Hash -ne $before) { throw "Fixture changed" }
+      - name: Verify advanced review CLI under both policies
+        run: |
+          $cli = (Resolve-Path build/native/Release/media_cli.exe).Path
+          $worker = Get-Item build/native/Release/media_video_worker.exe
+          $sha = (Get-FileHash $worker.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          $fixture = (Resolve-Path tests/fixtures/native-video/colors.mp4).Path
+          $workspace = Join-Path $env:RUNNER_TEMP ("media-review-" + [guid]::NewGuid())
+          & $cli workspace-init $workspace
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          foreach ($command in @("video-review", "video-review-appcontainer")) {
+            $result = & $cli $command $workspace $worker.FullName $worker.Length $sha $fixture $fixture
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $data = $result | ConvertFrom-Json
+            if ($data.period_ms -ne 1000 -or $data.segments.Count -ne 1 -or
+                $data.segments[0].matched -ne 6 -or $data.segments[0].mean_similarity -ne 1 -or
+                $data.left_coverage -ne 1 -or $data.right_coverage -ne 1) {
+              throw "Advanced review CLI oracle failed: $command"
+            }
+          }
+      - name: Check qualification scripts
+        run: |
+          python -m py_compile tools/verify_advanced_media.py tools/verify_image_corpus.py tools/build_disc21_pairs.py tools/run_qualification.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
