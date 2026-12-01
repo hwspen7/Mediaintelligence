@@ -33,7 +33,9 @@ public:
 // A released/abandoned mutex does not imply any prior transaction completed.
 class NativeMutationGuard {
     MutationGate::Lease local_;
+#ifdef _WIN32
     void* handle_{};
+#endif
 public:
     NativeMutationGuard();
     ~NativeMutationGuard();

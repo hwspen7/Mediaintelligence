@@ -408,6 +408,7 @@ std::unique_ptr<RecoveryClaim> claim_recovery(const RecoveryRequest* request,
         throw std::runtime_error("Recovery request already completed or occupied");
     const auto body="MEDIA_RECOVERY_REQUEST\n"+request->request_id+"\n"+
         digest+"\n"+std::string(goal)+"\n"+hex_name(journal)+"\n";
+    if(body.size()>max_journal-16)throw std::runtime_error("Recovery receipt too large");
     auto handle=write_intent(claim,body);
     return std::make_unique<RecoveryClaim>(std::move(locks),std::move(handle),completion,body);
 }
@@ -1009,8 +1010,10 @@ void recover_transfer(const fs::path& input, TransferGoal goal,
     const auto data = read_batch(intent.value, journal,request?&digest:nullptr);
     if (data.size() > max_journal) throw std::runtime_error("Transfer intent too large");
     const auto plan = transfer_decode(journal, data);
-    const auto claim=claim_recovery(request,journal,digest,goal==TransferGoal::apply?"transfer-apply":"transfer-undo");
     const auto source_locks = lock_parents(plan.source.parent_path());
+    if(request && fs::equivalent(checked_absolute_path(request->receipt_directory),plan.source.parent_path()))
+        throw std::runtime_error("Recovery receipt directory overlaps source directory");
+    const auto claim=claim_recovery(request,journal,digest,goal==TransferGoal::apply?"transfer-apply":"transfer-undo");
     static_cast<void>(destination_locks);
     static_cast<void>(source_locks);
     const auto& expected = plan.fingerprint.identity;
