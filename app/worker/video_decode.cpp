@@ -1,6 +1,7 @@
 #include "video_decode.hpp"
 #include "video_stream.hpp"
 #include "media/video_intelligence.hpp"
+#include "media/video_sampling_clock.hpp"
 #include "media/binary_protocol.hpp"
 #include <mfapi.h>
 #include <mfidl.h>
@@ -97,7 +98,16 @@ std::size_t decode_video_samples(std::span<const std::byte> request,std::span<st
     check(reader->SetCurrentMediaType(video_stream,nullptr,requested.Get()),"Configure RGB32 video");
     ComPtr<IMFMediaType> current;
     check(reader->GetCurrentMediaType(video_stream,current.GetAddressOf()),"Read decoded video type");
-    std::uint32_t count{},nominal{};LONGLONG previous=-1;
+    // Media Foundation may expose a nonzero composition origin for MP4.
+    // Match content relative to its first decoded picture, and never sample
+    // the exclusive end of a known presentation.
+    PROPVARIANT duration_value{};
+    const auto duration_status=reader->GetPresentationAttribute(
+        static_cast<DWORD>(MF_SOURCE_READER_MEDIASOURCE),MF_PD_DURATION,&duration_value);
+    const auto duration=SUCCEEDED(duration_status)&&duration_value.vt==VT_UI8?
+        duration_value.uhVal.QuadPart:0ull;
+    PropVariantClear(&duration_value);
+    media::VideoSamplingClock clock(period,limit,duration);
     bool ended=false;
     // Decode in timestamp order. The resource-bound worker is terminated by
     // its controller on timeout/cancel. No silently truncated clip is returned.
@@ -118,19 +128,15 @@ std::size_t decode_video_samples(std::span<const std::byte> request,std::span<st
             current=std::move(updated);
         }
         if(sample){
-            if(timestamp<0||timestamp<previous)throw std::runtime_error("Invalid video timestamp order");
-            previous=timestamp;
-            const auto ms=static_cast<std::uint64_t>(timestamp)/10000;
-            if(ms>=nominal){
-                if(count>=limit||ms-nominal>period/2)throw std::runtime_error("Incomplete or excessive video sampling");
-                auto item=response.subspan(4+static_cast<std::size_t>(count)*media::video_sample_wire_bytes,media::video_sample_wire_bytes);
-                media::wire_write(item,0,nominal);media::wire_write(item,4,static_cast<std::uint32_t>(ms));
+            if(const auto point=clock.observe(timestamp)){
+                auto item=response.subspan(4+static_cast<std::size_t>(clock.count()-1)*media::video_sample_wire_bytes,media::video_sample_wire_bytes);
+                media::wire_write(item,0,point->nominal_ms);media::wire_write(item,4,point->actual_ms);
                 samples_from_rgb(sample.Get(),current.Get(),item);
-                ++count;nominal+=period;
             }
         }
         if(flags&MF_SOURCE_READERF_ENDOFSTREAM){ended=true;break;}
     }
+    const auto count=clock.count();
     if(!ended||!count)throw std::runtime_error("Video decode did not complete");
     media::wire_write(response,0,count);
     return 4+static_cast<std::size_t>(count)*media::video_sample_wire_bytes;
