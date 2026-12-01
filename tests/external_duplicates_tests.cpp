@@ -72,6 +72,7 @@ int main(){
             media::FingerprintCache cache(db);
             require(read(cache,generation)==expected,"Persisted generation lost");
             auto settings=cache.load_settings();settings.value.workers=1;
+            settings.value.io_global=1;settings.value.io_per_volume=1;
             static_cast<void>(cache.save_settings(settings.value,settings.generation));
             const auto next=cache.refresh_external_duplicates(root);
             require(next.hash_workers==1,"Configured worker limit ignored");

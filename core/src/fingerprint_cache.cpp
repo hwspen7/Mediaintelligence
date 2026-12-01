@@ -956,12 +956,35 @@ ExternalDuplicateSummary FingerprintCache::refresh_external_duplicates(
         require_database_outside(state_->path,root);
         // Do not scan the workspace itself or a subtree of it.
         require_database_outside(root/"unused.sqlite",state_->path.parent_path());
-        const auto configured_workers=load_settings().value.workers;
+        const auto settings=load_settings().value;
+        const auto configured_workers=settings.workers;
+        const auto source_storage=observe_storage_identity(root);
+        const auto target_storage=observe_storage_identity(state_->path.parent_path());
+        IoScheduler job_io(settings.io_global,settings.io_per_volume);
+        const auto register_disks=[&](const StorageObservation& observation){
+            if(!observation.topology.complete)return;
+            std::vector<std::uint32_t> disks;
+            for(const auto& disk:observation.topology.disks)disks.push_back(disk.disk_number);
+            job_io.register_volume_disks(observation.volume,disks);
+        };
+        register_disks(source_storage);
+        if(target_storage.volume!=source_storage.volume)register_disks(target_storage);
+        const auto verify_storage=[&]{
+            verify_storage_identity(root,source_storage);
+            verify_storage_identity(state_->path.parent_path(),target_storage);
+        };
         require_storage_capacity(discover_storage(state_->path.parent_path()),0,64ull*1024*1024);
         std::lock_guard guard(state_->lock);
         auto* db=state_->db;
         execute(db,"PRAGMA temp_store=FILE");
         execute(db,"PRAGMA cache_size=-8192");
+        const auto current_limit=nonnegative_scalar(db,"PRAGMA max_page_count");
+        const auto configured_limit=std::min(current_limit,settings.database_pages);
+        if(configured_limit<nonnegative_scalar(db,"PRAGMA page_count"))
+            throw std::runtime_error("Configured database page budget below current allocation");
+        const auto page_limit_sql="PRAGMA max_page_count="+std::to_string(configured_limit);
+        if(nonnegative_scalar(db,page_limit_sql.c_str())!=configured_limit)
+            throw std::runtime_error("Configured database page budget not applied");
         DatabaseTransaction transaction(db,"BEGIN IMMEDIATE");
         const auto previous=external_generation(db);
         if(previous>=static_cast<std::uint64_t>((std::numeric_limits<sqlite3_int64>::max)()))
@@ -1015,6 +1038,7 @@ ExternalDuplicateSummary FingerprintCache::refresh_external_duplicates(
                                 const std::array volumes{observed.volume};
                                 refresh_shared_io_pressure();
                                 auto fp=[&]{
+                                    auto local_io=job_io.acquire(volumes,token);
                                     auto io=shared_io_scheduler().acquire(volumes,token);
                                     auto lease=shared_buffer_budget().acquire(file_read_block_bytes,token);
                                     return fingerprint(file->path,token);
@@ -1035,8 +1059,10 @@ ExternalDuplicateSummary FingerprintCache::refresh_external_duplicates(
                     done(insert);insert.reset();
                     ++report.files;
                     if(hook)hook(ExternalCheckpoint::candidate_staged,report.files);
-                    if(report.files%1024==0)
+                    if(report.files%1024==0){
+                        verify_storage();
                         require_storage_capacity(discover_storage(state_->path.parent_path()),0,64ull*1024*1024);
+                    }
                 }
             }catch(...){fail(std::current_exception());}
             if(producer.joinable())producer.join();
@@ -1072,6 +1098,9 @@ ExternalDuplicateSummary FingerprintCache::refresh_external_duplicates(
                 if(current!=digest){
                     finish();digest=current;representative=path;representative_id=id;
                 }else if(!id.same_object(representative_id)){
+                    const std::array volumes{representative_id.volume,id.volume};
+                    auto local_io=job_io.acquire(volumes,stop);
+                    auto shared_io=shared_io_scheduler().acquire(volumes,stop);
                     auto lease=shared_buffer_budget().acquire(2*file_read_block_bytes,stop);
                     if(!equal_contents(representative,representative_id,path,id,stop))
                         throw std::runtime_error("Digest collision or inconsistent candidate; no results published");
@@ -1098,6 +1127,8 @@ ExternalDuplicateSummary FingerprintCache::refresh_external_duplicates(
         Statement state(db,"INSERT OR REPLACE INTO media_external_state VALUES(1,?,?)");
         state.bind(1,static_cast<sqlite3_int64>(previous+1));state.bind(2,utf8(root));done(state);
         if(hook)hook(ExternalCheckpoint::before_commit,report.members);
+        verify_storage();
+        require_storage_capacity(discover_storage(state_->path.parent_path()),0,64ull*1024*1024);
         check_cancelled(stop);transaction.commit();
         report.generation=previous+1;report.published=true;
     }catch(const Cancelled&){report.cancelled=true;}

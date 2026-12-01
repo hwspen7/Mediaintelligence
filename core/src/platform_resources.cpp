@@ -234,4 +234,21 @@ std::optional<std::uint64_t> discover_volume_identity(const std::filesystem::pat
     return {};
 }
 
+StorageObservation observe_storage_identity(const std::filesystem::path& directory){
+    const auto before=discover_volume_identity(directory);
+    if(!before)throw std::runtime_error("Storage volume identity unavailable");
+    auto topology=discover_storage_topology(directory);
+    std::ranges::sort(topology.disks,{},&PhysicalStorage::disk_number);
+    const auto after=discover_volume_identity(directory);
+    if(before!=after)throw std::runtime_error("Storage volume changed during discovery");
+    return {*before,std::move(topology)};
+}
+void require_same_storage(const StorageObservation& original,const StorageObservation& current){
+    if(original.volume!=current.volume||(original.topology.complete&&original.topology!=current.topology))
+        throw std::system_error(std::make_error_code(std::errc::no_such_device),"Storage identity changed");
+}
+void verify_storage_identity(const std::filesystem::path& directory,const StorageObservation& original){
+    require_same_storage(original,observe_storage_identity(directory));
+}
+
 }

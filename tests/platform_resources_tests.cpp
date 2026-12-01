@@ -32,6 +32,18 @@ int main(){
         require(media::recommended_io_limits(ample,{}).per_volume==1,"Unknown topology policy");
         require(media::discover_volume_identity(std::filesystem::temp_directory_path()).has_value(),
                 "Volume identity unavailable");
+        const auto stamp=media::observe_storage_identity(std::filesystem::temp_directory_path());
+        media::verify_storage_identity(std::filesystem::temp_directory_path(),stamp);
+        const media::StorageObservation fixture_stamp{7,{true,{{3,media::StorageMedium::nvme}}}};
+        media::require_same_storage(fixture_stamp,fixture_stamp);
+        for(const auto& changed:{media::StorageObservation{8,fixture_stamp.topology},
+                                 media::StorageObservation{7,{}},
+                                 media::StorageObservation{7,{true,{{4,media::StorageMedium::nvme}}}}}){
+            bool mismatch=false;
+            try{media::require_same_storage(fixture_stamp,changed);}
+            catch(const std::system_error& e){mismatch=media::classify_storage_error(e.code())==FaultKind::unavailable;}
+            require(mismatch,"Changed storage observation accepted");
+        }
         const auto observed=media::discover_storage_topology(std::filesystem::temp_directory_path());
         if(observed.complete)require(!observed.disks.empty(),"Empty complete topology");
         constexpr std::uint64_t gib=1024ull*1024*1024,mib=1024ull*1024;
