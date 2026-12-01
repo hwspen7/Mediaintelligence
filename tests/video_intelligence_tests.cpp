@@ -21,6 +21,12 @@ int main(){
         media::VideoObservation a{{},1000,samples},b=a;
         auto match=media::compare_video(a,b,.99,3);
         require(match.alignment.frames==3&&match.left_coverage==1&&match.right_coverage==1,"Video self match");
+        auto single=a;single.samples.resize(1);
+        const auto short_match=media::compare_video(single,a,.99,1);
+        require(short_match.alignment.frames==1&&short_match.left_coverage==1&&short_match.right_coverage>0.33&&short_match.right_coverage<0.34,"Singleton comparison");
+        require(media::compare_video(single,a,.99,3).alignment.frames==0,"Singleton is not a three-frame match");
+        const auto reverse=media::compare_video(a,single,.99,1);
+        require(reverse.alignment.frames==1&&reverse.right_coverage==1,"Reverse singleton comparison");
         auto bad=bytes;media::wire_write(bad,8,501);
         reject([&]{static_cast<void>(media::parse_video_samples(bad,1000));});
         reject([&]{static_cast<void>(media::parse_video_samples(std::span(bytes).first(bytes.size()-1),1000));});
