@@ -22,4 +22,21 @@ bool audit_unchanged(const std::filesystem::path& file,const Fingerprint& expect
     const auto actual=fingerprint(file,stop);
     return actual.identity==expected.identity && actual.sha256==expected.sha256;
 }
+FileAudit audit_file(const std::filesystem::path& file,std::stop_token stop){
+    if(stop.stop_requested())throw Cancelled{};
+    FileReader reader(file);
+    const auto initial=reader.identity();
+    auto metadata=reader.metadata();
+    auto content=fingerprint(file,stop);
+    if(content.identity!=initial||reader.identity()!=initial||reader.metadata()!=metadata)
+        throw std::runtime_error("File metadata changed during audit");
+    if(stop.stop_requested())throw Cancelled{};
+    return {std::move(content),std::move(metadata)};
+}
+bool verify_file_audit(const std::filesystem::path& file,const FileAudit& expected,std::stop_token stop){
+    const auto current=audit_file(file,stop);
+    return current.content.identity==expected.content.identity&&
+        current.content.sha256==expected.content.sha256&&current.metadata==expected.metadata;
+}
+
 }

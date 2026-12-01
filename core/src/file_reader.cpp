@@ -14,10 +14,13 @@
 #define NOMINMAX
 #include <windows.h>
 #include <bcrypt.h>
+#include <aclapi.h>
+#include <sddl.h>
 #else
 #include <cerrno>
 #include <fcntl.h>
 #include <sys/stat.h>
+#include <sys/xattr.h>
 #include <unistd.h>
 #include <openssl/evp.h>
 #endif
@@ -219,6 +222,108 @@ FileIdentity FileReader::identity() const {
     result.changed_fraction = info.st_ctim.tv_nsec;
 #endif
     return result;
+}
+
+FileMetadata FileReader::metadata() const {
+    const auto before=identity();
+    FileMetadata out;
+#ifdef _WIN32
+    FILE_BASIC_INFO basic{};
+    FILE_STANDARD_INFO standard{};
+    if(!GetFileInformationByHandleEx(state_->handle,FileBasicInfo,&basic,sizeof(basic))||
+       !GetFileInformationByHandleEx(state_->handle,FileStandardInfo,&standard,sizeof(standard)))
+        os_error("Read metadata");
+    out.attributes_or_mode=basic.FileAttributes;
+    out.links=standard.NumberOfLinks;
+    out.created=basic.CreationTime.QuadPart;
+    struct Local{
+        void* value{};
+        ~Local(){if(value)LocalFree(value);}
+    };
+    PSECURITY_DESCRIPTOR security{};
+    constexpr SECURITY_INFORMATION fields=OWNER_SECURITY_INFORMATION|GROUP_SECURITY_INFORMATION|DACL_SECURITY_INFORMATION;
+    const auto status=GetSecurityInfo(state_->handle,SE_FILE_OBJECT,fields,nullptr,nullptr,nullptr,nullptr,&security);
+    Local descriptor{security};
+    if(status!=ERROR_SUCCESS){SetLastError(status);os_error("Read file access policy");}
+    LPWSTR sddl{};
+    if(!ConvertSecurityDescriptorToStringSecurityDescriptorW(security,SDDL_REVISION_1,fields,&sddl,nullptr))
+        os_error("Canonicalize file access policy");
+    Local text{sddl};
+    std::wstring policy(sddl);
+    out.access_policy_digest=sha256_bytes(std::as_writable_bytes(std::span(policy)));
+    // Query stream descriptors from the already opened file, not a fresh path.
+    std::vector<std::byte> data(4096);
+    while(!GetFileInformationByHandleEx(state_->handle,FileStreamInfo,data.data(),static_cast<DWORD>(data.size()))){
+        if(GetLastError()!=ERROR_MORE_DATA && GetLastError()!=ERROR_INSUFFICIENT_BUFFER)
+            os_error("Read file stream inventory");
+        if(data.size()>=1024*1024)throw std::runtime_error("Stream inventory exceeds policy");
+        data.resize(data.size()*2);
+    }
+    constexpr auto header=offsetof(FILE_STREAM_INFO,StreamName);
+    std::size_t offset{};
+    bool primary=false;
+    for(;;){
+        if(data.size()-offset<header)throw std::runtime_error("Invalid stream descriptor");
+        FILE_STREAM_INFO entry{};
+        std::memcpy(&entry,data.data()+offset,header);
+        const auto length=static_cast<std::size_t>(entry.StreamNameLength);
+        if(!length||length%sizeof(wchar_t)||length>data.size()-offset-header||entry.StreamSize.QuadPart<0)
+            throw std::runtime_error("Invalid stream name or size");
+        std::wstring name(length/sizeof(wchar_t),L'\0');
+        std::memcpy(name.data(),data.data()+offset+header,length);
+        if(name==L"::$DATA"){
+            if(primary||static_cast<std::uint64_t>(entry.StreamSize.QuadPart)!=before.size)
+                throw std::runtime_error("Primary stream size mismatch");
+            primary=true;
+        }else{
+            if(out.auxiliary.size()>=4096)throw std::runtime_error("Too many named streams");
+            const auto utf=std::filesystem::path(name).u8string();
+            out.auxiliary.push_back({std::string(reinterpret_cast<const char*>(utf.data()),utf.size()),
+                static_cast<std::uint64_t>(entry.StreamSize.QuadPart),{}});
+        }
+        if(!entry.NextEntryOffset)break;
+        const auto next=static_cast<std::size_t>(entry.NextEntryOffset);
+        if(next<header+length||next>data.size()-offset)throw std::runtime_error("Invalid stream offset");
+        offset+=next;
+    }
+    if(!primary)throw std::runtime_error("Primary stream missing");
+#else
+    struct stat info{};
+    if(fstat(state_->handle,&info)!=0)os_error("Read metadata");
+    out.attributes_or_mode=static_cast<std::uint32_t>(info.st_mode);
+    out.links=static_cast<std::uint64_t>(info.st_nlink);
+    auto policy=std::to_string(info.st_uid)+":"+std::to_string(info.st_gid)+":"+std::to_string(info.st_mode);
+    out.access_policy_digest=sha256_bytes(std::as_writable_bytes(std::span(policy)));
+    const auto length=flistxattr(state_->handle,nullptr,0);
+    if(length<0)os_error("List extended attributes");
+    if(length>65536)throw std::runtime_error("Extended attribute names exceed policy");
+    std::vector<char> names(static_cast<std::size_t>(length));
+    if(length && flistxattr(state_->handle,names.data(),names.size())!=length)
+        throw std::runtime_error("Extended attribute list changed");
+    std::size_t offset{},total{};
+    while(offset<names.size()){
+        const auto begin=names.begin()+static_cast<std::ptrdiff_t>(offset);
+        const auto end=std::find(begin,names.end(),'\0');
+        if(end==names.end()||end==begin||out.auxiliary.size()>=4096)
+            throw std::runtime_error("Invalid extended attribute list");
+        std::string name(begin,end);
+        offset+=name.size()+1;
+        const auto bytes=fgetxattr(state_->handle,name.c_str(),nullptr,0);
+        if(bytes<0)os_error("Read extended attribute size");
+        const auto count=static_cast<std::size_t>(bytes);
+        if(count>65536||count>1024*1024-total)throw std::runtime_error("Extended attribute budget exceeded");
+        std::vector<std::byte> value(count);
+        if(fgetxattr(state_->handle,name.c_str(),value.data(),value.size())!=bytes)
+            throw std::runtime_error("Extended attribute changed");
+        total+=count;
+        out.auxiliary.push_back({std::move(name),count,sha256_bytes(value)});
+    }
+#endif
+    std::ranges::sort(out.auxiliary,{},&MetadataItem::name);
+    for(std::size_t i=1;i<out.auxiliary.size();++i)
+        if(out.auxiliary[i-1].name==out.auxiliary[i].name)throw std::runtime_error("Repeated metadata name");
+    verify(*this,before);
+    return out;
 }
 
 std::size_t FileReader::read(std::span<std::byte> buffer) {

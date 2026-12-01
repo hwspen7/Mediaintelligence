@@ -12,4 +12,13 @@ struct ArtifactExpectation {
     const ArtifactExpectation& expectation, std::stop_token stop = {});
 [[nodiscard]] bool audit_unchanged(const std::filesystem::path& file,
     const Fingerprint& expected, std::stop_token stop = {});
+struct FileAudit {
+    Fingerprint content;
+    FileMetadata metadata;
+};
+// Read-only stable observation. Named stream bytes and privileged security
+// metadata are not covered by this audit.
+[[nodiscard]] FileAudit audit_file(const std::filesystem::path& file,std::stop_token stop={});
+[[nodiscard]] bool verify_file_audit(const std::filesystem::path& file,
+    const FileAudit& expected,std::stop_token stop={});
 }

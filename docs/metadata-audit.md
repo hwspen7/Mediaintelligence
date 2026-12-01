@@ -1,0 +1,5 @@
+# Metadata audit boundary
+
+The read-only audit combines a stable primary-stream SHA-256 and identity with handle-based metadata. Windows records basic attributes, creation time, link count, a digest of the owner/group/DACL SDDL and named stream names and lengths. Linux records ownership/mode evidence, link count and bounded readable extended attribute value hashes. An incomplete metadata observation fails rather than claiming equality. The copy inspection path additionally compares source and destination metadata.
+
+This is not an archival format. Windows named stream contents, privileged SACLs, extended attributes, reparse point contents and all unsupported metadata remain outside the guarantee. Access time is excluded because reads can update it. Embedded EXIF/XMP/ICC bytes are covered by primary-stream hashing but not parsed. A matching copy observation is not proof that this application created the copy.

@@ -7,6 +7,7 @@
 #include <span>
 #include <stop_token>
 #include <string>
+#include <vector>
 
 namespace media {
 inline constexpr std::size_t file_read_block_bytes = 256 * 1024;
@@ -29,6 +30,22 @@ public:
     const char* what() const noexcept override { return "Operation cancelled"; }
 };
 
+struct MetadataItem {
+    std::string name;
+    std::uint64_t size{};
+    // Empty for named NTFS streams: only their names and lengths are observed.
+    std::string digest;
+    bool operator==(const MetadataItem&) const = default;
+};
+struct FileMetadata {
+    std::uint32_t attributes_or_mode{};
+    std::uint64_t links{};
+    std::int64_t created{};
+    std::string access_policy_digest;
+    std::vector<MetadataItem> auxiliary;
+    bool operator==(const FileMetadata&) const = default;
+};
+
 // Owns a read-only OS handle. No copy, write or delete access is requested.
 class FileReader {
 public:
@@ -37,6 +54,9 @@ public:
     FileReader(const FileReader&) = delete;
     FileReader& operator=(const FileReader&) = delete;
     [[nodiscard]] FileIdentity identity() const;
+    // Windows owner/group/DACL and stream inventory; Linux owner/group/mode
+    // and readable xattr value hashes. Excludes access time, SACL and NTFS EA.
+    [[nodiscard]] FileMetadata metadata() const;
     std::size_t read(std::span<std::byte> buffer);
 private:
     struct State;

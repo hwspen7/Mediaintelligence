@@ -709,10 +709,14 @@ void verified_copy(const TransferPlan& plan, HANDLE source, std::stop_token stop
     if (hook) hook(TransferCheckpoint::published, total);
 }
 bool matches_copy(const fs::path& path, const TransferPlan& plan) {
+    FileReader source(plan.source),target(path);
     const auto actual = fingerprint(path);
-    return actual.identity.size == plan.fingerprint.identity.size &&
+    return source.identity()==plan.fingerprint.identity &&
+        target.identity()==actual.identity &&
+        actual.identity.size == plan.fingerprint.identity.size &&
         !actual.identity.same_object(plan.fingerprint.identity) &&
-        actual.sha256 == plan.fingerprint.sha256;
+        actual.sha256 == plan.fingerprint.sha256 &&
+        source.metadata()==target.metadata();
 }
 
 }
