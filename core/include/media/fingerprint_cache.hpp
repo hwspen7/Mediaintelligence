@@ -22,6 +22,7 @@ struct InventoryPage {
     InventoryCursor next;
     std::vector<IndexedMedia> files;
 };
+using IndexProgress = std::function<void(const MediaFile&)>;
 struct IndexRefresh {
     bool published{};
     bool cancelled{};
@@ -47,9 +48,11 @@ public:
                                         std::stop_token stop = {});
     // A successful refresh atomically publishes one complete root snapshot.
     // Incomplete and cancelled scans leave the previous snapshot unchanged.
-    // The database must be outside the indexed root.
+    // The database must be outside the indexed root. The optional synchronous
+    // progress callback runs after a row is staged, inside the transaction.
+    // It must not reenter this cache; an exception aborts the refresh.
     [[nodiscard]] IndexRefresh refresh_inventory(const std::filesystem::path& root,
-                                                  std::stop_token stop = {});
+                                                  std::stop_token stop = {}, const IndexProgress& progress = {});
     // Historical observations only; never use these records to authorize mutation.
     [[nodiscard]] MediaSnapshot inventory_snapshot(const std::filesystem::path& root) const;
     // Keyset pagination. First request has generation zero and empty after_path.

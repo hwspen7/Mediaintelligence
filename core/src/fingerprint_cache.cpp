@@ -303,7 +303,8 @@ void require_database_outside(const fs::path& db, const fs::path& root) {
 }
 }
 
-IndexRefresh FingerprintCache::refresh_inventory(const fs::path& input, std::stop_token stop) {
+IndexRefresh FingerprintCache::refresh_inventory(const fs::path& input, std::stop_token stop,
+                                                  const IndexProgress& progress) {
     IndexRefresh report;
     try {
         check_cancelled(stop);
@@ -362,6 +363,8 @@ IndexRefresh FingerprintCache::refresh_inventory(const fs::path& input, std::sto
             done(store);
             store.reset();
             if (reader.identity() != identity) throw std::runtime_error("Indexed file changed during refresh");
+            if (progress) progress(file);
+            check_cancelled(stop);
             return true;
         }, stop);
         report.skipped_links = summary.skipped_links;

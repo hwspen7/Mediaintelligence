@@ -116,6 +116,37 @@ int main() {
             try { static_cast<void>(cache.inventory_page({root, 0, {}}, 4097)); }
             catch (const std::invalid_argument&) { invalid = true; }
             require(invalid, "Oversized page accepted");
+            // Fail after real staged database writes, not merely before scanning.
+            for (int i = 0; i < 32; ++i)
+                write(root / ("new-" + std::to_string(i) + ".jpg"), "new fixture");
+            const auto stable = cache.inventory_snapshot(root);
+            std::size_t staged = 0;
+            const auto failed = cache.refresh_inventory(root, {}, [&](const media::MediaFile&) {
+                if (++staged == 17) throw std::runtime_error("Injected mid-transaction failure");
+            });
+            require(!failed.published && !failed.cancelled && !failed.issues.empty() &&
+                    failed.added == 0 && failed.changed == 0 && failed.unchanged == 0 &&
+                    failed.removed == 0 && staged == 17, "Partial refresh failure not rolled back");
+            auto after = cache.inventory_snapshot(root);
+            require(after.generation == stable.generation && after.files.size() == stable.files.size(),
+                    "Failure published a partial generation");
+            for (std::size_t i = 0; i < stable.files.size(); ++i)
+                require(after.files[i].file.path == stable.files[i].file.path &&
+                        after.files[i].identity_key == stable.files[i].identity_key,
+                        "Failure changed prior index rows");
+            std::stop_source mid;
+            staged = 0;
+            const auto interrupted = cache.refresh_inventory(root, mid.get_token(),
+                [&](const media::MediaFile&) { if (++staged == 23) mid.request_stop(); });
+            require(interrupted.cancelled && !interrupted.published && staged == 23 &&
+                    interrupted.added == 0 && interrupted.unchanged == 0,
+                    "Mid-transaction cancellation published counts");
+            after = cache.inventory_snapshot(root);
+            require(after.generation == stable.generation && after.files.size() == stable.files.size(),
+                    "Cancellation published partial generation");
+            const auto successful = cache.refresh_inventory(root);
+            require(successful.published && successful.added == 32 &&
+                    successful.generation == stable.generation + 1, "Recovery after rollback failed");
         }
         std::cout << "Persistent media inventory tests passed.\n";
         return 0;
