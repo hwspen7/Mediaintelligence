@@ -1,4 +1,4 @@
-# ---------------- Python 编译与打包产物 ----------------
+# Python build and development artifacts
 __pycache__/
 *.py[cod]
 *$py.class
@@ -6,54 +6,43 @@ __pycache__/
 build/
 dist/
 *.egg-info/
-
-# ---------------- 虚拟环境 ----------------
 .venv/
 venv/
 env/
 ENV/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
 
-# ---------------- IDE / 编辑器 ----------------
+# Native builds and IDE state
+/out/
+CMakeUserPresets.json
+CMakeFiles/
+CMakeCache.txt
+.vs/
 .idea/
 .vscode/
 *.swp
 *.swo
+*.obj
+*.pdb
+*.ilk
+*.exe
 
-# ---------------- 操作系统 ----------------
+# Operating system files
 Thumbs.db
 Desktop.ini
 .DS_Store
 
-# ---------------- 测试与缓存 ----------------
-.pytest_cache/
-.mypy_cache/
-.ruff_cache/
-*.log
-
-# ---------------- 检测运行产物 ----------------
-# 输出目录设在项目内时产生的归档结果与中间记录。
-# 归档结果按介质分目录：images/ 与 videos/ 下各有 processed / remove / other；
-# 不带介质层的三条路径保留给旧版本产生的输出目录，避免历史产物被误提交。/temp/ 则兼容新旧两种布局（相似度记录与操作清单都在此）
+# Local media, runtime outputs and credentials
 /images/
 /videos/
 /processed/
 /remove/
 /other/
-/temp/
-
-# 说明一：model/ 下的 mobilenet 权重是工程自带资源，需要纳入版本库，因此不在此忽略；
-# 若自行下载 convnext / squeezenet 等大体积权重，可按需在此追加对应路径。
-# 说明二：.idea/ 与 __pycache__/ 下的文件曾被提交进版本库，而 .gitignore 对已跟踪的文件无效，
-# 因此额外用 git rm --cached 把它们从索引中移除（工作区文件保留，IDE 配置不受影响），
-# 之后上面的忽略规则才真正生效；之所以清理而不是保留，是因为这些是构建/编辑器中间产物，
-# 提交进版本库只会在不同机器间产生无意义的差异
-
-# Local runtime data
-__pycache__/
-*.py[cod]
-.venv/
+temp/
+*.log
 .env
 .env.*
-temp/
 *.sqlite-wal
 *.sqlite-shm

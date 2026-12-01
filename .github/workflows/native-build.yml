@@ -1,0 +1,22 @@
+name: Native build and tests
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: cmake --preset native
+      - name: Build
+        run: cmake --build --preset native --parallel
+      - name: Test
+        run: ctest --preset native
