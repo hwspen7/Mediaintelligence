@@ -1,0 +1,34 @@
+#pragma once
+#include <cstdint>
+#include <optional>
+#include <stdexcept>
+namespace media {
+// Content-relative time, not container-global A/V synchronization time.
+// Duration, when available, bounds the half-open presentation interval.
+class VideoSamplingClock {
+    std::uint64_t period_,duration_,nominal_{};
+    std::int64_t origin_{-1},previous_{-1};
+    unsigned count_{},limit_;
+public:
+    struct Point {std::uint32_t nominal_ms,actual_ms;};
+    VideoSamplingClock(unsigned period,unsigned limit,std::uint64_t duration=0):
+        period_(static_cast<std::uint64_t>(period)*10000),duration_(duration),limit_(limit){
+        if((period!=1000&&period!=5000)||!limit||limit>2048)
+            throw std::invalid_argument("Invalid video sampling clock policy");
+    }
+    std::optional<Point> observe(std::int64_t timestamp){
+        if(timestamp<0||timestamp<previous_)throw std::runtime_error("Invalid video timestamp order");
+        if(origin_<0)origin_=timestamp;
+        previous_=timestamp;
+        const auto elapsed=static_cast<std::uint64_t>(timestamp-origin_);
+        if(elapsed<nominal_||(duration_&&(nominal_>=duration_||elapsed>=duration_)))return {};
+        if(count_>=limit_||elapsed-nominal_>period_/2)
+            throw std::runtime_error("Incomplete or excessive video sampling");
+        const Point result{static_cast<std::uint32_t>(nominal_/10000),
+                           static_cast<std::uint32_t>(elapsed/10000)};
+        nominal_+=period_;++count_;
+        return result;
+    }
+    unsigned count() const noexcept{return count_;}
+};
+}
