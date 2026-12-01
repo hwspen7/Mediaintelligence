@@ -85,6 +85,13 @@ int main() {
         const auto unrelated_hash = media::fingerprint(unrelated).sha256;
         reject_db(unrelated);
         require(media::fingerprint(unrelated).sha256 == unrelated_hash, "Unrelated file modified");
+        const auto foreign = sandbox.path / "foreign.sqlite";
+        std::string foreign_header(100, '\0');
+        foreign_header.replace(0, 15, "SQLite format 3");
+        write(foreign, foreign_header);
+        const auto foreign_hash = media::fingerprint(foreign).sha256;
+        reject_db(foreign);
+        require(media::fingerprint(foreign).sha256 == foreign_hash, "Foreign database header changed");
         const auto empty = sandbox.path / "empty.sqlite";
         write(empty, "");
         reject_db(empty);

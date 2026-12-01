@@ -1,6 +1,7 @@
 #include "media/fingerprint_cache.hpp"
 #include "media/path_policy.hpp"
 #include <algorithm>
+#include <cstring>
 #include <limits>
 #include <mutex>
 #include <optional>
@@ -56,6 +57,30 @@ bool existing_regular(const fs::path& path) {
 #endif
     return true;
 }
+void require_owned_header(const fs::path& path) {
+    FileReader reader(path);
+    const auto initial = reader.identity();
+    std::array<std::byte, 100> header{};
+    std::size_t total = 0;
+    while (total < header.size()) {
+        const auto count = reader.read(std::span(header).subspan(total));
+        if (!count) throw std::runtime_error("Unrecognized database header");
+        total += count;
+    }
+    constexpr char magic[] = "SQLite format 3";
+    if (std::memcmp(header.data(), magic, sizeof(magic)) != 0)
+        throw std::runtime_error("Unrecognized database format");
+    const auto read_u32 = [&](std::size_t offset) {
+        std::uint32_t result = 0;
+        for (std::size_t i = 0; i < 4; ++i)
+            result = (result << 8) | std::to_integer<std::uint32_t>(header[offset + i]);
+        return result;
+    };
+    if (read_u32(68) != static_cast<std::uint32_t>(application_id) ||
+        read_u32(60) != 1u || reader.identity() != initial)
+        throw std::runtime_error("Unrecognized cache database header");
+}
+
 void check(sqlite3* db, int result, const char* operation) {
     if (result != SQLITE_OK)
         throw std::runtime_error(std::string(operation) + ": " + sqlite3_errmsg(db));
@@ -114,8 +139,7 @@ FingerprintCache::FingerprintCache(const fs::path& input) : state_(std::make_uni
     if (database.extension() != ".sqlite")
         throw std::runtime_error("Cache database must have the .sqlite extension");
     const bool exists = existing_regular(database);
-    if (exists && fs::file_size(database) == 0)
-        throw std::runtime_error("Refusing to claim an existing empty file");
+    if (exists) require_owned_header(database);
     auto wal = database;
     wal += "-wal";
     auto shm = database;

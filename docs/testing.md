@@ -1,6 +1,6 @@
 # Verification and failure scenarios
 
-Every native change is compiled with warnings treated as errors on Windows and Linux. CTest runs independent inventory, foundation, stress, transaction and cache executables.
+Every native change is compiled with warnings treated as errors on Windows and Linux. Linux also runs AddressSanitizer and UndefinedBehaviorSanitizer with three repetitions of every test. CTest runs independent inventory, foundation, stress, transaction and cache executables.
 
 ## Automated scenarios
 
@@ -11,10 +11,10 @@ Every native change is compiled with warnings treated as errors on Windows and L
 | File identity | Replacement by a different file containing identical bytes |
 | File access | Locked file and alternate stream path rejection on Windows, FIFO on Linux, direct and ancestor symbolic links where supported, parent traversal rejection |
 | Rename planning | Existing directory, invalid names, case collisions, stale identity, hardlink aliases |
-| Windows transaction | Normal rename, existing destination, journal collision, stale source, hardlinks |
+| Windows transaction | Normal rename, existing destination, destination created after intent flush, journal collision and deletion prevention, stale source, hardlinks |
 | Process interruption | Child process exits immediately after durable intent and immediately after rename; parent verifies journal classification and preserved content |
 | Journal integrity | Invalid trailing data and recovery conflict |
-| Persistent cache | Cold/warm lookup, reopen, parallel readers, file replacement, modification, cancellation, foreign or empty database rejection, exact duplicate parity |
+| Persistent cache | Cold/warm lookup, reopen, parallel readers, file replacement, modification, cancellation, foreign header, unrelated file and empty database rejection, exact duplicate parity |
 | Unsupported platform | Mutation fails closed on Linux |
 
 Fixtures are generated in isolated temporary directories. No test touches user media. Symlink and hardlink fixtures report when unavailable. The Windows transaction tests require local NTFS.

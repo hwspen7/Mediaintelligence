@@ -3,6 +3,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <stdexcept>
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
@@ -98,6 +99,30 @@ template<class F> void must_fail(F task) {
     try { task(); } catch (const std::exception&) { caught = true; }
     require(caught, "Unsafe transaction unexpectedly succeeded");
 }
+fs::path race_directory;
+void late_collision(media::RenameCheckpoint point) {
+    if (point != media::RenameCheckpoint::intent_flushed) return;
+    const auto journal = race_directory / "operation.media-intent";
+    require(DeleteFileW(journal.c_str()) == FALSE, "Open intent was deletable");
+    write(race_directory / "target.jpg", "late external file");
+}
+void race(const fs::path& root) {
+    fs::create_directory(root);
+    race_directory = root;
+    const auto a = root / "source.jpg", b = root / "target.jpg";
+    const auto journal = root / "operation.media-intent";
+    write(a, "original");
+    const auto source_hash = media::fingerprint(a).sha256;
+    const auto plan = preview(root);
+    must_fail([&] { media::execute_journaled_rename(plan, journal, late_collision); });
+    require(fs::exists(a) && fs::exists(b), "Late collision removed a file");
+    require(media::fingerprint(a).sha256 == source_hash, "Source changed in late collision");
+    std::ifstream in(b, std::ios::binary);
+    std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    require(text == "late external file", "Late destination was overwritten");
+    require(media::inspect_rename_journal(journal) == media::RenameState::conflict,
+            "Late collision was not visible during recovery");
+}
 void collision(const fs::path& root) {
     fs::create_directory(root);
     const auto a = root / "source.jpg", b = root / "target.jpg";
@@ -141,6 +166,7 @@ int wmain(int argc, wchar_t** argv) {
         interruption(fs::absolute(argv[0]), sandbox.path / "before", false);
         interruption(fs::absolute(argv[0]), sandbox.path / "after", true);
         collision(sandbox.path / "collision");
+        race(sandbox.path / "late-collision");
         const auto normal = sandbox.path / "normal";
         fs::create_directory(normal);
         write(normal / "source.jpg", "normal bytes");
