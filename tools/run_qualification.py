@@ -140,9 +140,12 @@ def quick(session, with_ai):
                     "https://download.pytorch.org/whl/cpu"], 1800)
         session.run("visual-reference-dependencies", [python, "-m", "pip", "install",
                     "Pillow==11.2.1", "onnx==1.18.0"], 900)
-        session.run("native-onnx", [python, "tools/verify_native_onnx.py",
-                    session.record_executable("media_onnx_probe"), session.root,
-                    session.path / "native-onnx.json"], 1800)
+        onnx_args = [python, "tools/verify_native_onnx.py",
+                     session.record_executable("media_onnx_probe"), session.root,
+                     session.path / "native-onnx.json"]
+        if os.name == "nt":
+            onnx_args += ["--worker", session.record_executable("media_bmp_worker")]
+        session.run("native-onnx", onnx_args, 1800)
         args = [python, "tools/verify_visual_intelligence.py", cli,
                 "tests/fixtures/natural-media.json", session.path / "visual.json"]
         if os.name == "nt":
@@ -151,6 +154,21 @@ def quick(session, with_ai):
     else:
         session.report["not_run"] = ["native ONNX", "HNSW", "natural visual transforms"]
         session.save()
+
+
+def media_runtime(session):
+    if os.name != "nt":
+        raise RuntimeError("Native media runtime profile requires Windows")
+    session.run("media-targeted-unit", ["ctest", "--test-dir", session.build, "-C", "Release",
+                "-R", "^(bmp_decode|image_preprocess|video_intelligence|visual_features|transfer|recovery_catalog|journal_protection)$",
+                "--output-on-failure"], 300)
+    video = session.record_executable("media_video_runtime_tests")
+    worker = session.record_executable("media_video_worker")
+    fixture = session.root / "tests/fixtures/native-video/colors.mp4"
+    session.run("native-video", [video, worker, fixture], 300)
+    session.run("strict-isolation", [session.record_executable("media_decoder_isolation_tests"),
+                session.record_executable("media_bmp_worker"), session.record_executable("media_abnormal_bmp_worker")], 300)
+    session.run("strict-video", [video, worker, fixture, "strict"], 300)
 
 
 def scale(session, count, timeout):
@@ -206,7 +224,7 @@ def soak(session, hours, files, workers):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--profile", choices=("quick", "scale", "soak"), default="quick")
+    parser.add_argument("--profile", choices=("quick", "scale", "soak", "media"), default="quick")
     parser.add_argument("--scratch", required=True, type=Path,
                         help="Existing dedicated scratch directory; creates a unique child")
     parser.add_argument("--with-ai", action="store_true", help="Provision signed ONNX SDK, pinned HNSW and isolated CPU Python dependencies")
@@ -242,6 +260,8 @@ def main():
         configure(session, args.jobs, args.with_ai)
         if args.profile == "quick":
             quick(session, args.with_ai)
+        elif args.profile == "media":
+            media_runtime(session)
         elif args.profile == "scale":
             scale(session, args.scale_files, args.scale_timeout)
         else:

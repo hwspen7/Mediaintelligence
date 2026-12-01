@@ -3,6 +3,7 @@
 #include "media/recovery_request.hpp"
 #include "media/private_workspace.hpp"
 #include "media/mutation_gate.hpp"
+#include <algorithm>
 #include <chrono>
 #include <cstdlib>
 #include <fstream>

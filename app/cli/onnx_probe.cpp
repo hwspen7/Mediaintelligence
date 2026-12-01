@@ -1,4 +1,5 @@
 #include "media/onnx_inference.hpp"
+#include "media/private_workspace.hpp"
 #include <bit>
 #include <charconv>
 #include <iomanip>
@@ -47,6 +48,29 @@ int main(int argc,char** argv){
         media::CpuEmbeddingModel model(fs::path(argv[1]),{number(fs::path(argv[2])),fs::path(argv[3]).string()},
             number(fs::path(argv[4])),number(fs::path(argv[5])));
         std::cout<<std::setprecision(std::numeric_limits<float>::max_digits10);
+        if(fs::path(argv[6])=="--decoded"){
+#ifdef _WIN32
+            if(argc!=12)throw std::invalid_argument("Expected workspace, image, worker, worker bytes, worker digest");
+            const fs::path worker=argv[9];
+            const media::ArtifactExpectation expected{number(fs::path(argv[10])),fs::path(argv[11]).string()};
+#else
+            if(argc!=9)throw std::invalid_argument("Expected workspace and BMP image");
+            const fs::path worker;
+            const media::ArtifactExpectation expected;
+#endif
+            const fs::path workspace=argv[7],source=argv[8];
+            static_cast<void>(media::create_workspace_layout(workspace));
+            const auto before=media::fingerprint(source);
+            const auto first=media::observe_embedding(model,workspace,source,worker,expected);
+            const auto second=media::observe_embedding(model,workspace,source,worker,expected);
+            if(first.cache_hit||!second.cache_hit||first.values!=second.values||first.key!=model.rgb_feature_key()||
+               first.key!=second.key||first.source_sha256!=before.sha256||
+               first.source_sha256!=second.source_sha256||first.pixel_sha256!=second.pixel_sha256||
+               media::fingerprint(source).sha256!=before.sha256)
+                throw std::runtime_error("Decoded embedding cache or source contract failed");
+            for(std::size_t j=0;j<first.values.size();++j){if(j)std::cout<<' ';std::cout<<first.values[j];}
+            std::cout<<'\n';return 0;
+        }
         for(int i=6;i<argc;++i){
             const auto input=read_tensor(fs::path(argv[i]));
             const auto output=model.infer(input);

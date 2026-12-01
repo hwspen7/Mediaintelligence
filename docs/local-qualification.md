@@ -36,3 +36,15 @@ The resident soak Release thresholds are unchanged. The instrumented CTest smoke
 ## Archived database qualification
 
 `python tools/verify_archived_database.py <media_cli> <closed-offline-archive.sqlite> <scratch>` checks an explicitly archived, sidecar-free database using a unique private workspace copy. It validates source bytes before and after, checks the copied database integrity, records canonical typed row counts and digests, invokes the real native migration twice, and compares every original table. Only the copy is opened by the native migration code. The actual original must already be closed; do not point at an active cache or remove SQLite sidecars. The retained workspace contains user data and must remain private. The CI fixture is generated from historical schema, not an actual user's database or a physical power-loss test.
+
+## Targeted native media upgrade (Windows)
+
+Use `--profile media` to build and exercise only the upgraded image
+preprocessing, temporal matching, recovery, native video codec and strict
+AppContainer fixtures. The six-color MP4 is a repository fixture; no
+personal photographs or videos are required. The profile includes a
+restricted-token video run and a separate zero-capability AppContainer
+run, plus actual private-file read and loopback network denial probes.
+A failed isolation probe is a failure, not a reason to downgrade.
+The `quick --with-ai` profile separately verifies decoded-image CPU
+embeddings against an independent area-resampling and PyTorch oracle.

@@ -5,6 +5,7 @@
 #include "media/workspace_index.hpp"
 #include <onnxruntime_cxx_api.h>
 #include <array>
+#include <algorithm>
 #include <cmath>
 #include <stdexcept>
 #include <mutex>
@@ -127,7 +128,12 @@ EmbeddingObservation observe_embedding(CpuEmbeddingModel& model,
         FingerprintCache cache(layout.cache/"embedding.sqlite",DatabaseOpenPolicy::trusted_shared);
         static_cast<void>(cache.set_database_page_limit(settings.database_pages));
         if(auto cached=cache.load_feature(pixel_digest,result.key)){
-            result.values=normalize_feature(*cached);result.cache_hit=true;
+            const auto normalized=normalize_feature(*cached);
+            double error{};
+            for(std::size_t i=0;i<cached->size();++i)
+                error=std::max(error,std::abs(static_cast<double>((*cached)[i])-normalized[i]));
+            if(error>1e-6)throw std::runtime_error("Cached embedding is not normalized");
+            result.values=std::move(*cached);result.cache_hit=true;
         }else{
             result.values=normalize_feature(model.infer_rgb(view,stop));
             const std::array records{FeatureRecord{pixel_digest,result.values}};
