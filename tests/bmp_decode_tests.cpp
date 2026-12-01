@@ -11,6 +11,7 @@
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
+#include <winsock2.h>
 #include <windows.h>
 #endif
 namespace {
@@ -39,6 +40,14 @@ std::vector<std::byte> from_hex(std::string_view value){
     for(std::size_t i=0;i<value.size();i+=2)result.push_back(static_cast<std::byte>(digit(value[i])*16+digit(value[i+1])));
     return result;
 }
+struct Winsock {
+    Winsock(){WSADATA data{};require(WSAStartup(MAKEWORD(2,2),&data)==0,"Initialize loopback fixture");}
+    ~Winsock(){WSACleanup();}
+};
+struct Socket {
+    SOCKET value=INVALID_SOCKET;
+    ~Socket(){if(value!=INVALID_SOCKET)closesocket(value);}
+};
 struct Workspace{
     std::filesystem::path path;
     Workspace(){
@@ -68,7 +77,8 @@ int main(){
         rejects([&]{static_cast<void>(media::decode_bmp_rgb(invalid,pixels));});
         rejects([&]{static_cast<void>(media::decode_bmp_rgb(b,std::span(pixels).first(11)));});
 #ifdef _WIN32
-        require(argc==3,"Missing worker paths");
+        require(argc==3||(argc==4&&std::wstring_view(argv[3])==L"--appcontainer"),"Missing worker paths");
+        const bool qualify_container=argc==4;
         Workspace workspace;
         const auto exe=std::filesystem::path(argv[1]);
         const auto fp=media::fingerprint(exe);
@@ -131,6 +141,43 @@ int main(){
         require(media::fingerprint(sentinel).sha256==before.sha256,"Workspace sentinel changed");
         require(media::decode_bmp_in_worker(exe,artifact,workspace.path,b,12).rgb==expected,
             "Normal decoder failed after abnormal workers");
+        if(qualify_container){
+            media::WorkerLimits strict{};
+            strict.isolation=media::WorkerIsolation::app_container;
+            require(media::decode_bmp_in_worker(exe,artifact,workspace.path,b,12,strict).rgb==expected,
+                "AppContainer decoder did not return correct pixels");
+            // Positive controls: prove that the target file and loopback
+            // service are actually reachable outside the restricted identity.
+            {std::ifstream in(sentinel);std::string value;in>>value;require(value=="unchanged","Read control failed");}
+            Winsock winsock;
+            Socket listener{socket(AF_INET,SOCK_STREAM,IPPROTO_TCP)};
+            require(listener.value!=INVALID_SOCKET,"Create loopback listener");
+            sockaddr_in endpoint{};
+            endpoint.sin_family=AF_INET;endpoint.sin_addr.s_addr=htonl(INADDR_LOOPBACK);
+            require(bind(listener.value,reinterpret_cast<const sockaddr*>(&endpoint),sizeof(endpoint))==0&&
+                listen(listener.value,4)==0,"Bind loopback listener");
+            int endpoint_size=sizeof(endpoint);
+            require(getsockname(listener.value,reinterpret_cast<sockaddr*>(&endpoint),&endpoint_size)==0,
+                "Read loopback fixture port");
+            Socket control{socket(AF_INET,SOCK_STREAM,IPPROTO_TCP)};
+            require(control.value!=INVALID_SOCKET&&
+                connect(control.value,reinterpret_cast<const sockaddr*>(&endpoint),sizeof(endpoint))==0,
+                "Parent network positive control failed");
+            Socket accepted{accept(listener.value,nullptr,nullptr)};
+            require(accepted.value!=INVALID_SOCKET,"Accept parent network control");
+            const auto port=ntohs(endpoint.sin_port);
+            const auto path=sentinel.native();
+            const auto path_bytes=std::as_bytes(std::span(path.data(),path.size()));
+            std::vector<std::byte> request{std::byte{8},static_cast<std::byte>(port&255u),
+                static_cast<std::byte>(port>>8)};
+            request.insert(request.end(),path_bytes.begin(),path_bytes.end());
+            require(media::decode_bmp_in_worker(abnormal,abnormal_artifact,workspace.path,request,12,strict).rgb.size()==3,
+                "AppContainer read or loopback denial was not independently established");
+            require(media::fingerprint(sentinel).sha256==before.sha256,"Isolation sentinel changed");
+            rejects([&]{static_cast<void>(attempt(4,strict));});
+            require(media::decode_bmp_in_worker(exe,artifact,workspace.path,b,12,strict).rgb==expected,
+                "AppContainer recovery after worker crash failed");
+        }
 #endif
         std::cout<<"Bounded BMP decoding tests passed.\n";return 0;
     }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
