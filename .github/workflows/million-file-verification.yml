@@ -1,0 +1,43 @@
+name: Million-file verification
+on:
+  push:
+    branches: [develop]
+    paths:
+      - .github/workflows/million-file-verification.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  million:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Report runner storage
+        run: df -h
+      - run: cmake --preset native
+      - run: cmake --build --preset native --target media_benchmark --parallel
+      - name: Run strict million-file exact duplicate oracle
+        shell: bash
+        run: |
+          set -o pipefail
+          mkdir -p build/scale-evidence
+          build/native/media_benchmark 1000000 | tee build/scale-evidence/million.json
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          p = Path("build/scale-evidence/million.json")
+          r = json.loads(p.read_text())
+          assert r["files"] == 1000000
+          assert r["groups"] == 500000
+          assert r["verified_cache_hits"] == 1000000
+          assert r["peak_rss_bytes"] > 0
+          PY
+      - name: Retain scale evidence
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: strict-million-file-evidence
+          path: build/scale-evidence
+          if-no-files-found: error

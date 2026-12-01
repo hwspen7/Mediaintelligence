@@ -51,3 +51,5 @@ The existing Python implementation and model assets remain migration references.
 ## Foundation acceptance
 
 See [Foundation acceptance matrix](docs/foundation-acceptance.md) for implemented mechanisms and unresolved release gates. The native benchmark creates isolated generated fixtures and reports JSON timings and exact-group correctness. The optional Clang fuzz target exercises image header parsing and feature payload validation.
+
+The default exact duplicate policy independently rehashes equal-size candidates even with a fingerprint cache. See [candidate cache trust](docs/cache-trust.md), [decoder boundary](docs/decoder-boundary.md), [metadata audit](docs/metadata-audit.md), [feature checkpoints](docs/feature-checkpoints.md), and [resource pressure](docs/resource-pressure.md). The dedicated million-file workflow retains a machine-readable result only if the complete group-membership oracle and verified-cache count pass. The 72-hour soak remains a separately executed acceptance gate.
