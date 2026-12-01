@@ -4,6 +4,7 @@
 
 namespace media {
 struct RecoveryRequest;
+struct MutationApproval;
 enum class BatchGoal { apply, undo };
 enum class BatchState { original, staged_or_partial, applied, conflict, invalid_journal };
 enum class BatchCheckpoint { intent_flushed, staged, published };
@@ -35,4 +36,7 @@ void execute_batch_rename(const BatchPlan& plan, std::stop_token stop = {},
 // unrecorded overload remains an internal trusted recovery primitive.
 void recover_batch_rename(const std::filesystem::path& journal, BatchGoal goal,
     std::stop_token stop = {}, BatchHook hook = nullptr,const RecoveryRequest* request = nullptr);
+[[nodiscard]] std::string batch_rename_plan_digest(const BatchPlan& plan);
+void execute_approved_batch_rename(const BatchPlan& plan,const MutationApproval& approval,
+    std::stop_token stop={},BatchHook hook=nullptr);
 }

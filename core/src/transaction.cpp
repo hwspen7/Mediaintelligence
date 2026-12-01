@@ -398,7 +398,10 @@ std::unique_ptr<RecoveryClaim> claim_recovery(const RecoveryRequest* request,
     if(!request)return {};
     const auto action=goal=="batch-apply"?RecoveryAction::batch_apply:
         goal=="batch-undo"?RecoveryAction::batch_undo:
-        goal=="transfer-apply"?RecoveryAction::transfer_apply:RecoveryAction::transfer_undo;
+        goal=="transfer-apply"?RecoveryAction::transfer_apply:
+        goal=="transfer-undo"?RecoveryAction::transfer_undo:
+        goal=="batch-execute"?RecoveryAction::batch_execute:
+        goal=="transfer-copy"?RecoveryAction::transfer_copy:RecoveryAction::transfer_relocate;
     if(request->action!=action)throw std::runtime_error("Recovery action differs from approved action");
     if(!request_id_valid(request->request_id)||!sha_valid(request->expected_journal_sha256)||
        request->expected_journal_sha256!=digest)
@@ -818,7 +821,7 @@ BatchPlan plan_batch_rename(const std::vector<RenameRequest>& requests,
     return plan;
 }
 
-void execute_batch_rename(const BatchPlan& plan, std::stop_token stop, BatchHook hook) {
+static void execute_batch_impl(const BatchPlan& plan, std::stop_token stop, BatchHook hook,const RecoveryRequest* request) {
 #ifdef _WIN32
     const NativeMutationGuard mutation;
     validate_batch(plan);
@@ -832,13 +835,16 @@ void execute_batch_rename(const BatchPlan& plan, std::stop_token stop, BatchHook
         if (found[i].identity != plan.entries[i].fingerprint.identity)
             throw std::runtime_error("Batch file changed since preview");
     batch_stop(stop);
-    const auto encoded = batch_encode(plan);
+    auto encoded = batch_encode(plan);
     if (encoded.size() > batch_journal_limit) throw std::runtime_error("Batch journal too large");
+    const auto claim=claim_recovery(request,journal,request?sha256_bytes(std::as_writable_bytes(std::span(encoded))):std::string{},"batch-execute");
     const auto intent = write_intent(journal, encoded);
     static_cast<void>(intent);
     if (hook) hook(BatchCheckpoint::intent_flushed, 0);
     drive_batch(plan, found, BatchGoal::apply, stop, hook);
+    if(claim)claim->complete();
 #else
+    static_cast<void>(request);
     static_cast<void>(plan);
     static_cast<void>(stop);
     static_cast<void>(hook);
@@ -922,7 +928,7 @@ TransferPlan plan_transfer(TransferKind kind, const fs::path& source,
     throw std::runtime_error("Transfer requires Windows NTFS");
 #endif
 }
-void execute_transfer(const TransferPlan& plan, std::stop_token stop, TransferHook hook) {
+static void execute_transfer_impl(const TransferPlan& plan, std::stop_token stop, TransferHook hook,const RecoveryRequest* request) {
 #ifdef _WIN32
     const NativeMutationGuard mutation;
     validate_transfer(plan);
@@ -951,8 +957,13 @@ void execute_transfer(const TransferPlan& plan, std::stop_token stop, TransferHo
     } else {
         require_plain_copy_source(source.value, plan.source);
     }
-    const auto data = transfer_encode(plan);
+    auto data = transfer_encode(plan);
     if (data.size() > max_journal) throw std::runtime_error("Transfer intent too large");
+    if(request&&fs::equivalent(checked_absolute_path(request->receipt_directory),plan.source.parent_path()))
+        throw std::runtime_error("Approval receipt directory overlaps source directory");
+    const auto claim=claim_recovery(request,plan.journal,
+        request?sha256_bytes(std::as_writable_bytes(std::span(data))):std::string{},
+        plan.kind==TransferKind::copy?"transfer-copy":"transfer-relocate");
     const auto intent = write_intent(plan.journal, data);
     static_cast<void>(intent);
     if (hook) hook(TransferCheckpoint::intent_flushed, 0);
@@ -962,7 +973,9 @@ void execute_transfer(const TransferPlan& plan, std::stop_token stop, TransferHo
         rename_no_replace(source.value, plan.destination);
         if (hook) hook(TransferCheckpoint::published, actual.identity.size);
     }
+    if(claim)claim->complete();
 #else
+    static_cast<void>(request);
     static_cast<void>(plan); static_cast<void>(stop); static_cast<void>(hook);
     throw std::runtime_error("Transfer requires Windows NTFS");
 #endif
@@ -1097,36 +1110,79 @@ TransferPlan plan_quarantine(const fs::path& source, const fs::path& directory,
     return plan_transfer(TransferKind::relocate, source, target / filename, journal, stop);
 }
 
-RecoveryReceiptState inspect_recovery_receipt(const fs::path& input,const std::string& id) {
+
+std::string transfer_plan_digest(const TransferPlan& plan){
+#ifdef _WIN32
+    validate_transfer(plan);
+    auto data=transfer_encode(plan);
+    return sha256_bytes(std::as_writable_bytes(std::span(data)));
+#else
+    static_cast<void>(plan);throw std::runtime_error("Transfer approval requires Windows");
+#endif
+}
+std::string batch_rename_plan_digest(const BatchPlan& plan){
+#ifdef _WIN32
+    validate_batch(plan);
+    auto data=batch_encode(plan);
+    return sha256_bytes(std::as_writable_bytes(std::span(data)));
+#else
+    static_cast<void>(plan);throw std::runtime_error("Batch approval requires Windows");
+#endif
+}
+void execute_transfer(const TransferPlan& plan,std::stop_token stop,TransferHook hook){
+    execute_transfer_impl(plan,stop,hook,nullptr);
+}
+void execute_batch_rename(const BatchPlan& plan,std::stop_token stop,BatchHook hook){
+    execute_batch_impl(plan,stop,hook,nullptr);
+}
+void execute_approved_transfer(const TransferPlan& plan,const MutationApproval& approval,std::stop_token stop,TransferHook hook){
+    const RecoveryRequest request{approval.receipt_directory,approval.request_id,approval.expected_plan_sha256,approval.action};
+    execute_transfer_impl(plan,stop,hook,&request);
+}
+void execute_approved_batch_rename(const BatchPlan& plan,const MutationApproval& approval,std::stop_token stop,BatchHook hook){
+    const RecoveryRequest request{approval.receipt_directory,approval.request_id,approval.expected_plan_sha256,approval.action};
+    execute_batch_impl(plan,stop,hook,&request);
+}
+OperationEvidence inspect_operation_evidence(const fs::path& input,const std::string& id) {
 #ifdef _WIN32
     try {
-        if(!request_id_valid(id))return RecoveryReceiptState::invalid;
+        if(!request_id_valid(id))return {};
         const auto directory=checked_absolute_path(input);
         const auto locks=lock_parents(directory);
-        static_cast<void>(locks);
+        verify_private_workspace(directory);
         const auto claim=directory/(id+".media-claim");
         const auto completion=directory/(id+".media-complete");
-        if(locate(claim,{},false)==Location::absent)
-            return locate(completion,{},false)==Location::absent?
+        if(locate(claim,{},false)==Location::absent){
+            OperationEvidence result;
+            result.state=locate(completion,{},false)==Location::absent?
                 RecoveryReceiptState::missing:RecoveryReceiptState::invalid;
+            return result;
+        }
         const auto body=read_intent(claim);
         std::istringstream in(body);
         std::string magic,record_id,digest,goal,path,extra;
         if(!(in>>magic>>record_id>>digest>>goal>>path)||in>>extra||
             magic!="MEDIA_RECOVERY_REQUEST"||record_id!=id||!sha_valid(digest)||
-            (goal!="batch-apply"&&goal!="batch-undo"&&goal!="transfer-apply"&&goal!="transfer-undo"))
-            return RecoveryReceiptState::invalid;
+            (goal!="batch-apply"&&goal!="batch-undo"&&goal!="transfer-apply"&&goal!="transfer-undo"&&
+             goal!="batch-execute"&&goal!="transfer-copy"&&goal!="transfer-relocate"))
+            return {};
         const auto journal=decode_absolute(path);
         if(body!="MEDIA_RECOVERY_REQUEST\n"+id+"\n"+digest+"\n"+goal+"\n"+hex_name(journal)+"\n")
-            return RecoveryReceiptState::invalid;
-        if(locate(completion,{},false)==Location::absent)return RecoveryReceiptState::claimed;
-        return read_intent(completion)=="COMPLETED\n"+body?
-            RecoveryReceiptState::completed:RecoveryReceiptState::invalid;
-    }catch(...){return RecoveryReceiptState::invalid;}
+            return {};
+        auto state=RecoveryReceiptState::claimed;
+        if(locate(completion,{},false)!=Location::absent){
+            if(read_intent(completion)!="COMPLETED\n"+body)return {};
+            state=RecoveryReceiptState::completed;
+        }
+        return {state,id,std::move(digest),std::move(goal),journal};
+    }catch(...){return {};}
 #else
     static_cast<void>(input);static_cast<void>(id);
-    return RecoveryReceiptState::invalid;
+    return {};
 #endif
+}
+RecoveryReceiptState inspect_recovery_receipt(const fs::path& input,const std::string& id){
+    return inspect_operation_evidence(input,id).state;
 }
 
 }

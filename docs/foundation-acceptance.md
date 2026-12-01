@@ -35,3 +35,5 @@ Mutations remain internal. The worker mechanism is resource containment, not a h
 | Deterministic execution | Stable digest/path traversal and object-key paging | Cross-platform ordering and numeric inference reproducibility |
 | Backpressure | Bounded cancellable FIFO in external scan pipeline | Weighted bytes, multi-worker stage scheduling |
 | Binary protocol | Bounded little-endian framed RGB response and CRC32C, parser fuzzing | Request framing and authenticated protocol for untrusted transport |
+| Capability security | Explicit initial-plan approval and durable single-use receipt, action and digest binding | All app mutation entrypoints mandatory, OS sandbox |
+| Evidence verification | Path-bound authenticated claim/completion validation and exact action/plan evidence | Append-only history with independently anchored tip |

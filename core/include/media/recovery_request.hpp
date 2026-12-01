@@ -6,16 +6,32 @@ namespace media {
 // A single-use request identifier issued by the trusted application after
 // explicit approval. The expected digest is that of the encrypted journal.
 // The receipt directory must be an existing app-owned private workspace.
-enum class RecoveryAction { batch_apply, batch_undo, transfer_apply, transfer_undo };
+enum class RecoveryAction { batch_apply, batch_undo, transfer_apply, transfer_undo, batch_execute, transfer_copy, transfer_relocate };
 struct RecoveryRequest {
     std::filesystem::path receipt_directory;
     std::string request_id;
     std::string expected_journal_sha256;
     RecoveryAction action;
 };
+// Explicit trusted-application approval of a canonical initial plan, not a
+// security token against arbitrary code running as the current user.
+struct MutationApproval {
+    std::filesystem::path receipt_directory;
+    std::string request_id,expected_plan_sha256;
+    RecoveryAction action;
+};
 enum class RecoveryReceiptState { missing, claimed, completed, invalid };
 // A claimed receipt without completion is ambiguous, never automatic replay.
 // Deletion or rollback of the trusted receipt store is outside this guarantee.
 [[nodiscard]] RecoveryReceiptState inspect_recovery_receipt(
+    const std::filesystem::path& directory,const std::string& request_id);
+struct OperationEvidence {
+    RecoveryReceiptState state=RecoveryReceiptState::invalid;
+    std::string request_id,digest,action;
+    std::filesystem::path journal;
+};
+// Validate the path-bound DPAPI receipt and its completion pair, and expose
+// the exact approved digest/action. No claim of rollback-resistant history.
+[[nodiscard]] OperationEvidence inspect_operation_evidence(
     const std::filesystem::path& directory,const std::string& request_id);
 }

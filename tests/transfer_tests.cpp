@@ -164,7 +164,20 @@ int wmain(int argc, wchar_t** argv) {
             require(!fs::exists(p.journal) && !fs::exists(p.destination),
                     "Competing transaction mutated filesystem");
         }
-        media::execute_transfer(p);
+        const auto approval_dir=media::create_private_workspace(sandbox.path/"approvals");
+        const auto digest=media::transfer_plan_digest(p);
+        media::MutationApproval approval{approval_dir,std::string(32,'d'),digest,media::RecoveryAction::transfer_copy};
+        auto wrong=approval;wrong.action=media::RecoveryAction::transfer_relocate;
+        must_fail([&]{media::execute_approved_transfer(p,wrong);});
+        wrong=approval;wrong.expected_plan_sha256=std::string(64,'0');
+        must_fail([&]{media::execute_approved_transfer(p,wrong);});
+        require(!fs::exists(p.journal)&&media::inspect_recovery_receipt(approval_dir,approval.request_id)==
+                media::RecoveryReceiptState::missing,"Invalid approval changed state");
+        media::execute_approved_transfer(p,approval);
+        const auto evidence=media::inspect_operation_evidence(approval_dir,approval.request_id);
+        require(evidence.state==media::RecoveryReceiptState::completed&&evidence.digest==digest&&
+            evidence.action=="transfer-copy"&&evidence.journal==p.journal,"Approval evidence mismatch");
+        must_fail([&]{media::execute_approved_transfer(p,approval);});
         verify_copy(p);
         const auto attributes = sandbox.path / "attributes";
         setup(attributes,"attributes");

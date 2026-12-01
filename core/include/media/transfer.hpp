@@ -3,6 +3,7 @@
 
 namespace media {
 struct RecoveryRequest;
+struct MutationApproval;
 enum class TransferKind { copy, relocate };
 enum class TransferState { original, staging_present, matching_copy, relocated, conflict, invalid_journal };
 enum class TransferGoal { apply, undo };
@@ -38,4 +39,7 @@ void recover_transfer(const std::filesystem::path& journal, TransferGoal goal,
     const std::filesystem::path& journal, std::stop_token stop = {});
 // Matching copy is content evidence only, not proof of destination ownership.
 [[nodiscard]] TransferState inspect_transfer(const std::filesystem::path& journal);
+[[nodiscard]] std::string transfer_plan_digest(const TransferPlan& plan);
+void execute_approved_transfer(const TransferPlan& plan,const MutationApproval& approval,
+    std::stop_token stop={},TransferHook hook=nullptr);
 }
