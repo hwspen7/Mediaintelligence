@@ -1,0 +1,27 @@
+{
+  "source_repository": "https://github.com/shotstack/test-media",
+  "source_commit": "b790a2b72325feecd189291c52663ed8123b1839",
+  "license": "CC0",
+  "files": [
+    {
+      "path": "orientation/h1080_w1920_f30_a16-9_r0.mp4",
+      "git_blob": "13086393eaa72d194edd224611af95f4e0e365a5",
+      "bytes": 20715563
+    },
+    {
+      "path": "orientation/h1080_w1920_f30_a16-9_r180.mp4",
+      "git_blob": "87b0316dcd038b0a63e816aaa0eba457126e41a2",
+      "bytes": 21196403
+    },
+    {
+      "path": "orientation/h1920_w1080_f30_a9-16_r270.mp4",
+      "git_blob": "b66d197c4a92dc1300fc035bc82b81c50eee1be1",
+      "bytes": 21762813
+    },
+    {
+      "path": "orientation/h1920_w1080_f30_a9-16_r90.mp4",
+      "git_blob": "83a67a2f07c488034ef8a59556cfb7bb17cfb67e",
+      "bytes": 19632143
+    }
+  ]
+}
