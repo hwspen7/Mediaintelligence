@@ -1,0 +1,56 @@
+#pragma once
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <filesystem>
+#include <memory>
+#include <span>
+#include <stop_token>
+#include <string>
+
+namespace media {
+struct FileIdentity {
+    std::uint64_t volume{};
+    std::array<std::uint8_t, 16> object{};
+    std::uint64_t size{};
+    std::int64_t modified{};
+    std::int64_t modified_fraction{};
+    std::int64_t changed{};
+    std::int64_t changed_fraction{};
+    bool operator==(const FileIdentity&) const = default;
+    [[nodiscard]] bool same_object(const FileIdentity& other) const noexcept {
+        return volume == other.volume && object == other.object;
+    }
+};
+
+class Cancelled final : public std::exception {
+public:
+    const char* what() const noexcept override { return "Operation cancelled"; }
+};
+
+// Owns a read-only OS handle. No copy, write or delete access is requested.
+class FileReader {
+public:
+    explicit FileReader(const std::filesystem::path& path);
+    ~FileReader();
+    FileReader(const FileReader&) = delete;
+    FileReader& operator=(const FileReader&) = delete;
+    [[nodiscard]] FileIdentity identity() const;
+    std::size_t read(std::span<std::byte> buffer);
+private:
+    struct State;
+    std::unique_ptr<State> state_;
+};
+
+struct Fingerprint {
+    FileIdentity identity;
+    std::string sha256;
+};
+[[nodiscard]] Fingerprint fingerprint(const std::filesystem::path& path,
+                                      std::stop_token stop = {});
+[[nodiscard]] bool equal_contents(const std::filesystem::path& first,
+                                  const FileIdentity& first_identity,
+                                  const std::filesystem::path& second,
+                                  const FileIdentity& second_identity,
+                                  std::stop_token stop = {});
+}

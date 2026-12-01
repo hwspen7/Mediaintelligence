@@ -1,0 +1,242 @@
+#include "media/file_reader.hpp"
+#include <algorithm>
+#include <array>
+#include <cstring>
+#include <stdexcept>
+#include <system_error>
+#include <vector>
+
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#include <bcrypt.h>
+#else
+#include <cerrno>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#include <openssl/evp.h>
+#endif
+
+namespace media {
+namespace {
+constexpr std::size_t block_size = 256 * 1024;
+void check_stop(std::stop_token stop) {
+    if (stop.stop_requested()) throw Cancelled{};
+}
+#ifdef _WIN32
+[[noreturn]] void os_error(const char* message) {
+    throw std::system_error(static_cast<int>(GetLastError()), std::system_category(), message);
+}
+void crypto_check(NTSTATUS status) {
+    if (status < 0) throw std::runtime_error("SHA-256 provider failed");
+}
+class Digest {
+    BCRYPT_ALG_HANDLE algorithm_{};
+    BCRYPT_HASH_HANDLE hash_{};
+    std::vector<UCHAR> storage_;
+public:
+    Digest() {
+        crypto_check(BCryptOpenAlgorithmProvider(&algorithm_, BCRYPT_SHA256_ALGORITHM, nullptr, 0));
+        try {
+            DWORD size{}, received{};
+            crypto_check(BCryptGetProperty(algorithm_, BCRYPT_OBJECT_LENGTH,
+                reinterpret_cast<PUCHAR>(&size), sizeof(size), &received, 0));
+            storage_.resize(size);
+            crypto_check(BCryptCreateHash(algorithm_, &hash_, storage_.data(), size, nullptr, 0, 0));
+        } catch (...) {
+            BCryptCloseAlgorithmProvider(algorithm_, 0);
+            throw;
+        }
+    }
+    ~Digest() {
+        if (hash_) BCryptDestroyHash(hash_);
+        if (algorithm_) BCryptCloseAlgorithmProvider(algorithm_, 0);
+    }
+    void update(std::span<std::byte> bytes) {
+        crypto_check(BCryptHashData(hash_, reinterpret_cast<PUCHAR>(bytes.data()),
+                                   static_cast<ULONG>(bytes.size()), 0));
+    }
+    std::array<unsigned char, 32> finish() {
+        std::array<unsigned char, 32> bytes{};
+        crypto_check(BCryptFinishHash(hash_, bytes.data(), static_cast<ULONG>(bytes.size()), 0));
+        return bytes;
+    }
+};
+#else
+[[noreturn]] void os_error(const char* message) {
+    throw std::system_error(errno, std::generic_category(), message);
+}
+class Digest {
+    std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)> ctx_{EVP_MD_CTX_new(), EVP_MD_CTX_free};
+public:
+    Digest() {
+        if (!ctx_ || EVP_DigestInit_ex(ctx_.get(), EVP_sha256(), nullptr) != 1)
+            throw std::runtime_error("SHA-256 initialization failed");
+    }
+    void update(std::span<std::byte> bytes) {
+        if (EVP_DigestUpdate(ctx_.get(), bytes.data(), bytes.size()) != 1)
+            throw std::runtime_error("SHA-256 update failed");
+    }
+    std::array<unsigned char, 32> finish() {
+        std::array<unsigned char, 32> bytes{};
+        unsigned int size{};
+        if (EVP_DigestFinal_ex(ctx_.get(), bytes.data(), &size) != 1 || size != bytes.size())
+            throw std::runtime_error("SHA-256 finalization failed");
+        return bytes;
+    }
+};
+#endif
+
+void verify(const FileReader& reader, const FileIdentity& expected) {
+    if (reader.identity() != expected) throw std::runtime_error("File changed during operation");
+}
+void verify_path(const std::filesystem::path& path, const FileIdentity& expected) {
+    FileReader current(path);
+    verify(current, expected);
+}
+std::size_t fill(FileReader& reader, std::span<std::byte> buffer, std::stop_token stop) {
+    std::size_t total = 0;
+    while (total < buffer.size()) {
+        check_stop(stop);
+        const auto count = reader.read(buffer.subspan(total));
+        if (count == 0) break;
+        total += count;
+    }
+    return total;
+}
+}
+
+struct FileReader::State {
+#ifdef _WIN32
+    HANDLE handle = INVALID_HANDLE_VALUE;
+    ~State() { if (handle != INVALID_HANDLE_VALUE) CloseHandle(handle); }
+#else
+    int handle = -1;
+    ~State() { if (handle >= 0) close(handle); }
+#endif
+};
+
+FileReader::FileReader(const std::filesystem::path& path) : state_(std::make_unique<State>()) {
+#ifdef _WIN32
+    state_->handle = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
+        OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
+    if (state_->handle == INVALID_HANDLE_VALUE) os_error("Open file");
+    if (GetFileType(state_->handle) != FILE_TYPE_DISK)
+        throw std::runtime_error("Not a disk file");
+#else
+    state_->handle = open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+    if (state_->handle < 0) os_error("Open file");
+#endif
+    static_cast<void>(identity());
+}
+FileReader::~FileReader() = default;
+
+FileIdentity FileReader::identity() const {
+    FileIdentity result;
+#ifdef _WIN32
+    FILE_ID_INFO id{};
+    FILE_BASIC_INFO basic{};
+    FILE_STANDARD_INFO standard{};
+    if (!GetFileInformationByHandleEx(state_->handle, FileIdInfo, &id, sizeof(id)) ||
+        !GetFileInformationByHandleEx(state_->handle, FileBasicInfo, &basic, sizeof(basic)) ||
+        !GetFileInformationByHandleEx(state_->handle, FileStandardInfo, &standard, sizeof(standard)))
+        os_error("Read file identity");
+    if (standard.Directory || (basic.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) ||
+        standard.EndOfFile.QuadPart < 0)
+        throw std::runtime_error("Not a regular non-reparse file");
+    result.volume = id.VolumeSerialNumber;
+    std::memcpy(result.object.data(), id.FileId.Identifier, result.object.size());
+    result.size = static_cast<std::uint64_t>(standard.EndOfFile.QuadPart);
+    result.modified = basic.LastWriteTime.QuadPart;
+    result.changed = basic.ChangeTime.QuadPart;
+#else
+    struct stat info{};
+    if (fstat(state_->handle, &info) != 0) os_error("Read file identity");
+    if (!S_ISREG(info.st_mode) || info.st_size < 0)
+        throw std::runtime_error("Not a regular file");
+    result.volume = static_cast<std::uint64_t>(info.st_dev);
+    const auto inode = static_cast<std::uint64_t>(info.st_ino);
+    std::memcpy(result.object.data(), &inode, sizeof(inode));
+    result.size = static_cast<std::uint64_t>(info.st_size);
+    result.modified = info.st_mtim.tv_sec;
+    result.modified_fraction = info.st_mtim.tv_nsec;
+    result.changed = info.st_ctim.tv_sec;
+    result.changed_fraction = info.st_ctim.tv_nsec;
+#endif
+    return result;
+}
+
+std::size_t FileReader::read(std::span<std::byte> buffer) {
+    if (buffer.empty()) return 0;
+    const auto count = std::min(buffer.size(), block_size);
+#ifdef _WIN32
+    DWORD actual{};
+    if (!ReadFile(state_->handle, buffer.data(), static_cast<DWORD>(count), &actual, nullptr))
+        os_error("Read file");
+    return actual;
+#else
+    ssize_t actual;
+    do { actual = ::read(state_->handle, buffer.data(), count); } while (actual < 0 && errno == EINTR);
+    if (actual < 0) os_error("Read file");
+    return static_cast<std::size_t>(actual);
+#endif
+}
+
+Fingerprint fingerprint(const std::filesystem::path& path, std::stop_token stop) {
+    check_stop(stop);
+    FileReader reader(path);
+    const auto initial = reader.identity();
+    Digest digest;
+    std::vector<std::byte> buffer(block_size);
+    std::uint64_t total = 0;
+    while (const auto count = fill(reader, buffer, stop)) {
+        digest.update(std::span(buffer).first(count));
+        total += count;
+    }
+    check_stop(stop);
+    verify(reader, initial);
+    if (total != initial.size) throw std::runtime_error("File size changed during hashing");
+    verify_path(path, initial);
+    const auto bytes = digest.finish();
+    constexpr char hex[] = "0123456789abcdef";
+    std::string output;
+    output.reserve(64);
+    for (const auto byte : bytes) {
+        output.push_back(hex[byte >> 4]);
+        output.push_back(hex[byte & 15]);
+    }
+    return {initial, std::move(output)};
+}
+
+bool equal_contents(const std::filesystem::path& first, const FileIdentity& first_identity,
+                    const std::filesystem::path& second, const FileIdentity& second_identity,
+                    std::stop_token stop) {
+    check_stop(stop);
+    FileReader a(first), b(second);
+    verify(a, first_identity);
+    verify(b, second_identity);
+    if (first_identity.size != second_identity.size) return false;
+    std::vector<std::byte> left(block_size), right(block_size);
+    std::uint64_t total = 0;
+    bool equal = true;
+    for (;;) {
+        const auto n = fill(a, left, stop);
+        const auto m = fill(b, right, stop);
+        if (n != m || std::memcmp(left.data(), right.data(), n) != 0) {
+            equal = false;
+            break;
+        }
+        total += n;
+        if (n == 0) break;
+    }
+    check_stop(stop);
+    verify(a, first_identity);
+    verify(b, second_identity);
+    verify_path(first, first_identity);
+    verify_path(second, second_identity);
+    if (equal && total != first_identity.size) throw std::runtime_error("File size changed during comparison");
+    return equal;
+}
+}

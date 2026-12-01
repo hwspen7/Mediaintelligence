@@ -1,0 +1,25 @@
+#pragma once
+#include "media/file_reader.hpp"
+#include "media/inventory.hpp"
+
+namespace media {
+struct VerifiedFile {
+    std::filesystem::path path;
+    Fingerprint fingerprint;
+};
+struct DuplicateGroup {
+    std::vector<VerifiedFile> files;
+};
+struct DuplicateReport {
+    std::vector<DuplicateGroup> groups;
+    std::vector<ScanIssue> issues;
+    std::size_t hashed_files{};
+    std::size_t hardlink_aliases{};
+    bool cancelled{};
+    [[nodiscard]] bool complete() const noexcept { return !cancelled && issues.empty(); }
+};
+// Results are read-only evidence, not authorization to remove files.
+// Workers are bounded to 1..64, and only equal-size candidates are hashed.
+[[nodiscard]] DuplicateReport find_exact_duplicates(const Inventory& inventory,
+    unsigned workers = 1, std::stop_token stop = {});
+}

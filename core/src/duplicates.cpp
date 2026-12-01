@@ -1,0 +1,128 @@
+#include "media/duplicates.hpp"
+#include <algorithm>
+#include <atomic>
+#include <map>
+#include <optional>
+#include <thread>
+
+namespace media {
+DuplicateReport find_exact_duplicates(const Inventory& inventory, unsigned workers,
+                                      std::stop_token stop) {
+    DuplicateReport report;
+    report.issues = inventory.issues;
+    if (inventory.cancelled || stop.stop_requested()) {
+        report.cancelled = true;
+        return report;
+    }
+    std::map<std::uintmax_t, std::vector<const MediaFile*>> by_size;
+    for (const auto& file : inventory.files) {
+        if (stop.stop_requested()) { report.cancelled = true; return report; }
+        by_size[file.size].push_back(&file);
+    }
+    std::vector<const MediaFile*> candidates;
+    for (const auto& [size, files] : by_size) {
+        static_cast<void>(size);
+        if (files.size() > 1) candidates.insert(candidates.end(), files.begin(), files.end());
+    }
+    struct Slot {
+        std::optional<Fingerprint> value;
+        std::string error;
+    };
+    std::vector<Slot> slots(candidates.size());
+    std::atomic_size_t cursor{0};
+    std::atomic_bool cancelled{false};
+    const auto count = std::min<std::size_t>(std::clamp(workers, 1u, 64u), candidates.size());
+    {
+        std::vector<std::jthread> pool;
+        pool.reserve(count);
+        for (std::size_t i = 0; i < count; ++i) {
+            pool.emplace_back([&] {
+                while (!stop.stop_requested()) {
+                    const auto index = cursor.fetch_add(1);
+                    if (index >= candidates.size()) return;
+                    try {
+                        auto value = fingerprint(candidates[index]->path, stop);
+                        if (value.identity.size != candidates[index]->size)
+                            throw std::runtime_error("File size differs from inventory");
+                        slots[index].value = std::move(value);
+                    } catch (const Cancelled&) {
+                        cancelled.store(true);
+                        return;
+                    } catch (const std::exception& error) {
+                        slots[index].error = error.what();
+                    }
+                }
+                cancelled.store(true);
+            });
+        }
+    }
+    if (cancelled.load() || stop.stop_requested()) {
+        report.cancelled = true;
+        return report;
+    }
+    std::map<std::pair<std::uint64_t, std::string>, std::vector<VerifiedFile>> buckets;
+    for (std::size_t i = 0; i < slots.size(); ++i) {
+        auto& slot = slots[i];
+        if (!slot.value) {
+            report.issues.push_back({candidates[i]->path, slot.error});
+            continue;
+        }
+        ++report.hashed_files;
+        auto key = std::make_pair(slot.value->identity.size, slot.value->sha256);
+        buckets[key].push_back({candidates[i]->path, std::move(*slot.value)});
+    }
+    for (auto& [key, files] : buckets) {
+        static_cast<void>(key);
+        if (files.size() < 2) continue;
+        std::ranges::sort(files, {}, &VerifiedFile::path);
+        std::vector<DuplicateGroup> partitions;
+        try {
+            for (auto& file : files) {
+                if (stop.stop_requested()) throw Cancelled{};
+                bool matched = false;
+                for (auto& group : partitions) {
+                    const auto& representative = group.files.front();
+                    if (std::ranges::any_of(group.files, [&](const auto& member) {
+                        return member.fingerprint.identity.same_object(file.fingerprint.identity);
+                    })) {
+                        ++report.hardlink_aliases;
+                        matched = true;
+                        break;
+                    }
+                    if (equal_contents(representative.path, representative.fingerprint.identity,
+                                       file.path, file.fingerprint.identity, stop)) {
+                        group.files.push_back(std::move(file));
+                        matched = true;
+                        break;
+                    }
+                }
+                if (!matched) partitions.push_back({{std::move(file)}});
+            }
+            for (auto& group : partitions) {
+                if (group.files.size() < 2) continue;
+                for (const auto& file : group.files) {
+                    FileReader current(file.path);
+                    if (current.identity() != file.fingerprint.identity)
+                        throw std::runtime_error("Duplicate candidate changed before publication");
+                }
+            }
+            for (auto& group : partitions)
+                if (group.files.size() > 1) report.groups.push_back(std::move(group));
+        } catch (const Cancelled&) {
+            report.cancelled = true;
+            report.groups.clear();
+            return report;
+        } catch (const std::exception& error) {
+            report.issues.push_back({{}, error.what()});
+        }
+    }
+    if (stop.stop_requested()) {
+        report.cancelled = true;
+        report.groups.clear();
+    }
+    std::ranges::sort(report.groups, [](const auto& a, const auto& b) {
+        return a.files.front().path < b.files.front().path;
+    });
+    return report;
+}
+}

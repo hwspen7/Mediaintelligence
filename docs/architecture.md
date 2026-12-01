@@ -2,26 +2,35 @@
 
 ## Product requirements
 
-The desktop product prioritizes safe file handling, accurate recognition, and efficient CPU execution, in that order. Keep the user interface simple: navigation, task configuration, review results, and history. Do not add decorative system status panels or unimplemented pages.
+Safety takes precedence over recognition accuracy, which takes precedence over processing efficiency. The desktop interface should remain simple: navigation, task configuration, results and history.
 
-## Native foundation
+## Implemented foundation
 
-The current C++ core has no GUI or machine learning runtime dependencies. Inventory discovery is read-only, records inaccessible paths, rejects linked roots, skips discovered symbolic links and Windows reparse points, and supports cooperative cancellation. It collects metadata in memory and sorts by path. It is not a content verifier or a snapshot of a changing filesystem. Link checks are best effort; a concurrent external process can change a path between checks. File identity and handle-based validation are required before future write operations. Bounded memory, incremental indexing, and secure traversal under concurrent mutation remain future work.
+Inventory is read-only and extension classification is provisional. It skips discovered links and reparse points, reports errors and supports cooperative cancellation. Inventory is not a snapshot.
+
+FileReader uses a read-only OS handle and rejects non-regular files and final-component links. Windows denies write and delete sharing while the handle is open; Linux uses no-follow and nonblocking open flags and checks file metadata. File identities include volume, object identifier, size, modification and change timestamps. SHA-256 fingerprints use operating-system CNG or OpenSSL and verify identity before publishing. Exact duplicate detection uses size buckets, bounded parallel hashing, digest buckets and byte equality. Hardlinks are aliases, not additional physical copies. Reports are deterministic and incomplete reports must not authorize mutations.
+
+Rename previews validate Windows filename constraints, reject extension changes, existing destinations, duplicate paths, hardlink aliases and unsafe parents. All entries are withheld if any request is invalid. Cycles and case-only renames require a later recoverable executor. The preview never reserves paths or modifies files.
+
+## Limitations and safety boundary
+
+The current path checks are best effort, not race-proof traversal through a hostile mutable directory tree. POSIX concurrent writers are not excluded. Metadata checks cannot prove a stable snapshot against every concurrent or privileged mutation. Reports must be revalidated at execution time. File handles and directory capabilities need further Windows-specific testing, including junctions, network volumes, alternate data streams and path replacement. No permanent deletion, move, copy, rename or recovery executor is exposed by the native CLI.
+
+Hash workers are capped at 64; per-worker buffers are bounded, but inventory, candidate lists and report storage scale with file count. Rename collision checks enumerate target directories and are not yet optimized for very large batches. No persistent index, disk-aware scheduler, crash journal or memory budget has been completed.
 
 ## Planned boundaries
 
-- Inventory and indexing: persistent file identities, metadata, feature caches, incremental changes.
-- Recognition: exact equality, perceptual fingerprints, CNN embeddings, geometric verification, video sequence alignment and cross-media retrieval.
-- Decision: distinguish exact duplicates, near duplicates, content containment, semantic similarity and unknown results. Never treat semantic similarity alone as a removal decision.
-- Runtime: bounded queues, CPU thread budgets, batch inference, cancellation, disk-aware scheduling.
-- File transactions: plan, validate, journal, execute, verify, recover. Never silently overwrite. Use a quarantine and explicit review; verify copied content before removing a source. Revalidate file identity at execution time.
-- Batch renaming: deterministic previews, Windows name validation, collision checks, paired sidecars, recoverable staged renames.
-- Desktop: Qt Widgets on Windows, virtualized results and review controls.
+- File transactions: durable journal, source and destination identity validation, no-replace publication, verified copy, quarantine, staged rename, recovery and undo.
+- Persistent indexing: SQLite, cache invalidation, stable media identities, incremental discovery.
+- Runtime: reusable bounded queues, disk-aware scheduling, cancellation propagation, memory and CPU budgets.
+- Recognition: perceptual fingerprints, CNN embeddings, geometric verification, video sequence alignment and cross-media retrieval.
+- Decision: distinguish exact duplicates, near duplicates, content containment, semantic similarity and unknown results.
+- Desktop: Qt Widgets, virtualized results and review controls.
 - Python research: ONNX export, independent evaluation and reproducible benchmark datasets.
-- Go utilities: optional isolated services when justified by actual needs.
+- Go utilities: optional isolated services when justified.
 
-Video library management and network downloads are deferred. The core must not require network access.
+Video library management and network downloads are deferred. Local processing must not require network access.
 
 ## Acceptance gates
 
-Every new module requires automated tests, failure cases and documented limitations. File mutation requires collision, cancellation, process interruption and recovery testing on Windows. Accuracy claims require independent labeled media and difficult negative examples. Performance claims require a documented machine, corpus and workload. Passing a build is not evidence of product readiness.
+Automated tests must pass on Windows and Linux. Mutation support requires fault injection, collision, file replacement, process interruption, low-space and recovery tests on Windows. Recognition metrics require independent labeled media and difficult negatives. Throughput and memory claims require documented hardware and workloads. No maturity percentage is asserted solely from successful compilation.
