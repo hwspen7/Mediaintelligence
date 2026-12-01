@@ -2,6 +2,7 @@
 #include "media/file_reader.hpp"
 #include "media/feature_vector.hpp"
 #include <optional>
+#include <stdexcept>
 #include "media/inventory.hpp"
 
 namespace media {
@@ -40,6 +41,13 @@ struct FeatureRecord {
 struct FeatureMatch {
     std::string content_sha256;
     double similarity{};
+};
+class DatabaseError : public std::runtime_error {
+    int code_;
+public:
+    DatabaseError(int code,const std::string& message):std::runtime_error(message),code_(code){}
+    [[nodiscard]] int code() const noexcept{return code_;}
+    [[nodiscard]] bool storage_full() const noexcept{return (code_&255)==13;}
 };
 struct DatabaseUsage {
     std::uint64_t page_bytes{}, allocated_pages{}, free_pages{};
@@ -101,6 +109,8 @@ public:
     // Explicit offline compaction of this reconstructible cache. Does not
     // delete or replace an unrelated database, or automatically rebuild one.
     void compact_database();
+    // SQLite page allocation limit for this connection. Does not bound WAL or physical disk use.
+    [[nodiscard]] std::uint64_t set_database_page_limit(std::uint64_t pages);
 private:
     struct State;
     std::unique_ptr<State> state_;

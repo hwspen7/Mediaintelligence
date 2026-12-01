@@ -90,7 +90,7 @@ void require_owned_header(const fs::path& path) {
 
 void check(sqlite3* db, int result, const char* operation) {
     if (result != SQLITE_OK)
-        throw std::runtime_error(std::string(operation) + ": " + sqlite3_errmsg(db));
+        throw DatabaseError(result,std::string(operation) + ": " + sqlite3_errmsg(db));
 }
 void execute(sqlite3* db, const char* sql) {
     check(db, sqlite3_exec(db, sql, nullptr, nullptr, nullptr), "Database statement");
@@ -705,6 +705,17 @@ void FingerprintCache::compact_database() {
     require_integrity(state_->db);
     execute(state_->db,"VACUUM");
     require_integrity(state_->db);
+}
+
+std::uint64_t FingerprintCache::set_database_page_limit(std::uint64_t pages){
+    if(!pages||pages>2147483647ull)throw std::invalid_argument("Invalid database page limit");
+    std::lock_guard guard(state_->lock);
+    const auto current=nonnegative_scalar(state_->db,"PRAGMA page_count");
+    if(pages<current)throw std::invalid_argument("Page limit below current allocation");
+    const auto sql="PRAGMA max_page_count="+std::to_string(pages);
+    const auto actual=nonnegative_scalar(state_->db,sql.c_str());
+    if(actual!=pages)throw std::runtime_error("Database page limit not applied");
+    return actual;
 }
 
 }

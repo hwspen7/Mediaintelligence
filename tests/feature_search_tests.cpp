@@ -52,6 +52,20 @@ int main(){
             require(checkpoint.log_frames>=checkpoint.checkpointed_frames,"Invalid checkpoint");
             cache.compact_database();
             cache.verify_database();
+            const auto pages=cache.database_usage().allocated_pages;
+            require(cache.set_database_page_limit(pages)==pages,"Page quota not set");
+            const media::FeatureKey wide{std::string(64,'c'),"rgb",65536};
+            const std::vector<media::FeatureRecord> large{{a,std::vector<float>(65536,1.0f)}};
+            bool full=false;
+            try{cache.store_features(wide,large,1024*1024);}
+            catch(const media::DatabaseError& e){full=e.storage_full();}
+            require(full,"SQLite did not report SQLITE_FULL");
+            require(cache.database_usage().feature_payload_bytes==48&&
+                    !cache.load_feature(a,wide).has_value(),"SQLITE_FULL published partial data");
+            static_cast<void>(cache.set_database_page_limit(pages+1024));
+            cache.store_features(wide,large,1024*1024);
+            require(cache.load_feature(a,wide).has_value(),"Recovery after SQLITE_FULL failed");
+            require(cache.prune_features(wide,1)==1,"Temporary wide feature not pruned");
         }
         {
             media::FingerprintCache cache(db);

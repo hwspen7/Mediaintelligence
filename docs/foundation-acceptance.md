@@ -11,13 +11,13 @@ No component is production-certified solely because its CI passes. The table dis
 | Storage faults | Capacity preflight, native error classification and fail-closed write checks | Actual full volume, device removal, ACL and I/O fault integration tests |
 | Global resources | Shared buffer and volume admission, copy buffer reservation, global 64-worker admission for native parallel groups | Process-wide RSS, handle and third-party thread limits |
 | Integrity | Digest-pinned artifact validation and primary-stream identity audit | Integrate operation-wide authenticated audit records |
-| Database maintenance | Schema/integrity checks, scoped pruning, page and payload accounting, passive checkpoint and explicit VACUUM | Safe rebuild and physical quota, crash/disk-full tests |
+| Database maintenance | Schema/integrity checks, scoped pruning, page and payload accounting, SQLite page quota, SQLITE_FULL rollback fixture, passive checkpoint and explicit VACUUM | Safe rebuild and physical disk quota/fault tests |
 | Hardware | Logical CPU, available/total memory, AVX2 capability, storage capacity | Physical device topology and media type detection |
 | Scheduling | CPU/memory-aware initial CLI worker selection | Live load feedback, physical disk scheduling |
 | Diagnostics | Structured storage error classification | Structured task/transaction records and privacy policy |
 | Tasks | Synchronized lifecycle, controlled parallel work-item admission, cooperative pause/resume/cancellation and in-flight completion accounting | Durable resume and integration with every engine |
 | Features | Content/model/preprocessing/dimension keyed SQLite BLOBs, atomic quota-bound batches, streaming exact top-k with deterministic ties | ANN index, physical quota, migration and real inference |
-| Model integrity | Trusted expected size and SHA-256 check | Signed provenance, secure model loader, format/operator limits |
+| Model integrity | Trusted expected size and SHA-256 check, canonical P-256 signed manifest verified against independently pinned public key | Production key provisioning, secure model loader, format/operator limits |
 | Numerics | Bounded finite feature validation, stable norm/cosine, canonical encoding | Inference integration and independent numerical corpus |
 | Fuzzing | Coverage-guided image-header and feature payload smoke target | Long-running campaigns and full decoder fuzzing |
 | Benchmarking | Generated file fixture, exact group oracle, cold/warm timings | Representative 100k/1M workload, RSS/handles, 72-hour soak |
