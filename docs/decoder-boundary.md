@@ -29,3 +29,7 @@ back to a restricted token. The existing restricted-token default is
 retained until the stricter mode is qualified on supported installations.
 A profile is removed after execution; crash-time profile cleanup and
 independent read/network denial qualification are release gates.
+
+## Adversarial qualification and exceptional termination
+
+The explicit CMake option `MEDIA_QUALIFY_APPCONTAINER` adds an opt-in Windows test with positive parent controls for reading an existing private sentinel and connecting to a live loopback listener. A test-only AppContainer worker must receive explicit access denial for both operations; missing files or unavailable endpoints cannot satisfy the oracle. The test repeats a correct decode following an intentional worker crash. Exceptional parent exits after job assignment now attempt termination and a bounded wait before releasing staged artifacts. This is not a proof of cleanup after a parent process crash or denial of every external network endpoint. The stricter policy remains opt-in until native execution evidence is available.
