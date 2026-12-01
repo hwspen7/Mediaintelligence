@@ -1,4 +1,5 @@
 #include "media/media_probe.hpp"
+#include "media/bmp_decode.hpp"
 #include "media/feature_vector.hpp"
 #include <cstdint>
 #include <cstdlib>
@@ -6,6 +7,8 @@
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data,std::size_t size){
     const auto bytes=std::as_bytes(std::span(data,size));
     const auto result=media::probe_image_header(bytes);
+    std::array<std::byte,4096> pixels{};
+    try { static_cast<void>(media::decode_bmp_rgb(bytes,pixels)); } catch(const std::invalid_argument&) {}
     if(result.status==media::ProbeStatus::header_recognized &&
        (!result.width||!result.height||result.width>32768||result.height>32768||
         static_cast<std::uint64_t>(result.width)*result.height>100000000))std::abort();

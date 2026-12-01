@@ -32,6 +32,8 @@ add_library(media_core STATIC
   core/src/worker_budget.cpp
   core/src/model_manifest.cpp
   core/src/workspace_index.cpp
+  core/src/bmp_decode.cpp
+  core/src/bmp_worker_ipc.cpp
 )
 target_include_directories(media_core PUBLIC core/include)
 target_link_libraries(media_core PRIVATE Threads::Threads)
@@ -61,7 +63,22 @@ add_executable(media_cli app/cli/main.cpp)
 target_link_libraries(media_cli PRIVATE media_core)
 media_warnings(media_cli)
 
+if(WIN32)
+  add_executable(media_bmp_worker app/worker/bmp_main.cpp)
+  target_link_libraries(media_bmp_worker PRIVATE media_core)
+  media_warnings(media_bmp_worker)
+endif()
 if(BUILD_TESTING)
+  add_executable(media_bmp_decode_tests tests/bmp_decode_tests.cpp)
+  target_link_libraries(media_bmp_decode_tests PRIVATE media_core)
+  media_warnings(media_bmp_decode_tests)
+  if(WIN32)
+    add_dependencies(media_bmp_decode_tests media_bmp_worker)
+    add_test(NAME bmp_decode COMMAND media_bmp_decode_tests $<TARGET_FILE:media_bmp_worker>)
+  else()
+    add_test(NAME bmp_decode COMMAND media_bmp_decode_tests)
+  endif()
+  set_tests_properties(bmp_decode PROPERTIES TIMEOUT 90)
   foreach(test IN ITEMS inventory foundation stress transaction cache batch budget transfer index stream recovery_catalog scheduler process_gate watcher database_crash journal_protection media_probe intelligence_foundation platform_resources containment feature_search controlled_runtime model_manifest workspace_index)
     add_executable(media_${test}_tests tests/${test}_tests.cpp)
     target_link_libraries(media_${test}_tests PRIVATE media_core)

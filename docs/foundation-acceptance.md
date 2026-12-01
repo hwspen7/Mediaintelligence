@@ -6,7 +6,7 @@ No component is production-certified solely because its CI passes. The table dis
 | --- | --- | --- |
 | Trusted workspace | Exclusive private directory creation, exact owner and protected ACL validation, managed cache/model/receipt/diagnostics/temp layout, strict reopen; enforced for recovery claims and worker directories; managed CLI indexing uses private cache and diagnostics | Model and temporary store integration, hostile parent defense |
 | Transaction history | DPAPI path-bound intents, recovery catalog, optional single-use action-bound recovery claims and completion receipts | Mandatory application approval path, full history integration and receipt-store rollback/deletion resistance |
-| Decoder isolation | Digest-pinned worker, Windows Job Object, no inherited handles, timeout and cancellation | Restricted identity, filesystem and network isolation, real decoder IPC |
+| Decoder isolation | Digest-pinned workers, Windows Job Object, explicit shared-memory handle list, bounded 24-bit BMP-to-RGB decoder IPC | Restricted identity, filesystem/network isolation, broader production decoding |
 | Metadata | Primary stream bytes, timestamp/attribute verification, reject mismatching owner/group/DACL and named streams | Full NTFS stream, SACL, extended attribute and archival copy policy |
 | Storage faults | Capacity preflight, native error classification and fail-closed write checks | Actual full volume, device removal, ACL and I/O fault integration tests |
 | Global resources | Shared buffer and volume admission, copy buffer reservation, global 64-worker admission for native parallel groups | Process-wide RSS, handle and third-party thread limits |

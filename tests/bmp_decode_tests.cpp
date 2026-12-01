@@ -1,0 +1,62 @@
+#include "media/bmp_decode.hpp"
+#include "media/private_workspace.hpp"
+#include <chrono>
+#include <iostream>
+#include <stdexcept>
+namespace {
+void require(bool ok,const char* message){if(!ok)throw std::runtime_error(message);}
+template<class F>void rejects(F f){bool rejected=false;try{f();}catch(const std::exception&){rejected=true;}require(rejected,"Invalid BMP accepted");}
+void put(std::vector<std::byte>& b,std::size_t i,unsigned v,unsigned n){
+    for(unsigned j=0;j<n;++j)b[i+j]=static_cast<std::byte>((v>>(8*j))&255u);
+}
+std::vector<std::byte> fixture(){
+    std::vector<std::byte> b(70);
+    put(b,0,0x4d42,2);put(b,2,70,4);put(b,10,54,4);put(b,14,40,4);
+    put(b,18,2,4);put(b,22,2,4);put(b,26,1,2);put(b,28,24,2);put(b,34,16,4);
+    // Bottom row: blue, white. Top row: red, green.
+    put(b,54,255,1);put(b,57,0xffffff,3);put(b,64,255,1);put(b,66,255,1);
+    return b;
+}
+#ifdef _WIN32
+struct Workspace{
+    std::filesystem::path path;
+    Workspace(){
+        const auto seed=std::chrono::steady_clock::now().time_since_epoch().count();
+        path=media::create_private_workspace(std::filesystem::temp_directory_path()/("media-bmp-"+std::to_string(seed)));
+    }
+    ~Workspace(){std::error_code ec;std::filesystem::remove_all(path,ec);}
+};
+#endif
+}
+#ifdef _WIN32
+int wmain(int argc,wchar_t** argv){
+#else
+int main(){
+#endif
+    try{
+        const auto b=fixture();
+        std::vector<std::byte> pixels(12);
+        const auto dims=media::decode_bmp_rgb(b,pixels);
+        const std::vector<std::byte> expected{std::byte{255},std::byte{0},std::byte{0},
+            std::byte{0},std::byte{255},std::byte{0},std::byte{0},std::byte{0},std::byte{255},
+            std::byte{255},std::byte{255},std::byte{255}};
+        require(dims.width==2&&dims.height==2&&dims.bytes==12&&pixels==expected,"Decoded pixel mismatch");
+        for(std::size_t i=0;i<b.size();++i)
+            rejects([&]{static_cast<void>(media::decode_bmp_rgb(std::span(b).first(i),pixels));});
+        auto invalid=b;put(invalid,18,0x7fffffff,4);
+        rejects([&]{static_cast<void>(media::decode_bmp_rgb(invalid,pixels));});
+        rejects([&]{static_cast<void>(media::decode_bmp_rgb(b,std::span(pixels).first(11)));});
+#ifdef _WIN32
+        require(argc==2,"Missing worker path");
+        Workspace workspace;
+        const auto exe=std::filesystem::path(argv[1]);
+        const auto fp=media::fingerprint(exe);
+        const media::ArtifactExpectation artifact{fp.identity.size,fp.sha256};
+        const auto image=media::decode_bmp_in_worker(exe,artifact,workspace.path,b,12);
+        require(image.rgb==expected&&image.dimensions.width==2,"IPC pixel mismatch");
+        rejects([&]{static_cast<void>(media::decode_bmp_in_worker(exe,artifact,workspace.path,invalid,12));});
+        rejects([&]{static_cast<void>(media::decode_bmp_in_worker(exe,artifact,workspace.path,b,11));});
+#endif
+        std::cout<<"Bounded BMP decoding tests passed.\n";return 0;
+    }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
+}

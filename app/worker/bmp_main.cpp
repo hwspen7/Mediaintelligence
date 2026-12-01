@@ -1,0 +1,41 @@
+#include "media/bmp_decode.hpp"
+#include <charconv>
+#include <stdexcept>
+#include <string_view>
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+namespace {
+std::uintptr_t number(const char* arg){
+    const std::string_view text(arg);
+    std::uintptr_t value{};
+    const auto r=std::from_chars(text.data(),text.data()+text.size(),value);
+    if(r.ec!=std::errc{}||r.ptr!=text.data()+text.size()||!value)
+        throw std::invalid_argument("Invalid IPC parameter");
+    return value;
+}
+struct View{void* value{};~View(){if(value)UnmapViewOfFile(value);}};
+void write(std::span<std::byte> data,std::size_t offset,std::uint32_t value){
+    for(unsigned i=0;i<4;++i)data[offset+i]=static_cast<std::byte>((value>>(8*i))&255u);
+}
+}
+int main(int argc,char** argv){
+    try{
+        if(argc!=5)return 2;
+        const auto input=reinterpret_cast<HANDLE>(number(argv[1]));
+        const auto input_size=number(argv[2]);
+        const auto output=reinterpret_cast<HANDLE>(number(argv[3]));
+        const auto output_size=number(argv[4]);
+        if(input_size>media::bmp_ipc_limit||output_size<=media::bmp_response_header||
+           output_size>media::bmp_ipc_limit+media::bmp_response_header)return 2;
+        View in{MapViewOfFile(input,FILE_MAP_READ,0,0,input_size)};
+        View out{MapViewOfFile(output,FILE_MAP_WRITE,0,0,output_size)};
+        if(!in.value||!out.value)return 2;
+        const std::span<const std::byte> source(static_cast<const std::byte*>(in.value),input_size);
+        const std::span<std::byte> target(static_cast<std::byte*>(out.value),output_size);
+        const auto decoded=media::decode_bmp_rgb(source,target.subspan(media::bmp_response_header));
+        write(target,4,decoded.width);write(target,8,decoded.height);
+        write(target,12,static_cast<std::uint32_t>(decoded.bytes));write(target,0,0x424d5052u);
+        return 0;
+    }catch(const std::exception&){return 3;}
+}
