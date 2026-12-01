@@ -27,12 +27,14 @@ add_library(media_core STATIC
   core/src/integrity.cpp
   core/src/task_lifecycle.cpp
   core/src/platform_resources.cpp
+  core/src/private_workspace.cpp
+  core/src/worker_containment.cpp
 )
 target_include_directories(media_core PUBLIC core/include)
 target_link_libraries(media_core PRIVATE Threads::Threads)
 if(WIN32)
   target_compile_definitions(media_core PRIVATE _WIN32_WINNT=0x0A00 WINVER=0x0A00)
-  target_link_libraries(media_core PRIVATE bcrypt winsqlite3 crypt32)
+  target_link_libraries(media_core PRIVATE bcrypt winsqlite3 crypt32 advapi32)
 else()
   find_package(OpenSSL REQUIRED COMPONENTS Crypto)
   find_package(SQLite3 REQUIRED)
@@ -57,7 +59,7 @@ target_link_libraries(media_cli PRIVATE media_core)
 media_warnings(media_cli)
 
 if(BUILD_TESTING)
-  foreach(test IN ITEMS inventory foundation stress transaction cache batch budget transfer index stream recovery_catalog scheduler process_gate watcher database_crash journal_protection media_probe intelligence_foundation platform_resources)
+  foreach(test IN ITEMS inventory foundation stress transaction cache batch budget transfer index stream recovery_catalog scheduler process_gate watcher database_crash journal_protection media_probe intelligence_foundation platform_resources containment)
     add_executable(media_${test}_tests tests/${test}_tests.cpp)
     target_link_libraries(media_${test}_tests PRIVATE media_core)
     media_warnings(media_${test}_tests)
