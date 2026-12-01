@@ -203,6 +203,12 @@ def media_runtime(session, native_ffmpeg=None, require_codecs=False, image_corpu
                     raise ValueError("Required native codecs did not pass")
                 return data
             session.validate(f"advanced-media-{isolation}-oracle", verify_advanced)
+            data = json.loads(result.read_text(encoding="utf-8"))
+            for name, case in data["cases"].items():
+                if case["status"] != "passed":
+                    session.report.setdefault("unqualified_capabilities", []).append(
+                        {"isolation": isolation, "case": name, "error": case.get("error", "")})
+            session.save()
         def compare_policies():
             first, second = (json.loads((session.path / f"advanced-media-{policy}.json").read_text(encoding="utf-8"))
                              for policy in ("restricted", "appcontainer"))
@@ -292,7 +298,7 @@ def main():
     parser.add_argument("--native-media-ffmpeg", type=Path,
                         help="Explicit trusted FFmpeg fixture encoder for the Windows media profile")
     parser.add_argument("--require-video-codecs", action="store_true",
-                        help="Require successful HEVC, VP9 and AV1 native decode in both isolation modes")
+                        help="Require all HEVC, VP9, AV1, MKV and WebM codec/container cases in both isolation modes")
     parser.add_argument("--image-corpus", type=Path, help="Read-only independently labeled image dataset root")
     parser.add_argument("--image-pairs", type=Path, help="SHA-256-pinned labeled image pair CSV")
     parser.add_argument("--image-provenance", help="Dataset release and label provenance")
