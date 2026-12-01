@@ -90,7 +90,7 @@ void samples_from_rgb(IMFSample* sample,IMFMediaType* type,const media::VideoGeo
 std::size_t decode_video_samples(std::span<const std::byte> request,std::span<std::byte> response){
     if(request.size()!=media::video_request_bytes)throw std::invalid_argument("Invalid video request");
     const auto period=media::wire_read(request,0),limit=media::wire_read(request,4);
-    if((period!=1000&&period!=5000)||!limit||limit>media::video_sample_limit||
+    if(!media::video_period_supported(period)||!limit||limit>media::video_sample_limit||
        response.size()<4+static_cast<std::size_t>(limit)*media::video_sample_wire_bytes)
         throw std::invalid_argument("Invalid sampling limits");
     const auto handle_value=read64(request,8),length=read64(request,16);
@@ -122,14 +122,20 @@ std::size_t decode_video_samples(std::span<const std::byte> request,std::span<st
     ComPtr<IMFMediaType> native;
     check(reader->GetNativeMediaType(video_stream,0,native.GetAddressOf()),"Read native video type");
     GUID subtype{};check(native->GetGUID(MF_MT_SUBTYPE,&subtype),"Read video codec");
-    if(subtype!=MFVideoFormat_H264)throw std::runtime_error("Only H.264 video is supported");
+    // Explicit compressed-codec allowlist. Missing software transforms fail
+    // closed at RGB negotiation; no external process or GPU fallback.
+    if(subtype!=MFVideoFormat_H264&&subtype!=MFVideoFormat_HEVC&&
+       subtype!=MFVideoFormat_HEVC_ES&&subtype!=MFVideoFormat_VP90&&subtype!=MFVideoFormat_AV1)
+        throw std::runtime_error("Unsupported native video codec");
     const auto declared=native_geometry(native.Get());
     media::VideoGeometryGuard geometry_guard;
     std::optional<media::VideoGeometry> geometry;
     ComPtr<IMFMediaType> requested;check(MFCreateMediaType(requested.GetAddressOf()),"Create video media type");
     check(requested->SetGUID(MF_MT_MAJOR_TYPE,MFMediaType_Video),"Set video type");
     check(requested->SetGUID(MF_MT_SUBTYPE,MFVideoFormat_RGB32),"Set RGB32 type");
-    check(reader->SetCurrentMediaType(video_stream,nullptr,requested.Get()),"Configure RGB32 video");
+    const auto rgb_status=reader->SetCurrentMediaType(video_stream,nullptr,requested.Get());
+    if(FAILED(rgb_status))throw std::runtime_error("CPU codec/RGB negotiation failed, HRESULT "+
+        std::to_string(static_cast<std::uint32_t>(rgb_status)));
     ComPtr<IMFMediaType> current;
     check(reader->GetCurrentMediaType(video_stream,current.GetAddressOf()),"Read decoded video type");
     // Media Foundation may expose a nonzero composition origin for MP4.
