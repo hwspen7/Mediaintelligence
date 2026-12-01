@@ -1,6 +1,7 @@
 #pragma once
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <stop_token>
 #include <string>
 #include <vector>
@@ -28,6 +29,20 @@ struct Inventory {
         return !cancelled && issues.empty();
     }
 };
+
+// Streaming discovery holds directory iterators proportional to tree depth.
+// Callback execution is synchronous, providing natural backpressure. Returning
+// false stops the walk; exceptions propagate. Enumeration order is unspecified.
+struct ScanSummary {
+    std::size_t files{}, skipped_links{}, issue_count{}, peak_depth{};
+    bool cancelled{};
+    std::vector<ScanIssue> issues;
+    [[nodiscard]] bool complete() const noexcept { return !cancelled && issue_count == 0; }
+};
+using FileVisitor = std::function<bool(const MediaFile&)>;
+[[nodiscard]] ScanSummary scan_stream(const std::filesystem::path& root,
+    const FileVisitor& visitor, std::stop_token stop = {}, std::size_t max_depth = 256,
+    std::size_t max_issue_details = 256);
 
 // Read-only discovery. Extension classification is provisional, not content validation.
 // A cancelled or incomplete inventory must not be used for automatic file operations.

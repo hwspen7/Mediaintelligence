@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <string_view>
+#include <stdexcept>
 #include <system_error>
 
 #ifdef _WIN32
@@ -32,8 +33,11 @@ bool is_link(const fs::path& path, const fs::file_status status,
 #endif
 }
 
-void issue(Inventory& inventory, const fs::path& path, const std::error_code& ec) {
-    inventory.issues.push_back({path, ec.message()});
+void issue(ScanSummary& summary, const fs::path& path, std::string message,
+           std::size_t max_details) {
+    ++summary.issue_count;
+    if (summary.issues.size() < max_details)
+        summary.issues.push_back({path, std::move(message)});
 }
 }
 
@@ -55,53 +59,82 @@ MediaKind classify(const fs::path& path) {
     return MediaKind::other;
 }
 
-Inventory scan(const fs::path& root, std::stop_token stop) {
-    Inventory inventory;
-    std::error_code ec;
+ScanSummary scan_stream(const fs::path& root, const FileVisitor& visitor,
+                        std::stop_token stop, std::size_t max_depth,
+                        std::size_t max_issue_details) {
+    ScanSummary summary;
+    if (!visitor || max_depth == 0) throw std::invalid_argument("Invalid scan options");
+    if (stop.stop_requested()) { summary.cancelled = true; return summary; }
     fs::path absolute;
     try {
         absolute = checked_absolute_path(root);
         require_real_directory_chain(absolute);
     } catch (const std::exception& error) {
-        inventory.issues.push_back({root, error.what()});
-        return inventory;
+        issue(summary, root, error.what(), max_issue_details);
+        return summary;
     }
-
-    std::vector<fs::path> pending{absolute};
-    while (!pending.empty()) {
-        if (stop.stop_requested()) { inventory.cancelled = true; break; }
-        auto directory = std::move(pending.back());
-        pending.pop_back();
-        try { require_real_directory_chain(directory); }
+    struct Frame {
+        fs::path directory;
+        fs::directory_iterator iterator;
+    };
+    std::vector<Frame> stack;
+    const auto enter = [&](const fs::path& path) {
+        if (stack.size() >= max_depth) {
+            issue(summary, path, "Directory depth exceeds scan limit", max_issue_details);
+            return;
+        }
+        try { require_real_directory_chain(path); }
         catch (const std::exception& error) {
-            inventory.issues.push_back({directory, error.what()});
-            continue;
+            issue(summary, path, error.what(), max_issue_details);
+            return;
         }
-        fs::directory_iterator it(directory, ec), end;
-        if (ec) { issue(inventory, directory, ec); continue; }
-        while (it != end) {
-            if (stop.stop_requested()) { inventory.cancelled = true; break; }
-            const auto entry = *it;
-            const auto path = entry.path();
-            const auto entry_status = entry.symlink_status(ec);
-            if (ec) {
-                issue(inventory, path, ec);
-            } else {
-                const bool entry_link = is_link(path, entry_status, ec);
-                if (ec) issue(inventory, path, ec);
-                else if (entry_link) ++inventory.skipped_links;
-                else if (fs::is_directory(entry_status)) pending.push_back(path);
-                else if (fs::is_regular_file(entry_status)) {
-                    const auto size = entry.file_size(ec);
-                    if (ec) issue(inventory, path, ec);
-                    else inventory.files.push_back({path, classify(path), size});
-                }
-            }
-            it.increment(ec);
-            if (ec) { issue(inventory, directory, ec); break; }
+        std::error_code ec;
+        fs::directory_iterator it(path, ec);
+        if (ec) { issue(summary, path, ec.message(), max_issue_details); return; }
+        stack.push_back({path, std::move(it)});
+        summary.peak_depth = std::max(summary.peak_depth, stack.size());
+    };
+    enter(absolute);
+    const fs::directory_iterator end;
+    while (!stack.empty()) {
+        if (stop.stop_requested()) { summary.cancelled = true; break; }
+        auto& frame = stack.back();
+        if (frame.iterator == end) { stack.pop_back(); continue; }
+        const auto entry = *frame.iterator;
+        std::error_code ec;
+        frame.iterator.increment(ec);
+        if (ec) {
+            issue(summary, frame.directory, ec.message(), max_issue_details);
+            frame.iterator = end;
         }
-        if (inventory.cancelled) break;
+        const auto path = entry.path();
+        const auto status = entry.symlink_status(ec);
+        if (ec) { issue(summary, path, ec.message(), max_issue_details); continue; }
+        const bool link = is_link(path, status, ec);
+        if (ec) { issue(summary, path, ec.message(), max_issue_details); continue; }
+        if (link) { ++summary.skipped_links; continue; }
+        if (fs::is_directory(status)) { enter(path); continue; }
+        if (!fs::is_regular_file(status)) continue;
+        const auto size = entry.file_size(ec);
+        if (ec) { issue(summary, path, ec.message(), max_issue_details); continue; }
+        ++summary.files;
+        if (!visitor({path, classify(path), size})) { summary.cancelled = true; break; }
     }
+    if (stop.stop_requested()) summary.cancelled = true;
+    return summary;
+}
+
+Inventory scan(const fs::path& root, std::stop_token stop) {
+    Inventory inventory;
+    const auto summary = scan_stream(root, [&](const MediaFile& file) {
+        inventory.files.push_back(file);
+        return true;
+    }, stop);
+    inventory.issues = summary.issues;
+    if (summary.issue_count > inventory.issues.size())
+        inventory.issues.push_back({root, "Additional scan errors omitted"});
+    inventory.skipped_links = summary.skipped_links;
+    inventory.cancelled = summary.cancelled;
     std::ranges::sort(inventory.files, {}, &MediaFile::path);
     return inventory;
 }

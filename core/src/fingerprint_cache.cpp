@@ -318,14 +318,6 @@ IndexRefresh FingerprintCache::refresh_inventory(const fs::path& input, std::sto
         if (previous == (std::numeric_limits<sqlite3_int64>::max)())
             throw std::runtime_error("Inventory generation exhausted");
         const auto generation = previous + 1;
-        const auto inventory = scan(root, stop);
-        report.skipped_links = inventory.skipped_links;
-        report.issues = inventory.issues;
-        if (inventory.cancelled || stop.stop_requested()) {
-            report.cancelled = true;
-            return report;
-        }
-        if (!inventory.complete()) return report;
         {
             Statement update(db, "INSERT OR REPLACE INTO media_roots(root,generation) VALUES(?,?)");
             // Updating the parent row without replacement avoids foreign key cascades.
@@ -343,7 +335,7 @@ IndexRefresh FingerprintCache::refresh_inventory(const fs::path& input, std::sto
         Statement lookup(db, "SELECT identity,kind,size FROM media_inventory WHERE root=? AND path=?");
         Statement store(db, "INSERT OR REPLACE INTO media_inventory(root,path,kind,size,identity,generation)"
                             " VALUES(?,?,?,?,?,?)");
-        for (const auto& file : inventory.files) {
+        const auto summary = scan_stream(root, [&](const MediaFile& file) {
             check_cancelled(stop);
             FileReader reader(file.path);
             const auto identity = reader.identity();
@@ -370,6 +362,16 @@ IndexRefresh FingerprintCache::refresh_inventory(const fs::path& input, std::sto
             done(store);
             store.reset();
             if (reader.identity() != identity) throw std::runtime_error("Indexed file changed during refresh");
+            return true;
+        }, stop);
+        report.skipped_links = summary.skipped_links;
+        report.issues = summary.issues;
+        if (summary.issue_count > report.issues.size())
+            report.issues.push_back({root, "Additional scan errors omitted"});
+        if (summary.cancelled) throw Cancelled{};
+        if (!summary.complete()) {
+            report.added = report.changed = report.unchanged = report.removed = 0;
+            return report;
         }
         check_cancelled(stop);
         Statement prune(db, "DELETE FROM media_inventory WHERE root=? AND generation<>?");

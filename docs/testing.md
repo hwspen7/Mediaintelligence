@@ -1,6 +1,6 @@
 # Verification and failure scenarios
 
-Every native change is compiled with warnings treated as errors on Windows and Linux. Linux also runs AddressSanitizer and UndefinedBehaviorSanitizer with three repetitions of every test. CTest runs independent inventory, foundation, stress, transaction, cache, batch, budget, transfer and index executables.
+Every native change is compiled with warnings treated as errors on Windows and Linux. Linux also runs AddressSanitizer and UndefinedBehaviorSanitizer with three repetitions of every test. CTest runs independent inventory, foundation, stress, transaction, cache, batch, budget, transfer, index and stream executables.
 
 ## Automated scenarios
 
@@ -19,6 +19,7 @@ Every native change is compiled with warnings treated as errors on Windows and L
 | Resource budget | 4096 contending tasks, reservation high-water mark, move semantics, exception release, oversized requests, cancellation while blocked, duplicate parity under a two-block budget |
 | Windows transfer | Multi-block and empty copy, same-volume relocation, real child-process exits at four checkpoints, existing destination and staging collision, late collision, cancellation, injected write-stage failure, named stream rejection, corrupt manifest, pre-staging replay, partial replay rejection, idempotent relocation undo/reapply, undo collision and quarantine restore |
 | Media inventory index | Initial and unchanged scans, added/changed/removed accounting, Unicode, independent roots, empty snapshots, cancelled and missing-root refresh preservation, reopen, 1024-file bulk refresh, database-inside-root rejection |
+| Streaming discovery | 2048 files across 64 directories, collected scan parity, visitor cancellation, stop token, visitor exception, depth cap, bounded error details and streaming database refresh parity |
 | Unsupported platform | Mutation fails closed on Linux |
 
 Fixtures are generated in isolated temporary directories. No test touches user media. Symlink and hardlink fixtures report when unavailable. The Windows transaction tests require local NTFS.
