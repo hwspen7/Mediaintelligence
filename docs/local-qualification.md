@@ -26,3 +26,9 @@ The read-only `media_cli storage-probe <directory>` prints the observed volume i
 ## Release blockers not closed by these profiles
 
 Full Windows read/network sandbox, independent trusted transaction anchor, OS point-in-time snapshot, Windows hard quota, additional codecs and production UI/inference integration still require implementation or dedicated acceptance. Actual archived user databases and physical power-loss tests need separately authorized disposable equipment and backups. Do not unplug an active system or production disk or simulate power loss on a real user library.
+
+## Windows bounded-volume fault test
+
+Build `media_windows_capacity_tests` and run it only on a newly provisioned, empty, disposable 128–256 MiB NTFS virtual disk labeled `MEDIA_TEST_CAP`. The fixture requires the volume root, fixed drive type, exact label, capacity of 96–256 MiB, at least 80 MiB initially available, and no other visible content except standard NTFS system folders. It rejects the Windows system volume. It creates its own unique child, writes until Windows reports disk-full, then verifies rollback and recovery. The program does not create, format, attach, detach or resize any volume; use Windows Disk Management to provision a disposable VHD and verify the drive letter yourself. This intentionally consumes capacity on the disposable volume, not a real media disk. It is not a per-workspace hard quota implementation and is not automatically executed in ordinary CI.
+
+The resident soak Release thresholds are unchanged. The instrumented CTest smoke bounds the AddressSanitizer quarantine only for that test while retaining leak/error detection. Instrumented working-set samples are not performance evidence.
