@@ -9,7 +9,7 @@ A native Windows media management project designed around safety, accuracy, and 
 - SHA-256 candidate fingerprinting using Windows CNG or OpenSSL.
 - Exact duplicate grouping with full byte comparison, hardlink alias exclusion and bounded hashing concurrency.
 - Read-only unified recovery catalog for rename, batch and transfer journals.
-- Streaming discovery with synchronous backpressure and transactional persistent per-root media inventory snapshots, generation tracking, incremental change accounting and removal pruning.
+- Streaming discovery with synchronous backpressure and transactional persistent per-root media inventory snapshots, generation-bound keyset pagination, incremental change accounting and removal pruning.
 - Optional persistent fingerprint cache using Windows system SQLite or Linux SQLite, with file identity validation and independent byte verification on exact matches.
 - Internal verified copy and same-volume cross-directory relocation with exclusive staging, no-replace publication and read-only intent inspection. Copies preserve the source and basic timestamps; explicit same-volume relocation undo/replay, pre-staging copy replay and restricted quarantine are supported. General backup, cross-volume moves and automatic transfer recovery remain unsupported.
 - Process-wide FIFO volume-aware I/O admission for exact duplicate detection and a fail-fast native mutation gate.

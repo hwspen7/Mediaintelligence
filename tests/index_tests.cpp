@@ -3,6 +3,7 @@
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
+#include <set>
 
 namespace fs = std::filesystem;
 namespace {
@@ -83,9 +84,38 @@ int main() {
             require(cache.inventory_snapshot(other).generation == 1, "Independent root changed");
             for (int i = 0; i < 1024; ++i)
                 write(root / (std::to_string(i) + ".jpg"), "fixture");
+            const auto old_page = cache.inventory_page({root, 0, {}}, 1);
+            require(old_page.exists && old_page.has_more && old_page.files.size() == 1,
+                    "First page failed");
             const auto bulk = cache.refresh_inventory(root);
             require(bulk.published && bulk.added == 1024 && bulk.unchanged == 2 &&
                     cache.inventory_snapshot(root).files.size() == 1026, "Bulk refresh mismatch");
+            bool stale = false;
+            try { static_cast<void>(cache.inventory_page(old_page.next, 1)); }
+            catch (const std::runtime_error&) { stale = true; }
+            require(stale, "Stale cursor accepted");
+            std::set<fs::path> seen;
+            media::InventoryCursor cursor{root, 0, {}};
+            for (std::size_t i = 0; i < 100; ++i) {
+                const auto page = cache.inventory_page(cursor, 37);
+                require(page.exists && page.next.generation == bulk.generation &&
+                        page.files.size() <= 37, "Page size or generation mismatch");
+                for (const auto& row : page.files)
+                    require(seen.insert(row.file.path).second, "Repeated paginated file");
+                cursor = page.next;
+                if (!page.has_more) break;
+            }
+            const auto full = cache.inventory_snapshot(root);
+            require(seen.size() == full.files.size(), "Pagination lost files");
+            for (const auto& row : full.files)
+                require(seen.contains(row.file.path), "Paginated record differs");
+            require(cache.inventory_page(cursor, 37).files.empty(), "End cursor repeated rows");
+            require(cache.inventory_page({other, 0, {}}, 1).files.empty(), "Empty root pagination");
+            require(!cache.inventory_page({root / "unknown", 0, {}}, 1).exists, "Unknown root pagination");
+            bool invalid = false;
+            try { static_cast<void>(cache.inventory_page({root, 0, {}}, 4097)); }
+            catch (const std::invalid_argument&) { invalid = true; }
+            require(invalid, "Oversized page accepted");
         }
         std::cout << "Persistent media inventory tests passed.\n";
         return 0;

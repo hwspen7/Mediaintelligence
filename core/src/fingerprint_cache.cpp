@@ -421,4 +421,47 @@ MediaSnapshot FingerprintCache::inventory_snapshot(const fs::path& input) const 
     return result;
 }
 
+InventoryPage FingerprintCache::inventory_page(const InventoryCursor& cursor, std::size_t limit) const {
+    if (limit == 0 || limit > 4096 || (!cursor.generation && !cursor.after_path.empty()) ||
+        cursor.after_path.find('\0') != std::string::npos)
+        throw std::invalid_argument("Invalid inventory page request");
+    const auto root_path = checked_absolute_path(cursor.root);
+    const auto root = utf8(root_path);
+    std::lock_guard guard(state_->lock);
+    auto* db = state_->db;
+    DatabaseTransaction transaction(db, "BEGIN");
+    InventoryPage page;
+    page.next.root = root_path;
+    const auto generation = generation_of(db, root);
+    if (cursor.generation && cursor.generation != static_cast<std::uint64_t>(generation))
+        throw std::runtime_error("Inventory cursor is stale; restart pagination");
+    if (generation) {
+        page.exists = true;
+        page.next.generation = static_cast<std::uint64_t>(generation);
+        page.next.after_path = cursor.after_path;
+        Statement rows(db, "SELECT path,kind,size,identity FROM media_inventory "
+            "WHERE root=? AND generation=? AND path>? ORDER BY path LIMIT ?");
+        rows.bind(1, root);
+        rows.bind(2, generation);
+        rows.bind(3, cursor.after_path);
+        rows.bind(4, static_cast<sqlite3_int64>(limit + 1));
+        page.files.reserve(limit);
+        while (rows.step() == SQLITE_ROW) {
+            if (page.files.size() == limit) {
+                page.has_more = true;
+                break;
+            }
+            auto path = column_text(rows.value, 0);
+            const auto kind = sqlite3_column_int64(rows.value, 1);
+            if (kind < 0 || kind > 2) throw std::runtime_error("Invalid indexed media kind");
+            page.files.push_back({{from_utf8(path), static_cast<MediaKind>(kind),
+                                  parse_size(column_text(rows.value, 2))},
+                                  column_text(rows.value, 3)});
+            page.next.after_path = std::move(path);
+        }
+    }
+    transaction.commit();
+    return page;
+}
+
 }
