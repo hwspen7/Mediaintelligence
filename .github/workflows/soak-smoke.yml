@@ -1,0 +1,26 @@
+name: External soak harness smoke
+on:
+  push:
+    branches: [develop]
+    paths:
+      - .github/workflows/soak-smoke.yml
+      - tools/run_soak.py
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  soak_smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: cmake --preset native
+      - run: cmake --build --preset native --target media_benchmark --parallel
+      - run: python3 tools/run_soak.py build/native/media_benchmark build/soak-smoke.jsonl --external --hours 0.02 --files 512 --max-seconds 90 --max-rss-mib 256
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: soak-smoke-evidence
+          path: build/soak-smoke.jsonl
+          if-no-files-found: error

@@ -1,6 +1,7 @@
 #include "media/duplicates.hpp"
 #include "media/fingerprint_cache.hpp"
 #include "media/private_workspace.hpp"
+#include "media/platform_resources.hpp"
 #include <charconv>
 #include <array>
 #include <chrono>
@@ -16,6 +17,7 @@
 #include <psapi.h>
 #else
 #include <sys/resource.h>
+#include <sys/statvfs.h>
 #endif
 namespace fs=std::filesystem;
 namespace {
@@ -96,10 +98,22 @@ int main(int argc,char** argv){
         if(argc==2||external){
             const std::string_view arg(argv[external?2:1]);
             const auto p=std::from_chars(arg.data(),arg.data()+arg.size(),count);
-            if(p.ec!=std::errc{}||p.ptr!=arg.data()+arg.size()||count<2||count>1000000||count%2)
-                throw std::invalid_argument("Benchmark count must be even and between 2 and 1000000");
+            if(p.ec!=std::errc{}||p.ptr!=arg.data()+arg.size()||count<2||count>(external?10000000u:1000000u)||count%2)
+                throw std::invalid_argument("Benchmark count must be even; in-memory cap 1M, external cap 10M");
         }else if(argc!=1)throw std::invalid_argument("Usage: media_benchmark [--external] [file-count]");
         if(large_media&&count>512)throw std::invalid_argument("Large BMP workload capped at 512 files");
+        if(count>1000000){
+            const auto scratch=fs::temp_directory_path();
+            // Scale run must be explicitly provisioned. No ordinary CI run
+            // automatically allocates a ten-million-file fixture.
+            media::require_storage_capacity(media::discover_storage(scratch),64ull*1024*1024*1024);
+#ifndef _WIN32
+            struct statvfs info{};
+            if(statvfs(scratch.c_str(),&info)!=0||
+               (info.f_files&&info.f_favail<static_cast<unsigned long>(count+100000)))
+                throw std::runtime_error("Large workload inode capacity unavailable");
+#endif
+        }
         Fixture fixture;
         const auto library=fixture.path/"library";
         fs::create_directory(library);
@@ -121,6 +135,11 @@ int main(int argc,char** argv){
         if(external){
             const auto private_dir=media::create_private_workspace(fixture.path/"private");
             media::FingerprintCache cache(private_dir/"external.sqlite");
+            if(count>1000000){
+                auto settings=cache.load_settings();
+                settings.value.database_pages=8388608;
+                static_cast<void>(cache.save_settings(settings.value,settings.generation));
+            }
             if(large_media){
                 auto settings=cache.load_settings();
                 settings.value.workers=workers;
