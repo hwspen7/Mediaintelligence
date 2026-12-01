@@ -1,6 +1,7 @@
 #include "media/video_intelligence.hpp"
 #include "media/video_sampling_clock.hpp"
 #include "media/video_geometry.hpp"
+#include "media/video_rgb_surface.hpp"
 #include "media/video_review.hpp"
 #include "media/binary_protocol.hpp"
 #include <iostream>
@@ -11,6 +12,30 @@ template<class F>void reject(F f){try{f();}catch(const std::exception&){return;}
 }
 int main(){
     try{
+        // Deliberately asymmetric frame, padded rows, and a nonzero buffer
+        // offset. Both memory orientations must produce identical RGB bins.
+        const auto surface_geometry=media::video_geometry(8,8);
+        std::vector<std::byte> top_down(7+40*8),bottom_up(7+40*8);
+        for(unsigned y=0;y<8;++y)for(unsigned x=0;x<8;++x){
+            const std::array pixel{std::byte{static_cast<unsigned char>(3*y+x)},
+                std::byte{static_cast<unsigned char>(7*x+2*y)},
+                std::byte{static_cast<unsigned char>(20*y+x)},std::byte{255}};
+            for(unsigned c=0;c<4;++c){
+                top_down[7+40*y+4*x+c]=pixel[c];
+                bottom_up[7+40*(7-y)+4*x+c]=pixel[c];
+            }
+        }
+        const auto top_grid=media::video_rgb_grid(media::VideoRgbSurface(top_down,7,40,8,8),surface_geometry);
+        const auto bottom_grid=media::video_rgb_grid(media::VideoRgbSurface(bottom_up,7+40*7,-40,8,8),surface_geometry);
+        require(top_grid==bottom_grid,"Signed physical stride parity");
+        require(top_grid[0]==std::byte{0}&&top_grid[7*8*3]==std::byte{140}&&
+            top_grid[7*3+1]==std::byte{49},"Asymmetric RGB orientation oracle");
+        reject([&]{static_cast<void>(media::VideoRgbSurface(top_down,0,-40,8,8));});
+        reject([&]{static_cast<void>(media::VideoRgbSurface(top_down,7,31,8,8));});
+        reject([&]{static_cast<void>(media::VideoRgbSurface(top_down,47,40,8,8));});
+        const auto crop_grid=media::video_rgb_grid(media::VideoRgbSurface(top_down,7,40,8,8),
+            media::video_geometry(8,8,media::VideoRect{2,2,4,4}));
+        require(crop_grid[0]==std::byte{42},"Visible aperture excludes padding");
         const auto native_geometry=media::video_geometry(160,120);
         const auto padded=media::video_output_geometry(160,128,{},native_geometry);
         require(padded.visible==media::VideoRect{0,0,160,120},"H264 padded surface");
