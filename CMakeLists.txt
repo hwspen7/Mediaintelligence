@@ -36,6 +36,7 @@ add_library(media_core STATIC
   core/src/bmp_decode.cpp
   core/src/bmp_worker_ipc.cpp
   core/src/visual_features.cpp
+  core/src/image_preprocess.cpp
   core/src/image_intelligence.cpp
 )
 target_include_directories(media_core PUBLIC core/include)
@@ -122,7 +123,7 @@ if(BUILD_TESTING)
   media_warnings(media_schema_history_tests)
   add_test(NAME schema_history COMMAND media_schema_history_tests "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/schema")
   set_tests_properties(schema_history PROPERTIES TIMEOUT 90)
-  foreach(test IN ITEMS inventory foundation stress transaction cache batch budget transfer index stream recovery_catalog scheduler process_gate watcher database_crash journal_protection media_probe intelligence_foundation platform_resources containment feature_search controlled_runtime model_manifest workspace_index metadata_audit feature_job external_duplicates pipeline_protocol physical_scheduler database_concurrency allocation_fault linux_storage visual_features)
+  foreach(test IN ITEMS inventory foundation stress transaction cache batch budget transfer index stream recovery_catalog scheduler process_gate watcher database_crash journal_protection media_probe intelligence_foundation platform_resources containment feature_search controlled_runtime model_manifest workspace_index metadata_audit feature_job external_duplicates pipeline_protocol physical_scheduler database_concurrency allocation_fault linux_storage visual_features image_preprocess)
     add_executable(media_${test}_tests tests/${test}_tests.cpp)
     target_link_libraries(media_${test}_tests PRIVATE media_core)
     target_compile_definitions(media_${test}_tests PRIVATE MEDIA_ENABLE_INTERNAL_MUTATION)

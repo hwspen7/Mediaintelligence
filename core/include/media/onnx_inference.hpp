@@ -1,6 +1,7 @@
 #pragma once
 #include "media/integrity.hpp"
 #include "media/feature_vector.hpp"
+#include "media/image_preprocess.hpp"
 namespace media {
 // Only built with an explicitly provisioned ONNX Runtime CPU SDK.
 // Models must originate in the trusted offline export/signing workflow.
@@ -15,8 +16,21 @@ public:
     // Exactly one preprocessed NCHW float32 image, shape [1,3,224,224].
     [[nodiscard]] std::vector<float> infer(std::span<const float> input);
     [[nodiscard]] FeatureKey feature_key() const;
+    [[nodiscard]] FeatureKey rgb_feature_key() const;
+    [[nodiscard]] std::vector<float> infer_rgb(RgbView image,std::stop_token stop={});
 private:
     struct State;
     std::unique_ptr<State> state_;
 };
+struct EmbeddingObservation {
+    std::string source_sha256,pixel_sha256;
+    FeatureKey key;
+    std::vector<float> values;
+    bool cache_hit{};
+};
+// Read-only decoded pixels -> versioned preprocessing -> CPU inference ->
+// normalized feature cache. Never authorizes media mutation.
+[[nodiscard]] EmbeddingObservation observe_embedding(CpuEmbeddingModel& model,
+    const std::filesystem::path& workspace,const std::filesystem::path& source,
+    const std::filesystem::path& worker={},const ArtifactExpectation& artifact={},std::stop_token stop={});
 }

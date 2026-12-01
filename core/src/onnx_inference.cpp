@@ -1,5 +1,8 @@
 #include "media/onnx_inference.hpp"
 #include "media/resource_budget.hpp"
+#include "media/image_intelligence.hpp"
+#include "media/private_workspace.hpp"
+#include "media/workspace_index.hpp"
 #include <onnxruntime_cxx_api.h>
 #include <array>
 #include <cmath>
@@ -95,5 +98,45 @@ std::vector<float> CpuEmbeddingModel::infer(std::span<const float> input){
     // Validate finite nonzero output, but retain unnormalized values for parity.
     static_cast<void>(normalize_feature(embedding));
     return embedding;
+}
+
+FeatureKey CpuEmbeddingModel::rgb_feature_key() const{
+    auto result=feature_key();
+    result.preprocessing=embedding_preprocessing;
+    return result;
+}
+std::vector<float> CpuEmbeddingModel::infer_rgb(RgbView image,std::stop_token stop){
+    if(stop.stop_requested())throw Cancelled{};
+    auto input=preprocess_embedding(image,stop);
+    auto result=infer(input);
+    if(stop.stop_requested())throw Cancelled{};
+    return result;
+}
+EmbeddingObservation observe_embedding(CpuEmbeddingModel& model,
+    const std::filesystem::path& workspace,const std::filesystem::path& source,
+    const std::filesystem::path& worker,const ArtifactExpectation& artifact,std::stop_token stop){
+    const auto layout=open_workspace_layout(workspace);
+    const auto settings=load_workspace_settings(workspace).value;
+    EmbeddingObservation result;
+    result.key=model.rgb_feature_key();
+    visit_image_pixels(workspace,source,worker,artifact,[&](RgbView view,const std::string& source_digest,const std::string& pixel_digest){
+        result.source_sha256=source_digest;result.pixel_sha256=pixel_digest;
+        // Include geometry in the cache identity: identical flattened pixels
+        // with different dimensions must not collide.
+        result.key.preprocessing+="-"+std::to_string(view.width)+"x"+std::to_string(view.height);
+        FingerprintCache cache(layout.cache/"embedding.sqlite",DatabaseOpenPolicy::trusted_shared);
+        static_cast<void>(cache.set_database_page_limit(settings.database_pages));
+        if(auto cached=cache.load_feature(pixel_digest,result.key)){
+            result.values=normalize_feature(*cached);result.cache_hit=true;
+        }else{
+            result.values=normalize_feature(model.infer_rgb(view,stop));
+            const std::array records{FeatureRecord{pixel_digest,result.values}};
+            cache.store_features(result.key,records,64ull*1024*1024,stop);
+        }
+    },stop);
+    // Geometry is a cache namespace, not an incompatibility between
+    // embeddings. All returned normalized vectors share the same profile.
+    result.key=model.rgb_feature_key();
+    return result;
 }
 }

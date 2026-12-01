@@ -38,12 +38,12 @@ ImageSignature expand(std::span<const float> values,unsigned w,unsigned h){
     return result;
 }
 }
-ImageObservation observe_image(const std::filesystem::path& workspace,
+void visit_image_pixels(const std::filesystem::path& workspace,
     const std::filesystem::path& source,const std::filesystem::path& worker,
-    const ArtifactExpectation& artifact,std::stop_token stop){
+    const ArtifactExpectation& artifact,const ImagePixelVisitor& visitor,std::stop_token stop){
+    if(!visitor)throw std::invalid_argument("Image pixel visitor required");
     if(stop.stop_requested())throw Cancelled{};
     const auto layout=open_workspace_layout(workspace);
-    const auto settings=load_workspace_settings(workspace).value;
     FileReader reader(source);
     const auto before=reader.identity();
     if(!before.size||before.size>bmp_ipc_limit)
@@ -60,8 +60,7 @@ ImageObservation observe_image(const std::filesystem::path& workspace,
         offset+=n;
     }
     if(reader.identity()!=before)throw std::runtime_error("Image changed during read");
-    ImageObservation observation;
-    observation.source_sha256=sha256_bytes(encoded);
+    const auto source_digest=sha256_bytes(encoded);
     DecodedImage image;
 #ifdef _WIN32
     if(worker.empty()||artifact.sha256.empty())throw std::invalid_argument("Trusted decoder worker required");
@@ -77,19 +76,30 @@ ImageObservation observe_image(const std::filesystem::path& workspace,
     // Cache keyed by actual decoded pixel bytes and geometry. Codec updates
     // cannot reuse a feature for a different decoded image.
     const auto pixel_digest=sha256_bytes(image.rgb);
-    const auto key=key_for(image.dimensions.width,image.dimensions.height);
+    visitor({image.dimensions.width,image.dimensions.height,image.rgb},source_digest,pixel_digest);
+    if(stop.stop_requested())throw Cancelled{};
+    if(reader.identity()!=before)throw std::runtime_error("Image changed during feature extraction");
+}
+ImageObservation observe_image(const std::filesystem::path& workspace,
+    const std::filesystem::path& source,const std::filesystem::path& worker,
+    const ArtifactExpectation& artifact,std::stop_token stop){
+    ImageObservation observation;
+    const auto layout=open_workspace_layout(workspace);
+    const auto settings=load_workspace_settings(workspace).value;
+    visit_image_pixels(workspace,source,worker,artifact,[&](RgbView view,const std::string& source_digest,const std::string& pixel_digest){
+    observation.source_sha256=source_digest;
+    const auto key=key_for(view.width,view.height);
     FingerprintCache cache(layout.cache/"visual.sqlite",DatabaseOpenPolicy::trusted_shared);
     static_cast<void>(cache.set_database_page_limit(settings.database_pages));
     if(auto cached=cache.load_feature(pixel_digest,key)){
-        observation.signature=expand(*cached,image.dimensions.width,image.dimensions.height);
+        observation.signature=expand(*cached,view.width,view.height);
         observation.feature_cache_hit=true;
     }else{
-        observation.signature=describe_image({image.dimensions.width,image.dimensions.height,image.rgb},stop);
+        observation.signature=describe_image(view,stop);
         const std::array records{FeatureRecord{pixel_digest,flatten(observation.signature)}};
         cache.store_features(key,records,64ull*1024*1024,stop);
     }
-    if(stop.stop_requested())throw Cancelled{};
-    if(reader.identity()!=before)throw std::runtime_error("Image changed during feature extraction");
+    },stop);
     return observation;
 }
 }
