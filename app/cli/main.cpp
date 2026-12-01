@@ -44,6 +44,18 @@ void print_settings(const media::SettingsSnapshot& s){
         <<"\nDatabase pages: "<<s.value.database_pages<<'\n';
 }
 int run(const std::vector<fs::path>& args) {
+    if(args.size()==2&&args[0]=="verify-migration-fixture"){
+        const auto layout=media::open_workspace_layout(args[1]);
+        const auto fixture=layout.cache/"migration-fixture.sqlite";
+        // This operation may migrate the explicitly staged disposable copy.
+        // Never accept an arbitrary user database filename.
+        if(!fs::is_regular_file(fs::symlink_status(fixture)))
+            throw std::runtime_error("Migration fixture copy does not exist");
+        media::FingerprintCache cache(fixture,media::DatabaseOpenPolicy::trusted_shared);
+        cache.verify_database();
+        std::cout<<"Migration fixture integrity verified.\n";
+        return 0;
+    }
     if(args.size()==2&&args[0]=="storage-probe"){
         const auto storage=media::observe_storage_identity(args[1]);
         const auto capacity=media::discover_storage(args[1]);
@@ -194,6 +206,7 @@ int run(const std::vector<fs::path>& args) {
     std::cerr << "Usage:\n  media_cli scan <directory>\n"
               << "  media_cli image-compare <workspace> <worker> <worker-bytes> <worker-sha256> <left> <right>\n"
               << "  media_cli image-compare-bmp <workspace> <left> <right>\n"
+              << "  media_cli verify-migration-fixture <workspace>\n"
               << "  media_cli storage-probe <directory>\n"
               << "  media_cli workspace-settings <workspace>\n"
               << "  media_cli workspace-settings-set <workspace> <generation> <workers> <io-global> <io-volume> <pages>\n"
