@@ -1,6 +1,7 @@
 #include "media/video_intelligence.hpp"
 #include "media/video_sampling_clock.hpp"
 #include "media/video_geometry.hpp"
+#include "media/video_review.hpp"
 #include "media/binary_protocol.hpp"
 #include <iostream>
 #include <stdexcept>
@@ -48,6 +49,40 @@ int main(){
         media::VideoSamplingClock bounded_clock(1000,1);
         static_cast<void>(bounded_clock.observe(0));
         reject([&]{static_cast<void>(bounded_clock.observe(10000000));});
+        const auto make_video=[](std::initializer_list<unsigned> ids,unsigned period=1000){
+            media::VideoObservation v{{},period,{}};
+            for(auto id:ids){
+                media::VisualGrid g{160,120,{}};
+                for(unsigned k=0;k<media::visual_dimensions;++k)
+                    g.values[k]=static_cast<float>((k*31u+id*59u+(k%7u)*id*17u)%251u)/250.f;
+                const auto t=static_cast<unsigned>(v.samples.size())*period;
+                v.samples.push_back({{t,g},t});
+            }
+            return v;
+        };
+        const auto slow=make_video({1,2,3,4,5,6,7,8,9});
+        const auto fast=make_video({1,3,5,7,9});
+        const auto speed=media::review_video(slow,fast);
+        require(speed.segments.size()==1&&speed.segments[0].matched==5&&speed.segments[0].speed_ratio==2,
+            "2x speed review");
+        const auto edited=make_video({1,2,3,99,98,97,7,8,9});
+        const auto segments=media::review_video(slow,edited);
+        require(segments.segments.size()==2&&segments.segments[0].matched==3&&segments.segments[1].matched==3,
+            "Disjoint edited intervals");
+        auto watermarked=slow;
+        for(auto& sample:watermarked.samples)for(unsigned c=0;c<3;++c)
+            sample.frame.grid.values[c]=1-sample.frame.grid.values[c];
+        const auto watermark=media::review_video(slow,watermarked);
+        require(!watermark.segments.empty()&&watermark.segments[0].matched==9,"Corner overlay review");
+        const auto short_a=make_video({1,2,3,4,5,6},250);
+        const auto short_b=make_video({2,3,4,5},250);
+        require(media::review_video(short_a,short_b).segments.size()==1,"Short clip review");
+        auto flat=short_a;
+        for(auto& sample:flat.samples)sample.frame.grid.values.fill(.3f);
+        require(media::review_video(flat,flat).segments.empty(),"Flat short clip rejected");
+        media::VideoSamplingClock fine_clock(250,2048,20000000);
+        for(int i=0;i<40;++i)static_cast<void>(fine_clock.observe(i*500000ll));
+        require(fine_clock.count()==8,"250ms sampling count");
         std::vector<std::byte> bytes(4+3*media::video_sample_wire_bytes);
         media::wire_write(bytes,0,3);
         for(unsigned i=0;i<3;++i){
