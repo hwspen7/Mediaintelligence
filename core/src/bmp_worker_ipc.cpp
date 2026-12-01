@@ -325,7 +325,7 @@ DecodedImage decode_bmp_in_worker(const std::filesystem::path& executable,
 VideoObservation observe_video(const std::filesystem::path& worker,const ArtifactExpectation& artifact,
     const std::filesystem::path& workspace,const std::filesystem::path& source,unsigned period,
     WorkerLimits limits,std::stop_token stop){
-    if(period!=1000&&period!=5000)throw std::invalid_argument("Unsupported video sample period");
+    if(!video_period_supported(period))throw std::invalid_argument("Unsupported video sample period");
     if(stop.stop_requested())throw Cancelled{};
 #ifdef _WIN32
     FileReader reader(source);
