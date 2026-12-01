@@ -124,6 +124,10 @@ def main():
                 and identical["left_coverage"] == identical["right_coverage"] == 1
                 and identical["mean_similarity"] == 1,
                 "Video self oracle failed: " + json.dumps(identical, allow_nan=False))
+        scaled_self = video(scaled, scaled)
+        print("video_scaled_self:", json.dumps(scaled_self, allow_nan=False), flush=True)
+        require(scaled_self == identical, "Scaled video self/timeline oracle failed")
+        report["cases"]["video_scaled_self"] = scaled_self
         resized = video(original, scaled)
         print("video_transform:", json.dumps(resized, allow_nan=False), flush=True)
         require(resized["dense_frames"] >= 10 and resized["mean_similarity"] >= .97,
