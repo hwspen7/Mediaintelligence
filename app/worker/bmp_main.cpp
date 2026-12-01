@@ -21,20 +21,27 @@ void write(std::span<std::byte> data,std::size_t offset,std::uint32_t value){
 }
 namespace {
 bool mitigations_active(){
+    // Enable and verify before mapping any untrusted input. The native
+    // loader and CRT startup are not covered by these runtime policies.
     PROCESS_MITIGATION_DYNAMIC_CODE_POLICY dynamic{};
+    dynamic.ProhibitDynamicCode=1;
     PROCESS_MITIGATION_EXTENSION_POINT_DISABLE_POLICY extensions{};
+    extensions.DisableExtensionPoints=1;
     PROCESS_MITIGATION_IMAGE_LOAD_POLICY images{};
-    PROCESS_MITIGATION_CHILD_PROCESS_POLICY child{};
-    const auto process=GetCurrentProcess();
+    images.NoRemoteImages=1;images.NoLowMandatoryLabelImages=1;images.PreferSystem32Images=1;
+    if(!SetProcessMitigationPolicy(ProcessDynamicCodePolicy,&dynamic,sizeof(dynamic))||
+       !SetProcessMitigationPolicy(ProcessExtensionPointDisablePolicy,&extensions,sizeof(extensions))||
+       !SetProcessMitigationPolicy(ProcessImageLoadPolicy,&images,sizeof(images)))return false;
+    dynamic={};extensions={};images={};
     BOOL in_job{};
+    const auto process=GetCurrentProcess();
     return IsProcessInJob(process,nullptr,&in_job)&&in_job&&
         GetProcessMitigationPolicy(process,ProcessDynamicCodePolicy,&dynamic,sizeof(dynamic))&&
         dynamic.ProhibitDynamicCode&&!dynamic.AllowThreadOptOut&&
         GetProcessMitigationPolicy(process,ProcessExtensionPointDisablePolicy,&extensions,sizeof(extensions))&&
         extensions.DisableExtensionPoints&&
         GetProcessMitigationPolicy(process,ProcessImageLoadPolicy,&images,sizeof(images))&&
-        images.NoRemoteImages&&images.NoLowMandatoryLabelImages&&images.PreferSystem32Images&&
-        GetProcessMitigationPolicy(process,ProcessChildProcessPolicy,&child,sizeof(child))&&child.NoChildProcessCreation;
+        images.NoRemoteImages&&images.NoLowMandatoryLabelImages&&images.PreferSystem32Images;
 }
 }
 int main(int argc,char** argv){

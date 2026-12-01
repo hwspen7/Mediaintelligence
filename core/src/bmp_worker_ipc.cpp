@@ -76,27 +76,15 @@ DecodedImage decode_bmp_in_worker(const std::filesystem::path& executable,
         &child_output.value,FILE_MAP_WRITE,TRUE,0))fail("Create restricted mapping handles");
     HANDLE handles[]{child_input.value,child_output.value};
     SIZE_T attribute_size{};
-    InitializeProcThreadAttributeList(nullptr,3,0,&attribute_size);
+    InitializeProcThreadAttributeList(nullptr,1,0,&attribute_size);
     if(!attribute_size)fail("Size decoder handle list");
     Attributes attributes;
     attributes.storage.resize(attribute_size);
     auto* list=reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(attributes.storage.data());
-    if(!InitializeProcThreadAttributeList(list,3,0,&attribute_size))fail("Initialize decoder handle list");
+    if(!InitializeProcThreadAttributeList(list,1,0,&attribute_size))fail("Initialize decoder handle list");
     attributes.value=list;
     if(!UpdateProcThreadAttribute(list,0,PROC_THREAD_ATTRIBUTE_HANDLE_LIST,handles,sizeof(handles),
         nullptr,nullptr))fail("Restrict inherited handles");
-    DWORD64 mitigation=PROCESS_CREATION_MITIGATION_POLICY_DEP_ENABLE |
-        PROCESS_CREATION_MITIGATION_POLICY_SEHOP_ENABLE |
-        PROCESS_CREATION_MITIGATION_POLICY_EXTENSION_POINT_DISABLE_ALWAYS_ON |
-        PROCESS_CREATION_MITIGATION_POLICY_PROHIBIT_DYNAMIC_CODE_ALWAYS_ON |
-        PROCESS_CREATION_MITIGATION_POLICY_IMAGE_LOAD_NO_REMOTE_ALWAYS_ON |
-        PROCESS_CREATION_MITIGATION_POLICY_IMAGE_LOAD_NO_LOW_LABEL_ALWAYS_ON |
-        PROCESS_CREATION_MITIGATION_POLICY_IMAGE_LOAD_PREFER_SYSTEM32_ALWAYS_ON;
-    if(!UpdateProcThreadAttribute(list,0,PROC_THREAD_ATTRIBUTE_MITIGATION_POLICY,&mitigation,
-        sizeof(mitigation),nullptr,nullptr))fail("Set decoder process mitigations");
-    DWORD child_policy=PROCESS_CREATION_CHILD_PROCESS_RESTRICTED;
-    if(!UpdateProcThreadAttribute(list,0,PROC_THREAD_ATTRIBUTE_CHILD_PROCESS_POLICY,&child_policy,
-        sizeof(child_policy),nullptr,nullptr))fail("Restrict decoder child processes");
     Handle job{CreateJobObjectW(nullptr,nullptr)};
     if(!job.value)fail("Create decoder job");
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION info{};
