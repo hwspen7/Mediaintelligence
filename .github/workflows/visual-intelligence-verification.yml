@@ -1,0 +1,48 @@
+name: Natural visual transform verification
+on:
+  push:
+    branches: [develop]
+    paths:
+      - .github/workflows/visual-intelligence-verification.yml
+      - tools/verify_visual_intelligence.py
+      - core/src/image_intelligence.cpp
+      - core/src/visual_features.cpp
+      - app/worker/**
+      - app/cli/main.cpp
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  visual:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - run: python -m pip install Pillow==11.2.1
+      - run: cmake --preset native
+      - name: Build and verify native visual engine
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            cmake --build --preset native --target media_cli media_bmp_worker --parallel
+            python tools/verify_visual_intelligence.py build/native/Release/media_cli.exe tests/fixtures/natural-media.json build/visual.json --worker build/native/Release/media_bmp_worker.exe
+          else
+            cmake --build --preset native --target media_cli --parallel
+            python tools/verify_visual_intelligence.py build/native/media_cli tests/fixtures/natural-media.json build/visual.json
+          fi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: visual-${{ matrix.os }}
+          path: build/visual.json
+          if-no-files-found: warn

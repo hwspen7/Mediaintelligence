@@ -3,6 +3,8 @@
 #include "media/io_scheduler.hpp"
 #include "media/rename_plan.hpp"
 #include "media/workspace_index.hpp"
+#include "media/image_intelligence.hpp"
+#include <iomanip>
 #include <charconv>
 #include <iostream>
 #include <stdexcept>
@@ -42,6 +44,19 @@ void print_settings(const media::SettingsSnapshot& s){
         <<"\nDatabase pages: "<<s.value.database_pages<<'\n';
 }
 int run(const std::vector<fs::path>& args) {
+    if((args.size()==7&&args[0]=="image-compare")||(args.size()==4&&args[0]=="image-compare-bmp")){
+        const bool isolated=args.size()==7;
+        fs::path worker;
+        media::ArtifactExpectation expected;
+        if(isolated){worker=args[2];expected={unsigned_value(args[3]),args[4].string()};}
+        const auto left=media::observe_image(args[1],args[args.size()-2],worker,expected);
+        const auto right=media::observe_image(args[1],args.back(),worker,expected);
+        const auto match=media::compare_images(left.signature,right.signature);
+        std::cout<<std::setprecision(17)<<match.similarity<<' '<<match.left_region<<' '
+            <<match.right_region<<' '<<match.quarter_turns<<' '
+            <<left.feature_cache_hit<<' '<<right.feature_cache_hit<<'\n';
+        return 0;
+    }
     if(args.size()==2&&args[0]=="workspace-settings"){
         print_settings(media::load_workspace_settings(args[1]));return 0;
     }
@@ -155,6 +170,8 @@ int run(const std::vector<fs::path>& args) {
         return plan.valid() ? 0 : 1;
     }
     std::cerr << "Usage:\n  media_cli scan <directory>\n"
+              << "  media_cli image-compare <workspace> <worker> <worker-bytes> <worker-sha256> <left> <right>\n"
+              << "  media_cli image-compare-bmp <workspace> <left> <right>\n"
               << "  media_cli workspace-settings <workspace>\n"
               << "  media_cli workspace-settings-set <workspace> <generation> <workers> <io-global> <io-volume> <pages>\n"
               << "  media_cli workspace-duplicates <workspace> <library>\n"

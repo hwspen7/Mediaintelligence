@@ -36,6 +36,7 @@ add_library(media_core STATIC
   core/src/bmp_decode.cpp
   core/src/bmp_worker_ipc.cpp
   core/src/visual_features.cpp
+  core/src/image_intelligence.cpp
 )
 target_include_directories(media_core PUBLIC core/include)
 target_link_libraries(media_core PRIVATE Threads::Threads)
