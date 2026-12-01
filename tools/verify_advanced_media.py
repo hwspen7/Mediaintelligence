@@ -7,6 +7,7 @@ import argparse
 import json
 import math
 import os
+import subprocess
 from pathlib import Path
 import tempfile
 import time
@@ -89,6 +90,56 @@ def main():
                    any(s["matched"]>=6 for s in d["segments"]))
         check_case("flat_short_negative",lambda:review(flat,flat),
                    lambda d:d["period_ms"]==250 and not d["segments"])
+        def pixel_oracle(path):
+            # Independent top-down RGB reference, not a matching-time
+            # transform or fallback. These fixtures are 320x240, 20 fps.
+            w,h=320,240
+            frame_bytes=w*h*3
+            reference=subprocess.run([str(ffmpeg),"-hide_banner","-loglevel","error","-nostdin",
+                "-i",str(path),"-map","0:v:0","-vf",r"select=not(mod(n\,20))",
+                "-fps_mode","passthrough","-frames:v","13","-pix_fmt","rgb24",
+                "-f","rawvideo","pipe:1"],capture_output=True,timeout=120,check=False)
+            require(reference.returncode==0,"Independent RGB decode failed: "+
+                reference.stderr.decode("utf-8",errors="replace")[-2000:])
+            require(len(reference.stdout)==12*frame_bytes,"Unexpected reference sample extent")
+            native=json.loads(run([cli,"video-inspect"+suffix,workspace,worker,
+                worker.stat().st_size,artifacts[worker.name],path],timeout=600))
+            require(native["period_ms"]==1000 and len(native["samples"])==12,
+                    "Unexpected native pixel oracle extent")
+            scores={"direct":[],"vertical_flip_diagnostic":[],"red_blue_swap_diagnostic":[]}
+            timestamps=[]
+            for i,sample in enumerate(native["samples"]):
+                require(sample["nominal_ms"]==i*1000 and sample["width"]==w and
+                    sample["height"]==h,"Native pixel oracle geometry/timeline mismatch")
+                timestamps.append(sample["actual_ms"])
+                observed=sample["rgb"]
+                require(len(observed)==192 and all(type(v) is int and 0<=v<=255 for v in observed),
+                    "Invalid native RGB evidence")
+                frame=reference.stdout[i*frame_bytes:(i+1)*frame_bytes]
+                grid=[]
+                for gy in range(8):
+                    for gx in range(8):
+                        x0,x1=gx*w//8,(gx+1)*w//8
+                        y0,y1=gy*h//8,(gy+1)*h//8
+                        n=(x1-x0)*(y1-y0)
+                        for c in range(3):
+                            total=sum(sum(frame[(y*w+x0)*3+c:(y*w+x1)*3:3]) for y in range(y0,y1))
+                            grid.append((total+n//2)//n)
+                def similarity(values):
+                    return 1-math.sqrt(sum((a-b)**2 for a,b in zip(grid,values))/192)/255
+                scores["direct"].append(similarity(observed))
+                flipped=[v for y in reversed(range(8)) for v in observed[y*24:(y+1)*24]]
+                swapped=[observed[k+c] for k in range(0,192,3) for c in (2,1,0)]
+                scores["vertical_flip_diagnostic"].append(similarity(flipped))
+                scores["red_blue_swap_diagnostic"].append(similarity(swapped))
+            direct=scores["direct"]
+            return {"mean_similarity":sum(direct)/len(direct),"min_similarity":min(direct),
+                "frames_at_097":sum(v>=.97 for v in direct),"actual_ms":timestamps,
+                "diagnostics":{k:sum(v)/len(v) for k,v in scores.items()},
+                "per_frame_similarity":direct,
+                "passed":sum(direct)/len(direct)>=.97 and sum(v>=.97 for v in direct)>=10}
+        original_pixels=pixel_oracle(original)
+        print("h264_reference_pixels: "+json.dumps(original_pixels,allow_nan=False),flush=True)
         for label,codec,extension,extra in (
             ("hevc","libx265",".mp4",("-x265-params","pools=1:frame-threads=1","-tag:v","hvc1","-crf","18")),
             ("vp9","libvpx-vp9",".mp4",("-deadline","good","-cpu-used","4","-crf","18","-b:v","0")),
@@ -102,10 +153,13 @@ def main():
                 before[target]=digest(target)
                 same=compare("video-compare",target,target)
                 cross=compare("video-compare",original,target)
-                return {"self":same,"cross":cross}
+                pixels=pixel_oracle(target)
+                return {"self":same,"cross":cross,"reference_pixels":pixels,
+                        "source_reference_pixels":original_pixels}
             check_case(label,codec_check,lambda d:d["self"]["dense_frames"]==12 and
                        d["self"]["mean_similarity"]==1 and d["cross"]["dense_frames"]>=10 and
-                       d["cross"]["mean_similarity"]>=.97,required=args.require_codecs)
+                       d["cross"]["mean_similarity"]>=.97 and d["reference_pixels"]["passed"] and
+                       d["source_reference_pixels"]["passed"],required=args.require_codecs)
         require(all(digest(p)==h for p,h in before.items()),"Source fixture changed")
         require(artifacts=={p.name:digest(p) for p in (cli,worker,ffmpeg)},"Artifact changed")
     passed=all(c["status"]=="passed" for c in cases.values() if c["required"])
