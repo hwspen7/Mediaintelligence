@@ -3,6 +3,7 @@
 #include "media/video_intelligence.hpp"
 #include "media/video_sampling_clock.hpp"
 #include "media/video_geometry.hpp"
+#include "media/video_rgb_surface.hpp"
 #include <mferror.h>
 #include <string>
 #include "media/binary_protocol.hpp"
@@ -55,6 +56,31 @@ void samples_from_rgb(IMFSample* sample,IMFMediaType* type,const media::VideoGeo
     const auto w=geometry.width,h=geometry.height;
     const auto& visible=geometry.visible;
     ComPtr<IMFMediaBuffer> buffer;check(sample->ConvertToContiguousBuffer(buffer.GetAddressOf()),"Video frame buffer");
+    const auto emit=[&](const media::VideoRgbSurface& surface){
+        media::wire_write(item,8,visible.width);media::wire_write(item,12,visible.height);
+        const auto grid=media::video_rgb_grid(surface,geometry);
+        std::copy(grid.begin(),grid.end(),item.begin()+16);
+    };
+    // Prefer the actual physical layout of the individual decoded buffer.
+    // The media-type default stride describes a packed representation and
+    // can differ in sign or pitch from the decoder's allocated surface.
+    ComPtr<IMF2DBuffer2> surface2d;
+    const auto query=buffer.As(&surface2d);
+    if(SUCCEEDED(query)){
+        BYTE *top{},*base{};LONG stride{};DWORD length{};
+        check(surface2d->Lock2DSize(MF2DBuffer_LockFlags_Read,&top,&stride,&base,&length),
+            "Lock bounded 2D video surface");
+        struct Unlock2D{IMF2DBuffer2* buffer;~Unlock2D(){buffer->Unlock2D();}} unlock{surface2d.Get()};
+        const auto begin=reinterpret_cast<std::uintptr_t>(base),first=reinterpret_cast<std::uintptr_t>(top);
+        if(!base||!top||first<begin||first-begin>=length)
+            throw std::runtime_error("Invalid 2D video scanline offset");
+        emit(media::VideoRgbSurface({reinterpret_cast<const std::byte*>(base),length},
+            static_cast<std::size_t>(first-begin),stride,w,h));
+        return;
+    }
+    if(query!=E_NOINTERFACE)check(query,"Query 2D video surface");
+    // Legacy packed representation; preserve the existing format metadata
+    // contract when the decoder does not expose a bounded 2D surface.
     BYTE* data{};DWORD maximum{},length{};
     check(buffer->Lock(&data,&maximum,&length),"Lock video frame");
     struct Unlock {IMFMediaBuffer* buffer;~Unlock(){buffer->Unlock();}} unlock{buffer.Get()};
@@ -62,29 +88,12 @@ void samples_from_rgb(IMFSample* sample,IMFMediaType* type,const media::VideoGeo
     LONG stride{};
     if(SUCCEEDED(type->GetUINT32(MF_MT_DEFAULT_STRIDE,&stride_bits)))stride=std::bit_cast<LONG>(stride_bits);
     else check(MFGetStrideForBitmapInfoHeader(MFVideoFormat_RGB32.Data1,w,&stride),"Video stride");
+    if(!data||length>maximum)throw std::runtime_error("Invalid packed video buffer");
     const auto signed_stride=static_cast<std::int64_t>(stride);
-    const auto pitch=static_cast<std::uint64_t>(signed_stride<0?-signed_stride:signed_stride);
-    if(!data||length>maximum||pitch<static_cast<std::uint64_t>(w)*4||
-       pitch*h>length||pitch*h>64ull*1024*1024)throw std::runtime_error("Invalid video stride or buffer length");
-    media::wire_write(item,8,visible.width);media::wire_write(item,12,visible.height);
-    constexpr unsigned side=media::visual_grid_side;
-    for(unsigned gy=0;gy<side;++gy)for(unsigned gx=0;gx<side;++gx){
-        const auto x0=visible.x+gx*visible.width/side;
-        const auto x1=visible.x+std::max(gx*visible.width/side+1,(gx+1)*visible.width/side);
-        const auto y0=visible.y+gy*visible.height/side;
-        const auto y1=visible.y+std::max(gy*visible.height/side+1,(gy+1)*visible.height/side);
-        std::array<std::uint64_t,3> sums{};
-        for(unsigned y=y0;y<y1;++y){
-            const auto row=stride<0?h-1-y:y;
-            const auto* pixels=data+static_cast<std::size_t>(pitch*row);
-            for(unsigned x=x0;x<x1;++x){
-                const auto p=static_cast<std::size_t>(x)*4;
-                sums[0]+=pixels[p+2];sums[1]+=pixels[p+1];sums[2]+=pixels[p];
-            }
-        }
-        const auto count=static_cast<std::uint64_t>(x1-x0)*(y1-y0);
-        for(unsigned c=0;c<3;++c)item[16+(gy*side+gx)*3+c]=static_cast<std::byte>((sums[c]+count/2)/count);
-    }
+    const auto top=signed_stride<0?static_cast<std::uint64_t>(-signed_stride)*(h-1):0ull;
+    if(top>=length)throw std::runtime_error("Invalid packed video top row");
+    emit(media::VideoRgbSurface({reinterpret_cast<const std::byte*>(data),length},
+        static_cast<std::size_t>(top),signed_stride,w,h));
 }
 }
 std::size_t decode_video_samples(std::span<const std::byte> request,std::span<std::byte> response){
