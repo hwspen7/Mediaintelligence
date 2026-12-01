@@ -80,6 +80,29 @@ int run(const std::vector<fs::path>& args) {
         std::cout<<"]}\n";
         return 0;
     }
+    if(args.size()==6&&(args[0]=="video-inspect"||args[0]=="video-inspect-appcontainer")){
+        const auto layout=media::open_workspace_layout(args[1]);
+        const media::ArtifactExpectation expected{unsigned_value(args[3]),args[4].string()};
+        media::WorkerLimits limits{256*1024*1024,120000};
+        if(args[0]=="video-inspect-appcontainer")limits.isolation=media::WorkerIsolation::app_container;
+        const auto result=media::observe_video(args[2],expected,layout.temporary,args[5],1000,limits);
+        std::cout<<"{\"period_ms\":1000,\"samples\":[";
+        bool first=true;
+        for(const auto& sample:result.samples){
+            if(!first)std::cout<<',';
+            first=false;
+            std::cout<<"{\"nominal_ms\":"<<sample.frame.milliseconds
+                <<",\"actual_ms\":"<<sample.actual_milliseconds
+                <<",\"width\":"<<sample.frame.grid.width<<",\"height\":"<<sample.frame.grid.height
+                <<",\"rgb\":[";
+            for(unsigned k=0;k<media::visual_dimensions;++k){
+                if(k)std::cout<<',';
+                std::cout<<std::lround(sample.frame.grid.values[k]*255.0f);
+            }
+            std::cout<<"]}";
+        }
+        std::cout<<"]}\n";return 0;
+    }
     if(args.size()==7&&(args[0]=="video-review"||args[0]=="video-review-appcontainer")){
         const auto layout=media::open_workspace_layout(args[1]);
         const media::ArtifactExpectation expected{unsigned_value(args[3]),args[4].string()};
@@ -269,6 +292,8 @@ int run(const std::vector<fs::path>& args) {
     std::cerr << "Usage:\n  media_cli scan <directory>\n"
               << "  media_cli image-compare <workspace> <worker> <worker-bytes> <worker-sha256> <left> <right>\n"
               << "  media_cli image-compare-appcontainer <workspace> <worker> <worker-bytes> <worker-sha256> <left> <right>\n"
+              << "  media_cli video-inspect <workspace> <worker> <worker-bytes> <worker-sha256> <source>\n"
+              << "  media_cli video-inspect-appcontainer <workspace> <worker> <worker-bytes> <worker-sha256> <source>\n"
               << "  media_cli video-review <workspace> <worker> <worker-bytes> <worker-sha256> <left> <right>\n"
               << "  media_cli video-review-appcontainer <workspace> <worker> <worker-bytes> <worker-sha256> <left> <right>\n"
               << "  media_cli video-compare <workspace> <worker> <worker-bytes> <worker-sha256> <left> <right>\n"
