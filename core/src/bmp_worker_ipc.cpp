@@ -1,4 +1,5 @@
 #include "media/bmp_decode.hpp"
+#include "media/binary_protocol.hpp"
 #include "media/private_workspace.hpp"
 #include "media/path_policy.hpp"
 #include <algorithm>
@@ -35,11 +36,6 @@ std::wstring clean_environment(const std::filesystem::path& work){
     result.push_back(L'\0');result+=L"TMP="+work.native();
     result.push_back(L'\0');result+=L"WINDIR="+std::wstring(windows,n);
     result.push_back(L'\0');result.push_back(L'\0');
-    return result;
-}
-std::uint32_t le(std::span<const std::byte> b,std::size_t offset){
-    std::uint32_t result{};
-    for(unsigned i=0;i<4;++i)result|=std::to_integer<std::uint32_t>(b[offset+i])<<(8*i);
     return result;
 }
 }
@@ -133,11 +129,12 @@ DecodedImage decode_bmp_in_worker(const std::filesystem::path& executable,
     if(code!=0)throw std::runtime_error("Decoder exited with code "+std::to_string(code));
     if(stop.stop_requested())throw Cancelled{};
     const std::span<const std::byte> response(static_cast<const std::byte*>(out.value),response_size);
-    const auto w=le(response,4),h=le(response,8),bytes=le(response,12);
-    if(le(response,0)!=0x424d5052u||!w||!h||w>8192||h>8192||
-       static_cast<std::uint64_t>(w)*h*3!=bytes||bytes>output_limit)
+    const auto frame=open_frame(response,rgb_frame_kind);
+    const auto w=wire_read(frame,0),h=wire_read(frame,4);
+    const auto bytes=frame.size()-8;
+    if(!w||!h||w>8192||h>8192||static_cast<std::uint64_t>(w)*h*3!=bytes||bytes>output_limit)
         throw std::runtime_error("Invalid decoder response");
-    const auto payload=response.subspan(bmp_response_header,bytes);
+    const auto payload=frame.subspan(8);
     return {{w,h,bytes},std::vector<std::byte>(payload.begin(),payload.end())};
 #else
     static_cast<void>(executable);static_cast<void>(expected);static_cast<void>(workspace);

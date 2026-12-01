@@ -2,6 +2,10 @@
 #include "media/path_policy.hpp"
 #include "media/private_workspace.hpp"
 #include "media/resource_budget.hpp"
+#include "media/bounded_queue.hpp"
+#include "media/worker_budget.hpp"
+#include <thread>
+#include <exception>
 #include <algorithm>
 #include <charconv>
 #include <cstring>
@@ -908,19 +912,34 @@ ExternalDuplicateSummary FingerprintCache::refresh_external_duplicates(
         execute(db,"DELETE FROM media_external_members");
         {
             Statement insert(db,"INSERT INTO media_external_candidates VALUES(?,?,?)");
-            const auto scanned=scan_stream(root,[&](const MediaFile& file){
+            BoundedQueue<MediaFile> queue(128);
+            std::exception_ptr producer_failure;
+            auto worker=shared_worker_budget().acquire_up_to(1);
+            std::jthread producer([&](std::stop_token token){
+                try{
+                    const auto scanned=scan_stream(root,[&](const MediaFile& file){
+                        if(file.path.native().size()>32767)throw std::runtime_error("Path exceeds queue policy");
+                        return queue.push(file,token);
+                    },token);
+                    if(scanned.cancelled)throw Cancelled{};
+                    if(!scanned.complete())throw std::runtime_error("Incomplete external scan");
+                }catch(...){producer_failure=std::current_exception();}
+                queue.close();
+            });
+            std::stop_callback cancel_producer(stop,[&]{producer.request_stop();});
+            while(auto file=queue.pop(stop)){
                 check_cancelled(stop);
                 auto lease=shared_buffer_budget().acquire(file_read_block_bytes,stop);
-                const auto fp=fingerprint(file.path,stop);
-                if(fp.identity.size!=file.size)throw std::runtime_error("File size changed during external scan");
-                insert.bind(1,fp.sha256);insert.bind(2,utf8(file.path));insert.bind(3,identity_key(fp.identity));
+                const auto fp=fingerprint(file->path,stop);
+                if(fp.identity.size!=file->size)throw std::runtime_error("File size changed during external scan");
+                insert.bind(1,fp.sha256);insert.bind(2,utf8(file->path));insert.bind(3,identity_key(fp.identity));
                 done(insert);insert.reset();
                 ++report.files;
                 if(hook)hook(ExternalCheckpoint::candidate_staged,report.files);
-                return true;
-            },stop);
-            if(scanned.cancelled)throw Cancelled{};
-            if(!scanned.complete())throw std::runtime_error("Incomplete external scan");
+            }
+            producer.join();
+            if(producer_failure)std::rethrow_exception(producer_failure);
+
         }
         {
             Statement rows(db,"SELECT digest,path,identity FROM media_external_candidates ORDER BY digest,path");

@@ -1,4 +1,5 @@
 #include "media/bmp_decode.hpp"
+#include "media/binary_protocol.hpp"
 #include <charconv>
 #include <stdexcept>
 #include <string_view>
@@ -15,9 +16,6 @@ std::uintptr_t number(const char* arg){
     return value;
 }
 struct View{void* value{};~View(){if(value)UnmapViewOfFile(value);}};
-void write(std::span<std::byte> data,std::size_t offset,std::uint32_t value){
-    for(unsigned i=0;i<4;++i)data[offset+i]=static_cast<std::byte>((value>>(8*i))&255u);
-}
 }
 namespace {
 bool mitigations_active(){
@@ -61,8 +59,8 @@ int main(int argc,char** argv){
         const std::span<const std::byte> source(static_cast<const std::byte*>(in.value),input_size);
         const std::span<std::byte> target(static_cast<std::byte*>(out.value),output_size);
         const auto decoded=media::decode_bmp_rgb(source,target.subspan(media::bmp_response_header));
-        write(target,4,decoded.width);write(target,8,decoded.height);
-        write(target,12,static_cast<std::uint32_t>(decoded.bytes));write(target,0,0x424d5052u);
+        media::wire_write(target,16,decoded.width);media::wire_write(target,20,decoded.height);
+        media::seal_frame(target,media::rgb_frame_kind,decoded.bytes+8);
         return 0;
     }catch(const std::exception&){return 3;}
 }
