@@ -32,17 +32,32 @@ struct Network {
         require(listen(socket_value,1)==0,"Listen fixture");
         int length=sizeof(address);
         require(getsockname(socket_value,reinterpret_cast<sockaddr*>(&address),&length)==0,"Read fixture port");
-        // Independent positive control: the parent must be able to reach
-        // this exact listening endpoint before the worker attempts it.
+        return ntohs(address.sin_port);
+    }
+    bool pending(long milliseconds){
+        fd_set readable;
+        FD_ZERO(&readable);FD_SET(socket_value,&readable);
+        timeval wait{milliseconds/1000,(milliseconds%1000)*1000};
+        const auto ready=select(0,&readable,nullptr,nullptr,&wait);
+        require(ready!=SOCKET_ERROR,"Check fixture listener");
+        return ready>0;
+    }
+    void consume_connection(){
+        require(pending(3000),"Expected connection did not reach fixture listener");
+        const auto accepted=accept(socket_value,nullptr,nullptr);
+        require(accepted!=INVALID_SOCKET,"Accept fixture connection");
+        closesocket(accepted);
+    }
+    void positive_control(unsigned port){
+        sockaddr_in address{};address.sin_family=AF_INET;
+        address.sin_addr.s_addr=htonl(INADDR_LOOPBACK);
+        address.sin_port=htons(static_cast<u_short>(port));
         const auto control=socket(AF_INET,SOCK_STREAM,IPPROTO_TCP);
         require(control!=INVALID_SOCKET,"Create parent control socket");
         const auto rc=connect(control,reinterpret_cast<const sockaddr*>(&address),sizeof(address));
         closesocket(control);
         require(rc==0,"Parent loopback positive control");
-        const auto accepted=accept(socket_value,nullptr,nullptr);
-        require(accepted!=INVALID_SOCKET,"Accept parent positive control");
-        closesocket(accepted);
-        return ntohs(address.sin_port);
+        consume_connection();
     }
 };
 void put(std::vector<std::byte>& b,std::size_t offset,unsigned n,unsigned count){
@@ -74,11 +89,30 @@ int wmain(int argc,wchar_t** argv){
         std::cout<<"[strict] parent loopback positive control"<<std::endl;
         Network network;
         const auto port=network.listen_local();
+        network.positive_control(port);
         std::array<std::byte,5> network_request{};network_request[0]=std::byte{9};
         media::wire_write(network_request,1,port);
-        std::cout<<"[strict] worker loopback denial (exit 89 = probe timeout, not denial)"<<std::endl;
-        require(media::decode_bmp_in_worker(abnormal,evidence,workspace.path,network_request,12,limits).rgb.size()==3,
-            "AppContainer loopback denial");
+        // Exercise the identical digest-pinned probe without AppContainer.
+        // This guards against a broken probe or an unavailable endpoint.
+        auto control_limits=limits;
+        control_limits.isolation=media::WorkerIsolation::restricted_token;
+        std::cout<<"[strict] restricted worker network positive control"<<std::endl;
+        const auto connected=media::decode_bmp_in_worker(abnormal,evidence,workspace.path,network_request,12,control_limits);
+        require(connected.rgb==std::vector<std::byte>{std::byte{3},std::byte{0},std::byte{0}},
+            "Restricted worker could not establish the control connection");
+        network.consume_connection();
+        require(!network.pending(0),"Unexpected queued connection before strict probe");
+        std::cout<<"[strict] no-capability AppContainer loopback probe"<<std::endl;
+        // The production launcher independently verifies the actual token,
+        // expected unique AppContainer SID and zero capabilities before resume.
+        const auto blocked=media::decode_bmp_in_worker(abnormal,evidence,workspace.path,network_request,12,limits);
+        const auto denied=std::vector<std::byte>{std::byte{1},std::byte{0},std::byte{0}};
+        const auto silent_drop=std::vector<std::byte>{std::byte{2},std::byte{0},std::byte{0}};
+        require(blocked.rgb==denied||blocked.rgb==silent_drop,"AppContainer network connection was not blocked");
+        require(!network.pending(500),"AppContainer connection reached fixture listener");
+        std::cout<<"[strict] network outcome: "<<(blocked.rgb==denied?"WSAEACCES":"bounded silent drop")<<std::endl;
+        network.positive_control(port);
+        require(!network.pending(0),"Unexpected queued connection after positive control");
         require(media::fingerprint(sentinel).sha256==initial.sha256,"Private sentinel changed");
         std::vector<std::byte> bmp(58);
         put(bmp,0,0x4d42,2);put(bmp,2,58,4);put(bmp,10,54,4);put(bmp,14,40,4);
