@@ -16,7 +16,8 @@ std::uintptr_t number(const char* value){
 struct View {void* p{};~View(){if(p)UnmapViewOfFile(p);}};
 }
 int main(int argc,char** argv){
-    if(argc!=5)return 2;
+    if(argc!=7)return 2;
+    if(!SetEvent(reinterpret_cast<HANDLE>(number(argv[5]))))return 2;
     const auto input_size=number(argv[2]),output_size=number(argv[4]);
     if(!input_size||output_size<43)return 2;
     View in{MapViewOfFile(reinterpret_cast<HANDLE>(number(argv[1])),FILE_MAP_READ,0,0,input_size)};
@@ -26,6 +27,7 @@ int main(int argc,char** argv){
         const auto request=media::open_frame({static_cast<const std::byte*>(in.p),input_size},media::bmp_request_kind);
         if(request.size()!=media::request_nonce_bytes+1)return 2;
         const auto mode=std::to_integer<unsigned>(request.back());
+        if(!SetEvent(reinterpret_cast<HANDLE>(number(argv[6]))))return 2;
         if(mode==1)return 77;
         if(mode==2)return 0; // no response
         if(mode==3){Sleep(60000);return 0;}

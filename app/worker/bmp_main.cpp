@@ -74,7 +74,9 @@ bool mitigations_active(){
 int main(int argc,char** argv){
     SetErrorMode(SEM_FAILCRITICALERRORS|SEM_NOGPFAULTERRORBOX|SEM_NOOPENFILEERRORBOX);
     try{
-        if(argc!=5||!restricted_identity()||!mitigations_active()||!SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32))return 2;
+        if(argc!=7)return 2;
+        if(!SetEvent(reinterpret_cast<HANDLE>(number(argv[5]))))return 2;
+        if(!restricted_identity()||!mitigations_active()||!SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32))return 2;
         if(GetEnvironmentVariableW(L"MEDIAINTELLIGENCE_TEST_SECRET",nullptr,0)!=0)return 2;
         const auto input=reinterpret_cast<HANDLE>(number(argv[1]));
         const auto input_size=number(argv[2]);
@@ -90,6 +92,7 @@ int main(int argc,char** argv){
         const std::span<std::byte> target(static_cast<std::byte*>(out.value),output_size);
         const auto request=media::open_frame(source,media::bmp_request_kind);
         if(request.size()<=media::request_nonce_bytes)return 2;
+        if(!SetEvent(reinterpret_cast<HANDLE>(number(argv[6]))))return 2;
         const auto decoded=media::decode_bmp_rgb(request.subspan(media::request_nonce_bytes),
             target.subspan(media::bmp_response_header));
         std::copy_n(request.begin(),media::request_nonce_bytes,target.begin()+media::frame_header_bytes);

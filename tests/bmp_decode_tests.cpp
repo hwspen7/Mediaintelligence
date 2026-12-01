@@ -6,6 +6,7 @@
 #include <thread>
 #include <iostream>
 #include <stdexcept>
+#include <string_view>
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -75,7 +76,10 @@ int main(){
         };
         for(unsigned mode:{1u,2u,4u,5u,6u})rejects([&]{static_cast<void>(attempt(mode));});
         media::WorkerLimits short_limit{};short_limit.timeout_ms=500;
-        rejects([&]{static_cast<void>(attempt(3,short_limit));});
+        bool timeout_after_ready=false;
+        try{static_cast<void>(attempt(3,short_limit));}
+        catch(const std::runtime_error& e){timeout_after_ready=std::string_view(e.what())=="Decoder timed out after initialization";}
+        require(timeout_after_ready,"Worker did not reach the intentional timeout checkpoint");
         std::stop_source stop;
         std::jthread cancel([&]{std::this_thread::sleep_for(std::chrono::milliseconds(100));stop.request_stop();});
         bool cancelled=false;

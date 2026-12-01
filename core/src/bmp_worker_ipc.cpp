@@ -96,7 +96,15 @@ DecodedImage decode_bmp_in_worker(const std::filesystem::path& executable,
     if(!DuplicateHandle(GetCurrentProcess(),source.value,GetCurrentProcess(),&child_input.value,
         FILE_MAP_READ,TRUE,0)||!DuplicateHandle(GetCurrentProcess(),target.value,GetCurrentProcess(),
         &child_output.value,FILE_MAP_WRITE,TRUE,0))fail("Create restricted mapping handles");
-    HANDLE handles[]{child_input.value,child_output.value};
+    Handle entered{CreateEventW(nullptr,TRUE,FALSE,nullptr)};
+    Handle ready{CreateEventW(nullptr,TRUE,FALSE,nullptr)};
+    Handle child_entered,child_ready;
+    if(!entered.value||!ready.value||
+       !DuplicateHandle(GetCurrentProcess(),entered.value,GetCurrentProcess(),&child_entered.value,
+            EVENT_MODIFY_STATE,TRUE,0)||
+       !DuplicateHandle(GetCurrentProcess(),ready.value,GetCurrentProcess(),&child_ready.value,
+            EVENT_MODIFY_STATE,TRUE,0))fail("Create decoder startup diagnostic events");
+    HANDLE handles[]{child_input.value,child_output.value,child_entered.value,child_ready.value};
     SIZE_T attribute_size{};
     InitializeProcThreadAttributeList(nullptr,1,0,&attribute_size);
     if(!attribute_size)fail("Size decoder handle list");
@@ -123,7 +131,9 @@ DecodedImage decode_bmp_in_worker(const std::filesystem::path& executable,
         std::to_wstring(reinterpret_cast<std::uintptr_t>(child_input.value))+L" "+
         std::to_wstring(request_size)+L" "+
         std::to_wstring(reinterpret_cast<std::uintptr_t>(child_output.value))+L" "+
-        std::to_wstring(response_size);
+        std::to_wstring(response_size)+L" "+
+        std::to_wstring(reinterpret_cast<std::uintptr_t>(child_entered.value))+L" "+
+        std::to_wstring(reinterpret_cast<std::uintptr_t>(child_ready.value));
     STARTUPINFOEXW startup{};
     startup.StartupInfo.cb=sizeof(startup);
     startup.lpAttributeList=list;
@@ -149,13 +159,19 @@ DecodedImage decode_bmp_in_worker(const std::filesystem::path& executable,
         if(!TerminateJobObject(job.value,1)||WaitForSingleObject(process.value,5000)!=WAIT_OBJECT_0)
             throw std::runtime_error("Decoder termination not confirmed");
         if(wait==WAIT_OBJECT_0)throw Cancelled{};
-        throw std::runtime_error("Decoder timed out");
+        const bool began=WaitForSingleObject(entered.value,0)==WAIT_OBJECT_0;
+        const bool initialized=WaitForSingleObject(ready.value,0)==WAIT_OBJECT_0;
+        throw std::runtime_error(initialized?"Decoder timed out after initialization":
+            began?"Decoder timed out during security or IPC initialization":
+                  "Decoder timed out before entering worker main");
     }
     if(wait!=WAIT_OBJECT_0+1)fail("Wait for decoder");
     DWORD code{};
     if(!GetExitCodeProcess(process.value,&code))fail("Read decoder exit code");
     if(code!=0)throw std::runtime_error("Decoder exited with code "+std::to_string(code));
     if(stop.stop_requested())throw Cancelled{};
+    if(WaitForSingleObject(entered.value,0)!=WAIT_OBJECT_0||WaitForSingleObject(ready.value,0)!=WAIT_OBJECT_0)
+        throw std::runtime_error("Decoder exited without startup acknowledgement");
     const std::span<const std::byte> response(static_cast<const std::byte*>(out.value),response_size);
     const auto frame=open_frame(response,rgb_frame_kind);
     if(frame.size()<request_nonce_bytes+8||!std::equal(nonce.begin(),nonce.end(),frame.begin()))
