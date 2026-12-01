@@ -1,5 +1,11 @@
 #include "media/fingerprint_cache.hpp"
 #include "media/private_workspace.hpp"
+#include "media/testing/io_faults.hpp"
+#ifdef _WIN32
+#include <winsqlite/winsqlite3.h>
+#else
+#include <sqlite3.h>
+#endif
 #include <chrono>
 #include <cstdlib>
 #include <fstream>
@@ -52,7 +58,12 @@ void compare(const media::MediaSnapshot& a, const media::MediaSnapshot& b) {
                 "Crash changed committed index row");
     }
 }
-int run_child(const fs::path& sandbox, bool committed,bool external=false) {
+int run_child(const fs::path& sandbox, bool committed,bool external=false,bool migration=false) {
+    if(migration){
+        media::testing::ScopedIoFault fault({media::testing::IoFault::migration_exit,1,1});
+        media::FingerprintCache cache(sandbox/"migration.sqlite");
+        return 3;
+    }
     if(external){
         media::FingerprintCache cache(sandbox/"external-private"/"results.sqlite");
         const auto result=cache.refresh_external_duplicates(sandbox/"external-library",{},
@@ -72,9 +83,9 @@ int run_child(const fs::path& sandbox, bool committed,bool external=false) {
     return 3;
 }
 #ifdef _WIN32
-unsigned child(const fs::path& exe, const fs::path& root, bool committed,bool external=false) {
+unsigned child(const fs::path& exe, const fs::path& root, bool committed,bool external=false,bool migration=false) {
     std::wstring command = L"\"" + exe.native() + L"\" " +
-        (external?(committed?L"external-committed":L"external-uncommitted"):(committed ? L"committed" : L"uncommitted")) + L" \"" + root.native() + L"\"";
+        (migration?L"migration":external?(committed?L"external-committed":L"external-uncommitted"):(committed ? L"committed" : L"uncommitted")) + L" \"" + root.native() + L"\"";
     STARTUPINFOW info{};
     info.cb = sizeof(info);
     PROCESS_INFORMATION process{};
@@ -95,9 +106,9 @@ unsigned child(const fs::path& exe, const fs::path& root, bool committed,bool ex
     return code;
 }
 #else
-unsigned child(const fs::path& exe, const fs::path& root, bool committed,bool external=false) {
+unsigned child(const fs::path& exe, const fs::path& root, bool committed,bool external=false,bool migration=false) {
     const auto program = exe.string(), directory = root.string();
-    const char* mode=external?(committed?"external-committed":"external-uncommitted"):(committed?"committed":"uncommitted");
+    const char* mode=migration?"migration":external?(committed?"external-committed":"external-uncommitted"):(committed?"committed":"uncommitted");
     const auto pid = fork();
     if (pid < 0) throw std::runtime_error("fork failed");
     if (pid == 0) {
@@ -193,7 +204,48 @@ int run(const fs::path& exe) {
         require(stale,"Old generation survived committed publication");
         cache.verify_database();
     }
-    std::cout << "Database and external result crash atomicity and committed durability tests passed.\n";
+    const auto migration_db=sandbox.path/"migration.sqlite";
+    const auto sample=root/"new-0.png";
+    std::string digest;
+    {
+        media::FingerprintCache cache(migration_db);
+        digest=cache.get(sample).fingerprint.sha256;
+    }
+    {
+        sqlite3* raw{};
+        const auto name=migration_db.u8string();
+        const auto opened=sqlite3_open_v2(reinterpret_cast<const char*>(name.c_str()),&raw,SQLITE_OPEN_READWRITE,nullptr);
+        if(opened!=SQLITE_OK){if(raw)sqlite3_close(raw);throw std::runtime_error("Open legacy fixture");}
+        const auto status=sqlite3_exec(raw,"DROP TABLE media_settings; PRAGMA user_version=1;",nullptr,nullptr,nullptr);
+        sqlite3_close(raw);
+        require(status==SQLITE_OK,"Prepare historical schema fixture");
+    }
+    require(child(exe,sandbox.path,false,false,true)==90,"Migration crash checkpoint missed");
+    {
+        sqlite3* raw{};
+        const auto name=migration_db.u8string();
+        const auto opened=sqlite3_open_v2(reinterpret_cast<const char*>(name.c_str()),&raw,SQLITE_OPEN_READWRITE,nullptr);
+        if(opened!=SQLITE_OK){if(raw)sqlite3_close(raw);throw std::runtime_error("Open rolled-back schema fixture");}
+        int value=-1;
+        const auto callback=[](void* out,int columns,char** values,char**)->int{
+            if(columns!=1||!values[0])return 1;
+            *static_cast<int*>(out)=std::atoi(values[0]);return 0;
+        };
+        const auto version_status=sqlite3_exec(raw,"PRAGMA user_version",callback,&value,nullptr);
+        const auto version=value;value=-1;
+        const auto table_status=sqlite3_exec(raw,"SELECT count(*) FROM sqlite_master WHERE name='media_settings'",callback,&value,nullptr);
+        sqlite3_close(raw);
+        require(version_status==SQLITE_OK&&table_status==SQLITE_OK&&version==1&&value==0,
+                "Migration crash published an incomplete schema");
+    }
+    {
+        media::FingerprintCache cache(migration_db);
+        const auto item=cache.get(sample);
+        require(item.hit&&item.fingerprint.sha256==digest&&cache.load_settings().generation==0,
+                "Retry migration lost historical data");
+        cache.verify_database();
+    }
+    std::cout << "Database, migration and external result crash recovery tests passed.\n";
     return 0;
 }
 }
@@ -202,7 +254,7 @@ int wmain(int argc, wchar_t** argv) {
     try {
         if (argc == 3) {
             const std::wstring mode(argv[1]);
-            return run_child(fs::path(argv[2]),mode==L"committed"||mode==L"external-committed",mode.starts_with(L"external-"));
+            return run_child(fs::path(argv[2]),mode==L"committed"||mode==L"external-committed",mode.starts_with(L"external-"),mode==L"migration");
         }
         return run(fs::absolute(argv[0]));
     } catch (const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }
@@ -212,7 +264,7 @@ int main(int argc, char** argv) {
     try {
         if (argc == 3) {
             const std::string mode(argv[1]);
-            return run_child(fs::path(argv[2]),mode=="committed"||mode=="external-committed",mode.starts_with("external-"));
+            return run_child(fs::path(argv[2]),mode=="committed"||mode=="external-committed",mode.starts_with("external-"),mode=="migration");
         }
         return run(fs::absolute(argv[0]));
     } catch (const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }

@@ -6,7 +6,7 @@
 namespace media::testing {
 // Explicit thread-local fixtures. Production builds (BUILD_TESTING=OFF)
 // compile out every injection site. No environment or command-line switches.
-enum class IoFault { short_read, read_error, premature_eof, allocation_failure, short_write, write_error };
+enum class IoFault { short_read, read_error, premature_eof, allocation_failure, short_write, write_error, migration_exit };
 struct FaultPlan {
     IoFault fault;
     std::size_t trigger=1,short_count=1;

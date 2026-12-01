@@ -1,4 +1,8 @@
 #include "media/fingerprint_cache.hpp"
+#ifdef MEDIA_ENABLE_FAULT_FIXTURES
+#include "media/testing/io_faults.hpp"
+#include <cstdlib>
+#endif
 #include "media/path_policy.hpp"
 #include "media/private_workspace.hpp"
 #include "media/resource_budget.hpp"
@@ -279,6 +283,9 @@ FingerprintCache::FingerprintCache(const fs::path& input) : state_(std::make_uni
         execute(db, "CREATE TABLE IF NOT EXISTS media_features(content TEXT NOT NULL,model TEXT NOT NULL,preprocessing TEXT NOT NULL,dimensions INTEGER NOT NULL CHECK(dimensions BETWEEN 1 AND 65536),payload BLOB NOT NULL CHECK(length(payload)=dimensions*4),PRIMARY KEY(content,model,preprocessing,dimensions)) WITHOUT ROWID");
         require_known_schema(db,true);
         execute(db,"PRAGMA user_version=2");
+#ifdef MEDIA_ENABLE_FAULT_FIXTURES
+        if(testing::ScopedIoFault::hit(testing::IoFault::migration_exit))std::_Exit(90);
+#endif
         execute(db, "COMMIT");
     } catch (...) {
         static_cast<void>(sqlite3_exec(db, "ROLLBACK", nullptr, nullptr, nullptr));
@@ -1068,9 +1075,9 @@ ExternalPage FingerprintCache::external_duplicates_page(const ExternalCursor& cu
     if(external_generation(db)!=cursor.generation)throw std::runtime_error("Stale external result cursor");
     ExternalPage result;result.next=cursor;
     Statement rows(db,"SELECT digest,object,path,identity FROM media_external_members "
-        "WHERE digest>? OR (digest=? AND object>?) ORDER BY digest,object LIMIT ?");
-    rows.bind(1,cursor.digest);rows.bind(2,cursor.digest);rows.bind(3,cursor.object);
-    rows.bind(4,static_cast<sqlite3_int64>(limit+1));
+        "WHERE (digest,object)>(?,?) ORDER BY digest,object LIMIT ?");
+    rows.bind(1,cursor.digest);rows.bind(2,cursor.object);
+    rows.bind(3,static_cast<sqlite3_int64>(limit+1));
     while(rows.step()==SQLITE_ROW){
         if(result.members.size()==limit){result.has_more=true;break;}
         auto digest=column_text(rows.value,0),object=column_text(rows.value,1);
