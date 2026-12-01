@@ -36,3 +36,14 @@ The resident soak Release thresholds are unchanged. The instrumented CTest smoke
 ## Archived database qualification
 
 `python tools/verify_archived_database.py <media_cli> <closed-offline-archive.sqlite> <scratch>` checks an explicitly archived, sidecar-free database using a unique private workspace copy. It validates source bytes before and after, checks the copied database integrity, records canonical typed row counts and digests, invokes the real native migration twice, and compares every original table. Only the copy is opened by the native migration code. The actual original must already be closed; do not point at an active cache or remove SQLite sidecars. The retained workspace contains user data and must remain private. The CI fixture is generated from historical schema, not an actual user's database or a physical power-loss test.
+
+## Native image/video and AppContainer qualification
+
+On Windows, supply the absolute path to an independently trusted FFmpeg executable with libx264 (fixture encoder only). The strict profile requires both the ordinary and AppContainer decoder paths, and enables the separate adversarial CTest gate. It does not silently fall back or certify skipped checks.
+
+```powershell
+$ffmpeg = (Get-Command ffmpeg -ErrorAction Stop).Source
+py -3.12 tools/run_qualification.py --profile quick --scratch E:\Personal_Project\MediaIntelligence-Test --with-ai --native-media-ffmpeg $ffmpeg --qualify-appcontainer --jobs 8
+```
+
+The additional JSON evidence records executable and fixture SHA-256, image cross-codec and cache checks, video identity/resize/negative/short-clip oracles, and recovery after malformed input. CTest checks an existing private file and a live loopback listener with positive parent controls and requires explicit denial from the sandbox. Passing these checks does not demonstrate arbitrary network denial, broad codec accuracy, parent-crash profile cleanup, or physical power-loss recovery. Those remain separate release gates. Without the optional switches the report explicitly records skipped native-media and AppContainer checks.
