@@ -3,7 +3,7 @@
 #include <stdexcept>
 namespace media {
 std::vector<VideoSample> parse_video_samples(std::span<const std::byte> payload,unsigned period){
-    if(period!=1000&&period!=5000)throw std::invalid_argument("Unsupported video sample period");
+    if(!video_period_supported(period))throw std::invalid_argument("Unsupported video sample period");
     if(payload.size()<4)throw std::invalid_argument("Missing video sample count");
     const auto count=wire_read(payload,0);
     if(!count||count>video_sample_limit||payload.size()!=4+static_cast<std::size_t>(count)*video_sample_wire_bytes)
@@ -25,7 +25,7 @@ std::vector<VideoSample> parse_video_samples(std::span<const std::byte> payload,
 }
 VideoMatch compare_video(const VideoObservation& left,const VideoObservation& right,
     double threshold,std::size_t minimum,std::stop_token stop){
-    if(left.period_ms!=right.period_ms||(left.period_ms!=1000&&left.period_ms!=5000)||
+    if(left.period_ms!=right.period_ms||!video_period_supported(left.period_ms)||
        left.samples.empty()||right.samples.empty()||left.samples.size()>video_sample_limit||right.samples.size()>video_sample_limit)
         throw std::invalid_argument("Incompatible video observations");
     std::vector<FrameSignature> a,b;
