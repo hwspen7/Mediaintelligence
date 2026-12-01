@@ -1185,4 +1185,88 @@ RecoveryReceiptState inspect_recovery_receipt(const fs::path& input,const std::s
     return inspect_operation_evidence(input,id).state;
 }
 
+#ifdef _WIN32
+namespace {
+constexpr std::uint64_t evidence_limit=4096;
+fs::path evidence_path(const fs::path& directory,std::uint64_t sequence){
+    return directory/("history-"+std::to_string(sequence)+".media-evidence");
+}
+std::string completed_record(const fs::path& directory,std::uint64_t sequence,
+    const std::string& previous,const std::string& id){
+    if(!request_id_valid(id)||inspect_operation_evidence(directory,id).state!=RecoveryReceiptState::completed)
+        throw std::runtime_error("Evidence requires a valid completed receipt");
+    const auto claim=fingerprint(directory/(id+".media-claim")).sha256;
+    const auto completion=fingerprint(directory/(id+".media-complete")).sha256;
+    return "MEDIA_EVIDENCE_CHAIN\n"+std::to_string(sequence)+"\n"+previous+"\n"+
+        id+"\n"+claim+"\n"+completion+"\n";
+}
+std::set<std::string> verify_chain_locked(const fs::path& directory,const EvidenceAnchor& expected){
+    if(expected.count>evidence_limit||!sha_valid(expected.tip)||
+       (!expected.count&&expected.tip!=std::string(64,'0')))
+        throw std::invalid_argument("Invalid external evidence anchor");
+    std::string previous(64,'0');
+    std::set<std::string> seen;
+    for(std::uint64_t i=1;i<=expected.count;++i){
+        auto body=read_intent(evidence_path(directory,i));
+        std::istringstream stream(body);
+        std::string magic,sequence,parent,id,claim,completion,extra;
+        if(!(stream>>magic>>sequence>>parent>>id>>claim>>completion)||stream>>extra||
+            magic!="MEDIA_EVIDENCE_CHAIN"||sequence!=std::to_string(i)||parent!=previous||
+            !seen.insert(id).second||body!=completed_record(directory,i,previous,id))
+            throw std::runtime_error("Invalid or altered evidence chain record");
+        previous=sha256_bytes(std::as_writable_bytes(std::span(body)));
+    }
+    if(previous!=expected.tip)throw std::runtime_error("External evidence anchor mismatch");
+    // Reject unacknowledged records; recovery requires the caller to review
+    // the ambiguous append rather than silently replacing its trusted anchor.
+    std::uint64_t entries{};
+    for(const auto& entry:fs::directory_iterator(directory)){
+        if(entry.path().extension()!=".media-evidence")continue;
+        const auto name=entry.path().stem().string();
+        if(!name.starts_with("history-"))throw std::runtime_error("Unexpected evidence record");
+        const auto suffix=std::string_view(name).substr(8);
+        std::uint64_t seq{};
+        const auto parsed=std::from_chars(suffix.data(),suffix.data()+suffix.size(),seq);
+        if(parsed.ec!=std::errc{}||parsed.ptr!=suffix.data()+suffix.size()||
+           !seq||seq>expected.count||suffix!=std::to_string(seq))
+            throw std::runtime_error("Unacknowledged or invalid evidence record");
+        if(++entries>expected.count)throw std::runtime_error("Unexpected evidence record count");
+    }
+    if(entries!=expected.count)throw std::runtime_error("Evidence history is incomplete");
+    return seen;
+}
+}
+#endif
+void verify_operation_chain(const fs::path& input,const EvidenceAnchor& expected){
+#ifdef _WIN32
+    const NativeMutationGuard guard;
+    const auto directory=checked_absolute_path(input);
+    const auto locks=lock_parents(directory);
+    verify_private_workspace(directory);
+    static_cast<void>(verify_chain_locked(directory,expected));
+#else
+    static_cast<void>(input);static_cast<void>(expected);
+    throw std::runtime_error("Authenticated evidence history requires Windows");
+#endif
+}
+EvidenceAnchor append_operation_evidence(const fs::path& input,const EvidenceAnchor& expected,const std::string& id){
+#ifdef _WIN32
+    const NativeMutationGuard guard;
+    const auto directory=checked_absolute_path(input);
+    const auto locks=lock_parents(directory);
+    verify_private_workspace(directory);
+    const auto seen=verify_chain_locked(directory,expected);
+    if(expected.count==evidence_limit||seen.contains(id))
+        throw std::runtime_error("Evidence history full or duplicate receipt");
+    auto body=completed_record(directory,expected.count+1,expected.tip,id);
+    const auto next=sha256_bytes(std::as_writable_bytes(std::span(body)));
+    const auto record=write_intent(evidence_path(directory,expected.count+1),body);
+    static_cast<void>(record);
+    return {expected.count+1,next};
+#else
+    static_cast<void>(input);static_cast<void>(expected);static_cast<void>(id);
+    throw std::runtime_error("Authenticated evidence history requires Windows");
+#endif
+}
+
 }

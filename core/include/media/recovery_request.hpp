@@ -1,5 +1,6 @@
 #pragma once
 #include <filesystem>
+#include <cstdint>
 #include <string>
 
 namespace media {
@@ -34,4 +35,15 @@ struct OperationEvidence {
 // the exact approved digest/action. No claim of rollback-resistant history.
 [[nodiscard]] OperationEvidence inspect_operation_evidence(
     const std::filesystem::path& directory,const std::string& request_id);
+struct EvidenceAnchor {
+    std::uint64_t count{};
+    std::string tip=std::string(64,'0');
+    bool operator==(const EvidenceAnchor&) const = default;
+};
+// Append a completed receipt to an exclusive, authenticated chain record.
+// The caller must retain the returned anchor independently of the receipt
+// directory. No rollback claim is made without an independently trusted tip.
+[[nodiscard]] EvidenceAnchor append_operation_evidence(const std::filesystem::path& directory,
+    const EvidenceAnchor& expected,const std::string& request_id);
+void verify_operation_chain(const std::filesystem::path& directory,const EvidenceAnchor& expected);
 }
