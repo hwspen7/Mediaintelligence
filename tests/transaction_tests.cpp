@@ -175,6 +175,10 @@ int wmain(int argc, wchar_t** argv) {
         require(media::inspect_rename_journal(normal / "operation.media-intent") ==
                 media::RenameState::applied, "Successful rename not recognized");
         require(media::fingerprint(normal / "target.jpg").sha256 == hash, "Content changed");
+        const auto relocated_journal = normal / "different.media-intent";
+        fs::copy_file(normal / "operation.media-intent", relocated_journal);
+        require(media::inspect_rename_journal(relocated_journal) == media::RenameState::invalid_journal,
+                "Copied journal was accepted at a different path");
         std::cout << "Windows transaction and process-interruption tests passed.\n";
         return 0;
     } catch (const std::exception& e) {

@@ -1,4 +1,5 @@
 #include "media/transaction.hpp"
+#include "media/journal_protection.hpp"
 #include "media/mutation_gate.hpp"
 #include "media/transfer.hpp"
 #include "media/batch_rename.hpp"
@@ -190,7 +191,8 @@ RenameEntry decode(const fs::path& journal, const std::string& data) {
     if (encode(entry) != data) throw std::runtime_error("Noncanonical intent");
     return entry;
 }
-Handle write_intent(const fs::path& path, const std::string& content) {
+Handle write_intent(const fs::path& path, const std::string& plaintext) {
+    const auto content = protect_journal(path, plaintext);
     auto h = opened(CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
         FILE_ATTRIBUTE_NORMAL | FILE_FLAG_WRITE_THROUGH, nullptr), "Create exclusive intent");
     DWORD count{};
@@ -203,7 +205,7 @@ Handle write_intent(const fs::path& path, const std::string& content) {
 std::string read_intent(const fs::path& path) {
     FileReader reader(path);
     const auto before = reader.identity();
-    if (before.size == 0 || before.size > max_journal) throw std::runtime_error("Invalid intent size");
+    if (before.size == 0 || before.size > journal_envelope_limit) throw std::runtime_error("Invalid intent size");
     std::string data(static_cast<std::size_t>(before.size), '\0');
     std::size_t total = 0;
     auto bytes = std::as_writable_bytes(std::span(data));
@@ -213,7 +215,9 @@ std::string read_intent(const fs::path& path) {
         total += count;
     }
     if (reader.identity() != before) throw std::runtime_error("Intent changed during read");
-    return data;
+    const auto decoded = unprotect_journal(path, data);
+    if (decoded.size() > max_journal) throw std::runtime_error("Intent too large");
+    return decoded;
 }
 enum class Location { absent, expected, other };
 Location locate(const fs::path& path, const FileIdentity& expected, bool original) {
@@ -350,9 +354,9 @@ BatchPlan batch_decode(const fs::path& journal, const std::string& data) {
     if (batch_encode(plan) != data) throw std::runtime_error("Noncanonical batch journal");
     return plan;
 }
-std::string read_batch(HANDLE h) {
+std::string read_batch(HANDLE h, const fs::path& journal) {
     const auto initial = query(h, true);
-    if (!initial.size || initial.size > batch_journal_limit)
+    if (!initial.size || initial.size > journal_envelope_limit)
         throw std::runtime_error("Invalid batch journal size");
     std::string data(static_cast<std::size_t>(initial.size), '\0');
     DWORD count{};
@@ -360,7 +364,7 @@ std::string read_batch(HANDLE h) {
         fail_os("Read batch intent");
     if (count != data.size() || query(h, true) != initial)
         throw std::runtime_error("Incomplete or changed batch intent");
-    return data;
+    return unprotect_journal(journal, data);
 }
 Handle open_batch(const fs::path& journal) {
     return opened(CreateFileW(journal.c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING,
@@ -735,7 +739,7 @@ BatchState inspect_batch_rename(const fs::path& input) {
         const auto locks = lock_parents(journal.parent_path());
         static_cast<void>(locks);
         const auto intent = open_batch(journal);
-        const auto plan = batch_decode(journal, read_batch(intent.value));
+        const auto plan = batch_decode(journal, read_batch(intent.value, journal));
         try {
             const auto found = observe_batch(plan, {});
             if (at_goal(plan, found, BatchGoal::undo)) return BatchState::original;
@@ -757,7 +761,7 @@ void recover_batch_rename(const fs::path& input, BatchGoal goal,
     const auto locks = lock_parents(journal.parent_path());
     static_cast<void>(locks);
     const auto intent = open_batch(journal);
-    const auto plan = batch_decode(journal, read_batch(intent.value));
+    const auto plan = batch_decode(journal, read_batch(intent.value, journal));
     if (goal != BatchGoal::apply && goal != BatchGoal::undo)
         throw std::runtime_error("Unknown batch goal");
     drive_batch(plan, observe_batch(plan, stop), goal, stop, hook);
@@ -851,7 +855,7 @@ TransferState inspect_transfer(const fs::path& input) {
         const auto destination_locks = lock_parents(journal.parent_path());
         static_cast<void>(destination_locks);
         const auto intent = open_batch(journal);
-        const auto data = read_batch(intent.value);
+        const auto data = read_batch(intent.value, journal);
         if (data.size() > max_journal) return TransferState::invalid_journal;
         const auto plan = transfer_decode(journal, data);
         try {
@@ -893,7 +897,7 @@ void recover_transfer(const fs::path& input, TransferGoal goal,
     const auto journal = safe_absolute(input);
     const auto destination_locks = lock_parents(journal.parent_path());
     const auto intent = open_batch(journal);
-    const auto data = read_batch(intent.value);
+    const auto data = read_batch(intent.value, journal);
     if (data.size() > max_journal) throw std::runtime_error("Transfer intent too large");
     const auto plan = transfer_decode(journal, data);
     const auto source_locks = lock_parents(plan.source.parent_path());

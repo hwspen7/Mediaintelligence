@@ -9,6 +9,7 @@ A native Windows media management project designed around safety, accuracy, and 
 - SHA-256 candidate fingerprinting using Windows CNG or OpenSSL.
 - Exact duplicate grouping with full byte comparison, hardlink alias exclusion and bounded hashing concurrency.
 - Windows recursive directory invalidation watcher with overlapped I/O, bounded buffer, cancellation and full-rescan signaling.
+- User-scoped Windows DPAPI protection for transaction intent journals, bound to their normalized path; legacy plaintext requires manual reconciliation.
 - Read-only unified recovery catalog for rename, batch and transfer journals.
 - Streaming discovery with synchronous backpressure and transactional persistent per-root media inventory snapshots, generation-bound keyset pagination, incremental change accounting and removal pruning.
 - Optional persistent fingerprint cache using Windows system SQLite or Linux SQLite, with file identity validation and independent byte verification on exact matches.
