@@ -69,6 +69,16 @@ int main(){
         const auto segments=media::review_video(slow,edited);
         require(segments.segments.size()==2&&segments.segments[0].matched==3&&segments.segments[1].matched==3,
             "Disjoint edited intervals");
+        auto cropped=slow;
+        for(auto& sample:cropped.samples){
+            const auto source=sample.frame.grid;
+            for(unsigned y=0;y<8;++y)for(unsigned x=0;x<8;++x)for(unsigned channel=0;channel<3;++channel)
+                sample.frame.grid.values[(y*8+x)*3+channel]=source.values[((y/2+2)*8+x/2+2)*3+channel];
+        }
+        const auto crop_match=media::review_video(slow,cropped);
+        require(crop_match.segments.size()==1&&crop_match.segments[0].matched==9&&
+            crop_match.segments[0].mode==media::VideoSpatialMode::left_center_crop,"Center crop pooling");
+        require(media::review_video(slow,make_video({41,42,43,44,45})).segments.empty(),"Advanced unrelated negative");
         auto watermarked=slow;
         for(auto& sample:watermarked.samples)for(unsigned c=0;c<3;++c)
             sample.frame.grid.values[c]=1-sample.frame.grid.values[c];
