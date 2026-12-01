@@ -1,6 +1,7 @@
 #include "media/ann_index.hpp"
 #include <hnswlib/hnswlib.h>
 #include <algorithm>
+#include <atomic>
 #include <map>
 #include <mutex>
 #include <stdexcept>
@@ -13,6 +14,7 @@ struct ApproximateFeatureIndex::State {
     std::vector<FeatureRecord> records;
     std::map<std::string,std::size_t> ids;
     bool valid=true;
+    std::atomic<std::size_t> published_size{0};
     std::mutex mutex;
     State(FeatureKey k,std::size_t count):key(std::move(k)),capacity(count),space(key.dimensions),
         graph(&space,count,16,200,42){
@@ -41,14 +43,19 @@ void ApproximateFeatureIndex::add(const FeatureRecord& record){
     try{
         state_->records.push_back(record);
         state_->ids.emplace(record.content_sha256,label);
-        state_->graph.addPoint(values.data(),label);
+        // Pinned HNSWlib exposes the explicit-level insertion overload.
+        // -1 selects a random level. We serialize insertions and reject
+        // duplicate labels above, so the unused deleted-node replacement
+        // path (which triggers MSVC C4701 in the upstream header) is unnecessary.
+        state_->graph.addPoint(values.data(),label,-1);
+        state_->published_size.store(state_->records.size(),std::memory_order_release);
     }catch(...){
         // HNSW mutation may have partially succeeded; fail closed.
         state_->valid=false;
         throw;
     }
 }
-std::size_t ApproximateFeatureIndex::size() const noexcept{return state_->records.size();}
+std::size_t ApproximateFeatureIndex::size() const noexcept{return state_->published_size.load(std::memory_order_acquire);}
 std::vector<FeatureMatch> ApproximateFeatureIndex::search(std::span<const float> query,std::size_t k,
     std::size_t candidates,std::size_t exploration){
     std::lock_guard guard(state_->mutex);

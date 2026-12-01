@@ -72,6 +72,24 @@ def main():
             if len(candidates) != 1:
                 raise ValueError("Linux SDK library not found")
             (lib / "libonnxruntime.so").symlink_to(candidates[0].name)
+        if os.name != "nt":
+            # NuGet can contain the ELF binary under its unversioned name only.
+            # The linker records its SONAME, so reconstruct the matching alias
+            # inside this isolated, signature-verified SDK directory.
+            library = lib / "libonnxruntime.so"
+            if not library.is_file():
+                raise ValueError("Linux SDK library missing")
+            dynamic = subprocess.run(["readelf", "-d", str(library)], check=True,
+                                     capture_output=True, text=True, timeout=30).stdout
+            import re
+            sonames = re.findall(r"\(SONAME\).*?\[([^\]]+)\]", dynamic)
+            if len(sonames) != 1 or not re.fullmatch(r"libonnxruntime\.so(?:\.\d+)*", sonames[0]):
+                raise ValueError("Unexpected ONNX Runtime SONAME")
+            alias = lib / sonames[0]
+            if not alias.exists():
+                alias.symlink_to(library.resolve().name)
+            if not alias.is_file() or not alias.samefile(library):
+                raise ValueError("ONNX Runtime SONAME points to another binary")
     (root / "sdk-evidence.json").write_text(json.dumps({"package": PACKAGE, "version": VERSION,
         "sha256": digest.hexdigest(), "signature_verified": True}, indent=2))
     print(sdk.as_posix())
