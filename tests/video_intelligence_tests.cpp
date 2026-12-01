@@ -1,4 +1,5 @@
 #include "media/video_intelligence.hpp"
+#include "media/video_sampling_clock.hpp"
 #include "media/binary_protocol.hpp"
 #include <iostream>
 #include <stdexcept>
@@ -8,6 +9,31 @@ template<class F>void reject(F f){try{f();}catch(const std::exception&){return;}
 }
 int main(){
     try{
+        // Exercise the actual sampling clock on 120 frames at 10 fps,
+        // with a 200 ms composition offset and an exclusive end boundary.
+        for(const unsigned period:{1000u,5000u}){
+            for(const std::int64_t origin:{0ll,2000000ll}){
+                for(const std::uint64_t duration:{0ull,120000000ull}){
+                    media::VideoSamplingClock clock(period,2048,duration);
+                    for(int i=0;i<120;++i){
+                        const auto point=clock.observe(origin+static_cast<std::int64_t>(i)*1000000);
+                        if(point)require(point->nominal_ms==point->actual_ms,"Relative sampling timestamp");
+                    }
+                    require(clock.count()==(period==1000?12u:3u),"Offset sampling count");
+                    if(duration)require(!clock.observe(origin+120000000),"Exclusive end sampled");
+                }
+            }
+        }
+        media::VideoSamplingClock short_clock(1000,2048,20000000);
+        for(int i=0;i<20;++i)static_cast<void>(short_clock.observe(2000000+i*1000000ll));
+        require(short_clock.count()==2&&!short_clock.observe(22000000),"Short clip endpoint");
+        media::VideoSamplingClock invalid_clock(1000,2048);
+        static_cast<void>(invalid_clock.observe(2000000));
+        reject([&]{static_cast<void>(invalid_clock.observe(1000000));});
+        reject([&]{static_cast<void>(invalid_clock.observe(18000000));});
+        media::VideoSamplingClock bounded_clock(1000,1);
+        static_cast<void>(bounded_clock.observe(0));
+        reject([&]{static_cast<void>(bounded_clock.observe(10000000));});
         std::vector<std::byte> bytes(4+3*media::video_sample_wire_bytes);
         media::wire_write(bytes,0,3);
         for(unsigned i=0;i<3;++i){
