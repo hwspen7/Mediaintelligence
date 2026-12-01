@@ -105,12 +105,16 @@ std::size_t decode_video_samples(std::span<const std::byte> request,std::span<st
     ComPtr<IStream> stream;stream.Attach(new media_worker::VideoStream(source));
     std::array<char,12> header{};ULONG got{};
     check(stream->Read(header.data(),static_cast<ULONG>(header.size()),&got),"Read video header");
-    if(got!=header.size()||header[4]!='f'||header[5]!='t'||header[6]!='y'||header[7]!='p')
-        throw std::invalid_argument("Only ISO BMFF video is supported");
+    if(got!=header.size())throw std::invalid_argument("Truncated video container header");
+    const bool iso=header[4]=='f'&&header[5]=='t'&&header[6]=='y'&&header[7]=='p';
+    const bool ebml=static_cast<unsigned char>(header[0])==0x1a&&
+        static_cast<unsigned char>(header[1])==0x45&&static_cast<unsigned char>(header[2])==0xdf&&
+        static_cast<unsigned char>(header[3])==0xa3;
+    if(!iso&&!ebml)throw std::invalid_argument("Only ISO BMFF and EBML video containers are allowed");
     LARGE_INTEGER zero{};check(stream->Seek(zero,STREAM_SEEK_SET,nullptr),"Rewind video");
     ComPtr<IMFByteStream> bytes;check(MFCreateMFByteStreamOnStream(stream.Get(),bytes.GetAddressOf()),"Wrap inherited stream");
     ComPtr<IMFAttributes> byte_attributes;check(bytes.As(&byte_attributes),"Video stream attributes");
-    check(byte_attributes->SetString(MF_BYTESTREAM_CONTENT_TYPE,L"video/mp4"),"Set video MIME");
+    check(byte_attributes->SetString(MF_BYTESTREAM_CONTENT_TYPE,iso?L"video/mp4":L"video/x-matroska"),"Set video MIME");
     ComPtr<IMFAttributes> attributes;check(MFCreateAttributes(attributes.GetAddressOf(),4),"Video reader attributes");
     check(attributes->SetUINT32(MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING,TRUE),"CPU color conversion");
     check(attributes->SetUINT32(MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS,FALSE),"Disable hardware transforms");
