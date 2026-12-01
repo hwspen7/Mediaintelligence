@@ -4,6 +4,7 @@
 #include "media/video_sampling_clock.hpp"
 #include "media/video_geometry.hpp"
 #include "media/video_rgb_surface.hpp"
+#include "media/video_yuv_surface.hpp"
 #include <mferror.h>
 #include <string>
 #include "media/binary_protocol.hpp"
@@ -42,15 +43,84 @@ media::VideoGeometry native_geometry(IMFMediaType* type){
     UINT32 w{},h{};check(MFGetAttributeSize(type,MF_MT_FRAME_SIZE,&w,&h),"Native video geometry");
     return media::video_geometry(w,h,aperture(type));
 }
-media::VideoGeometry output_geometry(IMFMediaType* type,const media::VideoGeometry& native){
+media::VideoGeometry output_geometry(IMFMediaType* type,const media::VideoGeometry& native,const GUID& expected_format){
     UINT32 w{},h{};check(MFGetAttributeSize(type,MF_MT_FRAME_SIZE,&w,&h),"Video frame geometry");
     GUID format{};check(type->GetGUID(MF_MT_SUBTYPE,&format),"Video frame format");
-    if(format!=MFVideoFormat_RGB32)throw std::runtime_error("Unexpected video format");
+    if(format!=expected_format)throw std::runtime_error("Unexpected video format");
     try{return media::video_output_geometry(w,h,aperture(type),native);}
     catch(const std::exception& e){
         throw std::runtime_error(std::string(e.what())+" (native "+std::to_string(native.width)+"x"+
             std::to_string(native.height)+", output "+std::to_string(w)+"x"+std::to_string(h)+")");
     }
+}
+// The compressed stream's explicit color metadata describes its original
+// YUV samples. If unspecified, use decoded metadata, then the documented
+// SD/HD matrix convention and limited-range YUV default.
+UINT32 color_attribute(IMFMediaType* native,IMFMediaType* current,REFGUID key){
+    UINT32 value{};
+    if(SUCCEEDED(native->GetUINT32(key,&value))&&value)return value;
+    value=0;
+    if(SUCCEEDED(current->GetUINT32(key,&value)))return value;
+    return 0;
+}
+media::VideoYuvColor yuv_color(IMFMediaType* native,IMFMediaType* current,const media::VideoGeometry& geometry){
+    using media::VideoYuvMatrix;using media::VideoYuvRange;
+    const auto matrix=color_attribute(native,current,MF_MT_YUV_MATRIX);
+    const auto range=color_attribute(native,current,MF_MT_VIDEO_NOMINAL_RANGE);
+    auto m=geometry.visible.height<=576?VideoYuvMatrix::bt601:VideoYuvMatrix::bt709;
+    switch(matrix){
+        case MFVideoTransferMatrix_Unknown:break;
+        case MFVideoTransferMatrix_BT601:m=VideoYuvMatrix::bt601;break;
+        case MFVideoTransferMatrix_BT709:m=VideoYuvMatrix::bt709;break;
+        case MFVideoTransferMatrix_BT2020_10:
+        case MFVideoTransferMatrix_BT2020_12:m=VideoYuvMatrix::bt2020;break;
+        default:throw std::runtime_error("Unsupported VP9 YUV matrix "+std::to_string(matrix));
+    }
+    auto r=VideoYuvRange::limited;
+    switch(range){
+        case MFNominalRange_Unknown:case MFNominalRange_16_235:break;
+        case MFNominalRange_0_255:r=VideoYuvRange::full;break;
+        default:throw std::runtime_error("Unsupported VP9 nominal range "+std::to_string(range));
+    }
+    return {m,r};
+}
+void samples_from_nv12(IMFSample* sample,IMFMediaType* native,IMFMediaType* current,
+    const media::VideoGeometry& geometry,std::span<std::byte> item){
+    const auto w=geometry.width,h=geometry.height;
+    const auto color=yuv_color(native,current,geometry);
+    ComPtr<IMFMediaBuffer> buffer;
+    check(sample->ConvertToContiguousBuffer(buffer.GetAddressOf()),"NV12 frame buffer");
+    const auto emit=[&](std::span<const std::byte> bytes,std::size_t pitch){
+        const auto grid=media::video_nv12_grid(bytes,pitch,geometry,color);
+        media::wire_write(item,8,geometry.visible.width);
+        media::wire_write(item,12,geometry.visible.height);
+        std::copy(grid.begin(),grid.end(),item.begin()+16);
+    };
+    // IMF2DBuffer supplies a documented tightly packed representation;
+    // avoid guessing the UV offset of a padded decoder allocation.
+    ComPtr<IMF2DBuffer> two_d;
+    const auto query=buffer.As(&two_d);
+    if(SUCCEEDED(query)){
+        DWORD length{};
+        check(two_d->GetContiguousLength(&length),"NV12 packed length");
+        const auto expected=static_cast<std::uint64_t>(w)*h*3/2;
+        if((w&1u)||(h&1u)||length!=expected||length>64u*1024u*1024u)
+            throw std::runtime_error("Unexpected NV12 packed extent");
+        std::vector<std::byte> bytes(length);
+        check(two_d->ContiguousCopyTo(reinterpret_cast<BYTE*>(bytes.data()),length),"Copy NV12 planes");
+        emit(bytes,w);
+        return;
+    }
+    if(query!=E_NOINTERFACE)check(query,"Query NV12 2D buffer");
+    BYTE* data{};DWORD maximum{},length{};
+    check(buffer->Lock(&data,&maximum,&length),"Lock NV12 buffer");
+    struct Unlock{IMFMediaBuffer* buffer;~Unlock(){buffer->Unlock();}} unlock{buffer.Get()};
+    if(!data||length>maximum||length>64u*1024u*1024u)throw std::runtime_error("Invalid NV12 buffer");
+    UINT32 stride_bits{};LONG stride{};
+    if(SUCCEEDED(current->GetUINT32(MF_MT_DEFAULT_STRIDE,&stride_bits)))stride=std::bit_cast<LONG>(stride_bits);
+    else check(MFGetStrideForBitmapInfoHeader(MFVideoFormat_NV12.Data1,w,&stride),"NV12 pitch");
+    if(stride<=0)throw std::runtime_error("Invalid NV12 pitch");
+    emit({reinterpret_cast<const std::byte*>(data),length},static_cast<std::size_t>(stride));
 }
 void samples_from_rgb(IMFSample* sample,IMFMediaType* type,const media::VideoGeometry& geometry,std::span<std::byte> item){
     const auto w=geometry.width,h=geometry.height;
@@ -140,14 +210,16 @@ std::size_t decode_video_samples(std::span<const std::byte> request,std::span<st
     if(subtype!=MFVideoFormat_H264&&subtype!=MFVideoFormat_HEVC&&
        subtype!=MFVideoFormat_HEVC_ES&&subtype!=MFVideoFormat_VP90&&subtype!=MFVideoFormat_AV1)
         throw std::runtime_error("Unsupported native video codec");
+    const bool explicit_yuv=subtype==MFVideoFormat_VP90;
+    const auto& output_format=explicit_yuv?MFVideoFormat_NV12:MFVideoFormat_RGB32;
     const auto declared=native_geometry(native.Get());
     media::VideoGeometryGuard geometry_guard;
     std::optional<media::VideoGeometry> geometry;
     ComPtr<IMFMediaType> requested;check(MFCreateMediaType(requested.GetAddressOf()),"Create video media type");
     check(requested->SetGUID(MF_MT_MAJOR_TYPE,MFMediaType_Video),"Set video type");
-    check(requested->SetGUID(MF_MT_SUBTYPE,MFVideoFormat_RGB32),"Set RGB32 type");
+    check(requested->SetGUID(MF_MT_SUBTYPE,output_format),"Set CPU decoded format");
     const auto rgb_status=reader->SetCurrentMediaType(video_stream,nullptr,requested.Get());
-    if(FAILED(rgb_status))throw std::runtime_error("CPU codec/RGB negotiation failed, HRESULT "+
+    if(FAILED(rgb_status))throw std::runtime_error("CPU codec/output negotiation failed, HRESULT "+
         std::to_string(static_cast<std::uint32_t>(rgb_status)));
     ComPtr<IMFMediaType> current;
     check(reader->GetCurrentMediaType(video_stream,current.GetAddressOf()),"Read decoded video type");
@@ -179,12 +251,13 @@ std::size_t decode_video_samples(std::span<const std::byte> request,std::span<st
             geometry.reset();
         }
         if(sample){
-            if(!geometry)geometry=output_geometry(current.Get(),declared);
+            if(!geometry)geometry=output_geometry(current.Get(),declared,output_format);
             geometry_guard.observe(*geometry);
             if(const auto point=clock.observe(timestamp)){
                 auto item=response.subspan(4+static_cast<std::size_t>(clock.count()-1)*media::video_sample_wire_bytes,media::video_sample_wire_bytes);
                 media::wire_write(item,0,point->nominal_ms);media::wire_write(item,4,point->actual_ms);
-                samples_from_rgb(sample.Get(),current.Get(),*geometry,item);
+                if(explicit_yuv)samples_from_nv12(sample.Get(),native.Get(),current.Get(),*geometry,item);
+                else samples_from_rgb(sample.Get(),current.Get(),*geometry,item);
             }
         }
         if(flags&MF_SOURCE_READERF_ENDOFSTREAM){ended=true;break;}
