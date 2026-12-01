@@ -1,6 +1,7 @@
 // Isolated Linux process: replace SQLite's C allocator before initialization.
 #include "media/fingerprint_cache.hpp"
 #include <sqlite3.h>
+#include <algorithm>
 #include <chrono>
 #include <fstream>
 #include <iostream>

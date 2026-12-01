@@ -44,6 +44,28 @@ void print_settings(const media::SettingsSnapshot& s){
         <<"\nDatabase pages: "<<s.value.database_pages<<'\n';
 }
 int run(const std::vector<fs::path>& args) {
+    if(args.size()==2&&args[0]=="storage-probe"){
+        const auto storage=media::observe_storage_identity(args[1]);
+        const auto capacity=media::discover_storage(args[1]);
+        std::cout<<"{\"volume\":"<<storage.volume<<",\"topology_complete\":"
+            <<(storage.topology.complete?"true":"false")<<",\"available_bytes\":"<<capacity.available
+            <<",\"capacity_bytes\":"<<capacity.capacity<<",\"disks\":[";
+        bool first=true;
+        for(const auto& disk:storage.topology.disks){
+            if(!first)std::cout<<',';
+            first=false;
+            const char* medium="unknown";
+            switch(disk.medium){
+                case media::StorageMedium::rotating:medium="rotating";break;
+                case media::StorageMedium::solid_state:medium="solid_state";break;
+                case media::StorageMedium::nvme:medium="nvme";break;
+                case media::StorageMedium::unknown:break;
+            }
+            std::cout<<"{\"disk_number\":"<<disk.disk_number<<",\"medium\":\""<<medium<<"\"}";
+        }
+        std::cout<<"]}\n";
+        return 0;
+    }
     if((args.size()==7&&args[0]=="image-compare")||(args.size()==4&&args[0]=="image-compare-bmp")){
         const bool isolated=args.size()==7;
         fs::path worker;
@@ -172,6 +194,7 @@ int run(const std::vector<fs::path>& args) {
     std::cerr << "Usage:\n  media_cli scan <directory>\n"
               << "  media_cli image-compare <workspace> <worker> <worker-bytes> <worker-sha256> <left> <right>\n"
               << "  media_cli image-compare-bmp <workspace> <left> <right>\n"
+              << "  media_cli storage-probe <directory>\n"
               << "  media_cli workspace-settings <workspace>\n"
               << "  media_cli workspace-settings-set <workspace> <generation> <workers> <io-global> <io-volume> <pages>\n"
               << "  media_cli workspace-duplicates <workspace> <library>\n"
