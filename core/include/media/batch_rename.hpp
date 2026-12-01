@@ -42,11 +42,15 @@ void execute_batch_rename(const BatchPlan& plan, std::stop_token stop = {},
 void recover_batch_rename(const std::filesystem::path& journal, BatchGoal goal,
     std::stop_token stop = {}, BatchHook hook = nullptr,const RecoveryRequest* request = nullptr);
 #endif
+#ifdef MEDIA_ENABLE_INTERNAL_MUTATION
 void recover_approved_batch_rename(const std::filesystem::path& journal,BatchGoal goal,
     const RecoveryRequest& request,std::stop_token stop={},BatchHook hook=nullptr);
+#endif
 [[nodiscard]] std::string batch_rename_plan_digest(const BatchPlan& plan);
+#ifdef MEDIA_ENABLE_INTERNAL_MUTATION
 void execute_approved_batch_rename(const BatchPlan& plan,const MutationApproval& approval,
     std::stop_token stop={},BatchHook hook=nullptr);
+#endif
 [[nodiscard]] RecordedOperation execute_recorded_batch_rename(const BatchPlan& plan,
     const MutationApproval& approval,const EvidenceAnchor& expected,std::stop_token stop={},BatchHook hook=nullptr);
 [[nodiscard]] RecordedOperation recover_recorded_batch_rename(const std::filesystem::path& journal,

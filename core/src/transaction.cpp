@@ -1156,6 +1156,7 @@ void recover_transfer(const fs::path& input,TransferGoal goal,std::stop_token st
     recover_transfer_impl(input,goal,stop,hook,request);
 }
 #endif
+#ifdef MEDIA_ENABLE_INTERNAL_MUTATION
 void recover_approved_batch_rename(const fs::path& journal,BatchGoal goal,const RecoveryRequest& request,std::stop_token stop,BatchHook hook){
     recover_batch_impl(journal,goal,stop,hook,&request);
 }
@@ -1170,6 +1171,7 @@ void execute_approved_batch_rename(const BatchPlan& plan,const MutationApproval&
     const RecoveryRequest request{approval.receipt_directory,approval.request_id,approval.expected_plan_sha256,approval.action};
     execute_batch_impl(plan,stop,hook,&request);
 }
+#endif
 OperationEvidence inspect_operation_evidence(const fs::path& input,const std::string& id) {
 #ifdef _WIN32
     try {
@@ -1303,6 +1305,7 @@ RecordedOperation record_after(const fs::path& directory,const std::string& id,
     // Verify before the mutation. A concurrent history change between this
     // check and enrollment is detected by the append, never overwritten.
     verify_operation_chain(directory,expected);
+    if(expected.count>=4096)throw std::runtime_error("Evidence history capacity exhausted before mutation");
     execute();
     try{return {true,append_operation_evidence(directory,expected,id),{}};}
     catch(const std::exception& e){return {false,expected,e.what()};}
@@ -1312,25 +1315,27 @@ RecordedOperation record_after(const fs::path& directory,const std::string& id,
 RecordedOperation execute_recorded_transfer(const TransferPlan& plan,const MutationApproval& approval,
     const EvidenceAnchor& expected,std::stop_token stop,TransferHook hook){
     return record_after(approval.receipt_directory,approval.request_id,expected,[&]{
-        execute_approved_transfer(plan,approval,stop,hook);
+        const RecoveryRequest request{approval.receipt_directory,approval.request_id,approval.expected_plan_sha256,approval.action};
+        execute_transfer_impl(plan,stop,hook,&request);
     });
 }
 RecordedOperation execute_recorded_batch_rename(const BatchPlan& plan,const MutationApproval& approval,
     const EvidenceAnchor& expected,std::stop_token stop,BatchHook hook){
     return record_after(approval.receipt_directory,approval.request_id,expected,[&]{
-        execute_approved_batch_rename(plan,approval,stop,hook);
+        const RecoveryRequest request{approval.receipt_directory,approval.request_id,approval.expected_plan_sha256,approval.action};
+        execute_batch_impl(plan,stop,hook,&request);
     });
 }
 RecordedOperation recover_recorded_transfer(const fs::path& journal,TransferGoal goal,
     const RecoveryRequest& request,const EvidenceAnchor& expected,std::stop_token stop,TransferHook hook){
     return record_after(request.receipt_directory,request.request_id,expected,[&]{
-        recover_approved_transfer(journal,goal,request,stop,hook);
+        recover_transfer_impl(journal,goal,stop,hook,&request);
     });
 }
 RecordedOperation recover_recorded_batch_rename(const fs::path& journal,BatchGoal goal,
     const RecoveryRequest& request,const EvidenceAnchor& expected,std::stop_token stop,BatchHook hook){
     return record_after(request.receipt_directory,request.request_id,expected,[&]{
-        recover_approved_batch_rename(journal,goal,request,stop,hook);
+        recover_batch_impl(journal,goal,stop,hook,&request);
     });
 }
 

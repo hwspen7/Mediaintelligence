@@ -38,8 +38,10 @@ void execute_transfer(const TransferPlan& plan, std::stop_token stop = {}, Trans
 void recover_transfer(const std::filesystem::path& journal, TransferGoal goal,
     std::stop_token stop = {}, TransferHook hook = nullptr,const RecoveryRequest* request = nullptr);
 #endif
+#ifdef MEDIA_ENABLE_INTERNAL_MUTATION
 void recover_approved_transfer(const std::filesystem::path& journal,TransferGoal goal,
     const RecoveryRequest& request,std::stop_token stop={},TransferHook hook=nullptr);
+#endif
 // A quarantine is a same-volume relocation into an existing trusted directory.
 // The caller supplies a unique destination and journal; undo uses recover_transfer.
 [[nodiscard]] TransferPlan plan_quarantine(const std::filesystem::path& source,
@@ -48,8 +50,10 @@ void recover_approved_transfer(const std::filesystem::path& journal,TransferGoal
 // Matching copy is content evidence only, not proof of destination ownership.
 [[nodiscard]] TransferState inspect_transfer(const std::filesystem::path& journal);
 [[nodiscard]] std::string transfer_plan_digest(const TransferPlan& plan);
+#ifdef MEDIA_ENABLE_INTERNAL_MUTATION
 void execute_approved_transfer(const TransferPlan& plan,const MutationApproval& approval,
     std::stop_token stop={},TransferHook hook=nullptr);
+#endif
 [[nodiscard]] RecordedOperation execute_recorded_transfer(const TransferPlan& plan,
     const MutationApproval& approval,const EvidenceAnchor& expected,std::stop_token stop={},TransferHook hook=nullptr);
 [[nodiscard]] RecordedOperation recover_recorded_transfer(const std::filesystem::path& journal,

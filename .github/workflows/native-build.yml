@@ -25,7 +25,7 @@ jobs:
       - name: Build release-only mutation boundary
         run: cmake -S . -B build/release-only -DBUILD_TESTING=OFF -DCMAKE_BUILD_TYPE=Release
       - name: Compile release-only targets
-        run: cmake --build build/release-only --config Release --target media_cli --parallel
+        run: cmake --build build/release-only --config Release --target media_cli media_release_boundary --parallel
       - name: Generate native dependency evidence
         shell: bash
         run: |
