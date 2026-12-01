@@ -111,3 +111,12 @@ if(BUILD_TESTING)
   add_test(NAME benchmark_smoke COMMAND media_benchmark 512)
   set_tests_properties(benchmark_smoke PROPERTIES TIMEOUT 90)
 endif()
+
+# Direct configured dependencies, not a transitive runtime inventory.
+if(WIN32)
+  set(MEDIA_COMPONENTS "Windows CNG|OS managed\nWindows SQLite|OS managed\nWindows DPAPI|OS managed\nWindows Advapi32|OS managed\nWindows Psapi|OS managed\n")
+else()
+  set(MEDIA_COMPONENTS "OpenSSL Crypto|${OPENSSL_VERSION}\nSQLite|${SQLite3_VERSION}\n")
+endif()
+file(WRITE "${CMAKE_BINARY_DIR}/native-dependencies.txt"
+  "Compiler|${CMAKE_CXX_COMPILER_ID} ${CMAKE_CXX_COMPILER_VERSION}\nCMake|${CMAKE_VERSION}\nThreads|OS managed\n${MEDIA_COMPONENTS}")

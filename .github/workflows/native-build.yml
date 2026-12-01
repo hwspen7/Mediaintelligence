@@ -22,6 +22,21 @@ jobs:
         run: cmake --build --preset native --parallel
       - name: Test
         run: ctest --preset native
+      - name: Generate native dependency evidence
+        shell: bash
+        run: |
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            artifact=build/native/Release/media_cli.exe
+          else
+            artifact=build/native/media_cli
+          fi
+          python tools/dependency_report.py --manifest build/native/native-dependencies.txt --artifact "$artifact" --requirements requirements.txt --commit "$GITHUB_SHA" --output build/dependency-evidence
+      - name: Retain dependency evidence
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: dependency-evidence-${{ matrix.os }}
+          path: build/dependency-evidence
+          if-no-files-found: error
   sanitizers:
     runs-on: ubuntu-latest
     steps:
@@ -62,6 +77,8 @@ jobs:
           (p/"gif").write_bytes(b"GIF89a\x02\x00\x03\x00\x00\x00\x00")
           (p/"webp").write_bytes(b"RIFF\x16\x00\x00\x00WEBPVP8X\x0a\x00\x00\x00"+bytes(10))
           (p/"feature").write_bytes(bytes.fromhex("0000803f00000040"))
+          import struct
+          (p/"bmp").write_bytes(struct.pack("<2sIHHI", b"BM",58,0,0,54)+struct.pack("<IiiHHIIiiII",40,1,1,1,24,0,4,0,0,0,0)+bytes([0,0,255,0]))
           PY
       - name: Coverage-guided fuzz smoke
         env:
