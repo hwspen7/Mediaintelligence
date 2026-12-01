@@ -127,7 +127,7 @@ int main(int argc,char** argv){
             const auto page_seconds=seconds(start);
             std::cout<<"{\"files\":"<<count<<",\"groups\":"<<groups<<",\"members\":"<<total
                      <<",\"compute_seconds\":"<<compute_seconds<<",\"page_seconds\":"<<page_seconds
-                     <<",\"peak_rss_bytes\":"<<peak_rss_bytes()<<"}\\n";
+                     <<",\"peak_rss_bytes\":"<<peak_rss_bytes()<<"}\n";
             return 0;
         }
         const auto inventory=media::scan(library);
