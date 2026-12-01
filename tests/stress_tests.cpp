@@ -122,7 +122,7 @@ void edge_cases(const fs::path& root) {
         try { static_cast<void>(media::fingerprint(root / "dir-link" / "subdirectory" / "item.jpg")); }
         catch (const std::exception&) { ancestor_rejected = true; }
         require(ancestor_rejected, "Ancestor symlink file accepted");
-    } else std::cout << "Directory symlink fixture unavailable: " << dir_link_error.message() << '\\n';
+    } else std::cout << "Directory symlink fixture unavailable: " << dir_link_error.message() << '\n';
     fs::create_directory(root / "occupied.jpg");
     require(!media::plan_renames({{a, "occupied.jpg"}}).valid(), "Directory collision");
     std::error_code ec;
