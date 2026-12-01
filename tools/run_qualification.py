@@ -156,7 +156,7 @@ def quick(session, with_ai):
         session.save()
 
 
-def media_runtime(session, native_ffmpeg=None):
+def media_runtime(session, native_ffmpeg=None, require_codecs=False, image_corpus=None):
     if os.name != "nt":
         raise RuntimeError("Native media runtime profile requires Windows")
     session.run("media-targeted-unit", ["ctest", "--test-dir", session.build, "-C", "Release",
@@ -187,6 +187,49 @@ def media_runtime(session, native_ffmpeg=None):
                     raise ValueError("Native media qualification evidence incomplete")
                 return data
             session.validate(f"native-media-{isolation}-oracle", verify_report)
+        for isolation in ("restricted", "appcontainer"):
+            result = session.path / f"advanced-media-{isolation}.json"
+            command = [sys.executable, "tools/verify_advanced_media.py", "--cli", cli,
+                       "--worker", worker, "--ffmpeg", native_ffmpeg, "--scratch", session.temp,
+                       "--output", result, "--isolation", isolation]
+            if require_codecs:
+                command.append("--require-codecs")
+            session.run(f"advanced-media-{isolation}", command, 7200)
+            def verify_advanced():
+                data = json.loads(result.read_text(encoding="utf-8"))
+                if data.get("passed") is not True or data.get("isolation") != isolation:
+                    raise ValueError("Advanced video evidence incomplete")
+                if require_codecs and not data.get("all_codecs_passed"):
+                    raise ValueError("Required native codecs did not pass")
+                return data
+            session.validate(f"advanced-media-{isolation}-oracle", verify_advanced)
+        def compare_policies():
+            first, second = (json.loads((session.path / f"advanced-media-{policy}.json").read_text(encoding="utf-8"))
+                             for policy in ("restricted", "appcontainer"))
+            for name, case in first["cases"].items():
+                if case["status"] != second["cases"][name]["status"]:
+                    raise ValueError("Isolation changed advanced capability: " + name)
+                if case["status"] == "passed" and case["result"] != second["cases"][name]["result"]:
+                    raise ValueError("Isolation changed advanced result: " + name)
+            return {"identical_passed_results": True}
+        session.validate("advanced-media-policy-parity", compare_policies)
+    if image_corpus is None:
+        session.report.setdefault("not_run", []).append("independent labeled large image corpus")
+        session.save()
+    else:
+        dataset, pairs, provenance = image_corpus
+        result = session.path / "image-corpus.json"
+        session.run("image-corpus", [sys.executable, "tools/verify_image_corpus.py",
+                    "--cli", session.record_executable("media_cli"),
+                    "--worker", session.record_executable("media_bmp_worker"),
+                    "--dataset", dataset, "--pairs", pairs, "--provenance", provenance,
+                    "--scratch", session.temp, "--output", result, "--isolation", "appcontainer"], 86400)
+        def verify_corpus():
+            data = json.loads(result.read_text(encoding="utf-8"))
+            if not data.get("passed"):
+                raise ValueError("Independent image accuracy evidence failed")
+            return {k:v for k,v in data.items() if k!="observations"}
+        session.validate("image-corpus-oracle", verify_corpus)
 
 
 def scale(session, count, timeout):
@@ -248,6 +291,11 @@ def main():
     parser.add_argument("--with-ai", action="store_true", help="Provision signed ONNX SDK, pinned HNSW and isolated CPU Python dependencies")
     parser.add_argument("--native-media-ffmpeg", type=Path,
                         help="Explicit trusted FFmpeg fixture encoder for the Windows media profile")
+    parser.add_argument("--require-video-codecs", action="store_true",
+                        help="Require successful HEVC, VP9 and AV1 native decode in both isolation modes")
+    parser.add_argument("--image-corpus", type=Path, help="Read-only independently labeled image dataset root")
+    parser.add_argument("--image-pairs", type=Path, help="SHA-256-pinned labeled image pair CSV")
+    parser.add_argument("--image-provenance", help="Dataset release and label provenance")
     parser.add_argument("--jobs", type=int, default=4)
     parser.add_argument("--scale-files", type=int, choices=(100000, 1000000, 10000000), default=1000000)
     parser.add_argument("--scale-timeout", type=int, default=21600)
@@ -261,6 +309,15 @@ def main():
         args.native_media_ffmpeg = args.native_media_ffmpeg.resolve(strict=True)
         if not args.native_media_ffmpeg.is_file():
             parser.error("An explicit FFmpeg executable is required")
+    if args.require_video_codecs and args.native_media_ffmpeg is None:
+        parser.error("--require-video-codecs requires --native-media-ffmpeg")
+    image_corpus = None
+    image_args = (args.image_corpus, args.image_pairs, args.image_provenance)
+    if any(x is not None for x in image_args):
+        if args.profile != "media" or os.name != "nt" or not all(image_args):
+            parser.error("All image corpus arguments are required with the Windows media profile")
+        image_corpus = (args.image_corpus.resolve(strict=True), args.image_pairs.resolve(strict=True),
+                        args.image_provenance)
     if not 1 <= args.jobs <= 16 or not 1 <= args.workers <= 8 or not 60 <= args.scale_timeout <= 172800:
         parser.error("Invalid execution limits")
     if not math.isfinite(args.soak_hours) or not 0 < args.soak_hours <= 168:
@@ -287,7 +344,7 @@ def main():
         if args.profile == "quick":
             quick(session, args.with_ai)
         elif args.profile == "media":
-            media_runtime(session, args.native_media_ffmpeg)
+            media_runtime(session, args.native_media_ffmpeg, args.require_video_codecs, image_corpus)
         elif args.profile == "scale":
             scale(session, args.scale_files, args.scale_timeout)
         else:
