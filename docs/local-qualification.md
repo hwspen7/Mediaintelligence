@@ -48,3 +48,14 @@ run, plus actual private-file read and loopback network denial probes.
 A failed isolation probe is a failure, not a reason to downgrade.
 The `quick --with-ai` profile separately verifies decoded-image CPU
 embeddings against an independent area-resampling and PyTorch oracle.
+
+### Additional generated media transform gates
+
+The Windows `media` profile can additionally exercise image and video CLI decoding in both restricted-token and AppContainer modes using an explicitly trusted FFmpeg fixture encoder with libx264. FFmpeg is not the production decoder.
+
+```powershell
+$ffmpeg = (Get-Command ffmpeg -ErrorAction Stop).Source
+py -3.12 tools/run_qualification.py --profile media --scratch E:\Personal_Project\MediaIntelligence-Test --native-media-ffmpeg $ffmpeg --jobs 8
+```
+
+Without FFmpeg the generated transform checks are explicitly reported as not run; the existing pinned H.264 pixel, isolation and strict video gates remain mandatory. Generated evidence includes positive, negative, short-clip and malformed-input checks, source/executable digests and repeat-after-failure checks. No broad codec accuracy, general network denial or parent-crash profile cleanup is implied.
