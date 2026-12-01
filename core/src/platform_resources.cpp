@@ -4,10 +4,14 @@
 #include <limits>
 #include <stdexcept>
 #include <thread>
+#include <array>
+#include <cstddef>
+#include <cstring>
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
+#include <winioctl.h>
 #else
 #include <unistd.h>
 #endif
@@ -106,4 +110,84 @@ unsigned recommended_workers(const HardwareResources& hw,unsigned cap,std::uint6
     return static_cast<unsigned>(std::min<std::uint64_t>(
         std::min(cap,std::max(1u,hw.logical_processors)),memory));
 }
+StorageTopology discover_storage_topology(const std::filesystem::path& input){
+    const auto path=checked_absolute_path(input);
+    require_real_directory_chain(path);
+    StorageTopology result;
+#ifdef _WIN32
+    struct Handle{
+        HANDLE value=INVALID_HANDLE_VALUE;
+        ~Handle(){if(value!=INVALID_HANDLE_VALUE)CloseHandle(value);}
+    };
+    wchar_t mount[MAX_PATH+1]{},name[MAX_PATH+1]{};
+    if(!GetVolumePathNameW(path.c_str(),mount,static_cast<DWORD>(std::size(mount)))||
+       !GetVolumeNameForVolumeMountPointW(mount,name,static_cast<DWORD>(std::size(name))))
+        return result;
+    std::wstring volume(name);
+    if(volume.empty()||volume.back()!=L'\\')return result;
+    volume.pop_back();
+    Handle handle{CreateFileW(volume.c_str(),0,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,
+        nullptr,OPEN_EXISTING,0,nullptr)};
+    if(handle.value==INVALID_HANDLE_VALUE)return result;
+    constexpr std::size_t max_extents=64;
+    std::array<std::byte,offsetof(VOLUME_DISK_EXTENTS,Extents)+max_extents*sizeof(DISK_EXTENT)> data{};
+    DWORD returned{};
+    if(!DeviceIoControl(handle.value,IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS,nullptr,0,data.data(),
+        static_cast<DWORD>(data.size()),&returned,nullptr))return result;
+    DWORD count{};
+    if(returned<offsetof(VOLUME_DISK_EXTENTS,Extents))return result;
+    std::memcpy(&count,data.data(),sizeof(count));
+    if(!count||count>max_extents||returned<offsetof(VOLUME_DISK_EXTENTS,Extents)+count*sizeof(DISK_EXTENT))
+        return result;
+    for(DWORD i=0;i<count;++i){
+        DISK_EXTENT extent{};
+        std::memcpy(&extent,data.data()+offsetof(VOLUME_DISK_EXTENTS,Extents)+i*sizeof(extent),sizeof(extent));
+        if(std::ranges::any_of(result.disks,[&](const auto& disk){return disk.disk_number==extent.DiskNumber;}))continue;
+        PhysicalStorage disk{extent.DiskNumber,StorageMedium::unknown};
+        const auto device=L"\\\\.\\PhysicalDrive"+std::to_wstring(extent.DiskNumber);
+        Handle physical{CreateFileW(device.c_str(),0,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,
+            nullptr,OPEN_EXISTING,0,nullptr)};
+        if(physical.value!=INVALID_HANDLE_VALUE){
+            STORAGE_PROPERTY_QUERY query{};
+            query.QueryType=PropertyStandardQuery;
+            query.PropertyId=StorageAdapterProperty;
+            STORAGE_ADAPTER_DESCRIPTOR adapter{};
+            DWORD size{};
+            if(DeviceIoControl(physical.value,IOCTL_STORAGE_QUERY_PROPERTY,&query,sizeof(query),
+                &adapter,sizeof(adapter),&size,nullptr)&&
+                size>=offsetof(STORAGE_ADAPTER_DESCRIPTOR,BusType)+sizeof(adapter.BusType)&&
+                adapter.BusType==BusTypeNvme)
+                disk.medium=StorageMedium::nvme;
+            else {
+                query.PropertyId=StorageDeviceSeekPenaltyProperty;
+                DEVICE_SEEK_PENALTY_DESCRIPTOR penalty{};
+                if(DeviceIoControl(physical.value,IOCTL_STORAGE_QUERY_PROPERTY,&query,sizeof(query),
+                    &penalty,sizeof(penalty),&size,nullptr)&&size>=sizeof(penalty))
+                    disk.medium=penalty.IncursSeekPenalty?StorageMedium::rotating:StorageMedium::solid_state;
+            }
+        }
+        result.disks.push_back(disk);
+    }
+    result.complete=!result.disks.empty()&&std::ranges::all_of(result.disks,[](const auto& disk){
+        return disk.medium!=StorageMedium::unknown;
+    });
+#else
+    static_cast<void>(path);
+#endif
+    return result;
+}
+IoLimits recommended_io_limits(const HardwareResources& hw,const StorageTopology& topology,unsigned cap){
+    const auto global=recommended_workers(hw,cap);
+    unsigned per_volume=1;
+    if(topology.complete&&!topology.disks.empty()){
+        per_volume=4;
+        for(const auto& disk:topology.disks){
+            const auto limit=disk.medium==StorageMedium::nvme?4u:
+                disk.medium==StorageMedium::solid_state?2u:1u;
+            per_volume=std::min(per_volume,limit);
+        }
+    }
+    return {global,std::min(global,per_volume)};
+}
+
 }

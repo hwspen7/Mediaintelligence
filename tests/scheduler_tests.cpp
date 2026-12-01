@@ -101,6 +101,26 @@ void fifo_test() {
     require(first.load() != 0 && second.load() != 0 && scheduler.waiting() == 0,
             "FIFO queue did not drain");
 }
+void runtime_limits(){
+    media::IoScheduler scheduler(4,2);
+    const std::array<std::uint64_t,1> a{7},b{8};
+    auto first=scheduler.acquire(a),second=scheduler.acquire(a);
+    scheduler.update_limits(1,1);
+    std::atomic_bool admitted{};
+    std::jthread pending([&](std::stop_token stop){
+        try{auto lease=scheduler.acquire(b,stop);admitted.store(true);}
+        catch(const media::Cancelled&){}
+    });
+    wait_until([&]{return scheduler.waiting()==1;});
+    first={};
+    require(!admitted.load()&&scheduler.active()==1,"Shrink revoked lease or admitted too early");
+    scheduler.update_limits(2,1);
+    pending.join();
+    require(admitted.load(),"Limit increase did not wake waiter");
+    second={};
+    require(scheduler.active()==0,"Runtime limit leaked reservation");
+    must_fail([&]{scheduler.update_limits(1,2);});
+}
 void mutation_tests() {
     media::MutationGate gate;
     {
@@ -126,6 +146,7 @@ int main() {
         concurrent_budget();
         queue_tests();
         fifo_test();
+        runtime_limits();
         mutation_tests();
         std::cout << "I/O admission and mutation gate tests passed.\n";
         return 0;

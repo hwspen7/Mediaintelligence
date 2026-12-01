@@ -25,6 +25,13 @@ int main(){
         require(media::recommended_workers({64,1000,512,false},8,64)==4,"Memory-aware admission");
         require(media::recommended_workers({2,1000,1000,false},8,1)==2,"CPU-aware admission");
         require(media::recommended_workers({64,0,0,false})==1,"Unknown memory policy");
+        const media::HardwareResources ample{16,16ull<<30,8ull<<30,true};
+        require(media::recommended_io_limits(ample,{true,{{0,media::StorageMedium::nvme}}}).per_volume==4,"NVMe policy");
+        require(media::recommended_io_limits(ample,{true,{{0,media::StorageMedium::solid_state}}}).per_volume==2,"SSD policy");
+        require(media::recommended_io_limits(ample,{true,{{0,media::StorageMedium::nvme},{1,media::StorageMedium::rotating}}}).per_volume==1,"Mixed topology policy");
+        require(media::recommended_io_limits(ample,{}).per_volume==1,"Unknown topology policy");
+        const auto observed=media::discover_storage_topology(std::filesystem::temp_directory_path());
+        if(observed.complete)require(!observed.disks.empty(),"Empty complete topology");
         const auto hw=media::discover_hardware();
         require(hw.logical_processors>0,"Hardware detection");
         const auto storage=media::discover_storage(std::filesystem::temp_directory_path());

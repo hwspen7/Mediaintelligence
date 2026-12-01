@@ -3,6 +3,7 @@
 #include <filesystem>
 #include <string_view>
 #include <system_error>
+#include <vector>
 
 namespace media {
 enum class FaultKind { permission, capacity, missing, conflict, unavailable, io, unknown };
@@ -18,6 +19,21 @@ struct StorageResources {
     std::uintmax_t capacity{}, free{}, available{};
 };
 [[nodiscard]] StorageResources discover_storage(const std::filesystem::path& directory);
+enum class StorageMedium { unknown, rotating, solid_state, nvme };
+struct PhysicalStorage {
+    std::uint32_t disk_number{};
+    StorageMedium medium{};
+};
+struct StorageTopology {
+    bool complete{};
+    std::vector<PhysicalStorage> disks;
+};
+// Best-effort read-only Windows volume extent and device property query.
+// Unknown/unsupported/permission-denied devices remain unknown.
+[[nodiscard]] StorageTopology discover_storage_topology(const std::filesystem::path& directory);
+struct IoLimits { unsigned global{},per_volume{}; };
+[[nodiscard]] IoLimits recommended_io_limits(const HardwareResources& hardware,
+    const StorageTopology& topology,unsigned cap=8);
 void require_storage_capacity(const StorageResources& resources, std::uintmax_t required,
                               std::uintmax_t reserve = 0);
 // Conservative initial admission policy, not a live adaptive controller.

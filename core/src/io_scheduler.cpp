@@ -16,7 +16,7 @@ struct IoScheduler::Lease::Reservation {
 struct IoScheduler::State {
     State(unsigned global, unsigned volume, std::size_t waiters)
         : global_limit(global), volume_limit(volume), max_waiters(waiters) {}
-    const unsigned global_limit, volume_limit;
+    unsigned global_limit, volume_limit;
     const std::size_t max_waiters;
     mutable std::mutex mutex;
     std::condition_variable_any changed;
@@ -106,6 +106,16 @@ IoScheduler::Lease IoScheduler::acquire(std::span<const std::uint64_t> volumes,
     }
     remove_waiter();
     return Lease(state_, std::move(reservation));
+}
+void IoScheduler::update_limits(unsigned global,unsigned volume){
+    if(!global||global>64||!volume||volume>global)
+        throw std::invalid_argument("Invalid I/O admission limits");
+    {
+        std::lock_guard lock(state_->mutex);
+        state_->global_limit=global;
+        state_->volume_limit=volume;
+    }
+    state_->changed.notify_all();
 }
 unsigned IoScheduler::active() const {
     std::lock_guard lock(state_->mutex);

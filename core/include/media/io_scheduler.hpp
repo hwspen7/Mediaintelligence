@@ -32,6 +32,8 @@ public:
                          std::size_t max_waiters = 128);
     [[nodiscard]] Lease acquire(std::span<const std::uint64_t> volumes,
                                 std::stop_token stop = {}) const;
+    // Shrink without revoking active leases; no further admission until under limit.
+    void update_limits(unsigned global_limit,unsigned volume_limit);
     [[nodiscard]] unsigned active() const;
     [[nodiscard]] unsigned peak() const;
     [[nodiscard]] std::size_t waiting() const;

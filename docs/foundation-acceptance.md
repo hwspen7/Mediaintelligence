@@ -12,8 +12,8 @@ No component is production-certified solely because its CI passes. The table dis
 | Global resources | Shared buffer and volume admission, copy buffer reservation, global 64-worker admission for native parallel groups | Process-wide RSS, handle and third-party thread limits |
 | Integrity | Digest-pinned artifact validation and primary-stream identity audit | Integrate operation-wide authenticated audit records |
 | Database maintenance | Schema/integrity checks, scoped pruning, page and payload accounting, SQLite page quota, SQLITE_FULL rollback fixture, passive checkpoint and explicit VACUUM | Safe rebuild and physical disk quota/fault tests |
-| Hardware | Logical CPU, available/total memory, AVX2 capability, storage capacity | Physical device topology and media type detection |
-| Scheduling | CPU/memory-aware initial CLI worker selection | Live load feedback, physical disk scheduling |
+| Hardware | Logical CPU/memory/AVX2/capacity, best-effort Windows volume extents and NVMe/seek-penalty detection | Independent real-device tests, CPU cache topology and non-Windows device discovery |
+| Scheduling | CPU/memory and detected storage-aware CLI admission, safe runtime limit changes | Automatic live feedback, priority policy and shared physical-disk scheduling across volumes |
 | Diagnostics | Structured storage error classification | Structured task/transaction records and privacy policy |
 | Tasks | Synchronized lifecycle, controlled parallel work-item admission, cooperative pause/resume/cancellation and in-flight completion accounting | Durable resume and integration with every engine |
 | Features | Content/model/preprocessing/dimension keyed SQLite BLOBs, atomic quota-bound batches, streaming exact top-k with deterministic ties | ANN index, physical quota, migration and real inference |
