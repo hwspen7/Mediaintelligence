@@ -239,6 +239,17 @@ std::vector<std::byte> exchange_worker(const std::filesystem::path& executable,
         WaitForSingleObject(process.value,5000);
         fail("Assign decoder job",error);
     }
+    // On every exceptional path after job assignment, stop the worker before
+    // releasing staged executable handles or deleting its profile.
+    struct WorkerCleanup {
+        HANDLE job,process;
+        ~WorkerCleanup(){
+            if(WaitForSingleObject(process,0)!=WAIT_OBJECT_0){
+                static_cast<void>(TerminateJobObject(job,1));
+                static_cast<void>(WaitForSingleObject(process,5000));
+            }
+        }
+    } cleanup{job.value,process.value};
     if(isolated)verify_container_process(process.value,profile.sid);
     const auto suspend_count=ResumeThread(thread.value);
     if(suspend_count==static_cast<DWORD>(-1))fail("Resume decoder worker");
