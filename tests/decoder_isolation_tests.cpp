@@ -141,6 +141,37 @@ int wmain(int argc,wchar_t** argv){
         std::cout<<"[strict] private file read denial"<<std::endl;
         require(media::decode_bmp_in_worker(abnormal,evidence,workspace.path,read_request,12,limits).rgb.size()==3,
             "AppContainer private read denial");
+        std::cout<<"[strict] private file write denial"<<std::endl;
+        read_request[0]=std::byte{10};
+        require(media::decode_bmp_in_worker(abnormal,evidence,workspace.path,read_request,12,limits).rgb.size()==3,
+            "AppContainer private write denial");
+        std::cout<<"[strict] child process denial"<<std::endl;
+        const std::array child_request{std::byte{11}};
+        require(media::decode_bmp_in_worker(abnormal,evidence,workspace.path,child_request,12,limits).rgb.size()==3,
+            "AppContainer child process denial");
+        std::cout<<"[strict] parent environment isolation"<<std::endl;
+        struct EnvironmentGuard {
+            std::wstring previous;
+            bool existed{};
+            EnvironmentGuard(){
+                const auto size=GetEnvironmentVariableW(L"MEDIAINTELLIGENCE_TEST_SECRET",nullptr,0);
+                if(size){
+                    previous.resize(size);
+                    const auto n=GetEnvironmentVariableW(L"MEDIAINTELLIGENCE_TEST_SECRET",previous.data(),size);
+                    require(n<size,"Read original environment fixture");
+                    previous.resize(n);existed=true;
+                }else existed=GetLastError()!=ERROR_ENVVAR_NOT_FOUND;
+                require(SetEnvironmentVariableW(L"MEDIAINTELLIGENCE_TEST_SECRET",L"synthetic-test-secret")!=FALSE,
+                    "Set environment fixture");
+            }
+            ~EnvironmentGuard(){SetEnvironmentVariableW(L"MEDIAINTELLIGENCE_TEST_SECRET",existed?previous.c_str():nullptr);}
+        };
+        {
+            EnvironmentGuard env;
+            const std::array env_request{std::byte{12}};
+            require(media::decode_bmp_in_worker(abnormal,evidence,workspace.path,env_request,12,limits).rgb.size()==3,
+                "AppContainer inherited private environment");
+        }
         std::cout<<"[strict] parent loopback positive control"<<std::endl;
         Network network;
         const auto port=network.listen_local();
