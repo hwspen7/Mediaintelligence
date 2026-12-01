@@ -9,6 +9,7 @@
 #include <string>
 
 namespace media {
+inline constexpr std::size_t file_read_block_bytes = 256 * 1024;
 struct FileIdentity {
     std::uint64_t volume{};
     std::array<std::uint8_t, 16> object{};

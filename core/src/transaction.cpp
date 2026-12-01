@@ -274,12 +274,16 @@ void validate_batch(const BatchPlan& plan) {
         throw std::runtime_error("Invalid batch size or preview");
     const auto journal = batch_journal(plan.journal);
     Names sources, targets, stages;
+    Names spelling;
     std::set<ObjectKey> objects;
     for (const auto& e : plan.entries) {
         for (const auto* p : {&e.source, &e.destination, &e.staging}) {
             if (safe_absolute(*p) != *p || !path_equal(p->parent_path(), journal.parent_path()) ||
                 path_equal(*p, journal))
                 throw std::runtime_error("Invalid batch path");
+            const auto [it, inserted] = spelling.insert(*p);
+            if (!inserted && it->native() != p->native())
+                throw std::runtime_error("Conflicting case spellings in batch");
         }
         if (path_equal(e.source, e.destination) ||
             e.source.extension() != e.destination.extension() ||
@@ -439,9 +443,12 @@ void drive_batch(const BatchPlan& plan, std::vector<Observation> found, BatchGoa
             if (hook) hook(BatchCheckpoint::staged, i);
         }
     }
+    found = observe_batch(plan, stop);
     for (std::size_t i = 0; i < found.size(); ++i) {
         batch_stop(stop);
         const auto& e = plan.entries[i];
+        if (!path_equal(found[i].path, e.staging))
+            throw std::runtime_error("Batch staging postcondition failed");
         batch_move(found[i], goal == BatchGoal::apply ? e.destination : e.source, stop);
         if (hook) hook(BatchCheckpoint::published, i);
     }

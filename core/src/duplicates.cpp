@@ -1,17 +1,26 @@
 #include "media/duplicates.hpp"
 #include "media/parallel.hpp"
 #include "media/fingerprint_cache.hpp"
+#include "media/resource_budget.hpp"
+#include <set>
 #include <algorithm>
 #include <map>
 #include <optional>
 
 namespace media {
 DuplicateReport find_exact_duplicates(const Inventory& inventory, unsigned workers,
-                                      std::stop_token stop, FingerprintCache* cache) {
+                                      std::stop_token stop, FingerprintCache* cache,
+                                      ResourceBudget* buffer_budget) {
     DuplicateReport report;
     report.issues = inventory.issues;
     if (inventory.cancelled || stop.stop_requested()) {
         report.cancelled = true;
+        return report;
+    }
+    ResourceBudget default_budget(16 * file_read_block_bytes);
+    auto& budget = buffer_budget ? *buffer_budget : default_budget;
+    if (budget.capacity() < 2 * file_read_block_bytes) {
+        report.issues.push_back({{}, "Buffer budget must accommodate two read blocks"});
         return report;
     }
     std::map<std::uintmax_t, std::vector<const MediaFile*>> by_size;
@@ -35,6 +44,7 @@ DuplicateReport find_exact_duplicates(const Inventory& inventory, unsigned worke
         completed = parallel_for(candidates.size(), workers, stop,
             [&](std::size_t index, std::stop_token token) {
                 try {
+                    auto lease = budget.acquire(file_read_block_bytes, token);
                     auto result = cache ? cache->get(candidates[index]->path, token) :
                             CachedFingerprint{fingerprint(candidates[index]->path, token), false};
                     auto value = std::move(result.fingerprint);
@@ -69,19 +79,19 @@ DuplicateReport find_exact_duplicates(const Inventory& inventory, unsigned worke
         if (files.size() < 2) continue;
         std::ranges::sort(files, {}, &VerifiedFile::path);
         std::vector<DuplicateGroup> partitions;
+        std::set<std::pair<std::uint64_t, std::array<std::uint8_t, 16>>> seen_objects;
         try {
             for (auto& file : files) {
                 if (stop.stop_requested()) throw Cancelled{};
+                const auto& id = file.fingerprint.identity;
+                if (!seen_objects.emplace(id.volume, id.object).second) {
+                    ++report.hardlink_aliases;
+                    continue;
+                }
                 bool matched = false;
                 for (auto& group : partitions) {
                     const auto& representative = group.files.front();
-                    if (std::ranges::any_of(group.files, [&](const auto& member) {
-                        return member.fingerprint.identity.same_object(file.fingerprint.identity);
-                    })) {
-                        ++report.hardlink_aliases;
-                        matched = true;
-                        break;
-                    }
+                    auto lease = budget.acquire(2 * file_read_block_bytes, stop);
                     if (equal_contents(representative.path, representative.fingerprint.identity,
                                        file.path, file.fingerprint.identity, stop)) {
                         group.files.push_back(std::move(file));

@@ -22,7 +22,7 @@
 
 namespace media {
 namespace {
-constexpr std::size_t block_size = 256 * 1024;
+constexpr std::size_t block_size = file_read_block_bytes;
 void check_stop(std::stop_token stop) {
     if (stop.stop_requested()) throw Cancelled{};
 }
