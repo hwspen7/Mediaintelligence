@@ -23,6 +23,7 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
+#include <aclapi.h>
 #endif
 
 namespace fs = std::filesystem;
@@ -557,15 +558,60 @@ DWORD read_block(HANDLE h, std::vector<std::byte>& buffer) {
         fail_os("Read transfer file");
     return count;
 }
+struct CopySecurity {
+    PSECURITY_DESCRIPTOR descriptor{};
+    PSID owner{}, group{};
+    PACL dacl{};
+    SECURITY_DESCRIPTOR_CONTROL control{};
+    CopySecurity(HANDLE handle) {
+        const auto status=GetSecurityInfo(handle,SE_FILE_OBJECT,
+            OWNER_SECURITY_INFORMATION|GROUP_SECURITY_INFORMATION|DACL_SECURITY_INFORMATION,
+            &owner,&group,&dacl,nullptr,&descriptor);
+        if(status!=ERROR_SUCCESS) {
+            if(descriptor)LocalFree(descriptor);
+            SetLastError(status);
+            fail_os("Inspect copy security");
+        }
+        DWORD revision{};
+        if(!owner||!group||!dacl||!GetSecurityDescriptorControl(descriptor,&control,&revision)){
+            LocalFree(descriptor);
+            throw std::runtime_error("Unsupported copy security descriptor");
+        }
+    }
+    ~CopySecurity(){if(descriptor)LocalFree(descriptor);}
+    CopySecurity(const CopySecurity&)=delete;
+    CopySecurity& operator=(const CopySecurity&)=delete;
+};
+void require_matching_copy_security(HANDLE source,HANDLE target) {
+    const CopySecurity a(source),b(target);
+    if(!EqualSid(a.owner,b.owner)||!EqualSid(a.group,b.group)||
+       ((a.control^b.control)&SE_DACL_PROTECTED)||a.dacl->AclRevision!=b.dacl->AclRevision||
+       a.dacl->AceCount!=b.dacl->AceCount)
+        throw std::runtime_error("Copy would change owner, group or access control");
+    for(DWORD i=0;i<a.dacl->AceCount;++i){
+        void* left{};void* right{};
+        if(!GetAce(a.dacl,i,&left)||!GetAce(b.dacl,i,&right))fail_os("Inspect copy access entry");
+        const auto* first=static_cast<const ACE_HEADER*>(left);
+        const auto* second=static_cast<const ACE_HEADER*>(right);
+        if(first->AceSize!=second->AceSize||std::memcmp(left,right,first->AceSize)!=0)
+            throw std::runtime_error("Copy would change access control");
+    }
+}
 void verified_copy(const TransferPlan& plan, HANDLE source, std::stop_token stop, TransferHook hook) {
     require_plain_copy_source(source, plan.source);
     require_storage_capacity(discover_storage(plan.staging.parent_path()), plan.fingerprint.identity.size);
     auto buffer_reservation = shared_buffer_budget().acquire(2 * file_read_block_bytes, stop);
-    FILETIME created{}, accessed{}, modified{};
-    if (!GetFileTime(source, &created, &accessed, &modified)) fail_os("Read source timestamps");
+    FILE_BASIC_INFO source_basic{};
+    if (!GetFileInformationByHandleEx(source,FileBasicInfo,&source_basic,sizeof(source_basic)))
+        fail_os("Read source metadata");
+    constexpr DWORD supported_attributes = FILE_ATTRIBUTE_NORMAL | FILE_ATTRIBUTE_ARCHIVE |
+        FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_NOT_CONTENT_INDEXED;
+    if(source_basic.FileAttributes & ~supported_attributes)
+        throw std::runtime_error("Unsupported source attributes");
     auto target = opened(CreateFileW(plan.staging.c_str(), GENERIC_READ | GENERIC_WRITE | DELETE,
         0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN, nullptr),
         "Create exclusive staging file");
+    require_matching_copy_security(source,target.value);
     std::vector<std::byte> left(file_read_block_bytes), right(file_read_block_bytes);
     std::uint64_t total{};
     for (;;) {
@@ -597,7 +643,19 @@ void verified_copy(const TransferPlan& plan, HANDLE source, std::stop_token stop
     if (total != plan.fingerprint.identity.size || query(source, true) != plan.fingerprint.identity ||
         query(target.value, true).size != total)
         throw std::runtime_error("Copy identity or size changed");
-    if (!SetFileTime(target.value, &created, &accessed, &modified)) fail_os("Set copy timestamps");
+    FILE_BASIC_INFO desired=source_basic;
+    desired.ChangeTime.QuadPart=0;
+    if(!SetFileInformationByHandle(target.value,FileBasicInfo,&desired,sizeof(desired)))
+        fail_os("Set copy metadata");
+    FILE_BASIC_INFO observed{};
+    if(!GetFileInformationByHandleEx(target.value,FileBasicInfo,&observed,sizeof(observed)))
+        fail_os("Verify copy metadata");
+    if(observed.CreationTime.QuadPart!=source_basic.CreationTime.QuadPart||
+       observed.LastWriteTime.QuadPart!=source_basic.LastWriteTime.QuadPart||
+       observed.LastAccessTime.QuadPart!=source_basic.LastAccessTime.QuadPart||
+       observed.FileAttributes!=source_basic.FileAttributes)
+        throw std::runtime_error("Copy metadata verification failed");
+    require_matching_copy_security(source,target.value);
     if (!FlushFileBuffers(target.value)) fail_os("Flush staging metadata");
     if (hook) hook(TransferCheckpoint::staging_verified, total);
     batch_stop(stop);

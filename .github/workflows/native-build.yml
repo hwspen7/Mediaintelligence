@@ -13,7 +13,9 @@ jobs:
         os: [windows-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
       - name: Configure
         run: cmake --preset native
       - name: Build
@@ -23,7 +25,9 @@ jobs:
   sanitizers:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
       - name: Configure AddressSanitizer and UndefinedBehaviorSanitizer
         run: >-
           cmake -S . -B build/sanitized -DCMAKE_BUILD_TYPE=Debug
@@ -37,3 +41,30 @@ jobs:
           ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
           UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
         run: ctest --test-dir build/sanitized --output-on-failure --repeat until-fail:3
+  fuzz:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Configure instrumented fuzz target
+        run: cmake -S . -B build/fuzz -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTING=OFF -DMEDIA_BUILD_FUZZER=ON
+      - name: Build
+        run: cmake --build build/fuzz --target media_fuzz --parallel
+      - name: Seed corpus
+        run: |
+          mkdir -p build/corpus
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("build/corpus")
+          (p/"jpeg").write_bytes(bytes.fromhex("ffd8ffc0000b080003000201011100"))
+          (p/"gif").write_bytes(b"GIF89a\x02\x00\x03\x00\x00\x00\x00")
+          (p/"webp").write_bytes(b"RIFF\x16\x00\x00\x00WEBPVP8X\x0a\x00\x00\x00"+bytes(10))
+          (p/"feature").write_bytes(bytes.fromhex("0000803f00000040"))
+          PY
+      - name: Coverage-guided fuzz smoke
+        env:
+          ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
+          UBSAN_OPTIONS: halt_on_error=1
+        run: build/fuzz/media_fuzz build/corpus -max_total_time=20 -max_len=65536 -rss_limit_mb=1024 -timeout=5 -seed=1729

@@ -1,0 +1,26 @@
+# Foundation acceptance matrix
+
+No component is production-certified solely because its CI passes. The table distinguishes implemented mechanisms from unresolved release gates.
+
+| Domain | Implemented mechanism | Remaining gate |
+| --- | --- | --- |
+| Trusted workspace | Exclusive private directory creation; protected Windows user/SYSTEM DACL or Linux owner-only mode | Integrate all app-owned stores; reopen validation and hostile parent defense |
+| Transaction history | DPAPI path-bound immutable intents and recovery catalog | Durable authenticated history and rollback/replay resistance |
+| Decoder isolation | Digest-pinned worker, Windows Job Object, no inherited handles, timeout and cancellation | Restricted identity, filesystem and network isolation, real decoder IPC |
+| Metadata | Primary stream bytes, timestamp/attribute verification, reject mismatching owner/group/DACL and named streams | Full NTFS stream, SACL, extended attribute and archival copy policy |
+| Storage faults | Capacity preflight, native error classification and fail-closed write checks | Actual full volume, device removal, ACL and I/O fault integration tests |
+| Global resources | Shared buffer and volume admission for duplicate scans, copy buffer reservation | Process-wide RSS, handle and thread limits across all engines |
+| Integrity | Digest-pinned artifact validation and primary-stream identity audit | Integrate operation-wide authenticated audit records |
+| Database maintenance | Schema and integrity checks, scoped bounded feature pruning | Rebuild, checkpoint policy, compaction, crash/disk-full tests |
+| Hardware | Logical CPU, available/total memory, AVX2 capability, storage capacity | Physical device topology and media type detection |
+| Scheduling | CPU/memory-aware initial CLI worker selection | Live load feedback, physical disk scheduling |
+| Diagnostics | Structured storage error classification | Structured task/transaction records and privacy policy |
+| Tasks | Synchronized lifecycle, progress and cancellation | Cooperative pause integration and durable resume |
+| Features | Content/model/preprocessing/dimension keyed SQLite BLOBs | ANN index, quota, migration and real inference |
+| Model integrity | Trusted expected size and SHA-256 check | Signed provenance, secure model loader, format/operator limits |
+| Numerics | Bounded finite feature validation, stable norm/cosine, canonical encoding | Inference integration and independent numerical corpus |
+| Fuzzing | Coverage-guided image-header and feature payload smoke target | Long-running campaigns and full decoder fuzzing |
+| Benchmarking | Generated file fixture, exact group oracle, cold/warm timings | Representative 100k/1M workload, RSS/handles, 72-hour soak |
+| Dependencies | Checkout pinned by full commit SHA; checkout credentials not persisted | Complete SBOM, dependency locking, vulnerability and license review, signed distribution |
+
+Mutations remain internal. The worker mechanism is resource containment, not a hostile-code sandbox. A metadata mismatch must reject copy rather than silently weakening permissions. A protected intent does not establish anti-replay guarantees. No automatic permanent deletion is authorized.

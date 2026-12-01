@@ -1,0 +1,23 @@
+#include "media/media_probe.hpp"
+#include "media/feature_vector.hpp"
+#include <cstdint>
+#include <cstdlib>
+#include <stdexcept>
+extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data,std::size_t size){
+    const auto bytes=std::as_bytes(std::span(data,size));
+    const auto result=media::probe_image_header(bytes);
+    if(result.status==media::ProbeStatus::header_recognized &&
+       (!result.width||!result.height||result.width>32768||result.height>32768||
+        static_cast<std::uint64_t>(result.width)*result.height>100000000))std::abort();
+    if(size && size%4==0 && size/4<=media::max_feature_dimensions){
+        const media::FeatureKey key{std::string(64,'a'),"fuzz",size/4};
+        const std::string_view payload(reinterpret_cast<const char*>(data),size);
+        try{
+            const auto values=media::decode_feature(key,payload);
+            if(media::encode_feature(key,values)!=payload)std::abort();
+            const auto score=media::cosine_similarity(values,values);
+            if(!(score>=0.999999 && score<=1.0))std::abort();
+        }catch(const std::invalid_argument&){}
+    }
+    return 0;
+}

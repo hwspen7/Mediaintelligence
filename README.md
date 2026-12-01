@@ -47,3 +47,7 @@ See [architecture](docs/architecture.md) and [verification](docs/testing.md) for
 ## Original project
 
 The existing Python implementation and model assets remain migration references. The imported README identified [duplicate_image_detection](https://github.com/jeffRao/duplicate_image_detection) as the upstream project. Source and model redistribution permissions must be confirmed before public distribution.
+
+## Foundation acceptance
+
+See [Foundation acceptance matrix](docs/foundation-acceptance.md) for implemented mechanisms and unresolved release gates. The native benchmark creates isolated generated fixtures and reports JSON timings and exact-group correctness. The optional Clang fuzz target exercises image header parsing and feature payload validation.

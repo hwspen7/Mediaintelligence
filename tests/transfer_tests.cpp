@@ -1,4 +1,5 @@
 #include "media/transfer.hpp"
+#include "media/private_workspace.hpp"
 #include "media/mutation_gate.hpp"
 #include <chrono>
 #include <cstdlib>
@@ -164,6 +165,24 @@ int wmain(int argc, wchar_t** argv) {
         }
         media::execute_transfer(p);
         verify_copy(p);
+        const auto attributes = sandbox.path / "attributes";
+        setup(attributes,"attributes");
+        const auto attr_source=attributes/"library"/"source.jpg";
+        require(SetFileAttributesW(attr_source.c_str(),FILE_ATTRIBUTE_HIDDEN|FILE_ATTRIBUTE_ARCHIVE)!=FALSE,
+                "Set fixture attributes failed");
+        const auto attr=plan(attributes,media::TransferKind::copy);
+        media::execute_transfer(attr);
+        verify_copy(attr);
+        require(GetFileAttributesW(attr.destination.c_str())==GetFileAttributesW(attr.source.c_str()),
+                "Copy lost supported file attributes");
+        const auto security=sandbox.path/"security";
+        setup(security,"private bytes");
+        const auto private_dir=media::create_private_workspace(security/"private");
+        const auto secured=media::plan_transfer(media::TransferKind::copy,
+            security/"library"/"source.jpg",private_dir/"target.jpg",private_dir/"security.media-transfer");
+        must_fail([&]{media::execute_transfer(secured);});
+        require(fs::exists(secured.source)&&!fs::exists(secured.destination),
+                "Security mismatch published destination");
         const auto empty = sandbox.path / "empty";
         setup(empty, "");
         const auto e = plan(empty, media::TransferKind::copy);
