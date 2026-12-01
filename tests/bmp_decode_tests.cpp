@@ -1,6 +1,8 @@
 #include "media/bmp_decode.hpp"
 #include "media/private_workspace.hpp"
 #include <chrono>
+#include <fstream>
+#include <thread>
 #include <iostream>
 #include <stdexcept>
 #ifdef _WIN32
@@ -52,7 +54,7 @@ int main(){
         rejects([&]{static_cast<void>(media::decode_bmp_rgb(invalid,pixels));});
         rejects([&]{static_cast<void>(media::decode_bmp_rgb(b,std::span(pixels).first(11)));});
 #ifdef _WIN32
-        require(argc==2,"Missing worker path");
+        require(argc==3,"Missing worker paths");
         Workspace workspace;
         const auto exe=std::filesystem::path(argv[1]);
         const auto fp=media::fingerprint(exe);
@@ -63,6 +65,28 @@ int main(){
         require(image.rgb==expected&&image.dimensions.width==2,"IPC pixel mismatch");
         rejects([&]{static_cast<void>(media::decode_bmp_in_worker(exe,artifact,workspace.path,invalid,12));});
         rejects([&]{static_cast<void>(media::decode_bmp_in_worker(exe,artifact,workspace.path,b,11));});
+        const auto abnormal=std::filesystem::path(argv[2]);
+        const auto abnormal_fp=media::fingerprint(abnormal);
+        const media::ArtifactExpectation abnormal_artifact{abnormal_fp.identity.size,abnormal_fp.sha256};
+        auto attempt=[&](unsigned mode,media::WorkerLimits limits={},std::stop_token stop={}){
+            const std::array input{static_cast<std::byte>(mode)};
+            return media::decode_bmp_in_worker(abnormal,abnormal_artifact,workspace.path,input,12,limits,stop);
+        };
+        for(unsigned mode:{1u,2u,4u,5u,6u})rejects([&]{static_cast<void>(attempt(mode));});
+        media::WorkerLimits short_limit{};short_limit.timeout_ms=500;
+        rejects([&]{static_cast<void>(attempt(3,short_limit));});
+        std::stop_source stop;
+        std::jthread cancel([&]{std::this_thread::sleep_for(std::chrono::milliseconds(100));stop.request_stop();});
+        bool cancelled=false;
+        try{static_cast<void>(attempt(3,{},stop.get_token()));}catch(const media::Cancelled&){cancelled=true;}
+        cancel.join();require(cancelled,"Worker cancellation not observed");
+        const auto sentinel=workspace.path/"sentinel.txt";
+        {std::ofstream out(sentinel);out<<"unchanged";}
+        const auto before=media::fingerprint(sentinel);
+        require(attempt(7).rgb.size()==3,"Low integrity write denial fixture failed");
+        require(media::fingerprint(sentinel).sha256==before.sha256,"Workspace sentinel changed");
+        require(media::decode_bmp_in_worker(exe,artifact,workspace.path,b,12).rgb==expected,
+            "Normal decoder failed after abnormal workers");
 #endif
         std::cout<<"Bounded BMP decoding tests passed.\n";return 0;
     }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}

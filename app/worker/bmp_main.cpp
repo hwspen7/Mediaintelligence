@@ -31,7 +31,21 @@ bool restricted_identity(){
     const auto sid=reinterpret_cast<const TOKEN_MANDATORY_LABEL*>(storage.data())->Label.Sid;
     if(!IsValidSid(sid)||!*GetSidSubAuthorityCount(sid))return false;
     const auto rid=*GetSidSubAuthority(sid,static_cast<DWORD>(*GetSidSubAuthorityCount(sid)-1));
-    return rid<=SECURITY_MANDATORY_LOW_RID&&IsTokenRestricted(token);
+    if(rid>SECURITY_MANDATORY_LOW_RID)return false;
+    // IsTokenRestricted tests the restricting-SID list, not removed
+    // privileges. Validate the actual privilege reduction instead.
+    size=0;GetTokenInformation(token,TokenPrivileges,nullptr,0,&size);
+    if(!size||size>65536)return false;
+    storage.resize(size);
+    if(!GetTokenInformation(token,TokenPrivileges,storage.data(),size,&size))return false;
+    const auto* privileges=reinterpret_cast<const TOKEN_PRIVILEGES*>(storage.data());
+    LUID traverse{};
+    if(!LookupPrivilegeValueW(nullptr,SE_CHANGE_NOTIFY_NAME,&traverse))return false;
+    for(DWORD i=0;i<privileges->PrivilegeCount;++i){
+        const auto& privilege=privileges->Privileges[i];
+        if(privilege.Luid.LowPart!=traverse.LowPart||privilege.Luid.HighPart!=traverse.HighPart)return false;
+    }
+    return true;
 }
 bool mitigations_active(){
     // Enable and verify before mapping any untrusted input. The native
