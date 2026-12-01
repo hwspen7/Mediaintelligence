@@ -15,8 +15,8 @@ No component is production-certified solely because its CI passes. The table dis
 | Hardware | Logical CPU/memory/AVX2/capacity, best-effort Windows volume extents and NVMe/seek-penalty detection | Independent real-device tests, CPU cache topology and non-Windows device discovery |
 | Scheduling | CPU/memory and detected storage-aware CLI admission, safe runtime limit changes | Automatic live feedback, priority policy and shared physical-disk scheduling across volumes |
 | Diagnostics | Structured storage error classification, bounded path-free persistent index/rebuild start and result records | Complete operation correlation, detailed error chains, audit authentication and retention policy |
-| Tasks | Synchronized lifecycle, controlled parallel work-item admission, cooperative pause/resume/cancellation and in-flight completion accounting | Durable resume and integration with every engine |
-| Features | Content/model/preprocessing/dimension keyed SQLite BLOBs, atomic quota-bound batches, streaming exact top-k with deterministic ties | ANN index, physical quota, migration and real inference |
+| Tasks | Synchronized lifecycle, controlled parallel work-item admission, cooperative pause/resume/cancellation, in-flight completion accounting, manifest-bound durable feature job checkpoints | Integrate actual inference and other engines; process-kill checkpoint fixtures |
+| Features | Content/model/preprocessing/dimension keyed SQLite BLOBs, atomic quota-bound batches and cursor commits, streaming exact top-k with deterministic ties | ANN index, physical quota, migration and real inference |
 | Model integrity | Trusted expected size and SHA-256 check, canonical P-256 signed manifest verified against independently pinned public key | Production key provisioning, secure model loader, format/operator limits |
 | Numerics | Bounded finite feature validation, stable norm/cosine, canonical encoding | Inference integration and independent numerical corpus |
 | Fuzzing | Coverage-guided image-header and feature payload smoke and extended campaign workflow | Complete decoder fuzzing and longer verified campaigns |

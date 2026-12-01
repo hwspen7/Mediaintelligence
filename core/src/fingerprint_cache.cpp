@@ -153,6 +153,7 @@ void require_known_schema(sqlite3* db) {
         {"fingerprints", "CREATE TABLE fingerprints(path TEXT PRIMARY KEY, identity TEXT NOT NULL, digest TEXT NOT NULL CHECK(length(digest)=64)) WITHOUT ROWID"},
         {"media_roots", "CREATE TABLE media_roots(root TEXT PRIMARY KEY, generation INTEGER NOT NULL CHECK(generation>0)) WITHOUT ROWID"},
         {"media_diagnostics", "CREATE TABLE media_diagnostics(sequence INTEGER PRIMARY KEY CHECK(sequence>0),operation INTEGER NOT NULL CHECK(operation BETWEEN 0 AND 1),outcome INTEGER NOT NULL CHECK(outcome BETWEEN 0 AND 3),items INTEGER NOT NULL CHECK(items>=0),elapsed INTEGER NOT NULL CHECK(elapsed>=0),native_code INTEGER NOT NULL) WITHOUT ROWID"},
+        {"media_feature_jobs", "CREATE TABLE media_feature_jobs(id TEXT PRIMARY KEY,manifest TEXT NOT NULL CHECK(length(manifest)=64),total INTEGER NOT NULL CHECK(total BETWEEN 1 AND 100000),completed INTEGER NOT NULL CHECK(completed BETWEEN 0 AND total)) WITHOUT ROWID"},
         {"media_features", "CREATE TABLE media_features(content TEXT NOT NULL,model TEXT NOT NULL,preprocessing TEXT NOT NULL,dimensions INTEGER NOT NULL CHECK(dimensions BETWEEN 1 AND 65536),payload BLOB NOT NULL CHECK(length(payload)=dimensions*4),PRIMARY KEY(content,model,preprocessing,dimensions)) WITHOUT ROWID"},
         {"media_inventory", "CREATE TABLE media_inventory(root TEXT NOT NULL REFERENCES media_roots(root), path TEXT NOT NULL,kind INTEGER NOT NULL CHECK(kind BETWEEN 0 AND 2), size TEXT NOT NULL,identity TEXT NOT NULL, generation INTEGER NOT NULL CHECK(generation>0),PRIMARY KEY(root,path)) WITHOUT ROWID"}
     };
@@ -256,6 +257,7 @@ FingerprintCache::FingerprintCache(const fs::path& input) : state_(std::make_uni
                     "identity TEXT NOT NULL, generation INTEGER NOT NULL CHECK(generation>0),"
                     "PRIMARY KEY(root,path)) WITHOUT ROWID");
         execute(db, "CREATE TABLE IF NOT EXISTS media_diagnostics(sequence INTEGER PRIMARY KEY CHECK(sequence>0),operation INTEGER NOT NULL CHECK(operation BETWEEN 0 AND 1),outcome INTEGER NOT NULL CHECK(outcome BETWEEN 0 AND 3),items INTEGER NOT NULL CHECK(items>=0),elapsed INTEGER NOT NULL CHECK(elapsed>=0),native_code INTEGER NOT NULL) WITHOUT ROWID");
+        execute(db, "CREATE TABLE IF NOT EXISTS media_feature_jobs(id TEXT PRIMARY KEY,manifest TEXT NOT NULL CHECK(length(manifest)=64),total INTEGER NOT NULL CHECK(total BETWEEN 1 AND 100000),completed INTEGER NOT NULL CHECK(completed BETWEEN 0 AND total)) WITHOUT ROWID");
         execute(db, "CREATE TABLE IF NOT EXISTS media_features(content TEXT NOT NULL,model TEXT NOT NULL,preprocessing TEXT NOT NULL,dimensions INTEGER NOT NULL CHECK(dimensions BETWEEN 1 AND 65536),payload BLOB NOT NULL CHECK(length(payload)=dimensions*4),PRIMARY KEY(content,model,preprocessing,dimensions)) WITHOUT ROWID");
         execute(db, "COMMIT");
     } catch (...) {
@@ -612,8 +614,9 @@ bool better_match(const FeatureMatch& a,const FeatureMatch& b) {
         (a.similarity==b.similarity && a.content_sha256<b.content_sha256);
 }
 }
-void FingerprintCache::store_features(const FeatureKey& key,std::span<const FeatureRecord> records,
-                                    std::uint64_t quota,std::stop_token stop) {
+namespace {
+void validate_feature_batch(const FeatureKey& key,std::span<const FeatureRecord> records,
+                            std::uint64_t quota,std::stop_token stop){
     validate_feature_key(key);
     if(records.empty()||records.size()>1024||!quota||
        records.size()*key.dimensions*4>64ull*1024*1024)
@@ -626,11 +629,12 @@ void FingerprintCache::store_features(const FeatureKey& key,std::span<const Feat
         // Validate every row before holding the database writer.
         static_cast<void>(encode_feature(key,row.values));
     }
-    std::lock_guard guard(state_->lock);
-    DatabaseTransaction transaction(state_->db,"BEGIN IMMEDIATE");
-    auto used=feature_bytes(state_->db);
-    Statement lookup(state_->db,"SELECT length(payload) FROM media_features WHERE content=? AND model=? AND preprocessing=? AND dimensions=?");
-    Statement store(state_->db,"INSERT OR REPLACE INTO media_features(content,model,preprocessing,dimensions,payload) VALUES(?,?,?,?,?)");
+}
+void write_feature_batch(sqlite3* db,const FeatureKey& key,std::span<const FeatureRecord> records,
+                         std::uint64_t quota,std::stop_token stop){
+    auto used=feature_bytes(db);
+    Statement lookup(db,"SELECT length(payload) FROM media_features WHERE content=? AND model=? AND preprocessing=? AND dimensions=?");
+    Statement store(db,"INSERT OR REPLACE INTO media_features(content,model,preprocessing,dimensions,payload) VALUES(?,?,?,?,?)");
     for(const auto& row:records) {
         check_cancelled(stop);
         const auto payload=encode_feature(key,row.values);
@@ -650,7 +654,97 @@ void FingerprintCache::store_features(const FeatureKey& key,std::span<const Feat
         store.bind_blob(5,payload);done(store);store.reset();
     }
     check_cancelled(stop);
+}
+std::string feature_job_manifest(const FeatureJob& job,std::stop_token stop){
+    validate_feature_key(job.key);
+    if(job.id.size()!=32||!std::ranges::all_of(job.id,[](char c){
+        return (c>='0'&&c<='9')||(c>='a'&&c<='f');
+    })||job.inputs.empty()||job.inputs.size()>100000)
+        throw std::invalid_argument("Invalid feature job manifest");
+    std::set<std::string> unique;
+    std::string canonical="MEDIA_FEATURE_JOB\n"+job.id+"\n"+job.key.model_sha256+"\n"+
+        job.key.preprocessing+"\n"+std::to_string(job.key.dimensions)+"\n"+
+        std::to_string(job.inputs.size())+"\n";
+    canonical.reserve(canonical.size()+job.inputs.size()*65);
+    for(const auto& input:job.inputs){
+        check_cancelled(stop);
+        require_content_digest(input);
+        if(!unique.insert(input).second)throw std::invalid_argument("Repeated feature job input");
+        canonical+=input;canonical+='\n';
+    }
+    return sha256_bytes(std::as_writable_bytes(std::span(canonical)));
+}
+FeatureJobProgress read_job(sqlite3* db,const FeatureJob& job,const std::string& digest){
+    Statement query(db,"SELECT manifest,total,completed FROM media_feature_jobs WHERE id=?");
+    query.bind(1,job.id);
+    if(query.step()!=SQLITE_ROW||column_text(query.value,0)!=digest||
+       sqlite3_column_type(query.value,1)!=SQLITE_INTEGER||
+       sqlite3_column_type(query.value,2)!=SQLITE_INTEGER)
+        throw std::runtime_error("Missing or mismatched feature job");
+    const auto total=sqlite3_column_int64(query.value,1),completed=sqlite3_column_int64(query.value,2);
+    if(total!=static_cast<sqlite3_int64>(job.inputs.size())||completed<0||completed>total)
+        throw std::runtime_error("Invalid feature job cursor");
+    return {static_cast<std::size_t>(completed),static_cast<std::size_t>(total)};
+}
+void verify_job_prefix(sqlite3* db,const FeatureJob& job,std::size_t completed,std::stop_token stop){
+    Statement query(db,"SELECT payload FROM media_features WHERE content=? AND model=? AND preprocessing=? AND dimensions=?");
+    for(std::size_t i=0;i<completed;++i){
+        check_cancelled(stop);
+        query.bind(1,job.inputs[i]);bind_feature_key(query,2,job.key);
+        if(query.step()!=SQLITE_ROW)throw std::runtime_error("Committed feature prefix is missing; rebuild job");
+        static_cast<void>(feature_column(query.value,0,job.key));
+        query.reset();
+    }
+}
+}
+void FingerprintCache::store_features(const FeatureKey& key,std::span<const FeatureRecord> records,
+                                    std::uint64_t quota,std::stop_token stop) {
+    validate_feature_batch(key,records,quota,stop);
+    std::lock_guard guard(state_->lock);
+    DatabaseTransaction transaction(state_->db,"BEGIN IMMEDIATE");
+    write_feature_batch(state_->db,key,records,quota,stop);
     transaction.commit();
+}
+void FingerprintCache::create_feature_job(const FeatureJob& job,std::stop_token stop){
+    const auto digest=feature_job_manifest(job,stop);
+    std::lock_guard guard(state_->lock);
+    DatabaseTransaction transaction(state_->db,"BEGIN IMMEDIATE");
+    if(nonnegative_scalar(state_->db,"SELECT count(*) FROM media_feature_jobs")>=4096)
+        throw std::runtime_error("Feature job count exceeds policy");
+    Statement insert(state_->db,"INSERT INTO media_feature_jobs VALUES(?,?,?,0)");
+    insert.bind(1,job.id);insert.bind(2,digest);insert.bind(3,static_cast<sqlite3_int64>(job.inputs.size()));
+    done(insert);check_cancelled(stop);transaction.commit();
+}
+FeatureJobProgress FingerprintCache::resume_feature_job(const FeatureJob& job,std::stop_token stop) const{
+    const auto digest=feature_job_manifest(job,stop);
+    std::lock_guard guard(state_->lock);
+    DatabaseTransaction transaction(state_->db,"BEGIN");
+    const auto progress=read_job(state_->db,job,digest);
+    verify_job_prefix(state_->db,job,progress.completed,stop);
+    check_cancelled(stop);transaction.commit();return progress;
+}
+FeatureJobProgress FingerprintCache::commit_feature_job_chunk(const FeatureJob& job,
+    std::size_t expected_offset,std::span<const FeatureRecord> records,std::uint64_t quota,std::stop_token stop){
+    const auto digest=feature_job_manifest(job,stop);
+    validate_feature_batch(job.key,records,quota,stop);
+    if(expected_offset>job.inputs.size()||records.size()>job.inputs.size()-expected_offset)
+        throw std::invalid_argument("Chunk exceeds feature manifest");
+    for(std::size_t i=0;i<records.size();++i)
+        if(records[i].content_sha256!=job.inputs[expected_offset+i])
+            throw std::invalid_argument("Feature chunk differs from manifest");
+    std::lock_guard guard(state_->lock);
+    DatabaseTransaction transaction(state_->db,"BEGIN IMMEDIATE");
+    auto progress=read_job(state_->db,job,digest);
+    if(progress.completed!=expected_offset)throw std::runtime_error("Stale feature job cursor");
+    // Verify the prefix at the explicit reopen boundary. This transaction only
+    // validates its own chunk; pruning concurrently invalidates later resume.
+    write_feature_batch(state_->db,job.key,records,quota,stop);
+    progress.completed+=records.size();
+    Statement update(state_->db,"UPDATE media_feature_jobs SET completed=? WHERE id=? AND completed=?");
+    update.bind(1,static_cast<sqlite3_int64>(progress.completed));update.bind(2,job.id);
+    update.bind(3,static_cast<sqlite3_int64>(expected_offset));done(update);
+    if(sqlite3_changes(state_->db)!=1)throw std::runtime_error("Feature cursor update failed");
+    check_cancelled(stop);transaction.commit();return progress;
 }
 std::vector<FeatureMatch> FingerprintCache::search_features(const FeatureKey& key,
     std::span<const float> query,std::size_t k,std::stop_token stop) const {

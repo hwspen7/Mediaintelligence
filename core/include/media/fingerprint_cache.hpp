@@ -38,6 +38,16 @@ struct FeatureRecord {
     std::string content_sha256;
     std::vector<float> values;
 };
+struct FeatureJob {
+    std::string id;
+    FeatureKey key;
+    // Ordered unique content digests; supplied by trusted caller.
+    std::vector<std::string> inputs;
+};
+struct FeatureJobProgress {
+    std::size_t completed{},total{};
+    [[nodiscard]] bool finished() const noexcept{return completed==total;}
+};
 struct FeatureMatch {
     std::string content_sha256;
     double similarity{};
@@ -120,6 +130,15 @@ public:
     // no approximate index and no partial results on cancellation/corruption.
     [[nodiscard]] std::vector<FeatureMatch> search_features(const FeatureKey& key,
         std::span<const float> query, std::size_t k, std::stop_token stop = {}) const;
+    // Durable checkpoint for reconstructible, content-addressed feature work.
+    // No filesystem mutation or claim of real model execution. Each batch and
+    // its cursor advance commit atomically. Reopen validates the entire prefix.
+    void create_feature_job(const FeatureJob& job,std::stop_token stop={});
+    [[nodiscard]] FeatureJobProgress resume_feature_job(const FeatureJob& job,
+        std::stop_token stop={}) const;
+    [[nodiscard]] FeatureJobProgress commit_feature_job_chunk(const FeatureJob& job,
+        std::size_t expected_offset,std::span<const FeatureRecord> records,
+        std::uint64_t payload_quota,std::stop_token stop={});
     [[nodiscard]] DatabaseUsage database_usage() const;
     [[nodiscard]] CheckpointResult checkpoint_database();
     // Explicit offline compaction of this reconstructible cache. Does not

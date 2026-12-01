@@ -1,0 +1,5 @@
+# Durable feature jobs
+
+The caller supplies a fixed ordered manifest of unique primary-stream content SHA-256 identifiers, an exact feature compatibility key and a job ID. The stored cursor is bound to the SHA-256 of that canonical manifest. Chunk publication validates the expected offset and all content keys, then writes the bounded feature batch and advances the cursor in one SQLite transaction. A quota or SQLite failure rolls back both.
+
+Reopening requires the original manifest and validates the committed prefix still exists with decodable, finite feature values. Pruning may invalidate a job; the resume API rejects it rather than skipping missing records. Results are derived data and can be replaced by other writers. This is not authentication of model computation, and does not imply the input files remain unchanged. Callers must verify input identity and model integrity before inference. The current job size cap is 100,000 unique inputs; job creation caps retained job records at 4,096.
