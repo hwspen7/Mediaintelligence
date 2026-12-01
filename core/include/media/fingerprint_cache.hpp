@@ -33,6 +33,23 @@ struct IndexRefresh {
     std::vector<ScanIssue> issues;
 };
 
+struct FeatureRecord {
+    std::string content_sha256;
+    std::vector<float> values;
+};
+struct FeatureMatch {
+    std::string content_sha256;
+    double similarity{};
+};
+struct DatabaseUsage {
+    std::uint64_t page_bytes{}, allocated_pages{}, free_pages{};
+    std::uint64_t feature_payload_bytes{};
+};
+struct CheckpointResult {
+    bool busy{};
+    int log_frames{}, checkpointed_frames{};
+};
+
 struct CachedFingerprint {
     Fingerprint fingerprint;
     bool hit{};
@@ -71,6 +88,19 @@ public:
     // Explicit maintenance of reconstructible feature data only.
     [[nodiscard]] std::size_t prune_features(const FeatureKey& key, std::size_t limit);
     void verify_database() const;
+    // Atomic bounded batch. The quota applies to logical feature payload bytes
+    // across all keys, not SQLite pages, WAL or other database data.
+    void store_features(const FeatureKey& key, std::span<const FeatureRecord> records,
+                        std::uint64_t payload_quota, std::stop_token stop = {});
+    // Exact streaming top-k reference search. Memory is O(k + dimensions);
+    // no approximate index and no partial results on cancellation/corruption.
+    [[nodiscard]] std::vector<FeatureMatch> search_features(const FeatureKey& key,
+        std::span<const float> query, std::size_t k, std::stop_token stop = {}) const;
+    [[nodiscard]] DatabaseUsage database_usage() const;
+    [[nodiscard]] CheckpointResult checkpoint_database();
+    // Explicit offline compaction of this reconstructible cache. Does not
+    // delete or replace an unrelated database, or automatically rebuild one.
+    void compact_database();
 private:
     struct State;
     std::unique_ptr<State> state_;

@@ -7,6 +7,8 @@
 #include <mutex>
 #include <optional>
 #include <map>
+#include <queue>
+#include <set>
 #include <string_view>
 #include <stdexcept>
 #include <system_error>
@@ -578,6 +580,131 @@ void FingerprintCache::verify_database() const {
     Statement foreign_keys(state_->db,"PRAGMA foreign_key_check");
     if(foreign_keys.step()!=SQLITE_DONE) throw std::runtime_error("Invalid database references");
     transaction.commit();
+}
+
+namespace {
+std::uint64_t nonnegative_scalar(sqlite3* db,const char* sql) {
+    Statement stmt(db,sql);
+    if(stmt.step()!=SQLITE_ROW || sqlite3_column_type(stmt.value,0)!=SQLITE_INTEGER)
+        throw std::runtime_error("Invalid database counter");
+    const auto value=sqlite3_column_int64(stmt.value,0);
+    if(value<0)throw std::runtime_error("Negative database counter");
+    return static_cast<std::uint64_t>(value);
+}
+std::uint64_t feature_bytes(sqlite3* db) {
+    return nonnegative_scalar(db,"SELECT coalesce(sum(length(payload)),0) FROM media_features");
+}
+std::vector<float> feature_column(sqlite3_stmt* stmt,int column,const FeatureKey& key) {
+    if(sqlite3_column_type(stmt,column)!=SQLITE_BLOB ||
+       sqlite3_column_bytes(stmt,column)!=static_cast<int>(key.dimensions*4))
+        throw std::runtime_error("Invalid stored feature payload");
+    const auto* bytes=static_cast<const char*>(sqlite3_column_blob(stmt,column));
+    if(!bytes)throw std::runtime_error("Missing feature payload");
+    return decode_feature(key,std::string_view(bytes,key.dimensions*4));
+}
+bool better_match(const FeatureMatch& a,const FeatureMatch& b) {
+    return a.similarity>b.similarity ||
+        (a.similarity==b.similarity && a.content_sha256<b.content_sha256);
+}
+}
+void FingerprintCache::store_features(const FeatureKey& key,std::span<const FeatureRecord> records,
+                                    std::uint64_t quota,std::stop_token stop) {
+    validate_feature_key(key);
+    if(records.empty()||records.size()>1024||!quota||
+       records.size()*key.dimensions*4>64ull*1024*1024)
+        throw std::invalid_argument("Invalid feature batch or quota");
+    std::set<std::string> seen;
+    for(const auto& row:records) {
+        check_cancelled(stop);
+        require_content_digest(row.content_sha256);
+        if(!seen.insert(row.content_sha256).second)throw std::invalid_argument("Repeated feature key");
+        // Validate every row before holding the database writer.
+        static_cast<void>(encode_feature(key,row.values));
+    }
+    std::lock_guard guard(state_->lock);
+    DatabaseTransaction transaction(state_->db,"BEGIN IMMEDIATE");
+    auto used=feature_bytes(state_->db);
+    Statement lookup(state_->db,"SELECT length(payload) FROM media_features WHERE content=? AND model=? AND preprocessing=? AND dimensions=?");
+    Statement store(state_->db,"INSERT OR REPLACE INTO media_features(content,model,preprocessing,dimensions,payload) VALUES(?,?,?,?,?)");
+    for(const auto& row:records) {
+        check_cancelled(stop);
+        const auto payload=encode_feature(key,row.values);
+        lookup.bind(1,row.content_sha256);bind_feature_key(lookup,2,key);
+        if(lookup.step()==SQLITE_ROW) {
+            const auto previous=sqlite3_column_int64(lookup.value,0);
+            if(previous!=static_cast<sqlite3_int64>(payload.size()) ||
+               static_cast<std::uint64_t>(previous)>used)
+                throw std::runtime_error("Invalid existing feature size");
+            used-=static_cast<std::uint64_t>(previous);
+        }
+        lookup.reset();
+        if(used>quota||payload.size()>quota-used)
+            throw std::runtime_error("Feature payload quota exceeded");
+        used+=payload.size();
+        store.bind(1,row.content_sha256);bind_feature_key(store,2,key);
+        store.bind_blob(5,payload);done(store);store.reset();
+    }
+    check_cancelled(stop);
+    transaction.commit();
+}
+std::vector<FeatureMatch> FingerprintCache::search_features(const FeatureKey& key,
+    std::span<const float> query,std::size_t k,std::stop_token stop) const {
+    validate_feature_key(key);
+    if(!k||k>4096||query.size()!=key.dimensions)throw std::invalid_argument("Invalid feature search");
+    static_cast<void>(encode_feature(key,query));
+    check_cancelled(stop);
+    std::lock_guard guard(state_->lock);
+    DatabaseTransaction transaction(state_->db,"BEGIN");
+    std::priority_queue<FeatureMatch,std::vector<FeatureMatch>,decltype(&better_match)> best(&better_match);
+    {
+        Statement rows(state_->db,"SELECT content,payload FROM media_features WHERE model=? AND preprocessing=? AND dimensions=?");
+        bind_feature_key(rows,1,key);
+        while(rows.step()==SQLITE_ROW) {
+            check_cancelled(stop);
+            auto digest=column_text(rows.value,0);
+            require_content_digest(digest);
+            auto values=feature_column(rows.value,1,key);
+            FeatureMatch match{std::move(digest),cosine_similarity(query,values)};
+            if(best.size()<k)best.push(std::move(match));
+            else if(better_match(match,best.top())) {best.pop();best.push(std::move(match));}
+        }
+    }
+    check_cancelled(stop);
+    transaction.commit();
+    std::vector<FeatureMatch> results;
+    results.reserve(best.size());
+    while(!best.empty()){results.push_back(best.top());best.pop();}
+    std::ranges::sort(results,better_match);
+    return results;
+}
+DatabaseUsage FingerprintCache::database_usage() const {
+    std::lock_guard guard(state_->lock);
+    DatabaseTransaction transaction(state_->db,"BEGIN");
+    DatabaseUsage usage{nonnegative_scalar(state_->db,"PRAGMA page_size"),
+        nonnegative_scalar(state_->db,"PRAGMA page_count"),
+        nonnegative_scalar(state_->db,"PRAGMA freelist_count"),feature_bytes(state_->db)};
+    if(!usage.page_bytes||usage.free_pages>usage.allocated_pages)
+        throw std::runtime_error("Invalid database page accounting");
+    transaction.commit();
+    return usage;
+}
+CheckpointResult FingerprintCache::checkpoint_database() {
+    std::lock_guard guard(state_->lock);
+    Statement checkpoint(state_->db,"PRAGMA wal_checkpoint(PASSIVE)");
+    if(checkpoint.step()!=SQLITE_ROW)throw std::runtime_error("Missing checkpoint result");
+    const auto busy=sqlite3_column_int(checkpoint.value,0);
+    const auto log=sqlite3_column_int(checkpoint.value,1);
+    const auto written=sqlite3_column_int(checkpoint.value,2);
+    if((busy!=0&&busy!=1)||log<0||written<0||written>log||checkpoint.step()!=SQLITE_DONE)
+        throw std::runtime_error("Invalid checkpoint result");
+    return {busy!=0,log,written};
+}
+void FingerprintCache::compact_database() {
+    std::lock_guard guard(state_->lock);
+    require_known_schema(state_->db);
+    require_integrity(state_->db);
+    execute(state_->db,"VACUUM");
+    require_integrity(state_->db);
 }
 
 }
