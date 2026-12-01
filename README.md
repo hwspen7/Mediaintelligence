@@ -11,7 +11,8 @@ A native Windows media management project designed around safety, accuracy, and 
 - Optional persistent fingerprint cache using Windows system SQLite or Linux SQLite, with file identity validation and independent byte verification on exact matches.
 - Reusable parallel index dispatch with cooperative cancellation and worker exception propagation.
 - Read-only rename previews with Windows filename validation, collision rejection and source identity capture.
-- Restricted internal Windows NTFS single-file rename primitive with a flushed, exclusive intent journal, no-replace handle-based rename and read-only recovery inspection. It is not exposed in the CLI and is not a general batch transaction engine.
+- Restricted internal Windows NTFS single-file rename primitive with a flushed, exclusive intent journal, no-replace handle-based rename and read-only recovery inspection. It is not exposed in the CLI.
+- Restricted internal same-directory NTFS batch rename with cyclic names, durable intent, staged no-replace moves, explicit resume and undo, and read-only conflict inspection. Limited to 1024 files; general archive and cross-volume operations remain unsupported.
 
 The native CLI never copies, moves, deletes or renames user files. Results are point-in-time evidence, not authorization to remove files. The original Python scripts are reference material only and are not approved for production file operations.
 

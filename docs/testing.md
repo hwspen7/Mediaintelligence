@@ -1,6 +1,6 @@
 # Verification and failure scenarios
 
-Every native change is compiled with warnings treated as errors on Windows and Linux. Linux also runs AddressSanitizer and UndefinedBehaviorSanitizer with three repetitions of every test. CTest runs independent inventory, foundation, stress, transaction and cache executables.
+Every native change is compiled with warnings treated as errors on Windows and Linux. Linux also runs AddressSanitizer and UndefinedBehaviorSanitizer with three repetitions of every test. CTest runs independent inventory, foundation, stress, transaction, cache and batch executables.
 
 ## Automated scenarios
 
@@ -15,6 +15,7 @@ Every native change is compiled with warnings treated as errors on Windows and L
 | Process interruption | Child process exits immediately after durable intent and immediately after rename; parent verifies journal classification and preserved content |
 | Journal integrity | Invalid trailing data and recovery conflict |
 | Persistent cache | Cold/warm lookup, reopen, parallel readers, file replacement, modification, cancellation, foreign header, unrelated file and empty database rejection, exact duplicate parity |
+| Windows batch rename | Three-file cycle, apply, undo, idempotent recovery, real process exits after intent/staging/publication, unknown occupants, stale plans, invalid names, corrupt manifest, cancellation | 
 | Unsupported platform | Mutation fails closed on Linux |
 
 Fixtures are generated in isolated temporary directories. No test touches user media. Symlink and hardlink fixtures report when unavailable. The Windows transaction tests require local NTFS.

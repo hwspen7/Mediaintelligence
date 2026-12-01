@@ -1,0 +1,35 @@
+#pragma once
+#include "media/rename_plan.hpp"
+#include <stop_token>
+
+namespace media {
+enum class BatchGoal { apply, undo };
+enum class BatchState { original, staged_or_partial, applied, conflict, invalid_journal };
+enum class BatchCheckpoint { intent_flushed, staged, published };
+using BatchHook = void (*)(BatchCheckpoint, std::size_t);
+
+struct BatchEntry {
+    std::filesystem::path source;
+    std::filesystem::path destination;
+    std::filesystem::path staging;
+    Fingerprint fingerprint;
+};
+struct BatchPlan {
+    std::filesystem::path journal;
+    std::vector<BatchEntry> entries;
+    std::vector<ScanIssue> issues;
+    [[nodiscard]] bool valid() const noexcept { return issues.empty() && !entries.empty(); }
+};
+
+// Restricted internal Windows NTFS API. One directory, at most 1024 files,
+// unchanged extensions, no hardlinks, no case-only moves, no overwrites.
+// The journal must be application-owned and trusted. Inspection is read-only.
+// Recovery and undo are explicit operations; no automatic replay is performed.
+[[nodiscard]] BatchPlan plan_batch_rename(const std::vector<RenameRequest>& requests,
+    const std::filesystem::path& journal, std::stop_token stop = {});
+void execute_batch_rename(const BatchPlan& plan, std::stop_token stop = {},
+    BatchHook hook = nullptr);
+[[nodiscard]] BatchState inspect_batch_rename(const std::filesystem::path& journal);
+void recover_batch_rename(const std::filesystem::path& journal, BatchGoal goal,
+    std::stop_token stop = {}, BatchHook hook = nullptr);
+}

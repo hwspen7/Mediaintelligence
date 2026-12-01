@@ -1,9 +1,13 @@
 #include "media/transaction.hpp"
+#include "media/batch_rename.hpp"
 #include "media/path_policy.hpp"
 #include <algorithm>
 #include <array>
 #include <charconv>
 #include <cstring>
+#include <map>
+#include <locale>
+#include <set>
 #include <sstream>
 #include <stdexcept>
 #include <system_error>
@@ -225,6 +229,226 @@ Location locate(const fs::path& path, const FileIdentity& expected, bool origina
                ? Location::expected : Location::other;
     } catch (...) { return Location::other; }
 }
+void rename_no_replace(HANDLE source, const fs::path& destination) {
+    const auto name = destination.native();
+    const auto bytes = name.size() * sizeof(wchar_t);
+    const auto length = sizeof(FILE_RENAME_INFO) + bytes + sizeof(wchar_t);
+    std::vector<std::uint64_t> storage((length + sizeof(std::uint64_t) - 1) / sizeof(std::uint64_t));
+    auto* info = reinterpret_cast<FILE_RENAME_INFO*>(storage.data());
+    info->ReplaceIfExists = FALSE;
+    info->RootDirectory = nullptr;
+    info->FileNameLength = static_cast<DWORD>(bytes);
+    std::memcpy(info->FileName, name.c_str(), bytes + sizeof(wchar_t));
+    if (!SetFileInformationByHandle(source, FileRenameInfo, info, static_cast<DWORD>(length)))
+        fail_os("No-replace rename");
+}
+
+constexpr std::size_t batch_limit = 1024;
+constexpr std::size_t batch_journal_limit = 4 * 1024 * 1024;
+struct NameLess {
+    bool operator()(const fs::path& a, const fs::path& b) const {
+        const auto result = CompareStringOrdinal(a.c_str(), -1, b.c_str(), -1, TRUE);
+        if (!result) fail_os("Compare paths");
+        return result == CSTR_LESS_THAN;
+    }
+};
+using Names = std::set<fs::path, NameLess>;
+using ObjectKey = std::pair<std::uint64_t, std::array<std::uint8_t, 16>>;
+ObjectKey object_key(const FileIdentity& id) { return {id.volume, id.object}; }
+void batch_stop(std::stop_token stop) {
+    if (stop.stop_requested()) throw Cancelled{};
+}
+fs::path batch_journal(const fs::path& path) {
+    auto result = safe_absolute(path);
+    if (result.extension() != L".media-batch")
+        throw std::runtime_error("Batch journal must use the .media-batch extension");
+    return result;
+}
+bool sha_valid(const std::string& hash) {
+    return hash.size() == 64 && std::ranges::all_of(hash, [](char c) {
+        return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
+    });
+}
+void validate_batch(const BatchPlan& plan) {
+    if (!plan.valid() || plan.entries.size() > batch_limit)
+        throw std::runtime_error("Invalid batch size or preview");
+    const auto journal = batch_journal(plan.journal);
+    Names sources, targets, stages;
+    std::set<ObjectKey> objects;
+    for (const auto& e : plan.entries) {
+        for (const auto* p : {&e.source, &e.destination, &e.staging}) {
+            if (safe_absolute(*p) != *p || !path_equal(p->parent_path(), journal.parent_path()) ||
+                path_equal(*p, journal))
+                throw std::runtime_error("Invalid batch path");
+        }
+        if (path_equal(e.source, e.destination) ||
+            e.source.extension() != e.destination.extension() ||
+            e.source.extension() != e.staging.extension() ||
+            !sources.insert(e.source).second || !targets.insert(e.destination).second ||
+            !stages.insert(e.staging).second || !objects.insert(object_key(e.fingerprint.identity)).second ||
+            !sha_valid(e.fingerprint.sha256))
+            throw std::runtime_error("Conflicting batch entries");
+    }
+    for (const auto& stage : stages)
+        if (sources.contains(stage) || targets.contains(stage))
+            throw std::runtime_error("Staging path overlaps batch names");
+}
+std::string batch_encode(const BatchPlan& plan) {
+    std::ostringstream out;
+    out.imbue(std::locale::classic());
+    out << "MEDIA_BATCH_INTENT\n" << plan.entries.size() << '\n';
+    for (const auto& e : plan.entries) {
+        const auto& id = e.fingerprint.identity;
+        out << hex_name(e.source.filename()) << ' ' << hex_name(e.destination.filename()) << ' '
+            << hex_name(e.staging.filename()) << ' ' << id.volume << ' '
+            << hex_bytes(id.object.data(), id.object.size()) << ' ' << id.size << ' '
+            << id.modified << ' ' << id.changed << ' ' << e.fingerprint.sha256 << '\n';
+    }
+    const auto body = out.str();
+    return body + std::to_string(checksum(body)) + "\n";
+}
+BatchPlan batch_decode(const fs::path& journal, const std::string& data) {
+    if (data.size() < 2 || data.size() > batch_journal_limit || data.back() != '\n')
+        throw std::runtime_error("Invalid batch journal length");
+    const auto split = data.rfind('\n', data.size() - 2);
+    if (split == std::string::npos) throw std::runtime_error("Missing batch checksum");
+    const auto body = data.substr(0, split + 1);
+    if (data.substr(split + 1) != std::to_string(checksum(body)) + "\n")
+        throw std::runtime_error("Batch checksum mismatch");
+    std::istringstream in(body);
+    in.imbue(std::locale::classic());
+    std::string magic;
+    std::size_t count{};
+    if (!(in >> magic >> count) || magic != "MEDIA_BATCH_INTENT" ||
+        count == 0 || count > batch_limit) throw std::runtime_error("Invalid batch header");
+    BatchPlan plan;
+    plan.journal = journal;
+    plan.entries.reserve(count);
+    for (std::size_t i = 0; i < count; ++i) {
+        std::string a, b, c, object;
+        BatchEntry e;
+        auto& id = e.fingerprint.identity;
+        if (!(in >> a >> b >> c >> id.volume >> object >> id.size >> id.modified >>
+              id.changed >> e.fingerprint.sha256))
+            throw std::runtime_error("Incomplete batch entry");
+        const auto bytes = unhex(object);
+        if (bytes.size() != id.object.size()) throw std::runtime_error("Invalid batch object identifier");
+        std::copy(bytes.begin(), bytes.end(), id.object.begin());
+        e.source = journal.parent_path() / decode_name(a);
+        e.destination = journal.parent_path() / decode_name(b);
+        e.staging = journal.parent_path() / decode_name(c);
+        plan.entries.push_back(std::move(e));
+    }
+    validate_batch(plan);
+    if (batch_encode(plan) != data) throw std::runtime_error("Noncanonical batch journal");
+    return plan;
+}
+std::string read_batch(HANDLE h) {
+    const auto initial = query(h, true);
+    if (!initial.size || initial.size > batch_journal_limit)
+        throw std::runtime_error("Invalid batch journal size");
+    std::string data(static_cast<std::size_t>(initial.size), '\0');
+    DWORD count{};
+    if (!ReadFile(h, data.data(), static_cast<DWORD>(data.size()), &count, nullptr))
+        fail_os("Read batch intent");
+    if (count != data.size() || query(h, true) != initial)
+        throw std::runtime_error("Incomplete or changed batch intent");
+    return data;
+}
+Handle open_batch(const fs::path& journal) {
+    return opened(CreateFileW(journal.c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING,
+        FILE_FLAG_OPEN_REPARSE_POINT, nullptr), "Open exclusive batch intent");
+}
+struct Observation {
+    fs::path path;
+    FileIdentity identity;
+};
+std::vector<Observation> observe_batch(const BatchPlan& plan, std::stop_token stop) {
+    Names names;
+    std::map<ObjectKey, std::size_t> lookup;
+    for (std::size_t i = 0; i < plan.entries.size(); ++i) {
+        const auto& e = plan.entries[i];
+        names.insert(e.source);
+        names.insert(e.destination);
+        names.insert(e.staging);
+        lookup.emplace(object_key(e.fingerprint.identity), i);
+    }
+    std::vector<Observation> found(plan.entries.size());
+    for (const auto& path : names) {
+        batch_stop(stop);
+        const auto raw = CreateFileW(path.c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ,
+            nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+        if (raw == INVALID_HANDLE_VALUE) {
+            const auto error = GetLastError();
+            if (error == ERROR_FILE_NOT_FOUND) continue;
+            fail_os("Open batch candidate");
+        }
+        Handle handle(raw);
+        const auto id = query(handle.value, true);
+        const auto where = lookup.find(object_key(id));
+        if (where == lookup.end()) throw std::runtime_error("Unexpected file occupies batch path");
+        const auto index = where->second;
+        const auto& expected = plan.entries[index];
+        if (!found[index].path.empty() ||
+            (!path_equal(path, expected.source) && !path_equal(path, expected.destination) &&
+             !path_equal(path, expected.staging)))
+            throw std::runtime_error("Unexpected batch file location");
+        if (id.size != expected.fingerprint.identity.size ||
+            id.modified != expected.fingerprint.identity.modified)
+            throw std::runtime_error("Batch file metadata changed");
+        const auto actual = fingerprint(path, stop);
+        if (actual.identity != id || actual.sha256 != expected.fingerprint.sha256)
+            throw std::runtime_error("Batch file content changed");
+        found[index] = {path, id};
+    }
+    for (const auto& item : found)
+        if (item.path.empty()) throw std::runtime_error("Batch file missing");
+    return found;
+}
+bool at_goal(const BatchPlan& plan, const std::vector<Observation>& found, BatchGoal goal) {
+    for (std::size_t i = 0; i < found.size(); ++i) {
+        const auto& e = plan.entries[i];
+        if (!path_equal(found[i].path, goal == BatchGoal::apply ? e.destination : e.source))
+            return false;
+    }
+    return true;
+}
+void batch_move(Observation& from, const fs::path& to, std::stop_token stop) {
+    batch_stop(stop);
+    auto source = opened(CreateFileW(from.path.c_str(), DELETE | FILE_READ_ATTRIBUTES,
+        FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr),
+        "Open batch source");
+    if (query(source.value, true) != from.identity)
+        throw std::runtime_error("Batch source changed since verification");
+    if (locate(to, from.identity, false) != Location::absent)
+        throw std::runtime_error("Batch target is not absent");
+    rename_no_replace(source.value, to);
+    const auto after = query(source.value, true);
+    if (!after.same_object(from.identity) || after.size != from.identity.size ||
+        after.modified != from.identity.modified)
+        throw std::runtime_error("Batch identity changed during rename");
+    from = {to, after};
+}
+void drive_batch(const BatchPlan& plan, std::vector<Observation> found, BatchGoal goal,
+                 std::stop_token stop, BatchHook hook) {
+    if (at_goal(plan, found, goal)) return;
+    for (std::size_t i = 0; i < found.size(); ++i) {
+        batch_stop(stop);
+        if (!path_equal(found[i].path, plan.entries[i].staging)) {
+            batch_move(found[i], plan.entries[i].staging, stop);
+            if (hook) hook(BatchCheckpoint::staged, i);
+        }
+    }
+    for (std::size_t i = 0; i < found.size(); ++i) {
+        batch_stop(stop);
+        const auto& e = plan.entries[i];
+        batch_move(found[i], goal == BatchGoal::apply ? e.destination : e.source, stop);
+        if (hook) hook(BatchCheckpoint::published, i);
+    }
+    if (!at_goal(plan, observe_batch(plan, stop), goal))
+        throw std::runtime_error("Batch postcondition failed");
+}
+
 }
 #endif
 
@@ -252,17 +476,7 @@ void execute_journaled_rename(const RenameEntry& input, const fs::path& journal_
     const auto intent = write_intent(journal, encode(entry));
     static_cast<void>(intent);
     if (hook) hook(RenameCheckpoint::intent_flushed);
-    const auto name = entry.destination.native();
-    const auto bytes = name.size() * sizeof(wchar_t);
-    const auto length = sizeof(FILE_RENAME_INFO) + bytes + sizeof(wchar_t);
-    std::vector<std::uint64_t> storage((length + sizeof(std::uint64_t) - 1) / sizeof(std::uint64_t));
-    auto* info = reinterpret_cast<FILE_RENAME_INFO*>(storage.data());
-    info->ReplaceIfExists = FALSE;
-    info->RootDirectory = nullptr;
-    info->FileNameLength = static_cast<DWORD>(bytes);
-    std::memcpy(info->FileName, name.c_str(), bytes + sizeof(wchar_t));
-    if (!SetFileInformationByHandle(source.value, FileRenameInfo, info, static_cast<DWORD>(length)))
-        fail_os("No-replace rename");
+    rename_no_replace(source.value, entry.destination);
     if (hook) hook(RenameCheckpoint::file_renamed);
 #else
     static_cast<void>(input);
@@ -291,4 +505,112 @@ RenameState inspect_rename_journal(const fs::path& journal_path) {
     return RenameState::invalid_journal;
 #endif
 }
+
+BatchPlan plan_batch_rename(const std::vector<RenameRequest>& requests,
+                            const fs::path& journal_path, std::stop_token stop) {
+    BatchPlan plan;
+#ifdef _WIN32
+    try {
+        plan.journal = batch_journal(journal_path);
+        if (requests.empty() || requests.size() > batch_limit)
+            throw std::runtime_error("Batch requires 1 to 1024 files");
+        const auto locks = lock_parents(plan.journal.parent_path());
+        static_cast<void>(locks);
+        if (locate(plan.journal, {}, false) != Location::absent)
+            throw std::runtime_error("Batch journal already exists");
+        for (std::size_t i = 0; i < requests.size(); ++i) {
+            batch_stop(stop);
+            const auto& request = requests[i];
+            if (!valid_windows_filename(request.filename)) throw std::runtime_error("Invalid target filename");
+            const auto source = safe_absolute(request.source);
+            const auto destination = source.parent_path() / request.filename;
+            const auto staging = source.parent_path() /
+                (plan.journal.stem().native() + L".stage-" + std::to_wstring(i) + source.extension().native());
+            plan.entries.push_back({source, destination, staging, fingerprint(source, stop)});
+        }
+        validate_batch(plan);
+        const auto found = observe_batch(plan, stop);
+        if (!at_goal(plan, found, BatchGoal::undo))
+            throw std::runtime_error("Batch preview is not in its original state");
+        for (std::size_t i = 0; i < found.size(); ++i)
+            if (found[i].identity != plan.entries[i].fingerprint.identity)
+                throw std::runtime_error("Batch file changed since preview");
+    } catch (const std::exception& error) {
+        plan.entries.clear();
+        plan.issues.push_back({journal_path, error.what()});
+    }
+#else
+    static_cast<void>(requests);
+    static_cast<void>(stop);
+    plan.issues.push_back({journal_path, "Batch rename requires Windows NTFS"});
+#endif
+    return plan;
+}
+
+void execute_batch_rename(const BatchPlan& plan, std::stop_token stop, BatchHook hook) {
+#ifdef _WIN32
+    validate_batch(plan);
+    const auto journal = batch_journal(plan.journal);
+    const auto locks = lock_parents(journal.parent_path());
+    static_cast<void>(locks);
+    const auto found = observe_batch(plan, stop);
+    if (!at_goal(plan, found, BatchGoal::undo))
+        throw std::runtime_error("Batch is not in original state");
+    for (std::size_t i = 0; i < found.size(); ++i)
+        if (found[i].identity != plan.entries[i].fingerprint.identity)
+            throw std::runtime_error("Batch file changed since preview");
+    batch_stop(stop);
+    const auto encoded = batch_encode(plan);
+    if (encoded.size() > batch_journal_limit) throw std::runtime_error("Batch journal too large");
+    const auto intent = write_intent(journal, encoded);
+    static_cast<void>(intent);
+    if (hook) hook(BatchCheckpoint::intent_flushed, 0);
+    drive_batch(plan, found, BatchGoal::apply, stop, hook);
+#else
+    static_cast<void>(plan);
+    static_cast<void>(stop);
+    static_cast<void>(hook);
+    throw std::runtime_error("Batch rename requires Windows NTFS");
+#endif
+}
+
+BatchState inspect_batch_rename(const fs::path& input) {
+#ifdef _WIN32
+    try {
+        const auto journal = batch_journal(input);
+        const auto locks = lock_parents(journal.parent_path());
+        static_cast<void>(locks);
+        const auto intent = open_batch(journal);
+        const auto plan = batch_decode(journal, read_batch(intent.value));
+        try {
+            const auto found = observe_batch(plan, {});
+            if (at_goal(plan, found, BatchGoal::undo)) return BatchState::original;
+            if (at_goal(plan, found, BatchGoal::apply)) return BatchState::applied;
+            return BatchState::staged_or_partial;
+        } catch (...) { return BatchState::conflict; }
+    } catch (...) { return BatchState::invalid_journal; }
+#else
+    static_cast<void>(input);
+    return BatchState::invalid_journal;
+#endif
+}
+
+void recover_batch_rename(const fs::path& input, BatchGoal goal,
+                          std::stop_token stop, BatchHook hook) {
+#ifdef _WIN32
+    const auto journal = batch_journal(input);
+    const auto locks = lock_parents(journal.parent_path());
+    static_cast<void>(locks);
+    const auto intent = open_batch(journal);
+    const auto plan = batch_decode(journal, read_batch(intent.value));
+    drive_batch(plan, observe_batch(plan, stop), goal, stop, hook);
+#else
+    static_cast<void>(input);
+    static_cast<void>(goal);
+    static_cast<void>(stop);
+    static_cast<void>(hook);
+    throw std::runtime_error("Batch rename requires Windows NTFS");
+#endif
+}
+
 }
