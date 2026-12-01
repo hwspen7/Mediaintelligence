@@ -90,7 +90,7 @@ void require_owned_header(const fs::path& path) {
         return result;
     };
     if (read_u32(68) != static_cast<std::uint32_t>(application_id) ||
-        read_u32(60) != 1u || reader.identity() != initial)
+        (read_u32(60) != 1u && read_u32(60) != 2u) || reader.identity() != initial)
         throw std::runtime_error("Unrecognized cache database header");
 }
 
@@ -154,7 +154,7 @@ std::string normalized_schema(std::string value) {
     }), value.end());
     return value;
 }
-void require_known_schema(sqlite3* db) {
+void require_known_schema(sqlite3* db,bool complete=false) {
     const std::map<std::string, std::string> expected{
         {"fingerprints", "CREATE TABLE fingerprints(path TEXT PRIMARY KEY, identity TEXT NOT NULL, digest TEXT NOT NULL CHECK(length(digest)=64)) WITHOUT ROWID"},
         {"media_roots", "CREATE TABLE media_roots(root TEXT PRIMARY KEY, generation INTEGER NOT NULL CHECK(generation>0)) WITHOUT ROWID"},
@@ -163,6 +163,7 @@ void require_known_schema(sqlite3* db) {
         {"media_external_state", "CREATE TABLE media_external_state(id INTEGER PRIMARY KEY CHECK(id=1),generation INTEGER NOT NULL CHECK(generation>0),root TEXT NOT NULL) WITHOUT ROWID"},
         {"media_external_candidates", "CREATE TABLE media_external_candidates(digest TEXT NOT NULL,path TEXT NOT NULL,identity TEXT NOT NULL,PRIMARY KEY(digest,path)) WITHOUT ROWID"},
         {"media_external_members", "CREATE TABLE media_external_members(digest TEXT NOT NULL,object TEXT NOT NULL,path TEXT NOT NULL,identity TEXT NOT NULL,PRIMARY KEY(digest,object)) WITHOUT ROWID"},
+        {"media_settings", "CREATE TABLE media_settings(id INTEGER PRIMARY KEY CHECK(id=1),generation INTEGER NOT NULL CHECK(generation>0),workers INTEGER NOT NULL CHECK(workers BETWEEN 1 AND 64),io_global INTEGER NOT NULL CHECK(io_global BETWEEN 1 AND 64),io_volume INTEGER NOT NULL CHECK(io_volume BETWEEN 1 AND io_global),database_pages INTEGER NOT NULL CHECK(database_pages BETWEEN 256 AND 2147483647)) WITHOUT ROWID"},
         {"media_features", "CREATE TABLE media_features(content TEXT NOT NULL,model TEXT NOT NULL,preprocessing TEXT NOT NULL,dimensions INTEGER NOT NULL CHECK(dimensions BETWEEN 1 AND 65536),payload BLOB NOT NULL CHECK(length(payload)=dimensions*4),PRIMARY KEY(content,model,preprocessing,dimensions)) WITHOUT ROWID"},
         {"media_inventory", "CREATE TABLE media_inventory(root TEXT NOT NULL REFERENCES media_roots(root), path TEXT NOT NULL,kind INTEGER NOT NULL CHECK(kind BETWEEN 0 AND 2), size TEXT NOT NULL,identity TEXT NOT NULL, generation INTEGER NOT NULL CHECK(generation>0),PRIMARY KEY(root,path)) WITHOUT ROWID"}
     };
@@ -178,7 +179,8 @@ void require_known_schema(sqlite3* db) {
             throw std::runtime_error("Unexpected cache database schema object");
     }
     if (!seen.contains("fingerprints") ||
-        seen.contains("media_roots") != seen.contains("media_inventory"))
+        seen.contains("media_roots") != seen.contains("media_inventory") ||
+        (complete&&seen.size()!=expected.size()))
         throw std::runtime_error("Incomplete cache database schema");
 }
 void require_integrity(sqlite3* db) {
@@ -228,7 +230,7 @@ FingerprintCache::FingerprintCache(const fs::path& input) : state_(std::make_uni
     execute(db, "PRAGMA trusted_schema=OFF");
     const auto actual_id = scalar_int(db, "PRAGMA application_id");
     if (exists) {
-        if (actual_id != application_id || scalar_int(db, "PRAGMA user_version") != 1)
+        if (actual_id != application_id || (scalar_int(db, "PRAGMA user_version") != 1 && scalar_int(db, "PRAGMA user_version") != 2))
             throw std::runtime_error("Unrecognized cache database");
     } else {
         if (actual_id != 0 || scalar_int(db, "SELECT count(*) FROM sqlite_master") != 0)
@@ -245,7 +247,7 @@ FingerprintCache::FingerprintCache(const fs::path& input) : state_(std::make_uni
             throw;
         }
     }
-    require_known_schema(db);
+    require_known_schema(db,scalar_int(db,"PRAGMA user_version")==2);
     require_integrity(db);
     {
         Statement mode(db, "PRAGMA journal_mode=WAL");
@@ -270,13 +272,16 @@ FingerprintCache::FingerprintCache(const fs::path& input) : state_(std::make_uni
         execute(db, "CREATE TABLE IF NOT EXISTS media_external_state(id INTEGER PRIMARY KEY CHECK(id=1),generation INTEGER NOT NULL CHECK(generation>0),root TEXT NOT NULL) WITHOUT ROWID");
         execute(db, "CREATE TABLE IF NOT EXISTS media_external_candidates(digest TEXT NOT NULL,path TEXT NOT NULL,identity TEXT NOT NULL,PRIMARY KEY(digest,path)) WITHOUT ROWID");
         execute(db, "CREATE TABLE IF NOT EXISTS media_external_members(digest TEXT NOT NULL,object TEXT NOT NULL,path TEXT NOT NULL,identity TEXT NOT NULL,PRIMARY KEY(digest,object)) WITHOUT ROWID");
+        execute(db, "CREATE TABLE IF NOT EXISTS media_settings(id INTEGER PRIMARY KEY CHECK(id=1),generation INTEGER NOT NULL CHECK(generation>0),workers INTEGER NOT NULL CHECK(workers BETWEEN 1 AND 64),io_global INTEGER NOT NULL CHECK(io_global BETWEEN 1 AND 64),io_volume INTEGER NOT NULL CHECK(io_volume BETWEEN 1 AND io_global),database_pages INTEGER NOT NULL CHECK(database_pages BETWEEN 256 AND 2147483647)) WITHOUT ROWID");
         execute(db, "CREATE TABLE IF NOT EXISTS media_features(content TEXT NOT NULL,model TEXT NOT NULL,preprocessing TEXT NOT NULL,dimensions INTEGER NOT NULL CHECK(dimensions BETWEEN 1 AND 65536),payload BLOB NOT NULL CHECK(length(payload)=dimensions*4),PRIMARY KEY(content,model,preprocessing,dimensions)) WITHOUT ROWID");
+        require_known_schema(db,true);
+        execute(db,"PRAGMA user_version=2");
         execute(db, "COMMIT");
     } catch (...) {
         static_cast<void>(sqlite3_exec(db, "ROLLBACK", nullptr, nullptr, nullptr));
         throw;
     }
-    require_known_schema(db);
+    require_known_schema(db,true);
     {
         Statement foreign_keys(db, "PRAGMA foreign_key_check");
         if (foreign_keys.step() != SQLITE_DONE)
@@ -1023,6 +1028,46 @@ ExternalPage FingerprintCache::external_duplicates_page(const ExternalCursor& cu
             std::move(object),column_text(rows.value,3)});
     }
     transaction.commit();return result;
+}
+
+namespace {
+void validate_settings(const RuntimeSettings& value){
+    if(!value.workers||value.workers>64||!value.io_global||value.io_global>64||
+       !value.io_per_volume||value.io_per_volume>value.io_global||
+       value.database_pages<256||value.database_pages>2147483647ull)
+        throw std::invalid_argument("Invalid runtime configuration");
+}
+SettingsSnapshot read_settings(sqlite3* db){
+    Statement row(db,"SELECT generation,workers,io_global,io_volume,database_pages FROM media_settings WHERE id=1");
+    if(row.step()==SQLITE_DONE)return {};
+    for(int i=0;i<5;++i)
+        if(sqlite3_column_type(row.value,i)!=SQLITE_INTEGER)throw std::runtime_error("Invalid configuration type");
+    const auto generation=sqlite3_column_int64(row.value,0);
+    const auto workers=sqlite3_column_int64(row.value,1),global=sqlite3_column_int64(row.value,2),
+        volume=sqlite3_column_int64(row.value,3),pages=sqlite3_column_int64(row.value,4);
+    if(generation<=0||workers<1||workers>64||global<1||global>64||
+       volume<1||volume>global||pages<256||pages>2147483647)
+        throw std::runtime_error("Stored configuration violates policy");
+    return {static_cast<std::uint64_t>(generation),{static_cast<unsigned>(workers),
+        static_cast<unsigned>(global),static_cast<unsigned>(volume),static_cast<std::uint64_t>(pages)}};
+}
+}
+SettingsSnapshot FingerprintCache::load_settings() const{
+    std::lock_guard guard(state_->lock);
+    return read_settings(state_->db);
+}
+SettingsSnapshot FingerprintCache::save_settings(const RuntimeSettings& value,std::uint64_t expected){
+    validate_settings(value);
+    std::lock_guard guard(state_->lock);
+    DatabaseTransaction transaction(state_->db,"BEGIN IMMEDIATE");
+    const auto current=read_settings(state_->db);
+    if(current.generation!=expected||expected>=static_cast<std::uint64_t>((std::numeric_limits<sqlite3_int64>::max)()))
+        throw std::runtime_error("Stale or exhausted configuration generation");
+    Statement row(state_->db,"INSERT OR REPLACE INTO media_settings VALUES(1,?,?,?,?,?)");
+    row.bind(1,static_cast<sqlite3_int64>(expected+1));row.bind(2,static_cast<sqlite3_int64>(value.workers));
+    row.bind(3,static_cast<sqlite3_int64>(value.io_global));row.bind(4,static_cast<sqlite3_int64>(value.io_per_volume));
+    row.bind(5,static_cast<sqlite3_int64>(value.database_pages));done(row);
+    transaction.commit();return {expected+1,value};
 }
 
 }

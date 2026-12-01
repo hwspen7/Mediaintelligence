@@ -54,6 +54,15 @@ struct ExternalPage {
     bool has_more{};
     std::vector<ExternalMember> members;
 };
+struct RuntimeSettings {
+    unsigned workers=8,io_global=8,io_per_volume=2;
+    std::uint64_t database_pages=262144;
+    bool operator==(const RuntimeSettings&) const = default;
+};
+struct SettingsSnapshot {
+    std::uint64_t generation{};
+    RuntimeSettings value;
+};
 struct FeatureRecord {
     std::string content_sha256;
     std::vector<float> values;
@@ -166,6 +175,10 @@ public:
         const std::filesystem::path& root,std::stop_token stop={},const ExternalHook& hook={});
     [[nodiscard]] ExternalPage external_duplicates_page(const ExternalCursor& cursor,
         std::size_t limit=256) const;
+    [[nodiscard]] SettingsSnapshot load_settings() const;
+    // Compare-and-swap publication; stale writers cannot overwrite changes.
+    [[nodiscard]] SettingsSnapshot save_settings(const RuntimeSettings& settings,
+        std::uint64_t expected_generation);
     [[nodiscard]] DatabaseUsage database_usage() const;
     [[nodiscard]] CheckpointResult checkpoint_database();
     // Explicit offline compaction of this reconstructible cache. Does not

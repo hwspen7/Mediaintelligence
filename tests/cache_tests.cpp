@@ -138,6 +138,36 @@ int main() {
             require(cache.load_feature(original.sha256,other_model).has_value(),"Pruning removed unrelated features");
             cache.verify_database();
         }
+        const auto migrated=sandbox.path/"migrated.sqlite";
+        fs::copy_file(database,migrated);
+        raw_sql(migrated,"DROP TABLE media_settings; PRAGMA user_version=1;");
+        {
+            media::FingerprintCache first(migrated),second(migrated);
+            require(first.get(a).hit&&first.load_settings().generation==0,"Migration lost cache data");
+            const media::RuntimeSettings config{4,3,1,1024};
+            const auto saved=first.save_settings(config,0);
+            require(saved.generation==1&&second.load_settings().value==config,"Configuration publication failed");
+            bool stale=false;
+            try{static_cast<void>(second.save_settings({},0));}catch(const std::exception&){stale=true;}
+            require(stale,"Stale configuration overwrote newer data");
+            bool invalid=false;
+            try{static_cast<void>(first.save_settings({4,2,3,1024},1));}catch(const std::exception&){invalid=true;}
+            require(invalid&&first.load_settings().value==config,"Invalid configuration published");
+        }
+        {
+            media::FingerprintCache reopened(migrated);
+            require(reopened.load_settings().generation==1,"Configuration not durable");
+        }
+        const auto missing=sandbox.path/"missing-schema.sqlite";
+        fs::copy_file(migrated,missing);
+        raw_sql(missing,"DROP TABLE media_settings;");
+        reject_db(missing);
+        const auto future=sandbox.path/"future-schema.sqlite";
+        fs::copy_file(migrated,future);
+        raw_sql(future,"PRAGMA user_version=999;");
+        const auto future_hash=media::fingerprint(future).sha256;
+        reject_db(future);
+        require(media::fingerprint(future).sha256==future_hash,"Unknown schema modified");
         const auto unrelated = sandbox.path / "unrelated.sqlite";
         write(unrelated, "not a database");
         const auto unrelated_hash = media::fingerprint(unrelated).sha256;

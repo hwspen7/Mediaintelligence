@@ -1,0 +1,5 @@
+# Configuration and schema migration
+
+The cache stores a typed settings row with a monotonic generation. Saves validate the complete value and compare the expected generation in the same writer transaction. A stale writer or invalid configuration is rejected. The external CLI applies the configured database page ceiling; this does not cover WAL or all physical allocations.
+
+The previously unversioned additive table set used SQLite user_version 1. The new complete schema uses user_version 2 as an internal on-disk compatibility marker, not a product version. Existing recognized tables are validated before migration; the new tables and marker are committed atomically. A current schema missing any required table or an unknown future schema is rejected. The previous executable cannot open migrated caches. The cache is derived data; retain a backup before downgrading the software. No media data is migrated or changed.
