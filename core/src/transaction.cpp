@@ -2,6 +2,8 @@
 #include "media/journal_protection.hpp"
 #include "media/mutation_gate.hpp"
 #include "media/transfer.hpp"
+#include "media/platform_resources.hpp"
+#include "media/resource_budget.hpp"
 #include "media/batch_rename.hpp"
 #include "media/path_policy.hpp"
 #include <algorithm>
@@ -557,6 +559,8 @@ DWORD read_block(HANDLE h, std::vector<std::byte>& buffer) {
 }
 void verified_copy(const TransferPlan& plan, HANDLE source, std::stop_token stop, TransferHook hook) {
     require_plain_copy_source(source, plan.source);
+    require_storage_capacity(discover_storage(plan.staging.parent_path()), plan.fingerprint.identity.size);
+    auto buffer_reservation = shared_buffer_budget().acquire(2 * file_read_block_bytes, stop);
     FILETIME created{}, accessed{}, modified{};
     if (!GetFileTime(source, &created, &accessed, &modified)) fail_os("Read source timestamps");
     auto target = opened(CreateFileW(plan.staging.c_str(), GENERIC_READ | GENERIC_WRITE | DELETE,
@@ -568,6 +572,8 @@ void verified_copy(const TransferPlan& plan, HANDLE source, std::stop_token stop
         batch_stop(stop);
         const auto n = read_block(source, left);
         if (!n) break;
+        if (n > plan.fingerprint.identity.size - total)
+            throw std::runtime_error("Copy source grew during transfer");
         DWORD written{};
         if (!WriteFile(target.value, left.data(), n, &written, nullptr)) fail_os("Write staging file");
         if (written != n) throw std::runtime_error("Short staging write");

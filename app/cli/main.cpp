@@ -1,4 +1,5 @@
 #include "media/duplicates.hpp"
+#include "media/platform_resources.hpp"
 #include "media/rename_plan.hpp"
 #include <charconv>
 #include <iostream>
@@ -44,7 +45,7 @@ int run(const std::vector<fs::path>& args) {
         return result.complete() ? 0 : 1;
     }
     if ((args.size() == 2 || args.size() == 3) && args[0] == "duplicates") {
-        const auto workers = args.size() == 3 ? worker_count(args[2]) : 1u;
+        const auto workers = args.size() == 3 ? worker_count(args[2]) : media::recommended_workers(media::discover_hardware());
         const auto inventory = media::scan(args[1]);
         const auto report = media::find_exact_duplicates(inventory, workers);
         std::cout << "Verified duplicate groups: " << report.groups.size()
@@ -93,6 +94,10 @@ int main(int argc, char** argv) {
         std::vector<fs::path> args;
         for (int i = 1; i < argc; ++i) args.emplace_back(argv[i]);
         return run(args);
+    } catch (const std::system_error& error) {
+        std::cerr << "Operation failed [" << media::fault_name(media::classify_storage_error(error.code()))
+                  << "]: " << error.what() << '\n';
+        return 1;
     } catch (const std::exception& error) {
         std::cerr << "Operation failed: " << error.what() << '\n';
         return 1;
