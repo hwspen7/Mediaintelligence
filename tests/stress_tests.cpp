@@ -157,6 +157,13 @@ void edge_cases(const fs::path& root) {
     try { static_cast<void>(media::fingerprint(fs::path(a.native() + L":hidden"))); }
     catch (const std::exception&) { stream_rejected = true; }
     require(stream_rejected, "Alternate stream path accepted");
+    {
+        media::FileReader held(nested / "subdirectory" / "item.jpg");
+        std::error_code move_error;
+        fs::rename(nested, root / "moved-directory", move_error);
+        require(static_cast<bool>(move_error), "Ancestor rename admitted during read");
+        require(held.identity().size == 7, "Held file changed");
+    }
     const auto raw = CreateFileW(a.c_str(), GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
     require(raw != INVALID_HANDLE_VALUE, "Exclusive fixture open failed");
     bool busy_rejected = false;

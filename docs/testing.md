@@ -34,3 +34,5 @@ Fixtures are generated in isolated temporary directories. No test touches user m
 ## Remaining release gates
 
 Power-loss durability is not established by process termination. Test disk exhaustion, filesystem errors, denied ACLs, junction replacement, network and removable volumes, extended-length paths, alternate streams, concurrent external changes, actual abrupt power loss on dedicated hardware, large batches, rollback and undo before enabling general mutations. Measure peak memory, throughput and long-duration stability using representative libraries. Independent image and video recognition datasets remain required. The intent checksum detects accidental corruption, not malicious modification; recovery inspection is advisory and never executes an operation.
+
+Additional adversarial fixtures exercise Windows ancestor rename exclusion during reads, cache hardlink rejection, unexpected database triggers and altered table schema. Protected journal tests exercise path substitution, malformed envelopes, tampering and maximum permitted plaintext length.

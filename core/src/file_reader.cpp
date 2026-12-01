@@ -6,6 +6,7 @@
 #include <stdexcept>
 #include <system_error>
 #include <vector>
+#include <utility>
 
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
@@ -112,24 +113,65 @@ std::size_t fill(FileReader& reader, std::span<std::byte> buffer, std::stop_toke
 struct FileReader::State {
 #ifdef _WIN32
     HANDLE handle = INVALID_HANDLE_VALUE;
-    ~State() { if (handle != INVALID_HANDLE_VALUE) CloseHandle(handle); }
+    std::vector<HANDLE> directories;
+    ~State() {
+        if (handle != INVALID_HANDLE_VALUE) CloseHandle(handle);
+        for (auto it = directories.rbegin(); it != directories.rend(); ++it) CloseHandle(*it);
+    }
+    void lock_directory(const std::filesystem::path& path) {
+        const auto h = CreateFileW(path.c_str(), FILE_READ_ATTRIBUTES,
+            FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
+            FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+        if (h == INVALID_HANDLE_VALUE) os_error("Open parent directory");
+        try { directories.push_back(h); }
+        catch (...) { CloseHandle(h); throw; }
+        FILE_BASIC_INFO info{};
+        if (!GetFileInformationByHandleEx(h, FileBasicInfo, &info, sizeof(info)))
+            os_error("Inspect parent directory");
+        if (!(info.FileAttributes & FILE_ATTRIBUTE_DIRECTORY) ||
+            (info.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT))
+            throw std::runtime_error("Unsafe parent directory");
+    }
 #else
     int handle = -1;
-    ~State() { if (handle >= 0) close(handle); }
+    int directory = -1;
+    ~State() {
+        if (handle >= 0) close(handle);
+        if (directory >= 0) close(directory);
+    }
+    void open_directory_chain(const std::filesystem::path& parent) {
+        directory = open(parent.root_path().c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+        if (directory < 0) os_error("Open root directory");
+        for (const auto& part : parent.relative_path()) {
+            const auto next = openat(directory, part.c_str(), O_RDONLY | O_DIRECTORY |
+                O_NOFOLLOW | O_CLOEXEC);
+            if (next < 0) os_error("Open parent directory");
+            close(directory);
+            directory = next;
+        }
+    }
 #endif
 };
 
 FileReader::FileReader(const std::filesystem::path& path) : state_(std::make_unique<State>()) {
     const auto absolute = checked_absolute_path(path);
-    require_real_directory_chain(absolute.parent_path());
+    if (!absolute.has_filename()) throw std::runtime_error("File path requires a filename");
 #ifdef _WIN32
+    auto parent = absolute.root_path();
+    state_->lock_directory(parent);
+    for (const auto& part : absolute.parent_path().relative_path()) {
+        parent /= part;
+        state_->lock_directory(parent);
+    }
     state_->handle = CreateFileW(absolute.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
         OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
     if (state_->handle == INVALID_HANDLE_VALUE) os_error("Open file");
     if (GetFileType(state_->handle) != FILE_TYPE_DISK)
         throw std::runtime_error("Not a disk file");
 #else
-    state_->handle = open(absolute.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+    state_->open_directory_chain(absolute.parent_path());
+    state_->handle = openat(state_->directory, absolute.filename().c_str(),
+        O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
     if (state_->handle < 0) os_error("Open file");
 #endif
     static_cast<void>(identity());
@@ -146,7 +188,7 @@ FileIdentity FileReader::identity() const {
         !GetFileInformationByHandleEx(state_->handle, FileBasicInfo, &basic, sizeof(basic)) ||
         !GetFileInformationByHandleEx(state_->handle, FileStandardInfo, &standard, sizeof(standard)))
         os_error("Read file identity");
-    if (standard.Directory || (basic.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) ||
+    if (standard.Directory || standard.DeletePending || (basic.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) ||
         standard.EndOfFile.QuadPart < 0)
         throw std::runtime_error("Not a regular non-reparse file");
     result.volume = id.VolumeSerialNumber;
@@ -195,6 +237,7 @@ Fingerprint fingerprint(const std::filesystem::path& path, std::stop_token stop)
     std::vector<std::byte> buffer(block_size);
     std::uint64_t total = 0;
     while (const auto count = fill(reader, buffer, stop)) {
+        if (count > initial.size - total) throw std::runtime_error("File grew during hashing");
         digest.update(std::span(buffer).first(count));
         total += count;
     }
@@ -231,6 +274,7 @@ bool equal_contents(const std::filesystem::path& first, const FileIdentity& firs
             equal = false;
             break;
         }
+        if (n > first_identity.size - total) throw std::runtime_error("File grew during comparison");
         total += n;
         if (n == 0) break;
     }

@@ -6,6 +6,8 @@
 #include <limits>
 #include <mutex>
 #include <optional>
+#include <map>
+#include <string_view>
 #include <stdexcept>
 #include <system_error>
 #ifdef _WIN32
@@ -56,6 +58,8 @@ bool existing_regular(const fs::path& path) {
     if (attrs == INVALID_FILE_ATTRIBUTES || (attrs & FILE_ATTRIBUTE_REPARSE_POINT))
         throw std::runtime_error("Database path is a reparse point or inaccessible");
 #endif
+    if (fs::hard_link_count(path) != 1)
+        throw std::runtime_error("Database or sidecar is a hardlink alias");
     return true;
 }
 void require_owned_header(const fs::path& path) {
@@ -130,6 +134,39 @@ std::string column_text(sqlite3_stmt* stmt, int index) {
     if (!text || size < 0) throw std::runtime_error("Invalid database value");
     return std::string(reinterpret_cast<const char*>(text), static_cast<std::size_t>(size));
 }
+std::string normalized_schema(std::string value) {
+    value.erase(std::remove_if(value.begin(), value.end(), [](char c) {
+        return c == ' ' || c == '\t' || c == '\r' || c == '\n';
+    }), value.end());
+    return value;
+}
+void require_known_schema(sqlite3* db) {
+    const std::map<std::string, std::string> expected{
+        {"fingerprints", "CREATE TABLE fingerprints(path TEXT PRIMARY KEY, identity TEXT NOT NULL, digest TEXT NOT NULL CHECK(length(digest)=64)) WITHOUT ROWID"},
+        {"media_roots", "CREATE TABLE media_roots(root TEXT PRIMARY KEY, generation INTEGER NOT NULL CHECK(generation>0)) WITHOUT ROWID"},
+        {"media_inventory", "CREATE TABLE media_inventory(root TEXT NOT NULL REFERENCES media_roots(root), path TEXT NOT NULL,kind INTEGER NOT NULL CHECK(kind BETWEEN 0 AND 2), size TEXT NOT NULL,identity TEXT NOT NULL, generation INTEGER NOT NULL CHECK(generation>0),PRIMARY KEY(root,path)) WITHOUT ROWID"}
+    };
+    std::map<std::string, bool> seen;
+    Statement rows(db, "SELECT type,name,sql FROM sqlite_master ORDER BY name");
+    while (rows.step() == SQLITE_ROW) {
+        const auto type = column_text(rows.value, 0);
+        const auto name = column_text(rows.value, 1);
+        const auto found = expected.find(name);
+        if (type != "table" || found == expected.end() ||
+            normalized_schema(column_text(rows.value, 2)) != normalized_schema(found->second) ||
+            !seen.emplace(name, true).second)
+            throw std::runtime_error("Unexpected cache database schema object");
+    }
+    if (!seen.contains("fingerprints") ||
+        seen.contains("media_roots") != seen.contains("media_inventory"))
+        throw std::runtime_error("Incomplete cache database schema");
+}
+void require_integrity(sqlite3* db) {
+    Statement check_db(db, "PRAGMA quick_check(1)");
+    if (check_db.step() != SQLITE_ROW || column_text(check_db.value, 0) != "ok" ||
+        check_db.step() != SQLITE_DONE)
+        throw std::runtime_error("Cache database failed integrity check");
+}
 void check_cancelled(std::stop_token stop) {
     if (stop.stop_requested()) throw Cancelled{};
 }
@@ -188,6 +225,8 @@ FingerprintCache::FingerprintCache(const fs::path& input) : state_(std::make_uni
             throw;
         }
     }
+    require_known_schema(db);
+    require_integrity(db);
     {
         Statement mode(db, "PRAGMA journal_mode=WAL");
         if (mode.step() != SQLITE_ROW || column_text(mode.value, 0) != "wal")
@@ -210,6 +249,12 @@ FingerprintCache::FingerprintCache(const fs::path& input) : state_(std::make_uni
     } catch (...) {
         static_cast<void>(sqlite3_exec(db, "ROLLBACK", nullptr, nullptr, nullptr));
         throw;
+    }
+    require_known_schema(db);
+    {
+        Statement foreign_keys(db, "PRAGMA foreign_key_check");
+        if (foreign_keys.step() != SQLITE_DONE)
+            throw std::runtime_error("Cache database has invalid references");
     }
     Statement validate_inventory(db,
         "SELECT root,path,kind,size,identity,generation FROM media_inventory LIMIT 0");

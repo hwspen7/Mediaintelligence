@@ -6,6 +6,11 @@
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
+#ifdef _WIN32
+#include <winsqlite/winsqlite3.h>
+#else
+#include <sqlite3.h>
+#endif
 
 namespace fs = std::filesystem;
 namespace {
@@ -30,6 +35,19 @@ void write(const fs::path& path, const std::string& data) {
     out.write(data.data(), static_cast<std::streamsize>(data.size()));
     out.close();
     require(static_cast<bool>(out), "Fixture write failed");
+}
+void raw_sql(const fs::path& path, const char* sql) {
+    sqlite3* raw{};
+    const auto name = path.u8string();
+    const auto open_result = sqlite3_open_v2(reinterpret_cast<const char*>(name.c_str()),
+        &raw, SQLITE_OPEN_READWRITE, nullptr);
+    if (open_result != SQLITE_OK) {
+        if (raw) sqlite3_close(raw);
+        throw std::runtime_error("Open raw test database failed");
+    }
+    const auto result = sqlite3_exec(raw, sql, nullptr, nullptr, nullptr);
+    sqlite3_close(raw);
+    require(result == SQLITE_OK, "Raw SQL fixture failed");
 }
 void reject_db(const fs::path& path) {
     bool rejected = false;
@@ -96,6 +114,25 @@ int main() {
         write(empty, "");
         reject_db(empty);
         require(fs::file_size(empty) == 0, "Existing empty file modified");
+        const auto tampered = sandbox.path / "tampered.sqlite";
+        fs::copy_file(database, tampered);
+        raw_sql(tampered, "CREATE TRIGGER unexpected AFTER INSERT ON fingerprints "
+                          "BEGIN DELETE FROM fingerprints; END;");
+        reject_db(tampered);
+        const auto malformed = sandbox.path / "malformed.sqlite";
+        fs::copy_file(database, malformed);
+        raw_sql(malformed, "ALTER TABLE fingerprints ADD COLUMN unexpected TEXT");
+        reject_db(malformed);
+        const auto alias = sandbox.path / "alias.sqlite";
+        std::error_code link_error;
+        fs::create_hard_link(database, alias, link_error);
+        if (!link_error) {
+            reject_db(alias);
+            reject_db(database);
+            fs::remove(alias);
+            media::FingerprintCache restored(database);
+            require(restored.get(a).hit, "Database not reusable after alias removal");
+        } else std::cout << "Hardlink fixture unavailable: " << link_error.message() << '\n';
         std::cout << "Persistent fingerprint cache tests passed.\n";
         return 0;
     } catch (const std::exception& error) {
