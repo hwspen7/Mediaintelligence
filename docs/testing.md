@@ -1,0 +1,23 @@
+# Verification and failure scenarios
+
+Every native change is compiled with warnings treated as errors on Windows and Linux. CTest runs independent inventory, foundation, stress and transaction executables.
+
+## Automated scenarios
+
+| Area | Scenario |
+| --- | --- |
+| Runtime | 8192 indexed tasks, exactly-once dispatch, worker budget, cancellation, injected worker exception, empty workload |
+| Exact recognition | 512 files in 128 directories, equal-size negatives, cross-extension copies, deterministic serial and parallel results |
+| File identity | Replacement by a different file containing identical bytes |
+| File access | Locked file on Windows, FIFO on Linux, symbolic links where supported |
+| Rename planning | Existing directory, invalid names, case collisions, stale identity, hardlink aliases |
+| Windows transaction | Normal rename, existing destination, journal collision, stale source, hardlinks |
+| Process interruption | Child process exits immediately after durable intent and immediately after rename; parent verifies journal classification and preserved content |
+| Journal integrity | Invalid trailing data and recovery conflict |
+| Unsupported platform | Mutation fails closed on Linux |
+
+Fixtures are generated in isolated temporary directories. No test touches user media. Symlink and hardlink fixtures report when unavailable. The Windows transaction tests require local NTFS.
+
+## Remaining release gates
+
+Power-loss durability is not established by process termination. Test disk exhaustion, filesystem errors, denied ACLs, junction replacement, network and removable volumes, extended-length paths, alternate streams, concurrent external changes, actual abrupt power loss on dedicated hardware, large batches, rollback and undo before enabling general mutations. Measure peak memory, throughput and long-duration stability using representative libraries. Independent image and video recognition datasets remain required. The intent checksum detects accidental corruption, not malicious modification; recovery inspection is advisory and never executes an operation.

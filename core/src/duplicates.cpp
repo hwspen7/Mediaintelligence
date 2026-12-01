@@ -1,9 +1,8 @@
 #include "media/duplicates.hpp"
+#include "media/parallel.hpp"
 #include <algorithm>
-#include <atomic>
 #include <map>
 #include <optional>
-#include <thread>
 
 namespace media {
 DuplicateReport find_exact_duplicates(const Inventory& inventory, unsigned workers,
@@ -29,34 +28,22 @@ DuplicateReport find_exact_duplicates(const Inventory& inventory, unsigned worke
         std::string error;
     };
     std::vector<Slot> slots(candidates.size());
-    std::atomic_size_t cursor{0};
-    std::atomic_bool cancelled{false};
-    const auto count = std::min<std::size_t>(std::clamp(workers, 1u, 64u), candidates.size());
-    {
-        std::vector<std::jthread> pool;
-        pool.reserve(count);
-        for (std::size_t i = 0; i < count; ++i) {
-            pool.emplace_back([&] {
-                while (!stop.stop_requested()) {
-                    const auto index = cursor.fetch_add(1);
-                    if (index >= candidates.size()) return;
-                    try {
-                        auto value = fingerprint(candidates[index]->path, stop);
-                        if (value.identity.size != candidates[index]->size)
-                            throw std::runtime_error("File size differs from inventory");
-                        slots[index].value = std::move(value);
-                    } catch (const Cancelled&) {
-                        cancelled.store(true);
-                        return;
-                    } catch (const std::exception& error) {
-                        slots[index].error = error.what();
-                    }
+    bool completed = false;
+    try {
+        completed = parallel_for(candidates.size(), workers, stop,
+            [&](std::size_t index, std::stop_token token) {
+                try {
+                    auto value = fingerprint(candidates[index]->path, token);
+                    if (value.identity.size != candidates[index]->size)
+                        throw std::runtime_error("File size differs from inventory");
+                    slots[index].value = std::move(value);
+                } catch (const Cancelled&) { throw; }
+                catch (const std::exception& error) {
+                    slots[index].error = error.what();
                 }
-                cancelled.store(true);
             });
-        }
-    }
-    if (cancelled.load() || stop.stop_requested()) {
+    } catch (const Cancelled&) {}
+    if (!completed || stop.stop_requested()) {
         report.cancelled = true;
         return report;
     }

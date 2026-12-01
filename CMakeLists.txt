@@ -12,6 +12,8 @@ add_library(media_core STATIC
   core/src/file_reader.cpp
   core/src/duplicates.cpp
   core/src/rename_plan.cpp
+  core/src/parallel.cpp
+  core/src/transaction.cpp
 )
 target_include_directories(media_core PUBLIC core/include)
 target_link_libraries(media_core PRIVATE Threads::Threads)
@@ -37,7 +39,7 @@ target_link_libraries(media_cli PRIVATE media_core)
 media_warnings(media_cli)
 
 if(BUILD_TESTING)
-  foreach(test IN ITEMS inventory foundation)
+  foreach(test IN ITEMS inventory foundation stress transaction)
     add_executable(media_${test}_tests tests/${test}_tests.cpp)
     target_link_libraries(media_${test}_tests PRIVATE media_core)
     media_warnings(media_${test}_tests)

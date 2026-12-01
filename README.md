@@ -8,7 +8,9 @@ A native Windows media management project designed around safety, accuracy, and 
 - Operating-system file handles and file identity validation.
 - SHA-256 candidate fingerprinting using Windows CNG or OpenSSL.
 - Exact duplicate grouping with full byte comparison, hardlink alias exclusion and bounded hashing concurrency.
+- Reusable parallel index dispatch with cooperative cancellation and worker exception propagation.
 - Read-only rename previews with Windows filename validation, collision rejection and source identity capture.
+- Restricted internal Windows NTFS single-file rename primitive with a flushed, exclusive intent journal, no-replace handle-based rename and read-only recovery inspection. It is not exposed in the CLI and is not a general batch transaction engine.
 
 The native CLI never copies, moves, deletes or renames user files. Results are point-in-time evidence, not authorization to remove files. The original Python scripts are reference material only and are not approved for production file operations.
 
@@ -29,9 +31,9 @@ Linux single-configuration builds normally place the CLI at `build/native/media_
 
 ## Product direction
 
-C++ is the primary implementation language. Python supports model development and evaluation; Go is reserved for optional future network and background utilities. Qt Widgets will provide a simple Windows desktop interface. Near-duplicate recognition, transactional file execution, persistent indexes, video library management, and link downloading are not yet implemented.
+C++ is the primary implementation language. Python supports model development and evaluation; Go is reserved for optional future network and background utilities. Qt Widgets will provide a simple Windows desktop interface. Near-duplicate recognition, general transactional file execution, persistent indexes, video library management, and link downloading are not yet implemented.
 
-See [architecture](docs/architecture.md) for boundaries and acceptance requirements.
+See [architecture](docs/architecture.md) and [verification](docs/testing.md) for boundaries and acceptance requirements.
 
 ## Original project
 

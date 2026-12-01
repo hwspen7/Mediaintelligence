@@ -1,0 +1,154 @@
+#include "media/duplicates.hpp"
+#include "media/parallel.hpp"
+#include "media/rename_plan.hpp"
+#include <atomic>
+#include <chrono>
+#include <fstream>
+#include <iostream>
+#include <stdexcept>
+#include <thread>
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#else
+#include <sys/stat.h>
+#endif
+
+namespace fs = std::filesystem;
+namespace {
+void require(bool value, const char* message) {
+    if (!value) throw std::runtime_error(message);
+}
+struct Sandbox {
+    fs::path path;
+    Sandbox() {
+        const auto seed = std::chrono::steady_clock::now().time_since_epoch().count();
+        for (int i = 0; i < 100; ++i) {
+            auto p = fs::temp_directory_path() /
+                ("media-stress-" + std::to_string(seed) + "-" + std::to_string(i));
+            if (fs::create_directory(p)) { path = std::move(p); return; }
+        }
+        throw std::runtime_error("Unable to create test directory");
+    }
+    ~Sandbox() { std::error_code ec; fs::remove_all(path, ec); }
+};
+void write(const fs::path& p, const std::string& text) {
+    std::ofstream out(p, std::ios::binary);
+    out.write(text.data(), static_cast<std::streamsize>(text.size()));
+    out.close();
+    require(static_cast<bool>(out), "Fixture write failed");
+}
+void scheduler() {
+    constexpr std::size_t count = 8192;
+    std::vector<std::atomic_uint> visits(count);
+    std::atomic_uint active{}, peak{};
+    require(media::parallel_for(count, 7, {}, [&](std::size_t index, std::stop_token) {
+        const auto n = active.fetch_add(1) + 1;
+        auto previous = peak.load();
+        while (previous < n && !peak.compare_exchange_weak(previous, n)) {}
+        visits[index].fetch_add(1);
+        std::this_thread::yield();
+        active.fetch_sub(1);
+    }), "Parallel dispatch incomplete");
+    require(peak.load() <= 7 && active.load() == 0, "Worker budget exceeded");
+    for (const auto& v : visits) require(v.load() == 1, "Lost or repeated task");
+    std::stop_source stop;
+    std::atomic_size_t started{};
+    require(!media::parallel_for(count, 4, stop.get_token(),
+        [&](std::size_t, std::stop_token) {
+            started.fetch_add(1);
+            stop.request_stop();
+        }), "Cancellation not propagated");
+    require(started.load() <= 4, "Work admitted after cancellation");
+    bool caught = false;
+    try {
+        static_cast<void>(media::parallel_for(count, 8, {}, [](std::size_t i, std::stop_token) {
+            if (i == 0) throw std::runtime_error("Injected worker failure");
+        }));
+    } catch (const std::runtime_error&) { caught = true; }
+    require(caught, "Worker exception lost");
+    require(media::parallel_for(0, 64, {}, [](std::size_t, std::stop_token) {
+        throw std::runtime_error("Unexpected task");
+    }), "Empty work failed");
+}
+void duplicates(const fs::path& root) {
+    for (int i = 0; i < 128; ++i) {
+        auto folder = root / std::to_string(i);
+        fs::create_directory(folder);
+        const auto payload = std::to_string(1000 + i) + std::string(4096, 'x');
+        write(folder / "a.jpg", payload);
+        write(folder / "b.png", payload);
+        write(folder / "c.mp4", payload);
+        write(folder / "d.jpg", std::to_string(2000 + i) + std::string(4096, 'x'));
+    }
+    const auto inventory = media::scan(root);
+    require(inventory.complete() && inventory.files.size() == 512, "Stress inventory mismatch");
+    const auto serial = media::find_exact_duplicates(inventory, 1);
+    const auto parallel = media::find_exact_duplicates(inventory, 32);
+    require(serial.complete() && parallel.complete(), "Stress duplicate report incomplete");
+    require(serial.groups.size() == 128 && parallel.groups.size() == 128, "Stress group count");
+    for (std::size_t i = 0; i < serial.groups.size(); ++i) {
+        require(serial.groups[i].files.size() == 3 && parallel.groups[i].files.size() == 3,
+                "False positive or missed duplicate");
+        for (std::size_t j = 0; j < 3; ++j)
+            require(serial.groups[i].files[j].path == parallel.groups[i].files[j].path,
+                    "Serial and parallel results disagree");
+    }
+    require(media::scan(root).files.size() == 512, "Source files changed");
+}
+void edge_cases(const fs::path& root) {
+    const auto a = root / "original.jpg";
+    write(a, "original data");
+    const auto before = media::fingerprint(a);
+    const auto old = root / "old.jpg";
+    fs::rename(a, old);
+    write(a, "original data");
+    bool rejected = false;
+    try { static_cast<void>(media::equal_contents(a, before.identity, old, before.identity)); }
+    catch (const std::exception&) { rejected = true; }
+    require(rejected, "Same-content path replacement must be rejected");
+    fs::create_directory(root / "occupied.jpg");
+    require(!media::plan_renames({{a, "occupied.jpg"}}).valid(), "Directory collision");
+    std::error_code ec;
+    fs::create_symlink(a, root / "link.jpg", ec);
+    if (!ec) {
+        bool link_rejected = false;
+        try { static_cast<void>(media::fingerprint(root / "link.jpg")); }
+        catch (const std::exception&) { link_rejected = true; }
+        require(link_rejected, "Symlink fingerprint accepted");
+    } else std::cout << "Symlink fixture unavailable: " << ec.message() << '\n';
+#ifdef _WIN32
+    const auto raw = CreateFileW(a.c_str(), GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+    require(raw != INVALID_HANDLE_VALUE, "Exclusive fixture open failed");
+    bool busy_rejected = false;
+    try { static_cast<void>(media::fingerprint(a)); }
+    catch (const std::exception&) { busy_rejected = true; }
+    CloseHandle(raw);
+    require(busy_rejected, "Exclusive writer must block fingerprinting");
+#else
+    const auto fifo = root / "pipe.jpg";
+    require(mkfifo(fifo.c_str(), 0600) == 0, "FIFO fixture failed");
+    bool fifo_rejected = false;
+    try { static_cast<void>(media::fingerprint(fifo)); }
+    catch (const std::exception&) { fifo_rejected = true; }
+    require(fifo_rejected, "FIFO must be rejected without blocking");
+#endif
+    require(media::fingerprint(old).sha256 == before.sha256, "Original content modified");
+}
+}
+int main() {
+    try {
+        Sandbox sandbox;
+        fs::create_directory(sandbox.path / "duplicates");
+        fs::create_directory(sandbox.path / "edges");
+        scheduler();
+        duplicates(sandbox.path / "duplicates");
+        edge_cases(sandbox.path / "edges");
+        std::cout << "Stress and adversarial fixture tests passed.\n";
+        return 0;
+    } catch (const std::exception& e) {
+        std::cerr << e.what() << '\n';
+        return 1;
+    }
+}
