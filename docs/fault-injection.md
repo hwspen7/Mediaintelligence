@@ -1,0 +1,5 @@
+# Native I/O fault fixtures
+
+Test builds expose scoped, thread-local injection at the native read call, hash buffer allocation boundary, and Windows staging write call. The short-read fixture limits the actual requested read length; the short-write fixture performs a smaller real write and exercises the existing incomplete-write rejection. Read and write errors throw an I/O system error; premature EOF returns zero. Allocation failure throws std::bad_alloc before the hash buffer allocation. No user media is involved in the tests. Release builds configured with BUILD_TESTING=OFF omit the injection sites.
+
+Fixtures do not emulate hardware removal, kernel behavior, arbitrary allocator faults, or every system call. They cannot be enabled via environment variables or CLI flags. Tests must not claim that a synthetic error is a physical device fault.

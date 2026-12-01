@@ -1,4 +1,6 @@
 #include "media/duplicates.hpp"
+#include "media/testing/io_faults.hpp"
+#include "media/resource_budget.hpp"
 #include "media/rename_plan.hpp"
 #include <chrono>
 #include <fstream>
@@ -52,6 +54,21 @@ void hash_tests(const fs::path& root) {
     write(large, data); write(large_copy, data);
     const auto p = media::fingerprint(large), q = media::fingerprint(large_copy);
     require(media::equal_contents(large, p.identity, large_copy, q.identity), "Multi-block equality");
+    using media::testing::IoFault;
+    using media::testing::ScopedIoFault;
+    {
+        ScopedIoFault fault({IoFault::short_read,2,7});
+        require(media::fingerprint(large).sha256==p.sha256,"Short read changed digest");
+    }
+    for(const auto mode:{IoFault::read_error,IoFault::premature_eof,IoFault::allocation_failure}){
+        const auto before=media::reader_handle_budget().used();
+        {
+            ScopedIoFault fault({mode,1,1});
+            must_throw([&]{static_cast<void>(media::fingerprint(large));},"Injected failure ignored");
+        }
+        require(media::reader_handle_budget().used()==before,"Fault leaked native handles");
+        require(media::fingerprint(large).sha256==p.sha256,"Reader failed after fault scope");
+    }
     write(b, "changed");
     must_throw([&] { static_cast<void>(media::equal_contents(a, x.identity, b, y.identity)); },
                "Stale identity must be rejected");

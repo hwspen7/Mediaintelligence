@@ -1,4 +1,7 @@
 #include "media/transaction.hpp"
+#ifdef MEDIA_ENABLE_FAULT_FIXTURES
+#include "media/testing/io_faults.hpp"
+#endif
 #include "media/recovery_request.hpp"
 #include "media/private_workspace.hpp"
 #include "media/journal_protection.hpp"
@@ -670,7 +673,15 @@ void verified_copy(const TransferPlan& plan, HANDLE source, std::stop_token stop
         if (n > plan.fingerprint.identity.size - total)
             throw std::runtime_error("Copy source grew during transfer");
         DWORD written{};
-        if (!WriteFile(target.value, left.data(), n, &written, nullptr)) fail_os("Write staging file");
+        auto requested=n;
+#ifdef MEDIA_ENABLE_FAULT_FIXTURES
+        using testing::IoFault;
+        using testing::ScopedIoFault;
+        if(ScopedIoFault::hit(IoFault::write_error))ScopedIoFault::fail_io();
+        if(ScopedIoFault::hit(IoFault::short_write))
+            requested=static_cast<DWORD>(std::min<std::size_t>(n,ScopedIoFault::short_count()));
+#endif
+        if (!WriteFile(target.value, left.data(), requested, &written, nullptr)) fail_os("Write staging file");
         if (written != n) throw std::runtime_error("Short staging write");
         total += n;
         if (hook) hook(TransferCheckpoint::block_written, total);

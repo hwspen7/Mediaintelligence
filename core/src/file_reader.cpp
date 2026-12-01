@@ -1,4 +1,7 @@
 #include "media/file_reader.hpp"
+#ifdef MEDIA_ENABLE_FAULT_FIXTURES
+#include "media/testing/io_faults.hpp"
+#endif
 #include "media/path_policy.hpp"
 #include "media/resource_budget.hpp"
 #include <algorithm>
@@ -328,7 +331,14 @@ FileMetadata FileReader::metadata() const {
 
 std::size_t FileReader::read(std::span<std::byte> buffer) {
     if (buffer.empty()) return 0;
-    const auto count = std::min(buffer.size(), block_size);
+    auto count = std::min(buffer.size(), block_size);
+#ifdef MEDIA_ENABLE_FAULT_FIXTURES
+    using testing::IoFault;
+    using testing::ScopedIoFault;
+    if(ScopedIoFault::hit(IoFault::read_error))ScopedIoFault::fail_io();
+    if(ScopedIoFault::hit(IoFault::premature_eof))return 0;
+    if(ScopedIoFault::hit(IoFault::short_read))count=std::min(count,ScopedIoFault::short_count());
+#endif
 #ifdef _WIN32
     DWORD actual{};
     if (!ReadFile(state_->handle, buffer.data(), static_cast<DWORD>(count), &actual, nullptr))
@@ -365,6 +375,9 @@ Fingerprint fingerprint(const std::filesystem::path& path, std::stop_token stop)
     FileReader reader(path);
     const auto initial = reader.identity();
     Digest digest;
+#ifdef MEDIA_ENABLE_FAULT_FIXTURES
+    if(testing::ScopedIoFault::hit(testing::IoFault::allocation_failure))throw std::bad_alloc{};
+#endif
     std::vector<std::byte> buffer(block_size);
     std::uint64_t total = 0;
     while (const auto count = fill(reader, buffer, stop)) {

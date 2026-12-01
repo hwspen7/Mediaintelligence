@@ -1,4 +1,5 @@
 #include "media/transfer.hpp"
+#include "media/testing/io_faults.hpp"
 #include "media/recovery_request.hpp"
 #include "media/private_workspace.hpp"
 #include "media/mutation_gate.hpp"
@@ -194,6 +195,21 @@ int wmain(int argc, wchar_t** argv) {
         must_fail([&]{media::verify_operation_chain(approval_dir,anchor);});
         fs::rename(saved_record,record);
         media::verify_operation_chain(approval_dir,anchor);
+        using media::testing::IoFault;
+        using media::testing::ScopedIoFault;
+        for(const auto mode:{IoFault::short_write,IoFault::write_error}){
+            const auto directory=sandbox.path/(mode==IoFault::short_write?"short-write":"write-error");
+            setup(directory,std::string(600000,'w'));
+            const auto attempted=plan(directory,media::TransferKind::copy);
+            {
+                ScopedIoFault fault({mode,2,7});
+                must_fail([&]{media::execute_transfer(attempted);});
+            }
+            require(!fs::exists(attempted.destination)&&fs::exists(attempted.staging)&&
+                media::fingerprint(attempted.source).sha256==attempted.fingerprint.sha256&&
+                media::inspect_transfer(attempted.journal)==media::TransferState::staging_present,
+                "Injected native write failure published or lost data");
+        }
         const auto attributes = sandbox.path / "attributes";
         setup(attributes,"attributes");
         const auto attr_source=attributes/"library"/"source.jpg";
