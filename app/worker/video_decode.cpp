@@ -2,6 +2,9 @@
 #include "video_stream.hpp"
 #include "media/video_intelligence.hpp"
 #include "media/video_sampling_clock.hpp"
+#include "media/video_geometry.hpp"
+#include <mferror.h>
+#include <string>
 #include "media/binary_protocol.hpp"
 #include <mfapi.h>
 #include <mfidl.h>
@@ -19,12 +22,38 @@ constexpr DWORD video_stream=static_cast<DWORD>(MF_SOURCE_READER_FIRST_VIDEO_STR
 std::uint64_t read64(std::span<const std::byte> input,std::size_t offset){
     return media::wire_read(input,offset)|(static_cast<std::uint64_t>(media::wire_read(input,offset+4))<<32);
 }
-void samples_from_rgb(IMFSample* sample,IMFMediaType* type,std::span<std::byte> item){
+std::optional<media::VideoRect> aperture(IMFMediaType* type){
+    for(const auto* key:{&MF_MT_MINIMUM_DISPLAY_APERTURE,&MF_MT_GEOMETRIC_APERTURE}){
+        MFVideoArea area{};UINT32 size{};
+        const auto hr=type->GetBlob(*key,reinterpret_cast<UINT8*>(&area),sizeof(area),&size);
+        if(hr==MF_E_ATTRIBUTENOTFOUND)continue;
+        check(hr,"Read video display aperture");
+        if(size!=sizeof(area)||area.OffsetX.value<0||area.OffsetY.value<0||
+           area.OffsetX.fract||area.OffsetY.fract||area.Area.cx<=0||area.Area.cy<=0)
+            throw std::runtime_error("Unsupported video display aperture");
+        return media::VideoRect{static_cast<unsigned>(area.OffsetX.value),
+            static_cast<unsigned>(area.OffsetY.value),static_cast<unsigned>(area.Area.cx),
+            static_cast<unsigned>(area.Area.cy)};
+    }
+    return {};
+}
+media::VideoGeometry native_geometry(IMFMediaType* type){
+    UINT32 w{},h{};check(MFGetAttributeSize(type,MF_MT_FRAME_SIZE,&w,&h),"Native video geometry");
+    return media::video_geometry(w,h,aperture(type));
+}
+media::VideoGeometry output_geometry(IMFMediaType* type,const media::VideoGeometry& native){
     UINT32 w{},h{};check(MFGetAttributeSize(type,MF_MT_FRAME_SIZE,&w,&h),"Video frame geometry");
-    if(!w||!h||w>8192||h>8192||static_cast<std::uint64_t>(w)*h*4>64ull*1024*1024)
-        throw std::runtime_error("Video geometry exceeds policy");
     GUID format{};check(type->GetGUID(MF_MT_SUBTYPE,&format),"Video frame format");
     if(format!=MFVideoFormat_RGB32)throw std::runtime_error("Unexpected video format");
+    try{return media::video_output_geometry(w,h,aperture(type),native);}
+    catch(const std::exception& e){
+        throw std::runtime_error(std::string(e.what())+" (native "+std::to_string(native.width)+"x"+
+            std::to_string(native.height)+", output "+std::to_string(w)+"x"+std::to_string(h)+")");
+    }
+}
+void samples_from_rgb(IMFSample* sample,IMFMediaType* type,const media::VideoGeometry& geometry,std::span<std::byte> item){
+    const auto w=geometry.width,h=geometry.height;
+    const auto& visible=geometry.visible;
     ComPtr<IMFMediaBuffer> buffer;check(sample->ConvertToContiguousBuffer(buffer.GetAddressOf()),"Video frame buffer");
     BYTE* data{};DWORD maximum{},length{};
     check(buffer->Lock(&data,&maximum,&length),"Lock video frame");
@@ -37,11 +66,13 @@ void samples_from_rgb(IMFSample* sample,IMFMediaType* type,std::span<std::byte> 
     const auto pitch=static_cast<std::uint64_t>(signed_stride<0?-signed_stride:signed_stride);
     if(!data||length>maximum||pitch<static_cast<std::uint64_t>(w)*4||
        pitch*h>length||pitch*h>64ull*1024*1024)throw std::runtime_error("Invalid video stride or buffer length");
-    media::wire_write(item,8,w);media::wire_write(item,12,h);
+    media::wire_write(item,8,visible.width);media::wire_write(item,12,visible.height);
     constexpr unsigned side=media::visual_grid_side;
     for(unsigned gy=0;gy<side;++gy)for(unsigned gx=0;gx<side;++gx){
-        const auto x0=gx*w/side,x1=std::max(x0+1,(gx+1)*w/side);
-        const auto y0=gy*h/side,y1=std::max(y0+1,(gy+1)*h/side);
+        const auto x0=visible.x+gx*visible.width/side;
+        const auto x1=visible.x+std::max(gx*visible.width/side+1,(gx+1)*visible.width/side);
+        const auto y0=visible.y+gy*visible.height/side;
+        const auto y1=visible.y+std::max(gy*visible.height/side+1,(gy+1)*visible.height/side);
         std::array<std::uint64_t,3> sums{};
         for(unsigned y=y0;y<y1;++y){
             const auto row=stride<0?h-1-y:y;
@@ -92,6 +123,9 @@ std::size_t decode_video_samples(std::span<const std::byte> request,std::span<st
     check(reader->GetNativeMediaType(video_stream,0,native.GetAddressOf()),"Read native video type");
     GUID subtype{};check(native->GetGUID(MF_MT_SUBTYPE,&subtype),"Read video codec");
     if(subtype!=MFVideoFormat_H264)throw std::runtime_error("Only H.264 video is supported");
+    const auto declared=native_geometry(native.Get());
+    media::VideoGeometryGuard geometry_guard;
+    std::optional<media::VideoGeometry> geometry;
     ComPtr<IMFMediaType> requested;check(MFCreateMediaType(requested.GetAddressOf()),"Create video media type");
     check(requested->SetGUID(MF_MT_MAJOR_TYPE,MFMediaType_Video),"Set video type");
     check(requested->SetGUID(MF_MT_SUBTYPE,MFVideoFormat_RGB32),"Set RGB32 type");
@@ -120,18 +154,18 @@ std::size_t decode_video_samples(std::span<const std::byte> request,std::span<st
         if(flags&MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED){
             ComPtr<IMFMediaType> updated;
             check(reader->GetCurrentMediaType(video_stream,updated.GetAddressOf()),"Read updated video type");
-            UINT32 aw{},ah{},bw{},bh{};GUID format{};
-            check(MFGetAttributeSize(current.Get(),MF_MT_FRAME_SIZE,&aw,&ah),"Original geometry");
-            check(MFGetAttributeSize(updated.Get(),MF_MT_FRAME_SIZE,&bw,&bh),"Updated geometry");
-            check(updated->GetGUID(MF_MT_SUBTYPE,&format),"Updated video format");
-            if(aw!=bw||ah!=bh||format!=MFVideoFormat_RGB32)throw std::runtime_error("Video output geometry changed");
+            // The type before the first decoded picture may be provisional.
+            // Revalidate the actual output and its aperture, not the old surface.
             current=std::move(updated);
+            geometry.reset();
         }
         if(sample){
+            if(!geometry)geometry=output_geometry(current.Get(),declared);
+            geometry_guard.observe(*geometry);
             if(const auto point=clock.observe(timestamp)){
                 auto item=response.subspan(4+static_cast<std::size_t>(clock.count()-1)*media::video_sample_wire_bytes,media::video_sample_wire_bytes);
                 media::wire_write(item,0,point->nominal_ms);media::wire_write(item,4,point->actual_ms);
-                samples_from_rgb(sample.Get(),current.Get(),item);
+                samples_from_rgb(sample.Get(),current.Get(),*geometry,item);
             }
         }
         if(flags&MF_SOURCE_READERF_ENDOFSTREAM){ended=true;break;}
