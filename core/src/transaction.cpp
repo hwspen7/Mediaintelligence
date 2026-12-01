@@ -952,7 +952,7 @@ TransferPlan plan_quarantine(const fs::path& source, const fs::path& directory,
         throw std::runtime_error("Invalid quarantine filename");
     const auto target = checked_absolute_path(directory);
     require_real_directory_chain(target);
-    if (checked_absolute_path(source).parent_path() == target)
+    if (fs::equivalent(checked_absolute_path(source).parent_path(), target))
         throw std::runtime_error("Quarantine must use a separate directory");
     return plan_transfer(TransferKind::relocate, source, target / filename, journal, stop);
 }
