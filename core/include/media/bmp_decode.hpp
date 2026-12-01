@@ -3,7 +3,7 @@
 #include <vector>
 namespace media {
 inline constexpr std::size_t bmp_ipc_limit=32*1024*1024;
-inline constexpr std::size_t bmp_response_header=24;
+inline constexpr std::size_t bmp_response_header=40;
 struct DecodedDimensions{std::uint32_t width{},height{};std::size_t bytes{};};
 struct DecodedImage{
     DecodedDimensions dimensions;

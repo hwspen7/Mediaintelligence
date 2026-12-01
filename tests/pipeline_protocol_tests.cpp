@@ -54,6 +54,13 @@ int main(){
         }
         for(std::size_t i=0;i<24;++i)
             reject([&]{static_cast<void>(media::open_frame(std::span(frame).first(i),media::rgb_frame_kind));});
+        std::array<std::byte,48> request{};
+        media::wire_write(request,16,1234);
+        media::seal_frame(request,media::bmp_request_kind,32);
+        require(media::open_frame(request,media::bmp_request_kind).size()==32,"Request framing failed");
+        reject([&]{static_cast<void>(media::open_frame(request,media::rgb_frame_kind));});
+        request[16]^=std::byte{1};
+        reject([&]{static_cast<void>(media::open_frame(request,media::bmp_request_kind));});
         std::cout<<"Bounded pipeline and binary frame validation passed.\n";return 0;
     }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
 }

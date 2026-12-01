@@ -10,6 +10,7 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
+#include <bcrypt.h>
 #endif
 namespace media {
 #ifdef _WIN32
@@ -57,15 +58,22 @@ DecodedImage decode_bmp_in_worker(const std::filesystem::path& executable,
     const auto verified=verify_artifact(exe,expected,stop);
     if(held.identity()!=verified.identity)throw std::runtime_error("Worker identity changed");
     const auto response_size=output_limit+bmp_response_header;
+    const auto request_size=frame_header_bytes+request_nonce_bytes+input.size();
+    std::array<std::byte,request_nonce_bytes> nonce{};
+    if(BCryptGenRandom(nullptr,reinterpret_cast<PUCHAR>(nonce.data()),static_cast<ULONG>(nonce.size()),BCRYPT_USE_SYSTEM_PREFERRED_RNG)!=0)
+        throw std::runtime_error("Generate decoder request nonce failed");
     Handle source{CreateFileMappingW(INVALID_HANDLE_VALUE,nullptr,PAGE_READWRITE,0,
-        static_cast<DWORD>(input.size()),nullptr)};
+        static_cast<DWORD>(request_size),nullptr)};
     Handle target{CreateFileMappingW(INVALID_HANDLE_VALUE,nullptr,PAGE_READWRITE,0,
         static_cast<DWORD>(response_size),nullptr)};
     if(!source.value||!target.value)fail("Create bounded decoder mappings");
-    View in{MapViewOfFile(source.value,FILE_MAP_WRITE,0,0,input.size())};
+    View in{MapViewOfFile(source.value,FILE_MAP_WRITE,0,0,request_size)};
     View out{MapViewOfFile(target.value,FILE_MAP_READ,0,0,response_size)};
     if(!in.value||!out.value)fail("Map decoder buffers");
-    std::copy(input.begin(),input.end(),static_cast<std::byte*>(in.value));
+    std::span<std::byte> request(static_cast<std::byte*>(in.value),request_size);
+    std::copy(nonce.begin(),nonce.end(),request.begin()+frame_header_bytes);
+    std::copy(input.begin(),input.end(),request.begin()+frame_header_bytes+request_nonce_bytes);
+    seal_frame(request,bmp_request_kind,request_nonce_bytes+input.size());
     Handle child_input,child_output;
     if(!DuplicateHandle(GetCurrentProcess(),source.value,GetCurrentProcess(),&child_input.value,
         FILE_MAP_READ,TRUE,0)||!DuplicateHandle(GetCurrentProcess(),target.value,GetCurrentProcess(),
@@ -95,7 +103,7 @@ DecodedImage decode_bmp_in_worker(const std::filesystem::path& executable,
     std::stop_callback callback(stop,[&]{static_cast<void>(SetEvent(cancelled.value));});
     std::wstring command=L"\""+exe.native()+L"\" "+
         std::to_wstring(reinterpret_cast<std::uintptr_t>(child_input.value))+L" "+
-        std::to_wstring(input.size())+L" "+
+        std::to_wstring(request_size)+L" "+
         std::to_wstring(reinterpret_cast<std::uintptr_t>(child_output.value))+L" "+
         std::to_wstring(response_size);
     STARTUPINFOEXW startup{};
@@ -130,11 +138,13 @@ DecodedImage decode_bmp_in_worker(const std::filesystem::path& executable,
     if(stop.stop_requested())throw Cancelled{};
     const std::span<const std::byte> response(static_cast<const std::byte*>(out.value),response_size);
     const auto frame=open_frame(response,rgb_frame_kind);
-    const auto w=wire_read(frame,0),h=wire_read(frame,4);
-    const auto bytes=frame.size()-8;
+    if(frame.size()<request_nonce_bytes+8||!std::equal(nonce.begin(),nonce.end(),frame.begin()))
+        throw std::runtime_error("Decoder response does not match request");
+    const auto w=wire_read(frame,request_nonce_bytes),h=wire_read(frame,request_nonce_bytes+4);
+    const auto bytes=frame.size()-request_nonce_bytes-8;
     if(!w||!h||w>8192||h>8192||static_cast<std::uint64_t>(w)*h*3!=bytes||bytes>output_limit)
         throw std::runtime_error("Invalid decoder response");
-    const auto payload=frame.subspan(8);
+    const auto payload=frame.subspan(request_nonce_bytes+8);
     return {{w,h,bytes},std::vector<std::byte>(payload.begin(),payload.end())};
 #else
     static_cast<void>(executable);static_cast<void>(expected);static_cast<void>(workspace);

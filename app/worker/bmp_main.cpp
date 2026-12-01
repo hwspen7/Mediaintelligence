@@ -1,6 +1,7 @@
 #include "media/bmp_decode.hpp"
 #include "media/binary_protocol.hpp"
 #include <charconv>
+#include <algorithm>
 #include <stdexcept>
 #include <string_view>
 #define WIN32_LEAN_AND_MEAN
@@ -51,16 +52,21 @@ int main(int argc,char** argv){
         const auto input_size=number(argv[2]);
         const auto output=reinterpret_cast<HANDLE>(number(argv[3]));
         const auto output_size=number(argv[4]);
-        if(input_size>media::bmp_ipc_limit||output_size<=media::bmp_response_header||
+        if(input_size<=media::frame_header_bytes+media::request_nonce_bytes||
+           input_size>media::bmp_ipc_limit+media::frame_header_bytes+media::request_nonce_bytes||output_size<=media::bmp_response_header||
            output_size>media::bmp_ipc_limit+media::bmp_response_header)return 2;
         View in{MapViewOfFile(input,FILE_MAP_READ,0,0,input_size)};
         View out{MapViewOfFile(output,FILE_MAP_WRITE,0,0,output_size)};
         if(!in.value||!out.value)return 2;
         const std::span<const std::byte> source(static_cast<const std::byte*>(in.value),input_size);
         const std::span<std::byte> target(static_cast<std::byte*>(out.value),output_size);
-        const auto decoded=media::decode_bmp_rgb(source,target.subspan(media::bmp_response_header));
-        media::wire_write(target,16,decoded.width);media::wire_write(target,20,decoded.height);
-        media::seal_frame(target,media::rgb_frame_kind,decoded.bytes+8);
+        const auto request=media::open_frame(source,media::bmp_request_kind);
+        if(request.size()<=media::request_nonce_bytes)return 2;
+        const auto decoded=media::decode_bmp_rgb(request.subspan(media::request_nonce_bytes),
+            target.subspan(media::bmp_response_header));
+        std::copy_n(request.begin(),media::request_nonce_bytes,target.begin()+media::frame_header_bytes);
+        media::wire_write(target,32,decoded.width);media::wire_write(target,36,decoded.height);
+        media::seal_frame(target,media::rgb_frame_kind,decoded.bytes+media::request_nonce_bytes+8);
         return 0;
     }catch(const std::exception&){return 3;}
 }
