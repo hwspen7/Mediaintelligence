@@ -105,7 +105,8 @@ void runtime_limits(){
     media::IoScheduler scheduler(4,2);
     const std::array<std::uint64_t,1> a{7},b{8};
     auto first=scheduler.acquire(a),second=scheduler.acquire(a);
-    scheduler.update_limits(1,1);
+    scheduler.update_pressure_cap(1);
+    require(scheduler.effective_limit()==1,"Pressure cap not applied");
     std::atomic_bool admitted{};
     std::jthread pending([&](std::stop_token stop){
         try{auto lease=scheduler.acquire(b,stop);admitted.store(true);}
@@ -115,6 +116,9 @@ void runtime_limits(){
     first={};
     require(!admitted.load()&&scheduler.active()==1,"Shrink revoked lease or admitted too early");
     scheduler.update_limits(2,1);
+    require(scheduler.effective_limit()==1,"Configuration bypassed pressure cap");
+    scheduler.update_pressure_cap(64);
+    require(scheduler.effective_limit()==2,"Pressure recovery exceeded configuration");
     pending.join();
     require(admitted.load(),"Limit increase did not wake waiter");
     second={};

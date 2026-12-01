@@ -190,4 +190,26 @@ IoLimits recommended_io_limits(const HardwareResources& hw,const StorageTopology
     return {global,std::min(global,per_volume)};
 }
 
+MemoryPressure MemoryPressureController::observe(const HardwareResources& hw) noexcept{
+    constexpr std::uint64_t mib=1024*1024;
+    const auto total=hw.total_memory,available=hw.available_memory;
+    const bool critical=!total||available>total||available<64*mib||available<total/20;
+    const bool constrained=available<256*mib||available<total/10;
+    const auto target=critical?MemoryPressure::critical:
+        constrained?MemoryPressure::constrained:MemoryPressure::normal;
+    if(target>=level_){
+        level_=target;recovery_samples_=0;
+    }else{
+        const bool recover=level_==MemoryPressure::critical?
+            available>=128*mib&&available>=total/12:
+            available>=512*mib&&available>=total/6;
+        if(!recover)recovery_samples_=0;
+        else if(++recovery_samples_>=3){
+            level_=level_==MemoryPressure::critical?MemoryPressure::constrained:MemoryPressure::normal;
+            recovery_samples_=0;
+        }
+    }
+    return level_;
+}
+
 }

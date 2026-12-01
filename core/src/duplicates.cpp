@@ -59,6 +59,7 @@ DuplicateReport find_exact_duplicates(const Inventory& inventory, unsigned worke
                         return reader.identity();
                     }();
                     const std::array volumes{observed.volume};
+                    if(!io_scheduler)refresh_shared_io_pressure();
                     auto io_lease = io.acquire(volumes, token);
                     auto lease = budget.acquire(file_read_block_bytes, token);
                     auto result = cache ? cache->get(candidates[index]->path, token,
@@ -78,6 +79,7 @@ DuplicateReport find_exact_duplicates(const Inventory& inventory, unsigned worke
                 }
             });
     } catch (const Cancelled&) {}
+    catch(const std::exception& error){report.issues.push_back({{},error.what()});return report;}
     if (!completed || stop.stop_requested()) {
         report.cancelled = true;
         return report;
@@ -115,6 +117,7 @@ DuplicateReport find_exact_duplicates(const Inventory& inventory, unsigned worke
                 for (auto& group : partitions) {
                     const auto& representative = group.files.front();
                     const std::array volumes{representative.fingerprint.identity.volume, id.volume};
+                    if(!io_scheduler)refresh_shared_io_pressure();
                     auto io_lease = io.acquire(volumes, stop);
                     auto lease = budget.acquire(2 * file_read_block_bytes, stop);
                     if (equal_contents(representative.path, representative.fingerprint.identity,

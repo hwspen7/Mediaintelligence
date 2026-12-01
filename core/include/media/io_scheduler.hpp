@@ -34,9 +34,13 @@ public:
                                 std::stop_token stop = {}) const;
     // Shrink without revoking active leases; no further admission until under limit.
     void update_limits(unsigned global_limit,unsigned volume_limit);
+    // Independent pressure cap; never raises configured limits or revokes leases.
+    void update_pressure_cap(unsigned cap);
+    [[nodiscard]] unsigned effective_limit() const;
     [[nodiscard]] unsigned active() const;
     [[nodiscard]] unsigned peak() const;
     [[nodiscard]] std::size_t waiting() const;
 };
 [[nodiscard]] IoScheduler& shared_io_scheduler();
+void refresh_shared_io_pressure();
 }

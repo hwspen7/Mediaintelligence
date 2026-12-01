@@ -1,5 +1,7 @@
 #include "media/io_scheduler.hpp"
 #include "media/file_reader.hpp"
+#include "media/platform_resources.hpp"
+#include <chrono>
 #include <algorithm>
 #include <condition_variable>
 #include <list>
@@ -17,6 +19,7 @@ struct IoScheduler::State {
     State(unsigned global, unsigned volume, std::size_t waiters)
         : global_limit(global), volume_limit(volume), max_waiters(waiters) {}
     unsigned global_limit, volume_limit;
+    unsigned pressure_cap=64;
     const std::size_t max_waiters;
     mutable std::mutex mutex;
     std::condition_variable_any changed;
@@ -78,11 +81,11 @@ IoScheduler::Lease IoScheduler::acquire(std::span<const std::uint64_t> volumes,
     };
     try {
         const auto ready = [&] {
-            if (state_->queue.front() != reservation.get() || state_->active >= state_->global_limit)
+            if (state_->queue.front() != reservation.get() || state_->active >= std::min(state_->global_limit,state_->pressure_cap))
                 return false;
             for (const auto volume : reservation->volumes) {
                 const auto it = state_->usage.find(volume);
-                if (it != state_->usage.end() && it->second >= state_->volume_limit) return false;
+                if (it != state_->usage.end() && it->second >= std::min(state_->volume_limit,state_->pressure_cap)) return false;
             }
             return true;
         };
@@ -117,6 +120,18 @@ void IoScheduler::update_limits(unsigned global,unsigned volume){
     }
     state_->changed.notify_all();
 }
+void IoScheduler::update_pressure_cap(unsigned cap){
+    if(!cap||cap>64)throw std::invalid_argument("Invalid I/O pressure cap");
+    {
+        std::lock_guard lock(state_->mutex);
+        state_->pressure_cap=cap;
+    }
+    state_->changed.notify_all();
+}
+unsigned IoScheduler::effective_limit() const{
+    std::lock_guard lock(state_->mutex);
+    return std::min(state_->global_limit,state_->pressure_cap);
+}
 unsigned IoScheduler::active() const {
     std::lock_guard lock(state_->mutex);
     return state_->active;
@@ -133,4 +148,18 @@ IoScheduler& shared_io_scheduler() {
     static IoScheduler scheduler;
     return scheduler;
 }
+void refresh_shared_io_pressure(){
+    static std::mutex sample_lock;
+    static MemoryPressureController controller;
+    static auto next=std::chrono::steady_clock::time_point::min();
+    std::unique_lock lock(sample_lock,std::try_to_lock);
+    if(!lock.owns_lock())return;
+    const auto now=std::chrono::steady_clock::now();
+    if(now<next)return;
+    next=now+std::chrono::seconds(1);
+    const auto level=controller.observe(discover_hardware());
+    shared_io_scheduler().update_pressure_cap(
+        level==MemoryPressure::critical?1u:level==MemoryPressure::constrained?2u:64u);
+}
+
 }

@@ -32,6 +32,21 @@ int main(){
         require(media::recommended_io_limits(ample,{}).per_volume==1,"Unknown topology policy");
         const auto observed=media::discover_storage_topology(std::filesystem::temp_directory_path());
         if(observed.complete)require(!observed.disks.empty(),"Empty complete topology");
+        constexpr std::uint64_t gib=1024ull*1024*1024,mib=1024ull*1024;
+        media::MemoryPressureController pressure;
+        const media::HardwareResources healthy{16,8*gib,4*gib,true};
+        const media::HardwareResources low{16,8*gib,512*mib,true};
+        const media::HardwareResources critical{16,8*gib,32*mib,true};
+        require(pressure.observe(healthy)==media::MemoryPressure::normal,"Healthy pressure policy");
+        require(pressure.observe(low)==media::MemoryPressure::constrained,"Low pressure policy");
+        require(pressure.observe(critical)==media::MemoryPressure::critical,"Critical pressure policy");
+        for(int i=0;i<2;++i)
+            require(pressure.observe(healthy)==media::MemoryPressure::critical,"Pressure recovered too early");
+        require(pressure.observe(healthy)==media::MemoryPressure::constrained,"Pressure did not step down");
+        for(int i=0;i<2;++i)
+            require(pressure.observe(healthy)==media::MemoryPressure::constrained,"Pressure recovered too early");
+        require(pressure.observe(healthy)==media::MemoryPressure::normal,"Healthy pressure not restored");
+        require(pressure.observe({})==media::MemoryPressure::critical,"Unknown memory not conservative");
         const auto hw=media::discover_hardware();
         require(hw.logical_processors>0,"Hardware detection");
         const auto storage=media::discover_storage(std::filesystem::temp_directory_path());

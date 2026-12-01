@@ -15,6 +15,14 @@ struct HardwareResources {
     bool avx2{};
 };
 [[nodiscard]] HardwareResources discover_hardware();
+enum class MemoryPressure { normal, constrained, critical };
+class MemoryPressureController {
+    MemoryPressure level_=MemoryPressure::normal;
+    unsigned recovery_samples_{};
+public:
+    [[nodiscard]] MemoryPressure observe(const HardwareResources& hardware) noexcept;
+    [[nodiscard]] MemoryPressure level() const noexcept{return level_;}
+};
 struct StorageResources {
     std::uintmax_t capacity{}, free{}, available{};
 };
