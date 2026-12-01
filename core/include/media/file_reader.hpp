@@ -58,6 +58,11 @@ public:
     // and readable xattr value hashes. Excludes access time, SACL and NTFS EA.
     [[nodiscard]] FileMetadata metadata() const;
     std::size_t read(std::span<std::byte> buffer);
+#ifdef _WIN32
+    // Caller owns this additional, read-only inheritable handle. No path,
+    // write/delete authority, or directory handles are transferred.
+    [[nodiscard]] std::uintptr_t duplicate_worker_read_handle() const;
+#endif
 private:
     struct State;
     std::unique_ptr<State> state_;

@@ -1,0 +1,48 @@
+#include "media/video_intelligence.hpp"
+#include "media/binary_protocol.hpp"
+#include <stdexcept>
+namespace media {
+std::vector<VideoSample> parse_video_samples(std::span<const std::byte> payload,unsigned period){
+    if(period!=1000&&period!=5000)throw std::invalid_argument("Unsupported video sample period");
+    if(payload.size()<4)throw std::invalid_argument("Missing video sample count");
+    const auto count=wire_read(payload,0);
+    if(!count||count>video_sample_limit||payload.size()!=4+static_cast<std::size_t>(count)*video_sample_wire_bytes)
+        throw std::invalid_argument("Invalid video sample extent");
+    std::vector<VideoSample> result;result.reserve(count);
+    std::uint32_t last{};
+    for(std::uint32_t i=0;i<count;++i){
+        const auto item=payload.subspan(4+static_cast<std::size_t>(i)*video_sample_wire_bytes,video_sample_wire_bytes);
+        const auto nominal=wire_read(item,0),actual=wire_read(item,4),w=wire_read(item,8),h=wire_read(item,12);
+        if(nominal!=i*period||actual<nominal||actual-nominal>period/2||(i&&actual<=last)||
+            !w||!h||w>8192||h>8192)
+            throw std::invalid_argument("Invalid video sample timestamp or geometry");
+        VideoSample sample{{nominal,{w,h,{}}},actual};
+        for(unsigned k=0;k<visual_dimensions;++k)
+            sample.frame.grid.values[k]=static_cast<float>(std::to_integer<unsigned>(item[16+k]))/255.0f;
+        result.push_back(sample);last=actual;
+    }
+    return result;
+}
+VideoMatch compare_video(const VideoObservation& left,const VideoObservation& right,
+    double threshold,std::size_t minimum,std::stop_token stop){
+    if(left.period_ms!=right.period_ms||(left.period_ms!=1000&&left.period_ms!=5000)||
+       left.samples.empty()||right.samples.empty()||left.samples.size()>video_sample_limit||right.samples.size()>video_sample_limit)
+        throw std::invalid_argument("Incompatible video observations");
+    std::vector<FrameSignature> a,b;
+    const auto convert=[&](const VideoObservation& input,std::vector<FrameSignature>& output){
+        output.reserve(input.samples.size());
+        std::uint64_t nominal{};std::uint32_t last{};
+        for(const auto& sample:input.samples){
+            if(stop.stop_requested())throw Cancelled{};
+            if(sample.frame.milliseconds!=nominal||sample.actual_milliseconds<nominal||
+               sample.actual_milliseconds-nominal>input.period_ms/2||(!output.empty()&&sample.actual_milliseconds<=last))
+                throw std::invalid_argument("Invalid video observation timeline");
+            output.push_back(sample.frame);nominal+=input.period_ms;last=sample.actual_milliseconds;
+        }
+    };
+    convert(left,a);convert(right,b);
+    const auto match=match_clip(a,b,threshold,minimum,stop);
+    return {match,static_cast<double>(match.frames)/static_cast<double>(a.size()),
+        static_cast<double>(match.frames)/static_cast<double>(b.size())};
+}
+}

@@ -191,6 +191,14 @@ FileReader::FileReader(const std::filesystem::path& path) : state_(std::make_uni
     static_cast<void>(identity());
 }
 FileReader::~FileReader() = default;
+#ifdef _WIN32
+std::uintptr_t FileReader::duplicate_worker_read_handle() const{
+    HANDLE duplicate{};
+    if(!DuplicateHandle(GetCurrentProcess(),state_->handle,GetCurrentProcess(),&duplicate,
+        FILE_READ_DATA|FILE_READ_ATTRIBUTES|SYNCHRONIZE,TRUE,0))os_error("Duplicate worker source handle");
+    return reinterpret_cast<std::uintptr_t>(duplicate);
+}
+#endif
 
 FileIdentity FileReader::identity() const {
     FileIdentity result;

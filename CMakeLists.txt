@@ -37,6 +37,7 @@ add_library(media_core STATIC
   core/src/bmp_worker_ipc.cpp
   core/src/visual_features.cpp
   core/src/image_preprocess.cpp
+  core/src/video_intelligence.cpp
   core/src/image_intelligence.cpp
 )
 target_include_directories(media_core PUBLIC core/include)
@@ -83,6 +84,15 @@ if(WIN32)
     target_link_options(media_bmp_worker PRIVATE /SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup)
   endif()
   media_warnings(media_bmp_worker)
+  add_executable(media_video_worker app/worker/bmp_main.cpp app/worker/video_decode.cpp)
+  target_compile_definitions(media_video_worker PRIVATE MEDIA_VIDEO_WORKER _WIN32_WINNT=0x0A00 WINVER=0x0A00)
+  target_include_directories(media_video_worker PRIVATE core/include)
+  target_link_libraries(media_video_worker PRIVATE advapi32 ole32 mfplat mfreadwrite mfuuid)
+  if(MSVC)
+    set_property(TARGET media_video_worker PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+    target_link_options(media_video_worker PRIVATE /SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup)
+  endif()
+  media_warnings(media_video_worker)
 endif()
 if(BUILD_TESTING)
   target_compile_definitions(media_core PRIVATE MEDIA_ENABLE_FAULT_FIXTURES MEDIA_ENABLE_INTERNAL_MUTATION)
@@ -123,7 +133,7 @@ if(BUILD_TESTING)
   media_warnings(media_schema_history_tests)
   add_test(NAME schema_history COMMAND media_schema_history_tests "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/schema")
   set_tests_properties(schema_history PROPERTIES TIMEOUT 90)
-  foreach(test IN ITEMS inventory foundation stress transaction cache batch budget transfer index stream recovery_catalog scheduler process_gate watcher database_crash journal_protection media_probe intelligence_foundation platform_resources containment feature_search controlled_runtime model_manifest workspace_index metadata_audit feature_job external_duplicates pipeline_protocol physical_scheduler database_concurrency allocation_fault linux_storage visual_features image_preprocess)
+  foreach(test IN ITEMS inventory foundation stress transaction cache batch budget transfer index stream recovery_catalog scheduler process_gate watcher database_crash journal_protection media_probe intelligence_foundation platform_resources containment feature_search controlled_runtime model_manifest workspace_index metadata_audit feature_job external_duplicates pipeline_protocol physical_scheduler database_concurrency allocation_fault linux_storage visual_features image_preprocess video_intelligence)
     add_executable(media_${test}_tests tests/${test}_tests.cpp)
     target_link_libraries(media_${test}_tests PRIVATE media_core)
     target_compile_definitions(media_${test}_tests PRIVATE MEDIA_ENABLE_INTERNAL_MUTATION)

@@ -1,4 +1,5 @@
 #include "media/bmp_decode.hpp"
+#include "media/video_intelligence.hpp"
 #include "media/binary_protocol.hpp"
 #include "media/private_workspace.hpp"
 #include "media/path_policy.hpp"
@@ -59,9 +60,11 @@ std::wstring clean_environment(const std::filesystem::path& work){
 }
 }
 #endif
-DecodedImage decode_bmp_in_worker(const std::filesystem::path& executable,
+namespace {
+std::vector<std::byte> exchange_worker(const std::filesystem::path& executable,
     const ArtifactExpectation& expected,const std::filesystem::path& workspace,
-    std::span<const std::byte> input,std::size_t output_limit,WorkerLimits limits,std::stop_token stop){
+    std::span<const std::byte> input,std::size_t output_limit,WorkerLimits limits,std::stop_token stop,
+    std::uint32_t request_kind,std::uint32_t response_kind,std::uintptr_t source_handle=0){
     if(input.empty()||input.size()>bmp_ipc_limit||!output_limit||output_limit>bmp_ipc_limit||
        limits.memory_bytes<64*1024*1024||!limits.timeout_ms||limits.timeout_ms>600000)
         throw std::invalid_argument("Invalid decoder worker limits");
@@ -91,7 +94,7 @@ DecodedImage decode_bmp_in_worker(const std::filesystem::path& executable,
     std::span<std::byte> request(static_cast<std::byte*>(in.value),request_size);
     std::copy(nonce.begin(),nonce.end(),request.begin()+frame_header_bytes);
     std::copy(input.begin(),input.end(),request.begin()+frame_header_bytes+request_nonce_bytes);
-    seal_frame(request,bmp_request_kind,request_nonce_bytes+input.size());
+    seal_frame(request,request_kind,request_nonce_bytes+input.size());
     Handle child_input,child_output;
     if(!DuplicateHandle(GetCurrentProcess(),source.value,GetCurrentProcess(),&child_input.value,
         FILE_MAP_READ,TRUE,0)||!DuplicateHandle(GetCurrentProcess(),target.value,GetCurrentProcess(),
@@ -104,7 +107,7 @@ DecodedImage decode_bmp_in_worker(const std::filesystem::path& executable,
             EVENT_MODIFY_STATE,TRUE,0)||
        !DuplicateHandle(GetCurrentProcess(),ready.value,GetCurrentProcess(),&child_ready.value,
             EVENT_MODIFY_STATE,TRUE,0))fail("Create decoder startup diagnostic events");
-    HANDLE handles[]{child_input.value,child_output.value,child_entered.value,child_ready.value};
+    HANDLE handles[]{child_input.value,child_output.value,child_entered.value,child_ready.value,reinterpret_cast<HANDLE>(source_handle)};
     SIZE_T attribute_size{};
     InitializeProcThreadAttributeList(nullptr,1,0,&attribute_size);
     if(!attribute_size)fail("Size decoder handle list");
@@ -113,7 +116,7 @@ DecodedImage decode_bmp_in_worker(const std::filesystem::path& executable,
     auto* list=reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(attributes.storage.data());
     if(!InitializeProcThreadAttributeList(list,1,0,&attribute_size))fail("Initialize decoder handle list");
     attributes.value=list;
-    if(!UpdateProcThreadAttribute(list,0,PROC_THREAD_ATTRIBUTE_HANDLE_LIST,handles,sizeof(handles),
+    if(!UpdateProcThreadAttribute(list,0,PROC_THREAD_ATTRIBUTE_HANDLE_LIST,handles,sizeof(HANDLE)*(source_handle?5u:4u),
         nullptr,nullptr))fail("Restrict inherited handles");
     Handle job{CreateJobObjectW(nullptr,nullptr)};
     if(!job.value)fail("Create decoder job");
@@ -175,18 +178,57 @@ DecodedImage decode_bmp_in_worker(const std::filesystem::path& executable,
     if(WaitForSingleObject(entered.value,0)!=WAIT_OBJECT_0||WaitForSingleObject(ready.value,0)!=WAIT_OBJECT_0)
         throw std::runtime_error("Decoder exited without startup acknowledgement");
     const std::span<const std::byte> response(static_cast<const std::byte*>(out.value),response_size);
-    const auto frame=open_frame(response,rgb_frame_kind);
-    if(frame.size()<request_nonce_bytes+8||!std::equal(nonce.begin(),nonce.end(),frame.begin()))
+    const auto frame=open_frame(response,response_kind);
+    if(frame.size()<request_nonce_bytes||!std::equal(nonce.begin(),nonce.end(),frame.begin()))
         throw std::runtime_error("Decoder response does not match request");
-    const auto w=wire_read(frame,request_nonce_bytes),h=wire_read(frame,request_nonce_bytes+4);
-    const auto bytes=frame.size()-request_nonce_bytes-8;
-    if(!w||!h||w>8192||h>8192||static_cast<std::uint64_t>(w)*h*3!=bytes||bytes>output_limit)
-        throw std::runtime_error("Invalid decoder response");
-    const auto payload=frame.subspan(request_nonce_bytes+8);
-    return {{w,h,bytes},std::vector<std::byte>(payload.begin(),payload.end())};
+    const auto payload=frame.subspan(request_nonce_bytes);
+    if(payload.size()>output_limit+8)throw std::runtime_error("Worker response exceeds limit");
+    return {payload.begin(),payload.end()};
 #else
     static_cast<void>(executable);static_cast<void>(expected);static_cast<void>(workspace);
+    static_cast<void>(request_kind);static_cast<void>(response_kind);static_cast<void>(source_handle);
     throw std::runtime_error("Native decoder IPC requires Windows");
+#endif
+}
+}
+DecodedImage decode_bmp_in_worker(const std::filesystem::path& executable,
+    const ArtifactExpectation& expected,const std::filesystem::path& workspace,
+    std::span<const std::byte> input,std::size_t output_limit,WorkerLimits limits,std::stop_token stop){
+    const auto frame=exchange_worker(executable,expected,workspace,input,output_limit,limits,stop,
+        bmp_request_kind,rgb_frame_kind);
+    if(frame.size()<8)throw std::runtime_error("Missing image response geometry");
+    const auto w=wire_read(frame,0),h=wire_read(frame,4);
+    const auto bytes=frame.size()-8;
+    if(!w||!h||w>8192||h>8192||static_cast<std::uint64_t>(w)*h*3!=bytes||bytes>output_limit)
+        throw std::runtime_error("Invalid decoder response");
+    return {{w,h,bytes},std::vector<std::byte>(frame.begin()+8,frame.end())};
+}
+VideoObservation observe_video(const std::filesystem::path& worker,const ArtifactExpectation& artifact,
+    const std::filesystem::path& workspace,const std::filesystem::path& source,unsigned period,
+    WorkerLimits limits,std::stop_token stop){
+    if(period!=1000&&period!=5000)throw std::invalid_argument("Unsupported video sample period");
+    if(stop.stop_requested())throw Cancelled{};
+#ifdef _WIN32
+    FileReader reader(source);
+    const auto before=reader.identity();
+    if(before.size<12||before.size>16ull*1024*1024*1024)throw std::invalid_argument("Video size exceeds policy");
+    Handle held{reinterpret_cast<HANDLE>(reader.duplicate_worker_read_handle())};
+    const auto value=static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(held.value));
+    std::array<std::byte,video_request_bytes> request{};
+    wire_write(request,0,period);wire_write(request,4,static_cast<std::uint32_t>(video_sample_limit));
+    wire_write(request,8,static_cast<std::uint32_t>(value));
+    wire_write(request,12,static_cast<std::uint32_t>(value>>32));
+    wire_write(request,16,static_cast<std::uint32_t>(before.size));
+    wire_write(request,20,static_cast<std::uint32_t>(before.size>>32));
+    const auto payload=exchange_worker(worker,artifact,workspace,request,4+video_sample_limit*video_sample_wire_bytes,
+        limits,stop,video_request_kind,video_response_kind,reinterpret_cast<std::uintptr_t>(held.value));
+    if(reader.identity()!=before)throw std::runtime_error("Video changed during decoding");
+    if(stop.stop_requested())throw Cancelled{};
+    return {before,period,parse_video_samples(payload,period)};
+#else
+    static_cast<void>(worker);static_cast<void>(artifact);static_cast<void>(workspace);
+    static_cast<void>(source);static_cast<void>(limits);
+    throw std::runtime_error("Native video decoding requires Windows");
 #endif
 }
 }
