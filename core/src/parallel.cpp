@@ -1,4 +1,7 @@
 #include "media/parallel.hpp"
+#include "media/worker_budget.hpp"
+#include "media/task_lifecycle.hpp"
+#include "media/file_reader.hpp"
 #include <algorithm>
 #include <atomic>
 #include <exception>
@@ -17,7 +20,10 @@ bool parallel_for(std::size_t count, unsigned workers, std::stop_token stop,
     std::atomic_size_t next{0};
     std::exception_ptr failure;
     std::mutex lock;
-    const auto thread_count = std::min<std::size_t>(count, std::clamp(workers, 1u, 64u));
+    if (!count) return !stop.stop_requested();
+    const auto requested = std::min<std::size_t>(count, std::clamp(workers, 1u, 64u));
+    auto reservation = shared_worker_budget().acquire_up_to(static_cast<unsigned>(requested));
+    const auto thread_count = reservation.count();
     std::vector<std::jthread> threads;
     threads.reserve(thread_count);
     try {
@@ -47,4 +53,25 @@ bool parallel_for(std::size_t count, unsigned workers, std::stop_token stop,
     if (failure) std::rethrow_exception(failure);
     return !stop.stop_requested() && !internal.stop_requested();
 }
+bool parallel_for_controlled(std::size_t count,unsigned workers,TaskLifecycle& control,
+    const std::function<void(std::size_t,std::stop_token)>& task){
+    if(!task || control.snapshot().total!=count)
+        throw std::invalid_argument("Controlled task count mismatch");
+    control.start();
+    try{
+        const auto completed=parallel_for(count,workers,control.token(),
+            [&](std::size_t index,std::stop_token token){
+                if(!control.checkpoint(token))throw Cancelled{};
+                task(index,token);
+                control.complete_unit();
+            });
+        control.finish(completed);
+        return control.snapshot().phase==TaskPhase::succeeded;
+    }catch(const Cancelled&){
+        control.cancel();control.finish(false);return false;
+    }catch(...){
+        control.finish(false);throw;
+    }
+}
+
 }
