@@ -186,6 +186,9 @@ int wmain(int argc, wchar_t** argv) {
         must_fail([&]{media::execute_approved_transfer(p,approval);});
         verify_copy(p);
         const auto anchor=recorded.anchor;
+        require(media::pending_operation_evidence(approval_dir,anchor).empty(),"Enrolled receipt reported pending");
+        require(media::reconcile_operation_tail(approval_dir,genesis,approval.request_id)==anchor,"Lost anchor reconciliation failed");
+        must_fail([&]{static_cast<void>(media::reconcile_operation_tail(approval_dir,genesis,std::string(32,'e')));});
         require(anchor.count==1&&anchor.tip!=genesis.tip,"Evidence anchor did not advance");
         media::verify_operation_chain(approval_dir,anchor);
         must_fail([&]{media::verify_operation_chain(approval_dir,genesis);});
@@ -198,6 +201,25 @@ int wmain(int argc, wchar_t** argv) {
         must_fail([&]{media::verify_operation_chain(approval_dir,anchor);});
         fs::rename(saved_record,record);
         media::verify_operation_chain(approval_dir,anchor);
+        const auto pending_dir=sandbox.path/"pending-transfer";
+        setup(pending_dir,"pending history");
+        const auto pending_plan=plan(pending_dir,media::TransferKind::copy);
+        const media::MutationApproval pending_approval{approval_dir,std::string(32,'e'),
+            media::transfer_plan_digest(pending_plan),media::RecoveryAction::transfer_copy};
+        media::execute_approved_transfer(pending_plan,pending_approval);
+        const auto pending=media::pending_operation_evidence(approval_dir,anchor);
+        require(pending.size()==1&&pending.front().request_id==pending_approval.request_id,"Pending receipt not discovered");
+        const auto blocked_dir=sandbox.path/"blocked-transfer";
+        setup(blocked_dir,"blocked history");
+        const auto blocked_plan=plan(blocked_dir,media::TransferKind::copy);
+        const media::MutationApproval blocked_approval{approval_dir,std::string(32,'f'),
+            media::transfer_plan_digest(blocked_plan),media::RecoveryAction::transfer_copy};
+        must_fail([&]{static_cast<void>(media::execute_recorded_transfer(blocked_plan,blocked_approval,anchor));});
+        require(!fs::exists(blocked_plan.journal)&&!fs::exists(blocked_plan.destination),"Unreconciled receipt allowed mutation");
+        const auto repaired=media::append_operation_evidence(approval_dir,anchor,pending_approval.request_id);
+        require(media::pending_operation_evidence(approval_dir,repaired).empty(),"Reconciliation did not clear pending receipt");
+        const auto next=media::execute_recorded_transfer(blocked_plan,blocked_approval,repaired);
+        require(next.enrolled&&next.anchor.count==3,"Recorded mutation did not resume");
         using media::testing::IoFault;
         using media::testing::ScopedIoFault;
         for(const auto mode:{IoFault::short_write,IoFault::write_error}){

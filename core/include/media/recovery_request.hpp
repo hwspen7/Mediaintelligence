@@ -2,6 +2,7 @@
 #include <filesystem>
 #include <cstdint>
 #include <string>
+#include <vector>
 
 namespace media {
 // A single-use request identifier issued by the trusted application after
@@ -46,6 +47,16 @@ struct EvidenceAnchor {
 [[nodiscard]] EvidenceAnchor append_operation_evidence(const std::filesystem::path& directory,
     const EvidenceAnchor& expected,const std::string& request_id);
 void verify_operation_chain(const std::filesystem::path& directory,const EvidenceAnchor& expected);
+// Completed, authenticated receipts not enrolled in the anchored prefix.
+// Invalid or orphaned completion records are rejected, not silently ignored.
+// Claimed-only receipts are ambiguous and must be handled by journal recovery.
+[[nodiscard]] std::vector<OperationEvidence> pending_operation_evidence(
+    const std::filesystem::path& directory,const EvidenceAnchor& expected);
+// Reconcile precisely one already-written history record whose returned
+// anchor was not persisted. Requires the known previous anchor and exact
+// approved receipt identity; does not repeat the media mutation.
+[[nodiscard]] EvidenceAnchor reconcile_operation_tail(const std::filesystem::path& directory,
+    const EvidenceAnchor& previous,const std::string& request_id);
 // A completed operation and a completed history append are distinct states.
 // Never retry the file mutation when the receipt exists but enrollment fails.
 struct RecordedOperation {

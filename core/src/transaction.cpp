@@ -1229,7 +1229,7 @@ std::string completed_record(const fs::path& directory,std::uint64_t sequence,
     return "MEDIA_EVIDENCE_CHAIN\n"+std::to_string(sequence)+"\n"+previous+"\n"+
         id+"\n"+claim+"\n"+completion+"\n";
 }
-std::set<std::string> verify_chain_locked(const fs::path& directory,const EvidenceAnchor& expected){
+std::set<std::string> verify_chain_locked(const fs::path& directory,const EvidenceAnchor& expected,bool allow_one_tail=false){
     if(expected.count>evidence_limit||!sha_valid(expected.tip)||
        (!expected.count&&expected.tip!=std::string(64,'0')))
         throw std::invalid_argument("Invalid external evidence anchor");
@@ -1257,12 +1257,33 @@ std::set<std::string> verify_chain_locked(const fs::path& directory,const Eviden
         std::uint64_t seq{};
         const auto parsed=std::from_chars(suffix.data(),suffix.data()+suffix.size(),seq);
         if(parsed.ec!=std::errc{}||parsed.ptr!=suffix.data()+suffix.size()||
-           !seq||seq>expected.count||suffix!=std::to_string(seq))
+           !seq||seq>expected.count+static_cast<unsigned>(allow_one_tail)||suffix!=std::to_string(seq))
             throw std::runtime_error("Unacknowledged or invalid evidence record");
-        if(++entries>expected.count)throw std::runtime_error("Unexpected evidence record count");
+        if(++entries>expected.count+static_cast<unsigned>(allow_one_tail))throw std::runtime_error("Unexpected evidence record count");
     }
-    if(entries!=expected.count)throw std::runtime_error("Evidence history is incomplete");
+    if(entries!=expected.count+static_cast<unsigned>(allow_one_tail))throw std::runtime_error("Evidence history is incomplete");
     return seen;
+}
+std::vector<OperationEvidence> pending_locked(const fs::path& directory,const std::set<std::string>& enrolled){
+    std::set<std::string> ids;
+    std::size_t entries{};
+    for(const auto& entry:fs::directory_iterator(directory)){
+        if(++entries>32768)throw std::runtime_error("Evidence directory scan limit exceeded");
+        const auto suffix=entry.path().extension();
+        if(suffix!=".media-claim"&&suffix!=".media-complete")continue;
+        const auto id=entry.path().stem().string();
+        if(!request_id_valid(id))throw std::runtime_error("Invalid receipt filename");
+        ids.insert(id);
+    }
+    std::vector<OperationEvidence> result;
+    for(const auto& id:ids){
+        const auto evidence=inspect_operation_evidence(directory,id);
+        if(evidence.state==RecoveryReceiptState::invalid||evidence.state==RecoveryReceiptState::missing)
+            throw std::runtime_error("Invalid or orphaned operation receipt");
+        if(!enrolled.contains(id)&&evidence.state==RecoveryReceiptState::completed)
+            result.push_back(evidence);
+    }
+    return result;
 }
 }
 #endif
@@ -1298,13 +1319,46 @@ EvidenceAnchor append_operation_evidence(const fs::path& input,const EvidenceAnc
 #endif
 }
 
+std::vector<OperationEvidence> pending_operation_evidence(const fs::path& input,const EvidenceAnchor& expected){
+#ifdef _WIN32
+    const NativeMutationGuard guard;
+    const auto directory=checked_absolute_path(input);
+    const auto locks=lock_parents(directory);
+    verify_private_workspace(directory);
+    return pending_locked(directory,verify_chain_locked(directory,expected));
+#else
+    static_cast<void>(input);static_cast<void>(expected);
+    throw std::runtime_error("Authenticated evidence history requires Windows");
+#endif
+}
+EvidenceAnchor reconcile_operation_tail(const fs::path& input,const EvidenceAnchor& previous,const std::string& id){
+#ifdef _WIN32
+    const NativeMutationGuard guard;
+    const auto directory=checked_absolute_path(input);
+    const auto locks=lock_parents(directory);
+    verify_private_workspace(directory);
+    if(previous.count>=evidence_limit)throw std::runtime_error("Evidence history capacity exhausted");
+    const auto enrolled=verify_chain_locked(directory,previous,true);
+    if(enrolled.contains(id))throw std::runtime_error("Duplicate history tail receipt");
+    auto body=read_intent(evidence_path(directory,previous.count+1));
+    if(body!=completed_record(directory,previous.count+1,previous.tip,id))
+        throw std::runtime_error("History tail does not match approved receipt");
+    EvidenceAnchor next{previous.count+1,sha256_bytes(std::as_writable_bytes(std::span(body)))};
+    static_cast<void>(verify_chain_locked(directory,next));
+    return next;
+#else
+    static_cast<void>(input);static_cast<void>(previous);static_cast<void>(id);
+    throw std::runtime_error("Authenticated evidence history requires Windows");
+#endif
+}
 namespace {
 template<class Execute>
 RecordedOperation record_after(const fs::path& directory,const std::string& id,
     const EvidenceAnchor& expected,Execute execute){
     // Verify before the mutation. A concurrent history change between this
     // check and enrollment is detected by the append, never overwritten.
-    verify_operation_chain(directory,expected);
+    if(!pending_operation_evidence(directory,expected).empty())
+        throw std::runtime_error("Completed operation requires history reconciliation before mutation");
     if(expected.count>=4096)throw std::runtime_error("Evidence history capacity exhausted before mutation");
     execute();
     try{return {true,append_operation_evidence(directory,expected,id),{}};}
