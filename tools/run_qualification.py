@@ -116,21 +116,42 @@ def provision(session):
     return [f"-DMEDIA_ONNX_ROOT={sdk / 'sdk'}", f"-DMEDIA_HNSW_ROOT={hnsw}"]
 
 
-def configure(session, jobs, with_ai):
+def configure(session, jobs, with_ai, qualify_appcontainer=False):
     options = provision(session) if with_ai else []
+    if qualify_appcontainer:
+        options.append("-DMEDIA_QUALIFY_APPCONTAINER=ON")
     session.run("configure", ["cmake", "-S", session.root, "-B", session.build,
                               "-DCMAKE_BUILD_TYPE=Release", "-DBUILD_TESTING=ON", *options], 300)
     session.run("build", ["cmake", "--build", session.build, "--config", "Release",
                           "--parallel", jobs], 1800)
 
 
-def quick(session, with_ai):
+def quick(session, with_ai, native_ffmpeg=None, qualify_appcontainer=False):
     session.run("ctest", ["ctest", "--test-dir", session.build, "-C", "Release", "--output-on-failure"], 1800)
     cli = session.record_executable("media_cli")
     session.run("natural-photo-exact", [sys.executable, "tools/verify_natural_media.py", cli,
                                       "tests/fixtures/natural-media.json", session.path / "natural-photo.json"], 900)
     session.run("natural-video-exact", [sys.executable, "tools/verify_video_media.py", cli,
                                       "tests/fixtures/natural-video.json", session.path / "natural-video.json"], 1800)
+    if native_ffmpeg is not None:
+        image_worker = session.record_executable("media_bmp_worker")
+        video_worker = session.record_executable("media_video_worker")
+        for isolation in (("restricted", "appcontainer") if qualify_appcontainer else ("restricted",)):
+            result = session.path / f"native-media-{isolation}.json"
+            session.run(f"native-media-{isolation}", [sys.executable, "tools/verify_native_media.py",
+                        "--cli", cli, "--image-worker", image_worker, "--video-worker", video_worker,
+                        "--ffmpeg", native_ffmpeg, "--scratch", session.temp, "--output", result,
+                        "--isolation", isolation], 7200)
+            def verify_report():
+                data = json.loads(result.read_text(encoding="utf-8"))
+                if data.get("passed") is not True or data.get("isolation") != isolation:
+                    raise ValueError("Native media qualification evidence incomplete")
+                return data
+            session.validate(f"native-media-{isolation}-oracle", verify_report)
+    else:
+        session.report.setdefault("not_run", []).append("native image/video decoder transforms")
+    if not qualify_appcontainer:
+        session.report.setdefault("not_run", []).append("AppContainer adversarial boundary")
     if with_ai:
         environment = session.path / "python-env"
         session.run("venv", [sys.executable, "-m", "venv", environment], 180)
@@ -149,7 +170,7 @@ def quick(session, with_ai):
             args += ["--worker", session.record_executable("media_bmp_worker")]
         session.run("visual-transforms", args, 1800)
     else:
-        session.report["not_run"] = ["native ONNX", "HNSW", "natural visual transforms"]
+        session.report.setdefault("not_run", []).extend(["native ONNX", "HNSW", "natural visual transforms"])
         session.save()
 
 
@@ -210,6 +231,10 @@ def main():
     parser.add_argument("--scratch", required=True, type=Path,
                         help="Existing dedicated scratch directory; creates a unique child")
     parser.add_argument("--with-ai", action="store_true", help="Provision signed ONNX SDK, pinned HNSW and isolated CPU Python dependencies")
+    parser.add_argument("--native-media-ffmpeg", type=Path,
+                        help="Explicit trusted FFmpeg executable for Windows native decoder qualification")
+    parser.add_argument("--qualify-appcontainer", action="store_true",
+                        help="Require no-capability AppContainer read/loopback/crash and native codec checks")
     parser.add_argument("--jobs", type=int, default=4)
     parser.add_argument("--scale-files", type=int, choices=(100000, 1000000, 10000000), default=1000000)
     parser.add_argument("--scale-timeout", type=int, default=21600)
@@ -217,6 +242,14 @@ def main():
     parser.add_argument("--soak-files", type=int, default=10000)
     parser.add_argument("--workers", type=int, default=8)
     args = parser.parse_args()
+    if args.native_media_ffmpeg is not None or args.qualify_appcontainer:
+        if os.name != "nt" or args.profile != "quick":
+            parser.error("Native media qualification requires the Windows quick profile")
+        if args.qualify_appcontainer and args.native_media_ffmpeg is None:
+            parser.error("--qualify-appcontainer requires --native-media-ffmpeg")
+        args.native_media_ffmpeg = args.native_media_ffmpeg.resolve(strict=True)
+        if not args.native_media_ffmpeg.is_file():
+            parser.error("An explicit FFmpeg executable is required")
     if not 1 <= args.jobs <= 16 or not 1 <= args.workers <= 8 or not 60 <= args.scale_timeout <= 172800:
         parser.error("Invalid execution limits")
     if not math.isfinite(args.soak_hours) or not 0 < args.soak_hours <= 168:
@@ -239,9 +272,9 @@ def main():
         parser.error(f"Insufficient scratch capacity: require at least {required//1024**3} GiB free")
     session = Session(root, scratch, args.profile)
     try:
-        configure(session, args.jobs, args.with_ai)
+        configure(session, args.jobs, args.with_ai, args.qualify_appcontainer)
         if args.profile == "quick":
-            quick(session, args.with_ai)
+            quick(session, args.with_ai, args.native_media_ffmpeg, args.qualify_appcontainer)
         elif args.profile == "scale":
             scale(session, args.scale_files, args.scale_timeout)
         else:
