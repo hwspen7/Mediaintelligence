@@ -1,0 +1,39 @@
+name: Isolated filesystem capacity verification
+on:
+  push:
+    branches: [develop]
+    paths:
+      - .github/workflows/filesystem-capacity-verification.yml
+      - tests/filesystem_capacity_tests.cpp
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  capacity:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: cmake --preset native
+      - run: cmake --build --preset native --target media_filesystem_capacity_tests --parallel
+      - name: Exercise kernel ENOSPC inside an isolated bounded filesystem
+        shell: bash
+        run: |
+          set -euo pipefail
+          mount_dir="$(mktemp -d "$RUNNER_TEMP/media-capacity.XXXXXX")"
+          cleanup() {
+            if mountpoint -q "$mount_dir"; then sudo umount "$mount_dir"; fi
+            rmdir "$mount_dir"
+          }
+          trap cleanup EXIT
+          sudo mount -t tmpfs -o size=128m,nosuid,nodev,noexec tmpfs "$mount_dir"
+          sudo chown "$(id -u):$(id -g)" "$mount_dir"
+          mkdir -p build/capacity-evidence
+          build/native/media_filesystem_capacity_tests "$mount_dir" | tee build/capacity-evidence/result.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: isolated-filesystem-capacity-evidence
+          path: build/capacity-evidence
+          if-no-files-found: error
