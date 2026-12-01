@@ -7,6 +7,7 @@
 #include <mutex>
 #include <stdexcept>
 #include <system_error>
+#include <string_view>
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -46,24 +47,85 @@ void make_decoder_token(Handle& restricted){
     if(!SetTokenInformation(restricted.value,TokenIntegrityLevel,&label,
         static_cast<DWORD>(sizeof(label)+GetLengthSid(sid))))fail("Set decoder integrity");
 }
+// Only journal names minted by this decoder, inside an ACL-verified workspace.
+// An exclusive handle is held by the controller throughout the profile lifetime.
+constexpr std::wstring_view profile_prefix=L"MediaIntelligence.Decoder.";
+constexpr std::wstring_view marker_suffix=L".profile-lease";
+bool valid_profile_name(std::wstring_view name){
+    if(!name.starts_with(profile_prefix)||name.size()!=profile_prefix.size()+2*request_nonce_bytes)return false;
+    for(const auto c:name.substr(profile_prefix.size()))if(!((c>=L'0'&&c<=L'9')||(c>=L'a'&&c<=L'f')))return false;
+    return true;
+}
+bool profile_removed(HRESULT hr){
+    return SUCCEEDED(hr)||hr==HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND)||
+        hr==HRESULT_FROM_WIN32(ERROR_NOT_FOUND)||hr==HRESULT_FROM_WIN32(ERROR_PATH_NOT_FOUND);
+}
+void erase_lease(HANDLE file){
+    FILE_DISPOSITION_INFO disposition{TRUE};
+    if(!SetFileInformationByHandle(file,FileDispositionInfo,&disposition,sizeof(disposition)))
+        fail("Remove decoder profile lease");
+}
+void recover_profiles(const std::filesystem::path& work){
+    // Bound work on every admission. Do not follow symlinks or remove other
+    // applications' profiles. Sharing violation means another controller owns it.
+    unsigned checked{};
+    for(const auto& entry:std::filesystem::directory_iterator(work)){
+        const auto filename=entry.path().filename().native();
+        if(!filename.ends_with(marker_suffix))continue;
+        const auto name=filename.substr(0,filename.size()-marker_suffix.size());
+        if(!valid_profile_name(name))continue;
+        if(++checked>256)throw std::runtime_error("Decoder profile recovery budget exhausted");
+        Handle lease{CreateFileW(entry.path().c_str(),GENERIC_READ|DELETE,0,nullptr,OPEN_EXISTING,
+            FILE_FLAG_OPEN_REPARSE_POINT,nullptr)};
+        if(lease.value==INVALID_HANDLE_VALUE){
+            const auto error=GetLastError();
+            if(error==ERROR_SHARING_VIOLATION||error==ERROR_FILE_NOT_FOUND)continue;
+            fail("Open decoder profile recovery lease",error);
+        }
+        FILE_ATTRIBUTE_TAG_INFO tag{};
+        LARGE_INTEGER size{};
+        if(!GetFileInformationByHandleEx(lease.value,FileAttributeTagInfo,&tag,sizeof(tag))||
+           !GetFileSizeEx(lease.value,&size)||size.QuadPart!=0||
+           (tag.FileAttributes&(FILE_ATTRIBUTE_REPARSE_POINT|FILE_ATTRIBUTE_DIRECTORY)))
+            throw std::runtime_error("Invalid decoder recovery lease");
+        // The job is terminated by the kernel after controller death. Profile
+        // deletion may transiently fail while that termination is completing.
+        if(profile_removed(DeleteAppContainerProfile(name.c_str())))erase_lease(lease.value);
+    }
+}
 // Unique, no-capability profile. Stage a verified copy inside the profile
 // instead of granting the sandbox access to the original installation tree.
 struct ContainerProfile {
     std::wstring name;
     PSID sid{};
     std::filesystem::path directory;
+    Handle lease;
     ~ContainerProfile(){
-        if(sid){FreeSid(sid);static_cast<void>(DeleteAppContainerProfile(name.c_str()));}
+        if(sid){
+            if(profile_removed(DeleteAppContainerProfile(name.c_str()))){
+                try{erase_lease(lease.value);}catch(...){}
+            }
+            FreeSid(sid);
+        }
     }
-    void create(std::span<const std::byte> nonce){
-        name=L"MediaIntelligence.Decoder.";
+    void create(std::span<const std::byte> nonce,const std::filesystem::path& workspace){
+        name=profile_prefix;
         constexpr wchar_t digits[]=L"0123456789abcdef";
         for(auto byte:nonce){
             const auto n=std::to_integer<unsigned>(byte);
             name.push_back(digits[n>>4]);name.push_back(digits[n&15]);
         }
-        if(FAILED(CreateAppContainerProfile(name.c_str(),name.c_str(),L"Isolated media decoder",nullptr,0,&sid)))
+        const auto path_name=workspace/(name+std::wstring(marker_suffix));
+        lease.value=CreateFileW(path_name.c_str(),GENERIC_READ|GENERIC_WRITE|DELETE,0,nullptr,
+            CREATE_NEW,FILE_ATTRIBUTE_NORMAL|FILE_FLAG_WRITE_THROUGH|FILE_FLAG_OPEN_REPARSE_POINT,nullptr);
+        if(lease.value==INVALID_HANDLE_VALUE)fail("Create decoder recovery lease");
+        if(!FlushFileBuffers(lease.value))fail("Flush decoder recovery lease");
+        const auto create_status=CreateAppContainerProfile(name.c_str(),name.c_str(),L"Isolated media decoder",nullptr,0,&sid);
+        if(FAILED(create_status)){
+            // Do not remove an existing profile if profile creation collided.
+            if(create_status==HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS))erase_lease(lease.value);
             throw std::runtime_error("Create isolated decoder profile failed");
+        }
         LPWSTR sid_text{};
         if(!ConvertSidToStringSidW(sid,&sid_text))fail("Convert decoder profile SID");
         struct Local{LPWSTR value;~Local(){LocalFree(value);}} text{sid_text};
@@ -76,8 +138,9 @@ struct ContainerProfile {
     void cleanup(){
         if(!sid)return;
         const auto hr=DeleteAppContainerProfile(name.c_str());
-        if(FAILED(hr))throw std::runtime_error("Remove isolated decoder profile failed");
+        if(!profile_removed(hr))throw std::runtime_error("Remove isolated decoder profile failed");
         FreeSid(sid);sid=nullptr;
+        erase_lease(lease.value);
     }
 };
 void verify_container_process(HANDLE process,PSID expected_sid){
@@ -151,7 +214,8 @@ std::vector<std::byte> exchange_worker(const std::filesystem::path& executable,
     const bool isolated=limits.isolation==WorkerIsolation::app_container;
     if(!isolated&&limits.isolation!=WorkerIsolation::restricted_token)throw std::invalid_argument("Unknown isolation policy");
     if(isolated){
-        profile.create(nonce);
+        recover_profiles(work);
+        profile.create(nonce,work);
         launch_work=profile.directory;
         launch_exe=launch_work/L"media-decoder.exe";
         if(!CopyFileW(exe.c_str(),launch_exe.c_str(),TRUE))fail("Stage isolated decoder");
@@ -185,12 +249,12 @@ std::vector<std::byte> exchange_worker(const std::filesystem::path& executable,
             EVENT_MODIFY_STATE,TRUE,0))fail("Create decoder startup diagnostic events");
     HANDLE handles[]{child_input.value,child_output.value,child_entered.value,child_ready.value,reinterpret_cast<HANDLE>(source_handle)};
     SIZE_T attribute_size{};
-    InitializeProcThreadAttributeList(nullptr,isolated?2u:1u,0,&attribute_size);
+    InitializeProcThreadAttributeList(nullptr,isolated?3u:2u,0,&attribute_size);
     if(!attribute_size)fail("Size decoder handle list");
     Attributes attributes;
     attributes.storage.resize(attribute_size);
     auto* list=reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(attributes.storage.data());
-    if(!InitializeProcThreadAttributeList(list,isolated?2u:1u,0,&attribute_size))fail("Initialize decoder handle list");
+    if(!InitializeProcThreadAttributeList(list,isolated?3u:2u,0,&attribute_size))fail("Initialize decoder handle list");
     attributes.value=list;
     if(!UpdateProcThreadAttribute(list,0,PROC_THREAD_ATTRIBUTE_HANDLE_LIST,handles,sizeof(HANDLE)*(source_handle?5u:4u),
         nullptr,nullptr))fail("Restrict inherited handles");
@@ -209,6 +273,11 @@ std::vector<std::byte> exchange_worker(const std::filesystem::path& executable,
     info.ProcessMemoryLimit=limits.memory_bytes;
     if(!SetInformationJobObject(job.value,JobObjectExtendedLimitInformation,&info,sizeof(info)))
         fail("Configure decoder job");
+    // Assign the job atomically at process creation. This closes the orphan
+    // window between CreateProcess and AssignProcessToJobObject.
+    HANDLE job_list[]{job.value};
+    if(!UpdateProcThreadAttribute(list,0,PROC_THREAD_ATTRIBUTE_JOB_LIST,job_list,sizeof(job_list),nullptr,nullptr))
+        fail("Configure creation-time decoder job");
     Handle cancelled{CreateEventW(nullptr,TRUE,FALSE,nullptr)};
     if(!cancelled.value)fail("Create decoder cancellation event");
     std::stop_callback callback(stop,[&]{static_cast<void>(SetEvent(cancelled.value));});
@@ -237,11 +306,11 @@ std::vector<std::byte> exchange_worker(const std::filesystem::path& executable,
             fail("Create decoder worker");
     }
     Handle process{pi.hProcess},thread{pi.hThread};
-    if(!AssignProcessToJobObject(job.value,process.value)){
-        const auto error=GetLastError();
+    BOOL assigned{};
+    if(!IsProcessInJob(process.value,job.value,&assigned)||!assigned){
         TerminateProcess(process.value,1);
         WaitForSingleObject(process.value,5000);
-        fail("Assign decoder job",error);
+        throw std::runtime_error("Creation-time decoder job assignment not confirmed");
     }
     // Terminate on exceptional controller exits before staged executable
     // handles and profile resources are released.
