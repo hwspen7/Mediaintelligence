@@ -39,6 +39,8 @@ using ExternalHook=std::function<void(ExternalCheckpoint,std::uint64_t)>;
 struct ExternalDuplicateSummary {
     bool published{},cancelled{};
     std::uint64_t generation{},files{},groups{},members{},aliases{};
+    unsigned hash_workers{};
+    std::size_t queued_input_bytes{},queued_result_bytes{};
     std::vector<ScanIssue> issues;
 };
 struct ExternalCursor {

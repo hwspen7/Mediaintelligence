@@ -31,6 +31,16 @@ int main(){
         waiting.request_stop();waiting.join();
         require(stopped&&blocked.pop()==1,"Cancelled push published item");
         blocked.close();require(!blocked.pop(),"Closed queue not drained");
+        media::BoundedQueue<int> weighted(10,8);
+        require(weighted.push(1,{},6),"Weighted admission failed");
+        std::jthread weighted_waiter([&](std::stop_token token){
+            try{static_cast<void>(weighted.push(2,token,3));}catch(const media::Cancelled&){}
+        });
+        weighted_waiter.request_stop();weighted_waiter.join();
+        require(weighted.peak_bytes()==6&&weighted.pop()==1,"Weighted cancellation leaked");
+        reject([&]{static_cast<void>(weighted.push(2,{},9));});
+        require(weighted.push(3,{},8)&&weighted.peak_bytes()==8,"Weighted capacity not reusable");
+        weighted.close();require(weighted.pop()==3&&!weighted.pop(),"Weighted drain failed");
         const std::string_view known="123456789";
         require(media::frame_crc(std::as_bytes(std::span(known)))==0xe3069283u,"CRC32C vector");
         std::array<std::byte,32> frame{};

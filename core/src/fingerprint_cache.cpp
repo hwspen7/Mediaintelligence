@@ -3,6 +3,9 @@
 #include "media/private_workspace.hpp"
 #include "media/resource_budget.hpp"
 #include "media/bounded_queue.hpp"
+#include "media/io_scheduler.hpp"
+#include "media/platform_resources.hpp"
+#include <atomic>
 #include "media/worker_budget.hpp"
 #include <thread>
 #include <exception>
@@ -905,6 +908,8 @@ ExternalDuplicateSummary FingerprintCache::refresh_external_duplicates(
         require_database_outside(state_->path,root);
         // Do not scan the workspace itself or a subtree of it.
         require_database_outside(root/"unused.sqlite",state_->path.parent_path());
+        const auto configured_workers=load_settings().value.workers;
+        require_storage_capacity(discover_storage(state_->path.parent_path()),0,64ull*1024*1024);
         std::lock_guard guard(state_->lock);
         auto* db=state_->db;
         execute(db,"PRAGMA temp_store=FILE");
@@ -917,33 +922,81 @@ ExternalDuplicateSummary FingerprintCache::refresh_external_duplicates(
         execute(db,"DELETE FROM media_external_members");
         {
             Statement insert(db,"INSERT INTO media_external_candidates VALUES(?,?,?)");
-            BoundedQueue<MediaFile> queue(128);
-            std::exception_ptr producer_failure;
-            auto worker=shared_worker_budget().acquire_up_to(1);
-            std::jthread producer([&](std::stop_token token){
-                try{
-                    const auto scanned=scan_stream(root,[&](const MediaFile& file){
-                        if(file.path.native().size()>32767)throw std::runtime_error("Path exceeds queue policy");
-                        return queue.push(file,token);
-                    },token);
-                    if(scanned.cancelled)throw Cancelled{};
-                    if(!scanned.complete())throw std::runtime_error("Incomplete external scan");
-                }catch(...){producer_failure=std::current_exception();}
-                queue.close();
-            });
-            std::stop_callback cancel_producer(stop,[&]{producer.request_stop();});
-            while(auto file=queue.pop(stop)){
-                check_cancelled(stop);
-                auto lease=shared_buffer_budget().acquire(file_read_block_bytes,stop);
-                const auto fp=fingerprint(file->path,stop);
-                if(fp.identity.size!=file->size)throw std::runtime_error("File size changed during external scan");
-                insert.bind(1,fp.sha256);insert.bind(2,utf8(file->path));insert.bind(3,identity_key(fp.identity));
-                done(insert);insert.reset();
-                ++report.files;
-                if(hook)hook(ExternalCheckpoint::candidate_staged,report.files);
-            }
-            producer.join();
-            if(producer_failure)std::rethrow_exception(producer_failure);
+            struct Candidate { fs::path path; Fingerprint fingerprint; };
+            constexpr std::size_t queue_bytes=2*1024*1024;
+            BoundedQueue<MediaFile> input_queue(128,queue_bytes);
+            BoundedQueue<Candidate> output_queue(128,queue_bytes);
+            std::stop_source internal;
+            std::stop_callback cancel(stop,[&]{internal.request_stop();});
+            const auto token=internal.get_token();
+            std::mutex failure_lock;
+            std::exception_ptr failure;
+            auto fail=[&](std::exception_ptr e){
+                {std::lock_guard lock(failure_lock);if(!failure)failure=e;}
+                internal.request_stop();
+            };
+            // One scanner plus a bounded pool of hashing workers. A single
+            // reservation prevents nested admission deadlocks.
+            auto reservation=shared_worker_budget().acquire_up_to(
+                std::min(9u,configured_workers+1));
+            if(reservation.count()<2)throw std::runtime_error("External pipeline needs two worker slots");
+            const auto hash_workers=reservation.count()-1;
+            report.hash_workers=hash_workers;
+            std::atomic_uint remaining{hash_workers};
+            std::jthread producer;
+            std::vector<std::jthread> hashers;
+            hashers.reserve(hash_workers);
+            try{
+                producer=std::jthread([&]{
+                    try{
+                        const auto scanned=scan_stream(root,[&](const MediaFile& file){
+                            if(file.path.native().size()>32767)throw std::runtime_error("Path exceeds queue policy");
+                            const auto weight=sizeof(MediaFile)+file.path.native().size()*sizeof(fs::path::value_type);
+                            return input_queue.push(file,token,weight);
+                        },token);
+                        if(scanned.cancelled)throw Cancelled{};
+                        if(!scanned.complete())throw std::runtime_error("Incomplete external scan");
+                    }catch(...){fail(std::current_exception());}
+                    input_queue.close();
+                });
+                for(unsigned i=0;i<hash_workers;++i){
+                    hashers.emplace_back([&]{
+                        try{
+                            while(auto file=input_queue.pop(token)){
+                                const auto observed=[&]{FileReader reader(file->path);return reader.identity();}();
+                                const std::array volumes{observed.volume};
+                                refresh_shared_io_pressure();
+                                auto fp=[&]{
+                                    auto io=shared_io_scheduler().acquire(volumes,token);
+                                    auto lease=shared_buffer_budget().acquire(file_read_block_bytes,token);
+                                    return fingerprint(file->path,token);
+                                }();
+                                if(fp.identity!=observed||fp.identity.size!=file->size)
+                                    throw std::runtime_error("File changed during external scan");
+                                const auto weight=sizeof(Candidate)+file->path.native().size()*sizeof(fs::path::value_type)+fp.sha256.size();
+                                if(!output_queue.push({std::move(file->path),std::move(fp)},token,weight))
+                                    throw std::runtime_error("External result queue closed early");
+                            }
+                        }catch(...){fail(std::current_exception());}
+                        if(remaining.fetch_sub(1)==1)output_queue.close();
+                    });
+                }
+                while(auto candidate=output_queue.pop(token)){
+                    insert.bind(1,candidate->fingerprint.sha256);
+                    insert.bind(2,utf8(candidate->path));insert.bind(3,identity_key(candidate->fingerprint.identity));
+                    done(insert);insert.reset();
+                    ++report.files;
+                    if(hook)hook(ExternalCheckpoint::candidate_staged,report.files);
+                    if(report.files%1024==0)
+                        require_storage_capacity(discover_storage(state_->path.parent_path()),0,64ull*1024*1024);
+                }
+            }catch(...){fail(std::current_exception());}
+            if(producer.joinable())producer.join();
+            for(auto& worker:hashers)worker.join();
+            if(failure)std::rethrow_exception(failure);
+            check_cancelled(stop);
+            report.queued_input_bytes=input_queue.peak_bytes();
+            report.queued_result_bytes=output_queue.peak_bytes();
 
         }
         {

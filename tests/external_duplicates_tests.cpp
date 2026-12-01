@@ -51,6 +51,8 @@ int main(){
             media::FingerprintCache cache(db);
             const auto result=cache.refresh_external_duplicates(root);
             require(result.published&&result.groups==2&&result.members==202,"External result counts");
+            require(result.hash_workers>=1&&result.hash_workers<=8&&result.queued_input_bytes<=2*1024*1024&&
+                    result.queued_result_bytes<=2*1024*1024,"Pipeline quota exceeded");
             generation=result.generation;
             require(read(cache,generation)==expected,"External results differ from reference");
             for(auto point:{media::ExternalCheckpoint::candidate_staged,media::ExternalCheckpoint::member_verified,
@@ -69,7 +71,10 @@ int main(){
         {
             media::FingerprintCache cache(db);
             require(read(cache,generation)==expected,"Persisted generation lost");
+            auto settings=cache.load_settings();settings.value.workers=1;
+            static_cast<void>(cache.save_settings(settings.value,settings.generation));
             const auto next=cache.refresh_external_duplicates(root);
+            require(next.hash_workers==1,"Configured worker limit ignored");
             require(next.published&&next.generation==generation+1,"Refresh generation");
             reject([&]{static_cast<void>(cache.external_duplicates_page({generation,{},{}}));});
             require(read(cache,next.generation)==expected,"Repeated result differs");
