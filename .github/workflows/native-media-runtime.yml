@@ -1,0 +1,44 @@
+name: Native media runtime and isolation verification
+on:
+  push:
+    branches: [develop]
+    paths:
+      - .github/workflows/native-media-runtime.yml
+      - app/worker/**
+      - core/src/bmp_worker_ipc.cpp
+      - core/src/video_intelligence.cpp
+      - core/include/media/video_intelligence.hpp
+      - core/include/media/worker_containment.hpp
+      - core/include/media/binary_protocol.hpp
+      - tests/decoder_isolation_tests.cpp
+      - tests/video_runtime_tests.cpp
+      - tests/abnormal_bmp_worker.cpp
+      - tests/fixtures/native-video/**
+      - CMakeLists.txt
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  runtime:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Configure and build runtime fixtures
+        run: |
+          cmake --preset native
+          cmake --build --preset native --target media_video_runtime_tests media_decoder_isolation_tests --parallel
+      - name: Verify native H.264 decode and independent pixel oracle
+        run: |
+          & build/native/Release/media_video_runtime_tests.exe build/native/Release/media_video_worker.exe tests/fixtures/native-video/colors.mp4
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify AppContainer read and network denial
+        run: |
+          & build/native/Release/media_decoder_isolation_tests.exe build/native/Release/media_bmp_worker.exe build/native/Release/media_abnormal_bmp_worker.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify native video in the strict isolation policy
+        run: |
+          & build/native/Release/media_video_runtime_tests.exe build/native/Release/media_video_worker.exe tests/fixtures/native-video/colors.mp4 strict
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

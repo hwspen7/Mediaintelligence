@@ -85,7 +85,7 @@ std::size_t decode_video_samples(std::span<const std::byte> request,std::span<st
     check(attributes->SetUINT32(MF_SOURCE_READER_DISABLE_DXVA,TRUE),"Disable GPU decode");
     ComPtr<IMFSourceReader> reader;
     check(MFCreateSourceReaderFromByteStream(bytes.Get(),attributes.Get(),reader.GetAddressOf()),"Open video reader");
-    check(reader->SetStreamSelection(MF_SOURCE_READER_ALL_STREAMS,FALSE),"Disable all streams");
+    check(reader->SetStreamSelection(static_cast<DWORD>(MF_SOURCE_READER_ALL_STREAMS),FALSE),"Disable all streams");
     check(reader->SetStreamSelection(video_stream,TRUE),"Select video stream");
     ComPtr<IMFMediaType> native;
     check(reader->GetNativeMediaType(video_stream,0,native.GetAddressOf()),"Read native video type");
@@ -105,8 +105,18 @@ std::size_t decode_video_samples(std::span<const std::byte> request,std::span<st
         DWORD flags{};LONGLONG timestamp{};
         ComPtr<IMFSample> sample;
         check(reader->ReadSample(video_stream,0,nullptr,&flags,&timestamp,sample.GetAddressOf()),"Read video sample");
-        if(flags&(MF_SOURCE_READERF_ERROR|MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED|MF_SOURCE_READERF_NATIVEMEDIATYPECHANGED))
-            throw std::runtime_error("Video stream error or format changed");
+        if(flags&(MF_SOURCE_READERF_ERROR|MF_SOURCE_READERF_NATIVEMEDIATYPECHANGED))
+            throw std::runtime_error("Video stream error or native format changed");
+        if(flags&MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED){
+            ComPtr<IMFMediaType> updated;
+            check(reader->GetCurrentMediaType(video_stream,updated.GetAddressOf()),"Read updated video type");
+            UINT32 aw{},ah{},bw{},bh{};GUID format{};
+            check(MFGetAttributeSize(current.Get(),MF_MT_FRAME_SIZE,&aw,&ah),"Original geometry");
+            check(MFGetAttributeSize(updated.Get(),MF_MT_FRAME_SIZE,&bw,&bh),"Updated geometry");
+            check(updated->GetGUID(MF_MT_SUBTYPE,&format),"Updated video format");
+            if(aw!=bw||ah!=bh||format!=MFVideoFormat_RGB32)throw std::runtime_error("Video output geometry changed");
+            current=std::move(updated);
+        }
         if(sample){
             if(timestamp<0||timestamp<previous)throw std::runtime_error("Invalid video timestamp order");
             previous=timestamp;

@@ -187,6 +187,8 @@ int wmain(int argc, wchar_t** argv) {
         verify_copy(p);
         const auto anchor=recorded.anchor;
         require(media::pending_operation_evidence(approval_dir,anchor).empty(),"Enrolled receipt reported pending");
+        const auto inventory=media::inspect_recovery_inventory(approval_dir,anchor);
+        require(inventory.anchored_count==1&&!inventory.requires_review(),"Enrolled inventory mismatch");
         require(media::reconcile_operation_tail(approval_dir,genesis,approval.request_id)==anchor,"Lost anchor reconciliation failed");
         must_fail([&]{static_cast<void>(media::reconcile_operation_tail(approval_dir,genesis,std::string(32,'e')));});
         require(anchor.count==1&&anchor.tip!=genesis.tip,"Evidence anchor did not advance");
@@ -209,6 +211,9 @@ int wmain(int argc, wchar_t** argv) {
         media::execute_approved_transfer(pending_plan,pending_approval);
         const auto pending=media::pending_operation_evidence(approval_dir,anchor);
         require(pending.size()==1&&pending.front().request_id==pending_approval.request_id,"Pending receipt not discovered");
+        const auto pending_inventory=media::inspect_recovery_inventory(approval_dir,anchor);
+        require(pending_inventory.requires_review()&&pending_inventory.pending_enrollment.size()==1&&
+            pending_inventory.unresolved_claims.empty(),"Pending recovery inventory mismatch");
         const auto blocked_dir=sandbox.path/"blocked-transfer";
         setup(blocked_dir,"blocked history");
         const auto blocked_plan=plan(blocked_dir,media::TransferKind::copy);
@@ -319,6 +324,10 @@ int wmain(int argc, wchar_t** argv) {
             },&interrupted);});
         require(media::inspect_recovery_receipt(receipts,interrupted.request_id)==media::RecoveryReceiptState::claimed&&
                 media::inspect_transfer(m.journal)==media::TransferState::relocated,"Ambiguous completion not retained");
+        const auto unresolved=media::inspect_recovery_inventory(receipts,{});
+        require(unresolved.requires_review()&&std::ranges::any_of(unresolved.unresolved_claims,
+            [&](const media::OperationEvidence& item){return item.request_id==interrupted.request_id;}),
+            "Interrupted receipt not included in recovery inventory");
         must_fail([&]{media::recover_transfer(m.journal,media::TransferGoal::apply,{},nullptr,&interrupted);});
         media::recover_transfer(m.journal, media::TransferGoal::apply);
         require(media::inspect_transfer(m.journal) == media::TransferState::relocated,

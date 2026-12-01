@@ -1,0 +1,54 @@
+#include "media/video_intelligence.hpp"
+#include "media/private_workspace.hpp"
+#include <chrono>
+#include <cmath>
+#include <fstream>
+#include <iostream>
+#include <stdexcept>
+namespace {
+void require(bool b,const char* msg){if(!b)throw std::runtime_error(msg);}
+struct Workspace{
+    std::filesystem::path path;
+    Workspace(){path=media::create_private_workspace(std::filesystem::temp_directory_path()/
+        ("media-native-video-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count())));}
+    ~Workspace(){std::error_code e;std::filesystem::remove_all(path,e);}
+};
+}
+int wmain(int argc,wchar_t** argv){
+    try{
+        require(argc==3||argc==4,"Usage: video-runtime-tests <worker> <fixture> [strict]");
+        const std::filesystem::path worker=argv[1],source=argv[2];
+        const auto fp=media::fingerprint(worker),before=media::fingerprint(source);
+        const media::ArtifactExpectation artifact{fp.identity.size,fp.sha256};
+        require(before.sha256=="7f940a63b6fcf81d2ce2c221780e6d25d8a9d7d8b69aa85a6692c080584dcf67",
+            "Unexpected video fixture digest");
+        Workspace workspace;
+        media::WorkerLimits limits{256*1024*1024,30000,argc==4?
+            media::WorkerIsolation::app_container:media::WorkerIsolation::restricted_token};
+        const auto dense=media::observe_video(worker,artifact,workspace.path,source,1000,limits);
+        const auto coarse=media::observe_video(worker,artifact,workspace.path,source,5000,limits);
+        require(dense.samples.size()==6&&coarse.samples.size()==2,"Sample coverage");
+        constexpr std::array<std::array<int,3>,6> expected{{{220,30,30},{30,220,30},{30,30,220},
+            {210,210,30},{210,30,210},{30,210,210}}};
+        for(std::size_t i=0;i<dense.samples.size();++i){
+            const auto& sample=dense.samples[i];
+            require(sample.frame.milliseconds==i*1000&&sample.actual_milliseconds==i*1000,"Sample timestamp");
+            require(sample.frame.grid.width==64&&sample.frame.grid.height==48,"Decoded geometry");
+            for(unsigned c=0;c<media::visual_dimensions;++c)
+                require(std::abs(static_cast<double>(sample.frame.grid.values[c])*255-expected[i][c%3])<=20,
+                    "Independent RGB color oracle mismatch");
+        }
+        require(media::compare_grids(dense.samples[0].frame.grid,coarse.samples[0].frame.grid)==1&&
+            media::compare_grids(dense.samples[5].frame.grid,coarse.samples[1].frame.grid)==1,"Coarse/dense mismatch");
+        const auto repeat=media::observe_video(worker,artifact,workspace.path,source,1000,limits);
+        require(media::compare_video(dense,repeat,.99,6).alignment.frames==6,"Repeated video mismatch");
+        const auto bad=workspace.path/"malformed.mp4";
+        {std::ofstream out(bad,std::ios::binary);out<<"not a video payload";}
+        bool rejected=false;
+        try{static_cast<void>(media::observe_video(worker,artifact,workspace.path,bad,1000,limits));}
+        catch(const std::exception&){rejected=true;}
+        require(rejected,"Malformed video accepted");
+        require(media::fingerprint(source).sha256==before.sha256,"Media was modified");
+        std::cout<<"Native H.264 RGB/timestamp oracle: 6 dense + 2 coarse samples, repeat and malformed checks passed.\n";return 0;
+    }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
+}

@@ -258,7 +258,23 @@ std::vector<std::byte> exchange_worker(const std::filesystem::path& executable,
     if(wait!=WAIT_OBJECT_0+1)fail("Wait for decoder");
     DWORD code{};
     if(!GetExitCodeProcess(process.value,&code))fail("Read decoder exit code");
-    if(code!=0)throw std::runtime_error("Decoder exited with code "+std::to_string(code));
+    if(code!=0){
+        std::string detail;
+        if(response_kind==video_response_kind&&code==3){
+            try{
+                const std::span<const std::byte> raw(static_cast<const std::byte*>(out.value),response_size);
+                const auto error=open_frame(raw,worker_error_kind);
+                if(error.size()>request_nonce_bytes&&error.size()<=request_nonce_bytes+256&&
+                   std::equal(nonce.begin(),nonce.end(),error.begin())){
+                    for(const auto value:error.subspan(request_nonce_bytes)){
+                        const auto c=std::to_integer<unsigned>(value);
+                        detail.push_back(c>=32&&c<127?static_cast<char>(c):'?');
+                    }
+                }
+            }catch(const std::exception&){}
+        }
+        throw std::runtime_error("Decoder exited with code "+std::to_string(code)+(detail.empty()?"":": "+detail));
+    }
     if(stop.stop_requested())throw Cancelled{};
     if(WaitForSingleObject(entered.value,0)!=WAIT_OBJECT_0||WaitForSingleObject(ready.value,0)!=WAIT_OBJECT_0)
         throw std::runtime_error("Decoder exited without startup acknowledgement");
