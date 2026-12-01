@@ -5,6 +5,7 @@
 #include "media/workspace_index.hpp"
 #include "media/image_intelligence.hpp"
 #include "media/video_intelligence.hpp"
+#include "media/video_review.hpp"
 #include <iomanip>
 #include <charconv>
 #include <iostream>
@@ -78,6 +79,38 @@ int run(const std::vector<fs::path>& args) {
         }
         std::cout<<"]}\n";
         return 0;
+    }
+    if(args.size()==7&&(args[0]=="video-review"||args[0]=="video-review-appcontainer")){
+        const auto layout=media::open_workspace_layout(args[1]);
+        const media::ArtifactExpectation expected{unsigned_value(args[3]),args[4].string()};
+        media::WorkerLimits limits{256*1024*1024,120000};
+        if(args[0]=="video-review-appcontainer")limits.isolation=media::WorkerIsolation::app_container;
+        auto a=media::observe_video(args[2],expected,layout.temporary,args[5],1000,limits);
+        auto b=media::observe_video(args[2],expected,layout.temporary,args[6],1000,limits);
+        if(a.samples.size()<3||b.samples.size()<3){
+            const auto dense_a=media::observe_video(args[2],expected,layout.temporary,args[5],250,limits);
+            const auto dense_b=media::observe_video(args[2],expected,layout.temporary,args[6],250,limits);
+            if(a.identity!=dense_a.identity||b.identity!=dense_b.identity)
+                throw std::runtime_error("Video identity changed during short review");
+            a=dense_a;b=dense_b;
+        }
+        const auto result=media::review_video(a,b);
+        std::cout<<std::setprecision(17)<<"{\"period_ms\":"<<result.period_ms
+            <<",\"left_samples\":"<<a.samples.size()<<",\"right_samples\":"<<b.samples.size()
+            <<",\"left_coverage\":"<<result.left_coverage<<",\"right_coverage\":"<<result.right_coverage
+            <<",\"segments\":[";
+        bool first=true;
+        for(const auto& s:result.segments){
+            if(!first)std::cout<<',';
+            first=false;
+            std::cout<<"{\"left_start_ms\":"<<s.left_first*result.period_ms
+                <<",\"left_end_ms\":"<<s.left_last*result.period_ms
+                <<",\"right_start_ms\":"<<s.right_first*result.period_ms
+                <<",\"right_end_ms\":"<<s.right_last*result.period_ms
+                <<",\"matched\":"<<s.matched<<",\"mean_similarity\":"<<s.mean_similarity
+                <<",\"speed_ratio\":"<<s.speed_ratio<<",\"spatial_mode\":"<<static_cast<unsigned>(s.mode)<<'}';
+        }
+        std::cout<<"]}\n";return 0;
     }
     if(args.size()==7&&(args[0]=="video-compare"||args[0]=="video-compare-appcontainer")){
         const auto layout=media::open_workspace_layout(args[1]);
@@ -236,6 +269,8 @@ int run(const std::vector<fs::path>& args) {
     std::cerr << "Usage:\n  media_cli scan <directory>\n"
               << "  media_cli image-compare <workspace> <worker> <worker-bytes> <worker-sha256> <left> <right>\n"
               << "  media_cli image-compare-appcontainer <workspace> <worker> <worker-bytes> <worker-sha256> <left> <right>\n"
+              << "  media_cli video-review <workspace> <worker> <worker-bytes> <worker-sha256> <left> <right>\n"
+              << "  media_cli video-review-appcontainer <workspace> <worker> <worker-bytes> <worker-sha256> <left> <right>\n"
               << "  media_cli video-compare <workspace> <worker> <worker-bytes> <worker-sha256> <left> <right>\n"
               << "  media_cli video-compare-appcontainer <workspace> <worker> <worker-bytes> <worker-sha256> <left> <right>\n"
               << "  media_cli image-compare-bmp <workspace> <left> <right>\n"
