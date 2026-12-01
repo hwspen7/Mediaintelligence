@@ -187,6 +187,8 @@ def media_runtime(session, native_ffmpeg=None, require_codecs=False, image_corpu
                     raise ValueError("Native media qualification evidence incomplete")
                 return data
             session.validate(f"native-media-{isolation}-oracle", verify_report)
+        advanced_reports = {}
+        advanced_failures = []
         for isolation in ("restricted", "appcontainer"):
             result = session.path / f"advanced-media-{isolation}.json"
             command = [sys.executable, "tools/verify_advanced_media.py", "--cli", cli,
@@ -194,31 +196,47 @@ def media_runtime(session, native_ffmpeg=None, require_codecs=False, image_corpu
                        "--output", result, "--isolation", isolation]
             if require_codecs:
                 command.append("--require-codecs")
-            session.run(f"advanced-media-{isolation}", command, 7200)
-            def verify_advanced():
+            try:
+                session.run(f"advanced-media-{isolation}", command, 7200)
+            except (RuntimeError, subprocess.TimeoutExpired) as exc:
+                advanced_failures.append(str(exc))
+            try:
                 data = json.loads(result.read_text(encoding="utf-8"))
-                if data.get("passed") is not True or data.get("isolation") != isolation:
-                    raise ValueError("Advanced video evidence incomplete")
-                if require_codecs and not data.get("all_codecs_passed"):
-                    raise ValueError("Required native codecs did not pass")
-                return data
-            session.validate(f"advanced-media-{isolation}-oracle", verify_advanced)
-            data = json.loads(result.read_text(encoding="utf-8"))
-            for name, case in data["cases"].items():
-                if case["status"] != "passed":
-                    session.report.setdefault("unqualified_capabilities", []).append(
-                        {"isolation": isolation, "case": name, "error": case.get("error", "")})
-            session.save()
+                advanced_reports[isolation] = data
+                for name, case in data["cases"].items():
+                    if case["status"] != "passed":
+                        session.report.setdefault("unqualified_capabilities", []).append(
+                            {"isolation": isolation, "case": name, "error": case.get("error", "")})
+                def verify_advanced():
+                    if data.get("passed") is not True or data.get("isolation") != isolation:
+                        raise ValueError("Advanced video evidence incomplete")
+                    if require_codecs and not data.get("all_codecs_passed"):
+                        raise ValueError("Required native codecs did not pass")
+                    return data
+                session.validate(f"advanced-media-{isolation}-oracle", verify_advanced)
+            except (OSError, ValueError, KeyError, TypeError) as exc:
+                advanced_failures.append(f"{isolation}: {exc}")
+            finally:
+                session.save()
         def compare_policies():
-            first, second = (json.loads((session.path / f"advanced-media-{policy}.json").read_text(encoding="utf-8"))
-                             for policy in ("restricted", "appcontainer"))
+            if len(advanced_reports)!=2:
+                raise ValueError("Missing isolation report")
+            first, second = (advanced_reports[policy] for policy in ("restricted","appcontainer"))
+            if set(first["cases"])!=set(second["cases"]):
+                raise ValueError("Different advanced case sets")
             for name, case in first["cases"].items():
                 if case["status"] != second["cases"][name]["status"]:
                     raise ValueError("Isolation changed advanced capability: " + name)
                 if case["status"] == "passed" and case["result"] != second["cases"][name]["result"]:
                     raise ValueError("Isolation changed advanced result: " + name)
             return {"identical_passed_results": True}
-        session.validate("advanced-media-policy-parity", compare_policies)
+        try:
+            session.validate("advanced-media-policy-parity", compare_policies)
+        except (ValueError,KeyError,TypeError) as exc:
+            advanced_failures.append(str(exc))
+
+    if native_ffmpeg is None:
+        advanced_failures = []
     if image_corpus is None:
         session.report.setdefault("not_run", []).append("independent labeled large image corpus")
         session.save()
@@ -236,6 +254,8 @@ def media_runtime(session, native_ffmpeg=None, require_codecs=False, image_corpu
                 raise ValueError("Independent image accuracy evidence failed")
             return {k:v for k,v in data.items() if k!="observations"}
         session.validate("image-corpus-oracle", verify_corpus)
+    if advanced_failures:
+        raise RuntimeError("Advanced qualification failures: " + "; ".join(advanced_failures))
 
 
 def scale(session, count, timeout):
