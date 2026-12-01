@@ -20,7 +20,7 @@ struct VideoMatch {
     ClipMatch alignment;
     double left_coverage{},right_coverage{};
 };
-// Windows-only CPU Media Foundation worker (H.264, HEVC, AV1, VP9 when installed), operating on an inherited read-only
+// Windows-only CPU Media Foundation worker (ISO BMFF/EBML, H.264, HEVC, AV1, VP9 when installed), operating on an inherited read-only
 // source handle. No whole-file allocation or path is passed to the codec.
 // Reject unsupported codecs, incomplete sampling and resource-limit failures.
 [[nodiscard]] VideoObservation observe_video(const std::filesystem::path& worker,
