@@ -17,25 +17,28 @@ struct VideoReview {
     double left_coverage{},right_coverage{};
 };
 namespace review_detail {
-inline double value(const VisualGrid& g,double x,double y,unsigned c){
-    x=std::clamp(x,0.,7.);y=std::clamp(y,0.,7.);
-    const auto ix=static_cast<unsigned>(x),iy=static_cast<unsigned>(y);
-    const auto jx=std::min(ix+1,7u),jy=std::min(iy+1,7u);
-    const auto at=[&](unsigned a,unsigned b){return static_cast<double>(g.values[(b*8+a)*3+c]);};
-    const auto fx=x-ix,fy=y-iy;
-    return (1-fy)*((1-fx)*at(ix,iy)+fx*at(jx,iy))+fy*((1-fx)*at(ix,jy)+fx*at(jx,jy));
-}
 inline double spatial_score(const VisualGrid& a,const VisualGrid& b,VideoSpatialMode mode){
     if(mode==VideoSpatialMode::full)return compare_grids(a,b);
     const auto ratio=static_cast<double>(a.width)*b.height/(static_cast<double>(a.height)*b.width);
     if(ratio<.8||ratio>1.25)return 0;
     double error{};unsigned n{};
-    const auto begin=mode==VideoSpatialMode::interior?1u:0u;
-    const auto end=mode==VideoSpatialMode::interior?7u:8u;
-    for(unsigned y=begin;y<end;++y)for(unsigned x=begin;x<end;++x)for(unsigned c=0;c<3;++c){
-        const auto av=mode==VideoSpatialMode::left_center_crop?value(a,1.75+.5*x,1.75+.5*y,c):a.values[(y*8+x)*3+c];
-        const auto bv=mode==VideoSpatialMode::right_center_crop?value(b,1.75+.5*x,1.75+.5*y,c):b.values[(y*8+x)*3+c];
-        const auto d=av-bv;error+=d*d;++n;
+    if(mode==VideoSpatialMode::left_center_crop||mode==VideoSpatialMode::right_center_crop){
+        // Compare the exact central 4x4 area bins to 2x2 pooled bins of
+        // the crop, rather than inventing unavailable sub-grid detail.
+        const auto& original=mode==VideoSpatialMode::left_center_crop?a:b;
+        const auto& cropped=mode==VideoSpatialMode::left_center_crop?b:a;
+        for(unsigned y=0;y<4;++y)for(unsigned x=0;x<4;++x)for(unsigned c=0;c<3;++c){
+            double pooled{};
+            for(unsigned dy=0;dy<2;++dy)for(unsigned dx=0;dx<2;++dx)
+                pooled+=cropped.values[((2*y+dy)*8+2*x+dx)*3+c];
+            const auto d=original.values[((y+2)*8+x+2)*3+c]-pooled/4;
+            error+=d*d;++n;
+        }
+    }else{
+        for(unsigned y=1;y<7;++y)for(unsigned x=1;x<7;++x)for(unsigned c=0;c<3;++c){
+            const auto d=static_cast<double>(a.values[(y*8+x)*3+c])-b.values[(y*8+x)*3+c];
+            error+=d*d;++n;
+        }
     }
     const auto score=1-std::sqrt(error/n);
     // An interior-only hypothesis is deliberately not a universal watermark detector.
