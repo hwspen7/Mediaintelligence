@@ -71,10 +71,10 @@ if(NOT BUILD_TESTING)
 endif()
 
 if(WIN32)
-  add_executable(media_bmp_worker app/worker/bmp_main.cpp core/src/bmp_decode.cpp)
+  add_executable(media_bmp_worker app/worker/bmp_main.cpp app/worker/image_decode.cpp core/src/bmp_decode.cpp)
   target_compile_definitions(media_bmp_worker PRIVATE _WIN32_WINNT=0x0A00 WINVER=0x0A00)
   target_include_directories(media_bmp_worker PRIVATE core/include)
-  target_link_libraries(media_bmp_worker PRIVATE advapi32)
+  target_link_libraries(media_bmp_worker PRIVATE advapi32 ole32 windowscodecs)
   if(MSVC)
     set_property(TARGET media_bmp_worker PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
     # These workers use only inherited mapping/event handles, never a console.

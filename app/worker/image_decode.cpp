@@ -1,0 +1,62 @@
+#include "image_decode.hpp"
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#include <wincodec.h>
+#include <wrl/client.h>
+#include <algorithm>
+#include <array>
+#include <stdexcept>
+namespace {
+using Microsoft::WRL::ComPtr;
+void check(HRESULT result,const char* message){if(FAILED(result))throw std::runtime_error(message);}
+struct Com {
+    Com(){check(CoInitializeEx(nullptr,COINIT_MULTITHREADED),"Initialize decoder COM");}
+    ~Com(){CoUninitialize();}
+};
+}
+media::DecodedDimensions decode_image_rgb(std::span<const std::byte> input,std::span<std::byte> output){
+    if(input.empty()||input.size()>media::bmp_ipc_limit||output.empty()||output.size()>media::bmp_ipc_limit)
+        throw std::invalid_argument("Image buffer exceeds policy");
+    constexpr std::array png{std::byte{0x89},std::byte{0x50},std::byte{0x4e},std::byte{0x47},
+        std::byte{0x0d},std::byte{0x0a},std::byte{0x1a},std::byte{0x0a}};
+    if(input.size()>=2&&input[0]==std::byte{0x42}&&input[1]==std::byte{0x4d})
+        return media::decode_bmp_rgb(input,output);
+    const bool is_png=input.size()>=png.size()&&std::equal(png.begin(),png.end(),input.begin());
+    const bool is_jpeg=input.size()>=3&&input[0]==std::byte{0xff}&&input[1]==std::byte{0xd8}&&input[2]==std::byte{0xff};
+    if(!is_png&&!is_jpeg)throw std::invalid_argument("Unsupported image format");
+    // Keep the input writable for the WIC stream API, but never expose paths.
+    std::vector<std::byte> copy(input.begin(),input.end());
+    Com com;
+    ComPtr<IWICImagingFactory> factory;
+    check(CoCreateInstance(CLSID_WICImagingFactory,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(factory.GetAddressOf())),
+        "Create image factory");
+    ComPtr<IWICStream> stream;
+    check(factory->CreateStream(stream.GetAddressOf()),"Create image stream");
+    check(stream->InitializeFromMemory(reinterpret_cast<BYTE*>(copy.data()),static_cast<DWORD>(copy.size())),
+        "Initialize image stream");
+    ComPtr<IWICBitmapDecoder> decoder;
+    // Explicit Microsoft codec classes. No extension-based auto discovery,
+    // filename input, external codec registration or URL access.
+    const auto& clsid=is_png?CLSID_WICPngDecoder:CLSID_WICJpegDecoder;
+    check(CoCreateInstance(clsid,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(decoder.GetAddressOf())),
+        "Create built-in image codec");
+    check(decoder->Initialize(stream.Get(),WICDecodeMetadataCacheOnDemand),"Initialize image codec");
+    UINT count{};
+    check(decoder->GetFrameCount(&count),"Read frame count");
+    if(count!=1)throw std::runtime_error("Only single-frame images supported");
+    ComPtr<IWICBitmapFrameDecode> frame;
+    check(decoder->GetFrame(0,frame.GetAddressOf()),"Open image frame");
+    UINT w{},h{};
+    check(frame->GetSize(&w,&h),"Read image dimensions");
+    const auto bytes=static_cast<std::uint64_t>(w)*h*3;
+    if(!w||!h||w>8192||h>8192||bytes>output.size()||bytes>media::bmp_ipc_limit)
+        throw std::runtime_error("Image dimensions or output exceed policy");
+    ComPtr<IWICFormatConverter> converter;
+    check(factory->CreateFormatConverter(converter.GetAddressOf()),"Create RGB converter");
+    check(converter->Initialize(frame.Get(),GUID_WICPixelFormat24bppRGB,WICBitmapDitherTypeNone,
+        nullptr,0,WICBitmapPaletteTypeCustom),"Convert image to RGB");
+    check(converter->CopyPixels(nullptr,w*3,static_cast<UINT>(bytes),reinterpret_cast<BYTE*>(output.data())),
+        "Decode image pixels");
+    return {w,h,static_cast<std::size_t>(bytes)};
+}

@@ -7,6 +7,7 @@
 #include <iostream>
 #include <stdexcept>
 #include <string_view>
+#include <algorithm>
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -27,6 +28,17 @@ std::vector<std::byte> fixture(){
     return b;
 }
 #ifdef _WIN32
+std::vector<std::byte> from_hex(std::string_view value){
+    const auto digit=[](char c)->unsigned{
+        if(c>='0'&&c<='9')return static_cast<unsigned>(c-'0');
+        if(c>='a'&&c<='f')return static_cast<unsigned>(c-'a'+10);
+        throw std::invalid_argument("Invalid test fixture hex");
+    };
+    require(value.size()%2==0,"Invalid fixture length");
+    std::vector<std::byte> result;
+    for(std::size_t i=0;i<value.size();i+=2)result.push_back(static_cast<std::byte>(digit(value[i])*16+digit(value[i+1])));
+    return result;
+}
 struct Workspace{
     std::filesystem::path path;
     Workspace(){
@@ -67,6 +79,33 @@ int main(){
         require(image.rgb==expected&&image.dimensions.width==2,"IPC pixel mismatch");
         rejects([&]{static_cast<void>(media::decode_bmp_in_worker(exe,artifact,workspace.path,invalid,12));});
         rejects([&]{static_cast<void>(media::decode_bmp_in_worker(exe,artifact,workspace.path,b,11));});
+        const auto png=from_hex("89504e470d0a1a0a0000000d4948445200000010000000100802000000909168360000001949444154789c63d4a838c1400a602249f5a886510d434a03007f5c0188117a00f40000000049454e44ae426082");
+        const auto jpeg=from_hex("ffd8ffe000104a46494600010100000100010000ffdb00430002010101010102010101020202020204030202020205040403"
+            "04060506060605060606070908060709070606080b08090a0a0a0a0a06080b0c0b0a0c090a0a0affdb004301020202020202"
+            "050303050a0706070a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a"
+            "0a0a0a0a0a0a0a0a0a0a0a0affc00011080010001003012200021101031101ffc4001f000001050101010101010000000000"
+            "0000000102030405060708090a0bffc400b5100002010303020403050504040000017d010203000411051221314106135161"
+            "07227114328191a1082342b1c11552d1f02433627282090a161718191a25262728292a3435363738393a434445464748494a"
+            "535455565758595a636465666768696a737475767778797a838485868788898a92939495969798999aa2a3a4a5a6a7a8a9aa"
+            "b2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6d7d8d9dae1e2e3e4e5e6e7e8e9eaf1f2f3f4f5f6f7f8f9faffc400"
+            "1f0100030101010101010101010000000000000102030405060708090a0bffc400b511000201020404030407050404000102"
+            "77000102031104052131061241510761711322328108144291a1b1c109233352f0156272d10a162434e125f11718191a2627"
+            "28292a35363738393a434445464748494a535455565758595a636465666768696a737475767778797a82838485868788898a"
+            "92939495969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6d7d8d9dae2e3e4e5e6"
+            "e7e8e9eaf2f3f4f5f6f7f8f9faffda000c03010002110311003f00f23a28a2bfb50fe433ffd9");
+        for(const auto* encoded:{&png,&jpeg}){
+            const auto decoded=media::decode_bmp_in_worker(exe,artifact,workspace.path,*encoded,768);
+            require(decoded.dimensions.width==16&&decoded.dimensions.height==16&&decoded.rgb.size()==768,
+                "PNG/JPEG geometry mismatch");
+            const std::array<int,3> color{40,120,200};
+            for(std::size_t i=0;i<decoded.rgb.size();++i){
+                const auto value=static_cast<int>(std::to_integer<unsigned>(decoded.rgb[i]));
+                const auto expected_color=color[i%3];
+                require(value>=expected_color-3&&value<=expected_color+3,"PNG/JPEG pixel mismatch");
+            }
+            rejects([&]{static_cast<void>(media::decode_bmp_in_worker(exe,artifact,workspace.path,*encoded,767));});
+        }
+        rejects([&]{static_cast<void>(media::decode_bmp_in_worker(exe,artifact,workspace.path,std::span(png).first(8),768));});
         const auto abnormal=std::filesystem::path(argv[2]);
         const auto abnormal_fp=media::fingerprint(abnormal);
         const media::ArtifactExpectation abnormal_artifact{abnormal_fp.identity.size,abnormal_fp.sha256};

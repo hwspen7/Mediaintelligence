@@ -13,8 +13,10 @@ struct DecodedImage{
 // No compressed, palette, extended header or external metadata support.
 [[nodiscard]] DecodedDimensions decode_bmp_rgb(std::span<const std::byte> input,
     std::span<std::byte> output);
-// Windows-only worker with explicit shared-memory handles, fixed-size output
+// Windows-only BMP/PNG/JPEG worker with explicit shared-memory handles, fixed-size output
 // and Job Object containment, explicit environment and process mitigations.
+// The legacy function name is retained for source compatibility. PNG/JPEG
+// use built-in Windows codecs; alpha, EXIF orientation and ICC are not applied.
 // Not filesystem/network or hostile-code isolation.
 [[nodiscard]] DecodedImage decode_bmp_in_worker(const std::filesystem::path& executable,
     const ArtifactExpectation& expected,const std::filesystem::path& workspace,

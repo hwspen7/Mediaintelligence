@@ -1,4 +1,5 @@
 #include "media/bmp_decode.hpp"
+#include "image_decode.hpp"
 #include "media/binary_protocol.hpp"
 #include <charconv>
 #include <algorithm>
@@ -93,7 +94,7 @@ int main(int argc,char** argv){
         const auto request=media::open_frame(source,media::bmp_request_kind);
         if(request.size()<=media::request_nonce_bytes)return 2;
         if(!SetEvent(reinterpret_cast<HANDLE>(number(argv[6]))))return 2;
-        const auto decoded=media::decode_bmp_rgb(request.subspan(media::request_nonce_bytes),
+        const auto decoded=decode_image_rgb(request.subspan(media::request_nonce_bytes),
             target.subspan(media::bmp_response_header));
         std::copy_n(request.begin(),media::request_nonce_bytes,target.begin()+media::frame_header_bytes);
         media::wire_write(target,32,decoded.width);media::wire_write(target,36,decoded.height);

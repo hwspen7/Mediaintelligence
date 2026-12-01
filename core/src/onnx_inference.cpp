@@ -8,6 +8,7 @@
 namespace media {
 namespace {
 constexpr std::size_t input_count=3*224*224;
+ResourceBudget& model_buffer_budget(){static ResourceBudget budget(256ull*1024*1024);return budget;}
 std::vector<std::byte> load_verified(const std::filesystem::path& path,const ArtifactExpectation& expected){
     if(!expected.bytes||expected.bytes>128ull*1024*1024)
         throw std::invalid_argument("Model size exceeds policy");
@@ -56,7 +57,7 @@ struct CpuEmbeddingModel::State {
         if(dim!=576&&dim!=960)throw std::invalid_argument("Unsupported embedding dimensions");
         auto config=options(threads);
         if(!expected.bytes||expected.bytes>128ull*1024*1024)throw std::invalid_argument("Invalid model extent");
-        reservation=shared_buffer_budget().acquire_now(static_cast<std::size_t>(expected.bytes));
+        reservation=model_buffer_budget().acquire_now(static_cast<std::size_t>(expected.bytes));
         bytes=load_verified(path,expected);
         session=Ort::Session(env,bytes.data(),bytes.size(),config);
         if(session.GetInputCount()!=1||session.GetOutputCount()!=1)
