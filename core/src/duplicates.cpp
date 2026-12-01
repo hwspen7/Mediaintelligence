@@ -1,12 +1,13 @@
 #include "media/duplicates.hpp"
 #include "media/parallel.hpp"
+#include "media/fingerprint_cache.hpp"
 #include <algorithm>
 #include <map>
 #include <optional>
 
 namespace media {
 DuplicateReport find_exact_duplicates(const Inventory& inventory, unsigned workers,
-                                      std::stop_token stop) {
+                                      std::stop_token stop, FingerprintCache* cache) {
     DuplicateReport report;
     report.issues = inventory.issues;
     if (inventory.cancelled || stop.stop_requested()) {
@@ -25,6 +26,7 @@ DuplicateReport find_exact_duplicates(const Inventory& inventory, unsigned worke
     }
     struct Slot {
         std::optional<Fingerprint> value;
+        bool cached{};
         std::string error;
     };
     std::vector<Slot> slots(candidates.size());
@@ -33,7 +35,10 @@ DuplicateReport find_exact_duplicates(const Inventory& inventory, unsigned worke
         completed = parallel_for(candidates.size(), workers, stop,
             [&](std::size_t index, std::stop_token token) {
                 try {
-                    auto value = fingerprint(candidates[index]->path, token);
+                    auto result = cache ? cache->get(candidates[index]->path, token) :
+                            CachedFingerprint{fingerprint(candidates[index]->path, token), false};
+                    auto value = std::move(result.fingerprint);
+                    slots[index].cached = result.hit;
                     if (value.identity.size != candidates[index]->size)
                         throw std::runtime_error("File size differs from inventory");
                     slots[index].value = std::move(value);
@@ -54,7 +59,8 @@ DuplicateReport find_exact_duplicates(const Inventory& inventory, unsigned worke
             report.issues.push_back({candidates[i]->path, slot.error});
             continue;
         }
-        ++report.hashed_files;
+        if (slot.cached) ++report.cache_hits;
+        else ++report.hashed_files;
         auto key = std::make_pair(slot.value->identity.size, slot.value->sha256);
         buckets[key].push_back({candidates[i]->path, std::move(*slot.value)});
     }

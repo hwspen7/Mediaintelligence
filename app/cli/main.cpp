@@ -49,6 +49,7 @@ int run(const std::vector<fs::path>& args) {
         const auto report = media::find_exact_duplicates(inventory, workers);
         std::cout << "Verified duplicate groups: " << report.groups.size()
                   << "\nHashed files: " << report.hashed_files
+                  << "\nCache hits: " << report.cache_hits
                   << "\nHardlink aliases skipped: " << report.hardlink_aliases << '\n';
         for (const auto& group : report.groups) {
             std::cout << "SHA-256: " << group.files.front().fingerprint.sha256 << '\n';

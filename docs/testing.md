@@ -1,6 +1,6 @@
 # Verification and failure scenarios
 
-Every native change is compiled with warnings treated as errors on Windows and Linux. CTest runs independent inventory, foundation, stress and transaction executables.
+Every native change is compiled with warnings treated as errors on Windows and Linux. CTest runs independent inventory, foundation, stress, transaction and cache executables.
 
 ## Automated scenarios
 
@@ -14,6 +14,7 @@ Every native change is compiled with warnings treated as errors on Windows and L
 | Windows transaction | Normal rename, existing destination, journal collision, stale source, hardlinks |
 | Process interruption | Child process exits immediately after durable intent and immediately after rename; parent verifies journal classification and preserved content |
 | Journal integrity | Invalid trailing data and recovery conflict |
+| Persistent cache | Cold/warm lookup, reopen, parallel readers, file replacement, modification, cancellation, foreign or empty database rejection, exact duplicate parity |
 | Unsupported platform | Mutation fails closed on Linux |
 
 Fixtures are generated in isolated temporary directories. No test touches user media. Symlink and hardlink fixtures report when unavailable. The Windows transaction tests require local NTFS.

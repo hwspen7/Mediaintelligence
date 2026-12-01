@@ -1,0 +1,98 @@
+#include "media/fingerprint_cache.hpp"
+#include "media/duplicates.hpp"
+#include "media/parallel.hpp"
+#include <atomic>
+#include <chrono>
+#include <fstream>
+#include <iostream>
+#include <stdexcept>
+
+namespace fs = std::filesystem;
+namespace {
+void require(bool value, const char* message) {
+    if (!value) throw std::runtime_error(message);
+}
+struct Sandbox {
+    fs::path path;
+    Sandbox() {
+        const auto seed = std::chrono::steady_clock::now().time_since_epoch().count();
+        for (int i = 0; i < 100; ++i) {
+            auto candidate = fs::temp_directory_path() /
+                ("media-cache-" + std::to_string(seed) + "-" + std::to_string(i));
+            if (fs::create_directory(candidate)) { path = std::move(candidate); return; }
+        }
+        throw std::runtime_error("Cannot allocate test directory");
+    }
+    ~Sandbox() { std::error_code ec; fs::remove_all(path, ec); }
+};
+void write(const fs::path& path, const std::string& data) {
+    std::ofstream out(path, std::ios::binary);
+    out.write(data.data(), static_cast<std::streamsize>(data.size()));
+    out.close();
+    require(static_cast<bool>(out), "Fixture write failed");
+}
+void reject_db(const fs::path& path) {
+    bool rejected = false;
+    try { media::FingerprintCache cache(path); }
+    catch (const std::exception&) { rejected = true; }
+    require(rejected, "Unrecognized database was accepted");
+}
+}
+int main() {
+    try {
+        Sandbox sandbox;
+        const auto library = sandbox.path / "library";
+        fs::create_directory(library);
+        const auto database = sandbox.path / "cache.sqlite";
+        const auto a = library / "a.jpg", b = library / "b.jpg", c = library / "c.jpg";
+        write(a, "abc"); write(b, "abc"); write(c, "abd");
+        const auto original = media::fingerprint(a);
+        {
+            media::FingerprintCache cache(database);
+            const auto cold = cache.get(a);
+            const auto warm = cache.get(a);
+            require(!cold.hit && warm.hit, "Cold/warm cache behavior");
+            require(warm.fingerprint.sha256 == original.sha256, "Cached hash mismatch");
+            const auto first = media::find_exact_duplicates(media::scan(library), 4, {}, &cache);
+            require(first.complete() && first.groups.size() == 1 &&
+                    first.hashed_files == 2 && first.cache_hits == 1, "Initial indexed duplicate scan");
+            const auto second = media::find_exact_duplicates(media::scan(library), 4, {}, &cache);
+            require(second.complete() && second.groups.size() == 1 &&
+                    second.hashed_files == 0 && second.cache_hits == 3, "Warm indexed duplicate scan");
+            std::atomic_uint hits{};
+            require(media::parallel_for(256, 8, {}, [&](std::size_t, std::stop_token stop) {
+                if (cache.get(a, stop).hit) hits.fetch_add(1);
+            }), "Concurrent cache lookup failed");
+            require(hits.load() == 256, "Concurrent lookup missed stable record");
+        }
+        {
+            media::FingerprintCache cache(database);
+            require(cache.get(a).hit, "Persistent cache did not survive reopen");
+            fs::rename(a, library / "old.jpg");
+            write(a, "abc");
+            require(!cache.get(a).hit, "Same-content replacement reused stale identity");
+            write(b, "longer content");
+            require(!cache.get(b).hit, "Modified file reused stale fingerprint");
+            std::stop_source stop;
+            stop.request_stop();
+            bool cancelled = false;
+            try { static_cast<void>(cache.get(a, stop.get_token())); }
+            catch (const media::Cancelled&) { cancelled = true; }
+            require(cancelled, "Cached read ignored cancellation");
+        }
+        const auto unrelated = sandbox.path / "unrelated.sqlite";
+        write(unrelated, "not a database");
+        const auto unrelated_hash = media::fingerprint(unrelated).sha256;
+        reject_db(unrelated);
+        require(media::fingerprint(unrelated).sha256 == unrelated_hash, "Unrelated file modified");
+        const auto empty = sandbox.path / "empty.sqlite";
+        write(empty, "");
+        reject_db(empty);
+        require(fs::file_size(empty) == 0, "Existing empty file modified");
+        std::cout << "Persistent fingerprint cache tests passed.\n";
+        return 0;
+    } catch (const std::exception& error) {
+        std::cerr << error.what() << '\n';
+        return 1;
+    }
+}
