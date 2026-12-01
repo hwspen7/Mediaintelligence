@@ -1,0 +1,5 @@
+# Media intelligence engine
+
+The native visual layer consumes bounded top-down RGB8 pixel views rather than opening codecs or model artifacts. It derives deterministic spatial color grids for the full image, center and quadrants; comparisons support quarter-turn rotations and selected fixed crops. Scores are root-mean-square color similarity, not calibrated probabilities or exact duplicate evidence. Low-texture collisions, arbitrary crop, perspective, color processing, lossy encoding and semantic matching require separate validation. The temporal layer matches contiguous diagonal runs of uniformly sampled frames, with bounded sequence lengths and cancellation. It is not yet a video decoder or robust speed-change matcher. All outputs are read-only candidates. The binary evaluation utility reports confusion counts, precision, recall and F1. Synthetic tests verify mathematical contracts, not population accuracy.
+
+Production codec isolation, ONNX inference, approximate indexing, independent accuracy data, and integration with workspace feature persistence remain separate milestones.
