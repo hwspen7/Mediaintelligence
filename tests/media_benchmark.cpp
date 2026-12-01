@@ -1,5 +1,6 @@
 #include "media/duplicates.hpp"
 #include "media/fingerprint_cache.hpp"
+#include "media/private_workspace.hpp"
 #include <charconv>
 #include <chrono>
 #include <fstream>
@@ -65,12 +66,13 @@ void verify_groups(const media::DuplicateReport& report,unsigned count){
 int main(int argc,char** argv){
     try{
         unsigned count=512;
-        if(argc==2){
-            const std::string_view arg(argv[1]);
+        const bool external=argc==3&&std::string_view(argv[1])=="--external";
+        if(argc==2||external){
+            const std::string_view arg(argv[external?2:1]);
             const auto p=std::from_chars(arg.data(),arg.data()+arg.size(),count);
             if(p.ec!=std::errc{}||p.ptr!=arg.data()+arg.size()||count<2||count>1000000||count%2)
                 throw std::invalid_argument("Benchmark count must be even and between 2 and 1000000");
-        }else if(argc!=1)throw std::invalid_argument("Usage: media_benchmark [file-count]");
+        }else if(argc!=1)throw std::invalid_argument("Usage: media_benchmark [--external] [file-count]");
         Fixture fixture;
         const auto library=fixture.path/"library";
         fs::create_directory(library);
@@ -83,6 +85,51 @@ int main(int argc,char** argv){
             if(!out)throw std::runtime_error("Benchmark fixture write failed");
         }
         auto start=std::chrono::steady_clock::now();
+        if(external){
+            const auto private_dir=media::create_private_workspace(fixture.path/"private");
+            media::FingerprintCache cache(private_dir/"external.sqlite");
+            start=std::chrono::steady_clock::now();
+            const auto result=cache.refresh_external_duplicates(library);
+            const auto compute_seconds=seconds(start);
+            if(!result.published||result.files!=count||result.groups!=count/2||result.members!=count)
+                throw std::runtime_error("External benchmark counts mismatch");
+            start=std::chrono::steady_clock::now();
+            // Independent membership oracle, not the algorithm's group count.
+            std::vector<bool> seen(count);
+            media::ExternalCursor cursor{result.generation,{},{}};
+            std::string digest;
+            unsigned previous{},members{},groups{},total{};
+            const auto finish=[&]{
+                if(!members)return;
+                if(members!=2)throw std::runtime_error("External group size mismatch");
+                ++groups;
+            };
+            for(;;){
+                const auto page=cache.external_duplicates_page(cursor,256);
+                for(const auto& row:page.members){
+                    unsigned index{};
+                    const auto text=row.path.stem().string();
+                    const auto parsed=std::from_chars(text.data(),text.data()+text.size(),index);
+                    if(parsed.ec!=std::errc{}||parsed.ptr!=text.data()+text.size()||index>=count||seen[index])
+                        throw std::runtime_error("External benchmark member mismatch");
+                    seen[index]=true;++total;
+                    if(digest!=row.digest){finish();digest=row.digest;members=1;previous=index;}
+                    else{
+                        if(index/2!=previous/2)throw std::runtime_error("External false duplicate");
+                        ++members;
+                    }
+                }
+                if(!page.has_more)break;
+                cursor=page.next;
+            }
+            finish();
+            if(total!=count||groups!=count/2)throw std::runtime_error("External membership oracle incomplete");
+            const auto page_seconds=seconds(start);
+            std::cout<<"{\"files\":"<<count<<",\"groups\":"<<groups<<",\"members\":"<<total
+                     <<",\"compute_seconds\":"<<compute_seconds<<",\"page_seconds\":"<<page_seconds
+                     <<",\"peak_rss_bytes\":"<<peak_rss_bytes()<<"}\\n";
+            return 0;
+        }
         const auto inventory=media::scan(library);
         const auto scan_seconds=seconds(start);
         if(!inventory.complete()||inventory.files.size()!=count)throw std::runtime_error("Benchmark scan mismatch");

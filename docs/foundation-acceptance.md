@@ -40,3 +40,4 @@ Mutations remain internal. The worker mechanism is resource containment, not a h
 | Configuration | Typed bounded settings, transactional compare-and-swap, external database page limit | UI and all-engine integration |
 | Schema migration | Atomic additive migration from prior cache schema, strict complete current schema, reject future schemas | Migration crash and full historical fixture corpus |
 | Storage topology | Windows volume identity and physical disk mapping, shared disk admission for registered volumes | Dynamic topology invalidation, removable devices, Linux physical mapping and real multi-disk validation |
+| Performance regression | Independent external group oracle, automatic latency/RSS gates and evidence retention | Establish repeated hardware-specific baseline, real media and million-file external path |

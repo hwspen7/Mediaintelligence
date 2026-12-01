@@ -113,6 +113,8 @@ endif()
 media_warnings(media_benchmark)
 if(BUILD_TESTING)
   add_test(NAME benchmark_smoke COMMAND media_benchmark 512)
+  add_test(NAME external_benchmark_smoke COMMAND media_benchmark --external 512)
+  set_tests_properties(external_benchmark_smoke PROPERTIES TIMEOUT 90)
   set_tests_properties(benchmark_smoke PROPERTIES TIMEOUT 90)
 endif()
 

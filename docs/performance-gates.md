@@ -1,0 +1,3 @@
+# External memory acceptance
+
+The dedicated Linux workflow generates 100,000 small files with independently known duplicate pair memberships, runs only the disk-backed algorithm and verifies all result pages. The initial explicit acceptance envelope is 300 seconds of computation and paging, peak RSS at most 256 MiB, and zero missing or wrong pair memberships. These are chosen engineering gates, not measured baseline values. Failed checks fail the job. The JSON result is retained as evidence after success. Performance gates must be calibrated against repeat measurements on the same hardware before claiming a statistically significant regression. The synthetic workload does not represent real media sizes or storage latency.

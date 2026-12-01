@@ -1,0 +1,35 @@
+name: External memory verification
+on:
+  push:
+    branches: [develop]
+    paths:
+      - core/src/fingerprint_cache.cpp
+      - core/include/media/bounded_queue.hpp
+      - tests/media_benchmark.cpp
+      - tools/check_performance.py
+      - .github/workflows/external-memory-verification.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  external:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: cmake --preset native
+      - run: cmake --build --preset native --target media_benchmark --parallel
+      - name: External memory exact membership oracle
+        shell: bash
+        run: |
+          set -o pipefail
+          mkdir -p build/external-evidence
+          build/native/media_benchmark --external 100000 | tee build/external-evidence/result.json
+          python3 tools/check_performance.py build/external-evidence/result.json --files 100000 --max-seconds 300 --max-rss-mib 256
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: external-memory-evidence
+          path: build/external-evidence
+          if-no-files-found: error
