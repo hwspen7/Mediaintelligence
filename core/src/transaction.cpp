@@ -1,5 +1,6 @@
 #include "media/transaction.hpp"
 #include "media/recovery_request.hpp"
+#include "media/private_workspace.hpp"
 #include "media/journal_protection.hpp"
 #include "media/mutation_gate.hpp"
 #include "media/transfer.hpp"
@@ -400,6 +401,7 @@ std::unique_ptr<RecoveryClaim> claim_recovery(const RecoveryRequest* request,
         throw std::runtime_error("Invalid or stale recovery request");
     const auto directory=checked_absolute_path(request->receipt_directory);
     auto locks=lock_parents(directory);
+    verify_private_workspace(directory);
     if(fs::equivalent(directory,journal.parent_path()))
         throw std::runtime_error("Recovery receipts require a separate trusted directory");
     const auto claim=directory/(request->request_id+".media-claim");

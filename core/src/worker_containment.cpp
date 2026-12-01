@@ -1,5 +1,6 @@
 #include "media/worker_containment.hpp"
 #include "media/path_policy.hpp"
+#include "media/private_workspace.hpp"
 #include <algorithm>
 #include <stdexcept>
 #include <system_error>
@@ -30,7 +31,7 @@ WorkerResult run_contained_worker(const std::filesystem::path& executable,
     if(stop.stop_requested())return {WorkerOutcome::cancelled,0};
 #ifdef _WIN32
     const auto exe=checked_absolute_path(executable),work=checked_absolute_path(working_directory);
-    require_real_directory_chain(work);
+    verify_private_workspace(work);
     FileReader held(exe);
     const auto verified=verify_artifact(exe,expected,stop);
     if(held.identity()!=verified.identity)throw std::runtime_error("Worker changed during verification");

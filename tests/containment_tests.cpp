@@ -5,6 +5,9 @@
 #include <iostream>
 #include <stdexcept>
 #include <thread>
+#ifndef _WIN32
+#include <sys/stat.h>
+#endif
 namespace fs=std::filesystem;
 namespace {
 void require(bool ok,const char* msg){if(!ok)throw std::runtime_error(msg);}
@@ -23,7 +26,24 @@ struct Fixture{
 };
 int run(const fs::path& exe){
     Fixture fixture;
+    const auto layout=media::create_workspace_layout(fixture.path/"managed");
+    const auto reopened=media::open_workspace_layout(layout.root);
+    require(reopened.cache==layout.cache&&reopened.models==layout.models&&
+        reopened.receipts==layout.receipts&&reopened.temporary==layout.temporary&&
+        reopened.diagnostics==layout.diagnostics,"Workspace layout reopen mismatch");
+    reject([&]{static_cast<void>(media::create_workspace_layout(layout.root));});
+    fs::remove(layout.models);
+    reject([&]{static_cast<void>(media::open_workspace_layout(layout.root));});
+    require(!fs::exists(layout.models),"Reopen silently created missing directory");
+    static_cast<void>(media::create_private_workspace(layout.models));
+    static_cast<void>(media::open_workspace_layout(layout.root));
+#ifndef _WIN32
+    require(chmod(layout.cache.c_str(),0755)==0,"Permission fixture failed");
+    reject([&]{static_cast<void>(media::open_workspace_layout(layout.root));});
+    require(chmod(layout.cache.c_str(),0700)==0,"Restore fixture mode failed");
+#endif
     const auto workspace=media::create_private_workspace(fixture.path/"private");
+    media::verify_private_workspace(workspace);
     require(fs::is_directory(workspace),"Workspace missing");
     reject([&]{static_cast<void>(media::create_private_workspace(workspace));});
     {std::ofstream out(workspace/"sentinel");out<<"preserve";}
