@@ -12,6 +12,7 @@
 #define NOMINMAX
 #include <winsock2.h>
 #include <windows.h>
+#include <tlhelp32.h>
 namespace {
 void require(bool b,const char* msg){if(!b)throw std::runtime_error(msg);}
 struct Workspace{
@@ -66,9 +67,63 @@ void put(std::vector<std::byte>& b,std::size_t offset,unsigned n,unsigned count)
 media::ArtifactExpectation artifact(const std::filesystem::path& path){
     const auto fp=media::fingerprint(path);return {fp.identity.size,fp.sha256};
 }
+struct ProcessHandle {
+    HANDLE value{};
+    ~ProcessHandle(){if(value&&value!=INVALID_HANDLE_VALUE)CloseHandle(value);}
+};
+unsigned leases(const std::filesystem::path& workspace){
+    unsigned count{};
+    for(const auto& e:std::filesystem::directory_iterator(workspace))
+        if(e.path().filename().native().ends_with(L".profile-lease"))++count;
+    return count;
+}
+HANDLE find_decoder(DWORD parent){
+    ProcessHandle snapshot{CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS,0)};
+    require(snapshot.value!=INVALID_HANDLE_VALUE,"Create process snapshot");
+    PROCESSENTRY32W entry{};entry.dwSize=sizeof(entry);
+    if(Process32FirstW(snapshot.value,&entry))do{
+        if(entry.th32ParentProcessID==parent&&std::wstring_view(entry.szExeFile)==L"media-decoder.exe"){
+            const auto process=OpenProcess(SYNCHRONIZE,FALSE,entry.th32ProcessID);
+            if(process)return process;
+        }
+    }while(Process32NextW(snapshot.value,&entry));
+    return nullptr;
+}
+void crash_controller(const std::filesystem::path& self,const std::filesystem::path& workspace,
+    const std::filesystem::path& abnormal){
+    const auto quote=[](const std::filesystem::path& p){return L"\""+p.native()+L"\"";};
+    auto command=quote(self)+L" --crash-controller "+quote(workspace)+L" "+quote(abnormal);
+    STARTUPINFOW startup{};startup.cb=sizeof(startup);
+    PROCESS_INFORMATION info{};
+    require(CreateProcessW(self.c_str(),command.data(),nullptr,nullptr,FALSE,CREATE_NO_WINDOW,
+        nullptr,nullptr,&startup,&info)!=FALSE,"Launch crash-test controller");
+    ProcessHandle parent{info.hProcess},thread{info.hThread},decoder;
+    struct Cleanup{HANDLE p;~Cleanup(){
+        if(WaitForSingleObject(p,0)!=WAIT_OBJECT_0){
+            TerminateProcess(p,99);WaitForSingleObject(p,5000);
+        }
+    }} cleanup{parent.value};
+    for(unsigned i=0;i<200&&!decoder.value;++i){
+        require(WaitForSingleObject(parent.value,0)==WAIT_TIMEOUT,"Crash controller exited too early");
+        decoder.value=find_decoder(info.dwProcessId);
+        if(!decoder.value)Sleep(50);
+    }
+    require(decoder.value&&leases(workspace)==1,"Live decoder/profile lease not observed");
+    require(TerminateProcess(parent.value,99)!=FALSE,"Terminate crash controller");
+    require(WaitForSingleObject(parent.value,5000)==WAIT_OBJECT_0,"Controller did not exit");
+    require(WaitForSingleObject(decoder.value,5000)==WAIT_OBJECT_0,"Decoder survived controller crash");
+    require(leases(workspace)==1,"Expected persistent recovery lease after controller crash");
+}
 }
 int wmain(int argc,wchar_t** argv){
     try{
+        if(argc==4&&std::wstring_view(argv[1])==L"--crash-controller"){
+            const std::filesystem::path worker=argv[3];
+            const std::array sleep_request{std::byte{3}};
+            static_cast<void>(media::decode_bmp_in_worker(worker,artifact(worker),argv[2],sleep_request,12,
+                {256*1024*1024,60000,media::WorkerIsolation::app_container}));
+            return 2;
+        }
         require(argc==3,"Usage: isolation-tests <decoder> <adversarial-worker>");
         Workspace workspace;
         const auto sentinel=workspace.path/"private-sentinel.txt";
@@ -130,6 +185,12 @@ int wmain(int argc,wchar_t** argv){
         std::cout<<"[strict] decode after worker crash"<<std::endl;
         require(media::decode_bmp_in_worker(normal,artifact(normal),workspace.path,bmp,3,limits).rgb==decoded.rgb,
             "Strict decoder recovery after worker crash");
+        require(leases(workspace.path)==0,"Normal profile lease leaked");
+        std::cout<<"[strict] controller crash and persistent profile recovery"<<std::endl;
+        crash_controller(std::filesystem::absolute(argv[0]),workspace.path,std::filesystem::absolute(abnormal));
+        require(media::decode_bmp_in_worker(normal,artifact(normal),workspace.path,bmp,3,limits).rgb==decoded.rgb,
+            "Recovery decode after controller crash");
+        require(leases(workspace.path)==0,"Stale profile lease not recovered");
         std::cout<<"AppContainer private read and loopback denial, real BMP decode and crash recovery passed.\n";return 0;
     }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
 }
