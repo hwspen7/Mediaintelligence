@@ -2,6 +2,7 @@
 #include "media/parallel.hpp"
 #include "media/fingerprint_cache.hpp"
 #include "media/resource_budget.hpp"
+#include "media/io_scheduler.hpp"
 #include <set>
 #include <algorithm>
 #include <map>
@@ -10,7 +11,7 @@
 namespace media {
 DuplicateReport find_exact_duplicates(const Inventory& inventory, unsigned workers,
                                       std::stop_token stop, FingerprintCache* cache,
-                                      ResourceBudget* buffer_budget) {
+                                      ResourceBudget* buffer_budget, IoScheduler* io_scheduler) {
     DuplicateReport report;
     report.issues = inventory.issues;
     if (inventory.cancelled || stop.stop_requested()) {
@@ -19,6 +20,7 @@ DuplicateReport find_exact_duplicates(const Inventory& inventory, unsigned worke
     }
     ResourceBudget default_budget(16 * file_read_block_bytes);
     auto& budget = buffer_budget ? *buffer_budget : default_budget;
+    auto& io = io_scheduler ? *io_scheduler : shared_io_scheduler();
     if (budget.capacity() < 2 * file_read_block_bytes) {
         report.issues.push_back({{}, "Buffer budget must accommodate two read blocks"});
         return report;
@@ -44,11 +46,19 @@ DuplicateReport find_exact_duplicates(const Inventory& inventory, unsigned worke
         completed = parallel_for(candidates.size(), workers, stop,
             [&](std::size_t index, std::stop_token token) {
                 try {
+                    const auto observed = [&] {
+                        FileReader reader(candidates[index]->path);
+                        return reader.identity();
+                    }();
+                    const std::array volumes{observed.volume};
+                    auto io_lease = io.acquire(volumes, token);
                     auto lease = budget.acquire(file_read_block_bytes, token);
                     auto result = cache ? cache->get(candidates[index]->path, token) :
                             CachedFingerprint{fingerprint(candidates[index]->path, token), false};
                     auto value = std::move(result.fingerprint);
                     slots[index].cached = result.hit;
+                    if (value.identity != observed)
+                        throw std::runtime_error("File changed while waiting for I/O admission");
                     if (value.identity.size != candidates[index]->size)
                         throw std::runtime_error("File size differs from inventory");
                     slots[index].value = std::move(value);
@@ -91,6 +101,8 @@ DuplicateReport find_exact_duplicates(const Inventory& inventory, unsigned worke
                 bool matched = false;
                 for (auto& group : partitions) {
                     const auto& representative = group.files.front();
+                    const std::array volumes{representative.fingerprint.identity.volume, id.volume};
+                    auto io_lease = io.acquire(volumes, stop);
                     auto lease = budget.acquire(2 * file_read_block_bytes, stop);
                     if (equal_contents(representative.path, representative.fingerprint.identity,
                                        file.path, file.fingerprint.identity, stop)) {

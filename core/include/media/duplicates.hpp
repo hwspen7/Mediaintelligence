@@ -5,6 +5,7 @@
 namespace media {
 class FingerprintCache;
 class ResourceBudget;
+class IoScheduler;
 struct VerifiedFile {
     std::filesystem::path path;
     Fingerprint fingerprint;
@@ -25,5 +26,5 @@ struct DuplicateReport {
 // Workers are bounded to 1..64, and only equal-size candidates are hashed.
 [[nodiscard]] DuplicateReport find_exact_duplicates(const Inventory& inventory,
     unsigned workers = 1, std::stop_token stop = {}, FingerprintCache* cache = nullptr,
-    ResourceBudget* buffer_budget = nullptr);
+    ResourceBudget* buffer_budget = nullptr, IoScheduler* io_scheduler = nullptr);
 }

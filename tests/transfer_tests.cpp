@@ -1,4 +1,5 @@
 #include "media/transfer.hpp"
+#include "media/mutation_gate.hpp"
 #include <chrono>
 #include <cstdlib>
 #include <fstream>
@@ -155,6 +156,12 @@ int wmain(int argc, wchar_t** argv) {
         const auto root = sandbox.path / "normal";
         setup(root, std::string(900000, 'a'));
         const auto p = plan(root, media::TransferKind::copy);
+        {
+            const auto held = media::shared_mutation_gate().acquire();
+            must_fail([&] { media::execute_transfer(p); });
+            require(!fs::exists(p.journal) && !fs::exists(p.destination),
+                    "Competing transaction mutated filesystem");
+        }
         media::execute_transfer(p);
         verify_copy(p);
         const auto empty = sandbox.path / "empty";

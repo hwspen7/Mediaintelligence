@@ -18,6 +18,8 @@ add_library(media_core STATIC
   core/src/fingerprint_cache.cpp
   core/src/resource_budget.cpp
   core/src/recovery_catalog.cpp
+  core/src/io_scheduler.cpp
+  core/src/mutation_gate.cpp
 )
 target_include_directories(media_core PUBLIC core/include)
 target_link_libraries(media_core PRIVATE Threads::Threads)
@@ -44,7 +46,7 @@ target_link_libraries(media_cli PRIVATE media_core)
 media_warnings(media_cli)
 
 if(BUILD_TESTING)
-  foreach(test IN ITEMS inventory foundation stress transaction cache batch budget transfer index stream recovery_catalog)
+  foreach(test IN ITEMS inventory foundation stress transaction cache batch budget transfer index stream recovery_catalog scheduler)
     add_executable(media_${test}_tests tests/${test}_tests.cpp)
     target_link_libraries(media_${test}_tests PRIVATE media_core)
     media_warnings(media_${test}_tests)
