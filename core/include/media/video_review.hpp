@@ -146,8 +146,8 @@ inline VideoReview review_video(const VideoObservation& left,const VideoObservat
             static_cast<double>(bi-a)/static_cast<double>(bj-b),modes[bk]});
         for(auto i=a;i<=bi;++i)used_left[i]=true;
         for(auto j=b;j<=bj;++j)used_right[j]=true;
-        result.left_coverage+=static_cast<double>(bi-a+1)/n;
-        result.right_coverage+=static_cast<double>(bj-b+1)/m;
+        result.left_coverage+=static_cast<double>(bi-a+1)/static_cast<double>(n);
+        result.right_coverage+=static_cast<double>(bj-b+1)/static_cast<double>(m);
     }
     return result;
 }
