@@ -1,4 +1,5 @@
 #include "media/transaction.hpp"
+#include "media/transfer.hpp"
 #include "media/batch_rename.hpp"
 #include "media/path_policy.hpp"
 #include <algorithm>
@@ -9,6 +10,7 @@
 #include <locale>
 #include <set>
 #include <sstream>
+#include <string_view>
 #include <stdexcept>
 #include <system_error>
 #include <vector>
@@ -456,6 +458,148 @@ void drive_batch(const BatchPlan& plan, std::vector<Observation> found, BatchGoa
         throw std::runtime_error("Batch postcondition failed");
 }
 
+fs::path decode_absolute(const std::string& text) {
+    const auto bytes = unhex(text);
+    const auto* begin = reinterpret_cast<const char8_t*>(bytes.data());
+    const fs::path path(std::u8string(begin, begin + bytes.size()));
+    if (!path.is_absolute() || safe_absolute(path) != path)
+        throw std::runtime_error("Invalid transfer path");
+    return path;
+}
+void validate_transfer(const TransferPlan& plan) {
+    if (plan.kind != TransferKind::copy && plan.kind != TransferKind::relocate)
+        throw std::runtime_error("Unknown transfer kind");
+    Names paths;
+    for (const auto* p : {&plan.source, &plan.destination, &plan.staging, &plan.journal}) {
+        if (safe_absolute(*p) != *p || !paths.insert(*p).second)
+            throw std::runtime_error("Invalid or overlapping transfer paths");
+    }
+    if (!path_equal(plan.destination.parent_path(), plan.journal.parent_path()) ||
+        !path_equal(plan.staging.parent_path(), plan.journal.parent_path()) ||
+        plan.journal.extension() != L".media-transfer" ||
+        plan.staging.extension() != L".media-partial" ||
+        plan.source.extension() != plan.destination.extension() ||
+        !sha_valid(plan.fingerprint.sha256))
+        throw std::runtime_error("Invalid transfer plan");
+}
+std::string transfer_encode(const TransferPlan& plan) {
+    const auto& id = plan.fingerprint.identity;
+    std::ostringstream out;
+    out.imbue(std::locale::classic());
+    out << "MEDIA_TRANSFER_INTENT\n" << (plan.kind == TransferKind::copy ? "copy" : "relocate") << '\n'
+        << hex_name(plan.source) << '\n' << hex_name(plan.destination.filename()) << '\n'
+        << hex_name(plan.staging.filename()) << '\n' << id.volume << '\n'
+        << hex_bytes(id.object.data(), id.object.size()) << '\n' << id.size << '\n'
+        << id.modified << '\n' << id.changed << '\n' << plan.fingerprint.sha256 << '\n';
+    const auto body = out.str();
+    return body + std::to_string(checksum(body)) + "\n";
+}
+TransferPlan transfer_decode(const fs::path& journal, const std::string& data) {
+    std::istringstream in(data);
+    in.imbue(std::locale::classic());
+    std::string magic, kind, source, destination, staging, object;
+    TransferPlan plan{};
+    auto& id = plan.fingerprint.identity;
+    if (!(in >> magic >> kind >> source >> destination >> staging >> id.volume >> object >>
+          id.size >> id.modified >> id.changed >> plan.fingerprint.sha256) ||
+        magic != "MEDIA_TRANSFER_INTENT" || (kind != "copy" && kind != "relocate"))
+        throw std::runtime_error("Invalid transfer intent");
+    plan.kind = kind == "copy" ? TransferKind::copy : TransferKind::relocate;
+    plan.source = decode_absolute(source);
+    plan.destination = journal.parent_path() / decode_name(destination);
+    plan.staging = journal.parent_path() / decode_name(staging);
+    plan.journal = journal;
+    const auto bytes = unhex(object);
+    if (bytes.size() != id.object.size()) throw std::runtime_error("Invalid transfer identifier");
+    std::copy(bytes.begin(), bytes.end(), id.object.begin());
+    validate_transfer(plan);
+    if (transfer_encode(plan) != data) throw std::runtime_error("Invalid transfer checksum or fields");
+    return plan;
+}
+void absent_transfer_targets(const TransferPlan& plan) {
+    for (const auto* p : {&plan.destination, &plan.staging, &plan.journal})
+        if (locate(*p, {}, false) != Location::absent)
+            throw std::runtime_error("Transfer target or journal already exists");
+}
+void require_plain_copy_source(HANDLE handle, const fs::path& path) {
+    FILE_BASIC_INFO basic{};
+    if (!GetFileInformationByHandleEx(handle, FileBasicInfo, &basic, sizeof(basic)))
+        fail_os("Query copy attributes");
+    constexpr DWORD unsupported = FILE_ATTRIBUTE_ENCRYPTED | FILE_ATTRIBUTE_SPARSE_FILE |
+        FILE_ATTRIBUTE_COMPRESSED | FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_SYSTEM |
+        FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_REPARSE_POINT;
+    if (basic.FileAttributes & unsupported)
+        throw std::runtime_error("Special file attributes require an archival copy implementation");
+    WIN32_FIND_STREAM_DATA stream{};
+    const auto search = FindFirstStreamW(path.c_str(), FindStreamInfoStandard, &stream, 0);
+    if (search == INVALID_HANDLE_VALUE) fail_os("Enumerate source streams");
+    const bool ordinary = std::wstring_view(stream.cStreamName) == L"::$DATA";
+    const auto next = FindNextStreamW(search, &stream);
+    const auto error = GetLastError();
+    FindClose(search);
+    if (!ordinary || next || error != ERROR_HANDLE_EOF)
+        throw std::runtime_error("Named streams or stream enumeration errors are unsupported");
+}
+void rewind_handle(HANDLE h) {
+    LARGE_INTEGER zero{};
+    if (!SetFilePointerEx(h, zero, nullptr, FILE_BEGIN)) fail_os("Rewind transfer file");
+}
+DWORD read_block(HANDLE h, std::vector<std::byte>& buffer) {
+    DWORD count{};
+    if (!ReadFile(h, buffer.data(), static_cast<DWORD>(buffer.size()), &count, nullptr))
+        fail_os("Read transfer file");
+    return count;
+}
+void verified_copy(const TransferPlan& plan, HANDLE source, std::stop_token stop, TransferHook hook) {
+    require_plain_copy_source(source, plan.source);
+    FILETIME created{}, accessed{}, modified{};
+    if (!GetFileTime(source, &created, &accessed, &modified)) fail_os("Read source timestamps");
+    auto target = opened(CreateFileW(plan.staging.c_str(), GENERIC_READ | GENERIC_WRITE | DELETE,
+        0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN, nullptr),
+        "Create exclusive staging file");
+    std::vector<std::byte> left(file_read_block_bytes), right(file_read_block_bytes);
+    std::uint64_t total{};
+    for (;;) {
+        batch_stop(stop);
+        const auto n = read_block(source, left);
+        if (!n) break;
+        DWORD written{};
+        if (!WriteFile(target.value, left.data(), n, &written, nullptr)) fail_os("Write staging file");
+        if (written != n) throw std::runtime_error("Short staging write");
+        total += n;
+        if (hook) hook(TransferCheckpoint::block_written, total);
+    }
+    if (total != plan.fingerprint.identity.size) throw std::runtime_error("Copy size mismatch");
+    if (!FlushFileBuffers(target.value)) fail_os("Flush staging data");
+    rewind_handle(source);
+    rewind_handle(target.value);
+    total = 0;
+    for (;;) {
+        batch_stop(stop);
+        const auto n = read_block(source, left);
+        const auto m = read_block(target.value, right);
+        if (n != m || std::memcmp(left.data(), right.data(), n) != 0)
+            throw std::runtime_error("Staging byte verification failed");
+        if (!n) break;
+        total += n;
+    }
+    if (total != plan.fingerprint.identity.size || query(source, true) != plan.fingerprint.identity ||
+        query(target.value, true).size != total)
+        throw std::runtime_error("Copy identity or size changed");
+    if (!SetFileTime(target.value, &created, &accessed, &modified)) fail_os("Set copy timestamps");
+    if (!FlushFileBuffers(target.value)) fail_os("Flush staging metadata");
+    if (hook) hook(TransferCheckpoint::staging_verified, total);
+    batch_stop(stop);
+    rename_no_replace(target.value, plan.destination);
+    if (hook) hook(TransferCheckpoint::published, total);
+}
+bool matches_copy(const fs::path& path, const TransferPlan& plan) {
+    const auto actual = fingerprint(path);
+    return actual.identity.size == plan.fingerprint.identity.size &&
+        !actual.identity.same_object(plan.fingerprint.identity) &&
+        actual.sha256 == plan.fingerprint.sha256;
+}
+
 }
 #endif
 
@@ -617,6 +761,118 @@ void recover_batch_rename(const fs::path& input, BatchGoal goal,
     static_cast<void>(stop);
     static_cast<void>(hook);
     throw std::runtime_error("Batch rename requires Windows NTFS");
+#endif
+}
+
+TransferPlan plan_transfer(TransferKind kind, const fs::path& source,
+                           const fs::path& destination, const fs::path& journal,
+                           std::stop_token stop) {
+#ifdef _WIN32
+    TransferPlan plan{kind, safe_absolute(source), safe_absolute(destination), {},
+                      safe_absolute(journal), {}};
+    plan.staging = plan.journal.parent_path() /
+        (plan.journal.stem().native() + L".media-partial");
+    const auto source_locks = lock_parents(plan.source.parent_path());
+    const auto destination_locks = lock_parents(plan.destination.parent_path());
+    static_cast<void>(source_locks);
+    static_cast<void>(destination_locks);
+    plan.fingerprint = fingerprint(plan.source, stop);
+    validate_transfer(plan);
+    absent_transfer_targets(plan);
+    if (kind == TransferKind::copy) {
+        auto h = opened(CreateFileW(plan.source.c_str(), GENERIC_READ, FILE_SHARE_READ,
+            nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr), "Open copy source");
+        if (query(h.value, true) != plan.fingerprint.identity)
+            throw std::runtime_error("Source changed during preview");
+        require_plain_copy_source(h.value, plan.source);
+    }
+    return plan;
+#else
+    static_cast<void>(kind); static_cast<void>(source); static_cast<void>(destination);
+    static_cast<void>(journal); static_cast<void>(stop);
+    throw std::runtime_error("Transfer requires Windows NTFS");
+#endif
+}
+void execute_transfer(const TransferPlan& plan, std::stop_token stop, TransferHook hook) {
+#ifdef _WIN32
+    validate_transfer(plan);
+    const auto source_locks = lock_parents(plan.source.parent_path());
+    const auto destination_locks = lock_parents(plan.destination.parent_path());
+    static_cast<void>(source_locks);
+    static_cast<void>(destination_locks);
+    absent_transfer_targets(plan);
+    batch_stop(stop);
+    // Hold a read-only handle during hash verification; then bind the mutation
+    // handle to that exact observed identity before creating any journal.
+    const auto actual = fingerprint(plan.source, stop);
+    if (actual.identity != plan.fingerprint.identity || actual.sha256 != plan.fingerprint.sha256)
+        throw std::runtime_error("Transfer source changed since preview");
+    const DWORD access = plan.kind == TransferKind::copy ? GENERIC_READ : DELETE | FILE_READ_ATTRIBUTES;
+    auto source = opened(CreateFileW(plan.source.c_str(), access, FILE_SHARE_READ,
+        nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr), "Open transfer source");
+    if (query(source.value, true) != actual.identity)
+        throw std::runtime_error("Transfer source identity changed");
+    if (plan.kind == TransferKind::relocate) {
+        FILE_ID_INFO target_volume{};
+        if (!GetFileInformationByHandleEx(destination_locks.back().value, FileIdInfo,
+                                          &target_volume, sizeof(target_volume)))
+            fail_os("Query target volume");
+        if (target_volume.VolumeSerialNumber != actual.identity.volume)
+            throw std::runtime_error("Cross-volume relocation is not supported");
+    } else {
+        require_plain_copy_source(source.value, plan.source);
+    }
+    const auto data = transfer_encode(plan);
+    if (data.size() > max_journal) throw std::runtime_error("Transfer intent too large");
+    const auto intent = write_intent(plan.journal, data);
+    static_cast<void>(intent);
+    if (hook) hook(TransferCheckpoint::intent_flushed, 0);
+    batch_stop(stop);
+    if (plan.kind == TransferKind::copy) verified_copy(plan, source.value, stop, hook);
+    else {
+        rename_no_replace(source.value, plan.destination);
+        if (hook) hook(TransferCheckpoint::published, actual.identity.size);
+    }
+#else
+    static_cast<void>(plan); static_cast<void>(stop); static_cast<void>(hook);
+    throw std::runtime_error("Transfer requires Windows NTFS");
+#endif
+}
+TransferState inspect_transfer(const fs::path& input) {
+#ifdef _WIN32
+    try {
+        const auto journal = safe_absolute(input);
+        const auto destination_locks = lock_parents(journal.parent_path());
+        static_cast<void>(destination_locks);
+        const auto intent = open_batch(journal);
+        const auto data = read_batch(intent.value);
+        if (data.size() > max_journal) return TransferState::invalid_journal;
+        const auto plan = transfer_decode(journal, data);
+        try {
+            const auto source_locks = lock_parents(plan.source.parent_path());
+            static_cast<void>(source_locks);
+            const auto original = locate(plan.source, plan.fingerprint.identity, true);
+            const auto dest = locate(plan.destination, plan.fingerprint.identity, false);
+            const auto stage = locate(plan.staging, {}, false);
+            if (plan.kind == TransferKind::relocate && original == Location::absent &&
+                dest == Location::expected && stage == Location::absent &&
+                fingerprint(plan.destination).sha256 == plan.fingerprint.sha256)
+                return TransferState::relocated;
+            if (original != Location::expected ||
+                fingerprint(plan.source).sha256 != plan.fingerprint.sha256)
+                return TransferState::conflict;
+            if (dest == Location::absent && stage == Location::absent) return TransferState::original;
+            if (plan.kind == TransferKind::copy && dest == Location::absent &&
+                stage != Location::absent) return TransferState::staging_present;
+            if (plan.kind == TransferKind::copy && stage == Location::absent &&
+                dest != Location::absent && matches_copy(plan.destination, plan))
+                return TransferState::matching_copy;
+            return TransferState::conflict;
+        } catch (...) { return TransferState::conflict; }
+    } catch (...) { return TransferState::invalid_journal; }
+#else
+    static_cast<void>(input);
+    return TransferState::invalid_journal;
 #endif
 }
 

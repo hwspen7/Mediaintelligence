@@ -34,3 +34,9 @@ Video library management and network downloads are deferred. Local processing mu
 ## Acceptance gates
 
 Automated tests must pass on Windows and Linux. Mutation support requires fault injection, collision, file replacement, process interruption, low-space and recovery tests on Windows. Recognition metrics require independent labeled media and difficult negatives. Throughput and memory claims require documented hardware and workloads. No maturity percentage is asserted solely from successful compilation.
+
+## Transfer foundation
+
+The internal transfer API supports ordinary-file copies and same-volume relocations between existing local NTFS directories. A durable exclusive intent precedes every change. Copy stages into a newly created exclusive file, flushes its data, compares every byte against the held source handle, preserves creation/access/write timestamps, flushes again and publishes without replacing an existing target. The source is never removed by copy. Named streams, hardlinks, encrypted, compressed, sparse, offline, system and read-only copy sources are rejected. ACLs, extended attributes and every filesystem metadata property are not preserved by this ordinary-file copy; this is not a backup engine. Relocation retains the original NTFS object and rejects cross-volume targets. Copy can target another fixed NTFS volume, but actual separate-volume testing remains a release gate.
+
+Inspection validates the manifest and checks observed content and identities. A matching copy is evidence of equal content, not proof of destination ownership; staging presence alone does not prove that staging was created by this operation. No automatic deletion, cleanup, replay or undo is provided for transfers. Interrupted copies preserve the original and any staging file. Journal checksums detect accidental corruption, not malicious changes. Manifests and target directories must be trusted. The transfer API is not exposed by the CLI.

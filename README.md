@@ -9,6 +9,7 @@ A native Windows media management project designed around safety, accuracy, and 
 - SHA-256 candidate fingerprinting using Windows CNG or OpenSSL.
 - Exact duplicate grouping with full byte comparison, hardlink alias exclusion and bounded hashing concurrency.
 - Optional persistent fingerprint cache using Windows system SQLite or Linux SQLite, with file identity validation and independent byte verification on exact matches.
+- Internal verified copy and same-volume cross-directory relocation with exclusive staging, no-replace publication and read-only intent inspection. Copies preserve the source and basic timestamps; general backup, cross-volume moves and automatic transfer recovery remain unsupported.
 - Shared cancellable working-buffer budget with RAII reservations for hashing and exact comparison.
 - Reusable parallel index dispatch with cooperative cancellation and worker exception propagation.
 - Read-only rename previews with Windows filename validation, collision rejection and source identity capture.
