@@ -802,8 +802,7 @@ void execute_transfer(const TransferPlan& plan, std::stop_token stop, TransferHo
     static_cast<void>(destination_locks);
     absent_transfer_targets(plan);
     batch_stop(stop);
-    // Hold a read-only handle during hash verification; then bind the mutation
-    // handle to that exact observed identity before creating any journal.
+    // Bind the operation handle to the identity observed during hashing.
     const auto actual = fingerprint(plan.source, stop);
     if (actual.identity != plan.fingerprint.identity || actual.sha256 != plan.fingerprint.sha256)
         throw std::runtime_error("Transfer source changed since preview");
@@ -851,7 +850,8 @@ TransferState inspect_transfer(const fs::path& input) {
         try {
             const auto source_locks = lock_parents(plan.source.parent_path());
             static_cast<void>(source_locks);
-            const auto original = locate(plan.source, plan.fingerprint.identity, true);
+            const auto original = locate(plan.source, plan.fingerprint.identity,
+                                         plan.kind == TransferKind::copy);
             const auto dest = locate(plan.destination, plan.fingerprint.identity, false);
             const auto stage = locate(plan.staging, {}, false);
             if (plan.kind == TransferKind::relocate && original == Location::absent &&
@@ -874,6 +874,87 @@ TransferState inspect_transfer(const fs::path& input) {
     static_cast<void>(input);
     return TransferState::invalid_journal;
 #endif
+}
+
+void recover_transfer(const fs::path& input, TransferGoal goal,
+                      std::stop_token stop, TransferHook hook) {
+#ifdef _WIN32
+    if (goal != TransferGoal::apply && goal != TransferGoal::undo)
+        throw std::runtime_error("Unknown transfer goal");
+    batch_stop(stop);
+    const auto journal = safe_absolute(input);
+    const auto destination_locks = lock_parents(journal.parent_path());
+    const auto intent = open_batch(journal);
+    const auto data = read_batch(intent.value);
+    if (data.size() > max_journal) throw std::runtime_error("Transfer intent too large");
+    const auto plan = transfer_decode(journal, data);
+    const auto source_locks = lock_parents(plan.source.parent_path());
+    static_cast<void>(destination_locks);
+    static_cast<void>(source_locks);
+    const auto& expected = plan.fingerprint.identity;
+    const auto original = locate(plan.source, expected, plan.kind == TransferKind::copy);
+    const auto target = locate(plan.destination, expected, false);
+    if (locate(plan.staging, {}, false) != Location::absent)
+        throw std::runtime_error("Staging occupant requires manual review");
+    if (plan.kind == TransferKind::copy) {
+        if (goal != TransferGoal::apply || original != Location::expected ||
+            target != Location::absent)
+            throw std::runtime_error("Copy replay requires an unchanged source and absent targets");
+        const auto actual = fingerprint(plan.source, stop);
+        if (actual.identity != expected || actual.sha256 != plan.fingerprint.sha256)
+            throw std::runtime_error("Copy source changed");
+        auto source = opened(CreateFileW(plan.source.c_str(), GENERIC_READ, FILE_SHARE_READ,
+            nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr), "Open recovery source");
+        if (query(source.value, true) != actual.identity)
+            throw std::runtime_error("Copy source changed during recovery");
+        verified_copy(plan, source.value, stop, hook);
+        return;
+    }
+    const bool at_source = original == Location::expected && target == Location::absent;
+    const bool at_target = original == Location::absent && target == Location::expected;
+    if (!at_source && !at_target) throw std::runtime_error("Relocation conflict");
+    const auto& from = at_source ? plan.source : plan.destination;
+    const auto& to = at_source ? plan.destination : plan.source;
+    const auto actual = fingerprint(from, stop);
+    if (!actual.identity.same_object(expected) || actual.identity.size != expected.size ||
+        actual.identity.modified != expected.modified || actual.sha256 != plan.fingerprint.sha256)
+        throw std::runtime_error("Relocated file changed");
+    if ((at_source && goal == TransferGoal::undo) || (at_target && goal == TransferGoal::apply))
+        return;
+    auto source = opened(CreateFileW(from.c_str(), DELETE | FILE_READ_ATTRIBUTES, FILE_SHARE_READ,
+        nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr), "Open relocation recovery source");
+    if (query(source.value, true) != actual.identity)
+        throw std::runtime_error("Relocation source changed during recovery");
+    FILE_ID_INFO volume{};
+    const auto parent = at_source ? destination_locks.back().value : source_locks.back().value;
+    if (!GetFileInformationByHandleEx(parent, FileIdInfo, &volume, sizeof(volume)))
+        fail_os("Query recovery volume");
+    if (volume.VolumeSerialNumber != actual.identity.volume)
+        throw std::runtime_error("Cross-volume recovery is not supported");
+    if (locate(to, expected, false) != Location::absent)
+        throw std::runtime_error("Recovery destination occupied");
+    batch_stop(stop);
+    rename_no_replace(source.value, to);
+    const auto after = query(source.value, true);
+    if (!after.same_object(expected) || after.size != expected.size || after.modified != expected.modified)
+        throw std::runtime_error("Recovery postcondition failed");
+    if (hook) hook(TransferCheckpoint::published, after.size);
+#else
+    static_cast<void>(input); static_cast<void>(goal); static_cast<void>(stop); static_cast<void>(hook);
+    throw std::runtime_error("Transfer recovery requires Windows NTFS");
+#endif
+}
+
+TransferPlan plan_quarantine(const fs::path& source, const fs::path& directory,
+                              const fs::path& filename, const fs::path& journal,
+                              std::stop_token stop) {
+    if (!valid_windows_filename(filename))
+        throw std::runtime_error("Invalid quarantine filename");
+    const auto target = checked_absolute_path(directory);
+    require_real_directory_chain(target);
+    if (checked_absolute_path(source).parent_path() == target)
+        throw std::runtime_error("Quarantine must use a separate directory");
+    return plan_transfer(TransferKind::relocate, source, target / filename, journal, stop);
 }
 
 }

@@ -17,7 +17,7 @@ Every native change is compiled with warnings treated as errors on Windows and L
 | Persistent cache | Cold/warm lookup, reopen, parallel readers, file replacement, modification, cancellation, foreign header, unrelated file and empty database rejection, exact duplicate parity |
 | Windows batch rename | Three-file cycle, apply, undo, idempotent recovery, real process exits after intent/staging/publication, unknown occupants, stale plans, invalid names, corrupt manifest, cancellation | 
 | Resource budget | 4096 contending tasks, reservation high-water mark, move semantics, exception release, oversized requests, cancellation while blocked, duplicate parity under a two-block budget |
-| Windows transfer | Multi-block and empty copy, same-volume relocation, real child-process exits at four checkpoints, existing destination and staging collision, late collision, cancellation, injected write-stage failure, named stream rejection and corrupt manifest |
+| Windows transfer | Multi-block and empty copy, same-volume relocation, real child-process exits at four checkpoints, existing destination and staging collision, late collision, cancellation, injected write-stage failure, named stream rejection, corrupt manifest, pre-staging replay, partial replay rejection, idempotent relocation undo/reapply, undo collision and quarantine restore |
 | Media inventory index | Initial and unchanged scans, added/changed/removed accounting, Unicode, independent roots, empty snapshots, cancelled and missing-root refresh preservation, reopen, 1024-file bulk refresh, database-inside-root rejection |
 | Unsupported platform | Mutation fails closed on Linux |
 

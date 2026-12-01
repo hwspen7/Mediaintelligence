@@ -176,6 +176,48 @@ int wmain(int argc, wchar_t** argv) {
         interruption(exe, sandbox.path / "block", L"block", 82, media::TransferState::staging_present);
         interruption(exe, sandbox.path / "verified", L"verified", 83, media::TransferState::staging_present);
         interruption(exe, sandbox.path / "published", L"published", 84, media::TransferState::matching_copy);
+        // A pre-staging interruption is replayable from the durable intent.
+        const auto retry = sandbox.path / "retry";
+        setup(retry, std::string(900000, 'r'));
+        const auto rp = plan(retry, media::TransferKind::copy);
+        require(child(exe, retry, L"intent") == 81, "Copy replay checkpoint missed");
+        media::recover_transfer(rp.journal, media::TransferGoal::apply);
+        verify_copy(rp);
+        must_fail([&] { media::recover_transfer(rp.journal, media::TransferGoal::undo); });
+        const auto partial = sandbox.path / "partial-retry";
+        setup(partial, std::string(900000, 'p'));
+        const auto pp = plan(partial, media::TransferKind::copy);
+        require(child(exe, partial, L"block") == 82, "Partial replay checkpoint missed");
+        const auto partial_hash = media::fingerprint(pp.staging).sha256;
+        must_fail([&] { media::recover_transfer(pp.journal, media::TransferGoal::apply); });
+        require(media::fingerprint(pp.staging).sha256 == partial_hash &&
+                media::fingerprint(pp.source).sha256 == pp.fingerprint.sha256,
+                "Ambiguous staging was modified");
+        // Relocation recovery is explicit and idempotent in either direction.
+        media::recover_transfer(m.journal, media::TransferGoal::undo);
+        media::recover_transfer(m.journal, media::TransferGoal::undo);
+        require(media::inspect_transfer(m.journal) == media::TransferState::original &&
+                media::fingerprint(m.source).identity.same_object(m.fingerprint.identity),
+                "Relocation undo failed");
+        media::recover_transfer(m.journal, media::TransferGoal::apply);
+        media::recover_transfer(m.journal, media::TransferGoal::apply);
+        require(media::inspect_transfer(m.journal) == media::TransferState::relocated,
+                "Relocation replay failed");
+        write(m.source, "external replacement");
+        const auto conflict_hash = media::fingerprint(m.source).sha256;
+        must_fail([&] { media::recover_transfer(m.journal, media::TransferGoal::undo); });
+        require(media::fingerprint(m.source).sha256 == conflict_hash &&
+                media::fingerprint(m.destination).sha256 == m.fingerprint.sha256,
+                "Undo overwrote conflicting file");
+        const auto quarantine = sandbox.path / "quarantine";
+        setup(quarantine, "quarantine bytes");
+        const auto qp = media::plan_quarantine(quarantine / "library" / "source.jpg",
+            quarantine / "archive", "isolated.jpg", quarantine / "archive" / "q.media-transfer");
+        media::execute_transfer(qp);
+        require(!fs::exists(qp.source) && fs::exists(qp.destination), "Quarantine failed");
+        media::recover_transfer(qp.journal, media::TransferGoal::undo);
+        require(media::fingerprint(qp.source).sha256 == qp.fingerprint.sha256 &&
+                !fs::exists(qp.destination), "Quarantine restore failed");
         conflicts(sandbox.path / "conflict");
         const auto fault = sandbox.path / "fault";
         setup(fault, std::string(600000, 'a'));
@@ -202,6 +244,7 @@ int main() {
     try {
         must_fail([] { static_cast<void>(media::plan_transfer(media::TransferKind::copy, {}, {}, {})); });
         must_fail([] { media::execute_transfer({}); });
+        must_fail([] { media::recover_transfer({}, media::TransferGoal::undo); });
         require(media::inspect_transfer({}) == media::TransferState::invalid_journal,
                 "Unsupported platform accepted inspection");
         std::cout << "Transfers fail closed on unsupported platforms.\n";
