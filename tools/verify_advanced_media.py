@@ -48,7 +48,7 @@ def main():
         # Dynamic source with rich spatial variation. Ground-truth edits are
         # defined by the independent encoder, never by native matcher scores.
         encode("-f","lavfi","-i","testsrc2=size=320x240:rate=20:duration=12",original)
-        encode("-i",original,"-vf","setpts=0.5*PTS","-r","20",speed)
+        encode("-i",original,"-vf","select=not(mod(n\\,2)),setpts=N/(20*TB)","-r","20",speed)
         encode("-i",original,"-vf","crop=160:120:80:60",crop)
         encode("-i",original,"-vf","drawbox=x=0:y=0:w=28:h=20:color=white:t=fill",watermark)
         encode("-i",original,"-t","2",short)
@@ -90,9 +90,9 @@ def main():
         check_case("flat_short_negative",lambda:review(flat,flat),
                    lambda d:d["period_ms"]==250 and not d["segments"])
         for label,codec,extra in (
-            ("hevc","libx265",("-x265-params","pools=1:frame-threads=1","-tag:v","hvc1")),
-            ("vp9","libvpx-vp9",("-deadline","good","-cpu-used","4")),
-            ("av1","libaom-av1",("-cpu-used","6",))):
+            ("hevc","libx265",("-x265-params","pools=1:frame-threads=1","-tag:v","hvc1","-crf","18")),
+            ("vp9","libvpx-vp9",("-deadline","good","-cpu-used","4","-crf","18","-b:v","0")),
+            ("av1","libaom-av1",("-cpu-used","6","-crf","18","-b:v","0"))):
             target=root/(label+".mp4")
             def codec_check():
                 encode("-i",original,target,codec=codec,extra=extra)
