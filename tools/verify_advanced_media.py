@@ -89,11 +89,14 @@ def main():
                    any(s["matched"]>=6 for s in d["segments"]))
         check_case("flat_short_negative",lambda:review(flat,flat),
                    lambda d:d["period_ms"]==250 and not d["segments"])
-        for label,codec,extra in (
-            ("hevc","libx265",("-x265-params","pools=1:frame-threads=1","-tag:v","hvc1","-crf","18")),
-            ("vp9","libvpx-vp9",("-deadline","good","-cpu-used","4","-crf","18","-b:v","0")),
-            ("av1","libaom-av1",("-cpu-used","6","-crf","18","-b:v","0"))):
-            target=root/(label+".mp4")
+        for label,codec,extension,extra in (
+            ("hevc","libx265",".mp4",("-x265-params","pools=1:frame-threads=1","-tag:v","hvc1","-crf","18")),
+            ("vp9","libvpx-vp9",".mp4",("-deadline","good","-cpu-used","4","-crf","18","-b:v","0")),
+            ("av1","libaom-av1",".mp4",("-cpu-used","6","-crf","18","-b:v","0")),
+            ("h264_mkv","libx264",".mkv",("-crf","18")),
+            ("vp9_webm","libvpx-vp9",".webm",("-deadline","good","-cpu-used","4","-crf","18","-b:v","0")),
+            ("av1_webm","libaom-av1",".webm",("-cpu-used","6","-crf","18","-b:v","0"))):
+            target=root/(label+extension)
             def codec_check():
                 encode("-i",original,target,codec=codec,extra=extra)
                 before[target]=digest(target)
@@ -107,7 +110,8 @@ def main():
         require(artifacts=={p.name:digest(p) for p in (cli,worker,ffmpeg)},"Artifact changed")
     passed=all(c["status"]=="passed" for c in cases.values() if c["required"])
     report={"isolation":args.isolation,"cases":cases,"passed":passed,
-            "all_codecs_passed":all(cases[k]["status"]=="passed" for k in ("hevc","vp9","av1")),
+            "all_codecs_passed":all(cases[k]["status"]=="passed" for k in
+                ("hevc","vp9","av1","h264_mkv","vp9_webm","av1_webm")),
             "artifacts":artifacts,"elapsed_seconds":time.monotonic()-started}
     with output.open("x",encoding="utf-8") as stream:
         json.dump(report,stream,indent=2,allow_nan=False)
