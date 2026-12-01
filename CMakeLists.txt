@@ -157,3 +157,28 @@ else()
 endif()
 file(WRITE "${CMAKE_BINARY_DIR}/native-dependencies.txt"
   "Compiler|${CMAKE_CXX_COMPILER_ID} ${CMAKE_CXX_COMPILER_VERSION}\nCMake|${CMAKE_VERSION}\nThreads|OS managed\n${MEDIA_COMPONENTS}")
+
+# Optional, explicitly provisioned CPU SDK. No downloads during CMake configure.
+set(MEDIA_ONNX_ROOT "" CACHE PATH "Trusted ONNX Runtime CPU SDK root")
+if(MEDIA_ONNX_ROOT)
+  find_path(MEDIA_ONNX_INCLUDE onnxruntime_cxx_api.h PATHS "${MEDIA_ONNX_ROOT}/include" NO_DEFAULT_PATH REQUIRED)
+  find_library(MEDIA_ONNX_LIBRARY NAMES onnxruntime PATHS "${MEDIA_ONNX_ROOT}/lib" NO_DEFAULT_PATH REQUIRED)
+  add_library(media_onnx STATIC core/src/onnx_inference.cpp)
+  target_include_directories(media_onnx PUBLIC core/include)
+  target_include_directories(media_onnx SYSTEM PRIVATE "${MEDIA_ONNX_INCLUDE}")
+  target_link_libraries(media_onnx PUBLIC media_core PRIVATE "${MEDIA_ONNX_LIBRARY}")
+  media_warnings(media_onnx)
+  add_executable(media_onnx_probe app/cli/onnx_probe.cpp)
+  target_link_libraries(media_onnx_probe PRIVATE media_onnx)
+  media_warnings(media_onnx_probe)
+  if(WIN32)
+    add_custom_command(TARGET media_onnx_probe POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different
+      "${MEDIA_ONNX_ROOT}/lib/onnxruntime.dll" "$<TARGET_FILE_DIR:media_onnx_probe>")
+    if(EXISTS "${MEDIA_ONNX_ROOT}/lib/onnxruntime_providers_shared.dll")
+      add_custom_command(TARGET media_onnx_probe POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${MEDIA_ONNX_ROOT}/lib/onnxruntime_providers_shared.dll" "$<TARGET_FILE_DIR:media_onnx_probe>")
+    endif()
+  else()
+    set_property(TARGET media_onnx_probe PROPERTY BUILD_RPATH "${MEDIA_ONNX_ROOT}/lib")
+  endif()
+endif()
