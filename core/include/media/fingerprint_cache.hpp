@@ -176,7 +176,8 @@ public:
     // All result rows publish atomically; a failure retains the prior generation.
     // Private workspace database only. Primary-stream equality, not mutation authority.
     [[nodiscard]] ExternalDuplicateSummary refresh_external_duplicates(
-        const std::filesystem::path& root,std::stop_token stop={},const ExternalHook& hook={});
+        const std::filesystem::path& root,std::stop_token stop={},const ExternalHook& hook={},
+        std::optional<RuntimeSettings> settings_override={});
     [[nodiscard]] ExternalPage external_duplicates_page(const ExternalCursor& cursor,
         std::size_t limit=256) const;
     [[nodiscard]] SettingsSnapshot load_settings() const;

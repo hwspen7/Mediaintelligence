@@ -30,6 +30,15 @@ int main(){
         const auto workspace=media::create_workspace_layout(f.path/"workspace");
         rejects([&]{static_cast<void>(media::refresh_workspace_index(workspace.root,f.path));});
         rejects([&]{static_cast<void>(media::refresh_workspace_index(workspace.root,workspace.cache));});
+        const auto config=media::save_workspace_settings(workspace.root,{1,1,1,1024},0);
+        require(config.generation==1&&media::load_workspace_settings(workspace.root).value.workers==1,"Workspace settings persistence");
+        rejects([&]{static_cast<void>(media::save_workspace_settings(workspace.root,{},0));});
+        rejects([&]{static_cast<void>(media::workspace_external_duplicates(workspace.root,workspace.models));});
+        rejects([&]{static_cast<void>(media::workspace_exact_duplicates(workspace.root,f.path));});
+        const auto external=media::workspace_external_duplicates(workspace.root,library);
+        require(external.published&&external.hash_workers==1&&external.files==1,"Workspace external config ignored");
+        const auto exact=media::workspace_exact_duplicates(workspace.root,library);
+        require(exact.complete()&&exact.groups.empty(),"Workspace exact scan failed");
         const auto first=media::refresh_workspace_index(workspace.root,library);
         require(first.refresh.published&&first.completion_recorded&&first.refresh.added==1,"Workspace refresh failed");
         const auto db=first.database;

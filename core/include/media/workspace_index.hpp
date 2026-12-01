@@ -1,7 +1,16 @@
 #pragma once
 #include "media/private_workspace.hpp"
 #include "media/fingerprint_cache.hpp"
+#include "media/duplicates.hpp"
 namespace media {
+// The workspace configuration database is the application-level authority.
+[[nodiscard]] SettingsSnapshot load_workspace_settings(const std::filesystem::path& workspace);
+[[nodiscard]] SettingsSnapshot save_workspace_settings(const std::filesystem::path& workspace,
+    const RuntimeSettings& value,std::uint64_t expected_generation);
+[[nodiscard]] DuplicateReport workspace_exact_duplicates(const std::filesystem::path& workspace,
+    const std::filesystem::path& library,std::stop_token stop={});
+[[nodiscard]] ExternalDuplicateSummary workspace_external_duplicates(const std::filesystem::path& workspace,
+    const std::filesystem::path& library,std::stop_token stop={});
 struct WorkspaceIndexResult {
     std::filesystem::path database;
     IndexRefresh refresh;

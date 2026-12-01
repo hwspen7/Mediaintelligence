@@ -945,8 +945,10 @@ std::string object_key(const FileIdentity& id){
     return key.substr(0,first+33);
 }
 }
+namespace { void validate_settings(const RuntimeSettings& value); }
 ExternalDuplicateSummary FingerprintCache::refresh_external_duplicates(
-    const fs::path& input,std::stop_token stop,const ExternalHook& hook){
+    const fs::path& input,std::stop_token stop,const ExternalHook& hook,
+    std::optional<RuntimeSettings> settings_override){
     ExternalDuplicateSummary report;
     try{
         check_cancelled(stop);
@@ -956,7 +958,8 @@ ExternalDuplicateSummary FingerprintCache::refresh_external_duplicates(
         require_database_outside(state_->path,root);
         // Do not scan the workspace itself or a subtree of it.
         require_database_outside(root/"unused.sqlite",state_->path.parent_path());
-        const auto settings=load_settings().value;
+        const auto settings=settings_override?*settings_override:load_settings().value;
+        validate_settings(settings);
         const auto configured_workers=settings.workers;
         const auto source_storage=observe_storage_identity(root);
         const auto target_storage=observe_storage_identity(state_->path.parent_path());

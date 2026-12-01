@@ -29,13 +29,42 @@ unsigned worker_count(const fs::path& argument) {
         throw std::invalid_argument("Worker count must be between 1 and 64");
     return value;
 }
+std::uint64_t unsigned_value(const fs::path& argument){
+    const auto s=argument.string();
+    std::uint64_t n{};
+    const auto result=std::from_chars(s.data(),s.data()+s.size(),n);
+    if(result.ec!=std::errc{}||result.ptr!=s.data()+s.size())throw std::invalid_argument("Invalid unsigned value");
+    return n;
+}
+void print_settings(const media::SettingsSnapshot& s){
+    std::cout<<"Generation: "<<s.generation<<"\nWorkers: "<<s.value.workers
+        <<"\nGlobal I/O: "<<s.value.io_global<<"\nPer-volume I/O: "<<s.value.io_per_volume
+        <<"\nDatabase pages: "<<s.value.database_pages<<'\n';
+}
 int run(const std::vector<fs::path>& args) {
+    if(args.size()==2&&args[0]=="workspace-settings"){
+        print_settings(media::load_workspace_settings(args[1]));return 0;
+    }
+    if(args.size()==7&&args[0]=="workspace-settings-set"){
+        print_settings(media::save_workspace_settings(args[1],
+            {worker_count(args[3]),worker_count(args[4]),worker_count(args[5]),unsigned_value(args[6])},
+            unsigned_value(args[2])));
+        return 0;
+    }
+    if(args.size()==3&&args[0]=="workspace-duplicates"){
+        const auto report=media::workspace_exact_duplicates(args[1],args[2]);
+        issues(report.issues);
+        if(!report.complete())return 1;
+        for(const auto& group:report.groups)for(const auto& member:group.files){
+            std::cout<<member.fingerprint.sha256<<"  ";print_path(std::cout,member.path);std::cout<<'\n';
+        }
+        return 0;
+    }
     if(args.size()==3&&args[0]=="duplicates-external"){
         const auto layout=media::open_workspace_layout(args[1]);
+        const auto result=media::workspace_external_duplicates(args[1],args[2]);
+        if(!result.published){issues(result.issues);return 1;}
         media::FingerprintCache cache(layout.cache/"external.sqlite",media::DatabaseOpenPolicy::trusted_shared);
-        const auto settings=cache.load_settings().value;
-        static_cast<void>(cache.set_database_page_limit(settings.database_pages));
-        const auto result=cache.refresh_external_duplicates(args[2]);
         issues(result.issues);
         if(!result.published)return 1;
         std::cout<<"Verified groups: "<<result.groups<<"\nMembers: "<<result.members<<"\n";
@@ -126,6 +155,9 @@ int run(const std::vector<fs::path>& args) {
         return plan.valid() ? 0 : 1;
     }
     std::cerr << "Usage:\n  media_cli scan <directory>\n"
+              << "  media_cli workspace-settings <workspace>\n"
+              << "  media_cli workspace-settings-set <workspace> <generation> <workers> <io-global> <io-volume> <pages>\n"
+              << "  media_cli workspace-duplicates <workspace> <library>\n"
               << "  media_cli duplicates-external <workspace> <library>\n"
               << "  media_cli duplicates <directory> [workers]\n"
               << "  media_cli rename-preview <source> <filename> [<source> <filename> ...]\n";
