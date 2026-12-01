@@ -102,13 +102,17 @@ void verify_container_process(HANDLE process,PSID expected_sid){
     if(reinterpret_cast<const TOKEN_GROUPS*>(storage.data())->GroupCount!=0)
         throw std::runtime_error("Unexpected decoder capabilities");
 }
-std::wstring clean_environment(const std::filesystem::path& work){
+std::wstring clean_environment(const std::filesystem::path& work,bool isolated){
     wchar_t windows[MAX_PATH+1]{};
     const auto n=GetWindowsDirectoryW(windows,static_cast<UINT>(std::size(windows)));
     if(!n||n>=std::size(windows))fail("Read Windows directory");
     // Sorted explicit Unicode environment. No inherited PATH, credentials,
     // application configuration, user profile or proxy variables.
-    std::wstring result=L"PATH="+std::wstring(windows,n)+L"\\System32";
+    std::wstring result;
+    // AppContainer creation requires LOCALAPPDATA in the explicit environment.
+    // Use only the isolated profile, never inherit the caller\'s private environment.
+    if(isolated){result=L"LOCALAPPDATA="+work.native();result.push_back(L'\0');}
+    result+=L"PATH="+std::wstring(windows,n)+L"\\System32";
     result.push_back(L'\0');result+=L"SystemRoot="+std::wstring(windows,n);
     result.push_back(L'\0');result+=L"TEMP="+work.native();
     result.push_back(L'\0');result+=L"TMP="+work.native();
@@ -219,7 +223,7 @@ std::vector<std::byte> exchange_worker(const std::filesystem::path& executable,
     startup.StartupInfo.cb=sizeof(startup);
     startup.lpAttributeList=list;
     PROCESS_INFORMATION pi{};
-    auto environment=clean_environment(launch_work);
+    auto environment=clean_environment(launch_work,isolated);
     Handle restricted;
     constexpr DWORD flags=EXTENDED_STARTUPINFO_PRESENT|CREATE_SUSPENDED|DETACHED_PROCESS|CREATE_UNICODE_ENVIRONMENT;
     if(isolated){
