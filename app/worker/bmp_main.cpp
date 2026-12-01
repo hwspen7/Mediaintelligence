@@ -40,7 +40,7 @@ bool restricted_identity(){
     if(!GetTokenInformation(token,TokenPrivileges,storage.data(),size,&size))return false;
     const auto* privileges=reinterpret_cast<const TOKEN_PRIVILEGES*>(storage.data());
     LUID traverse{};
-    if(!LookupPrivilegeValueW(nullptr,SE_CHANGE_NOTIFY_NAME,&traverse))return false;
+    if(!LookupPrivilegeValueW(nullptr,L"SeChangeNotifyPrivilege",&traverse))return false;
     for(DWORD i=0;i<privileges->PrivilegeCount;++i){
         const auto& privilege=privileges->Privileges[i];
         if(privilege.Luid.LowPart!=traverse.LowPart||privilege.Luid.HighPart!=traverse.HighPart)return false;

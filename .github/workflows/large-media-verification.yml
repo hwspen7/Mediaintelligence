@@ -1,0 +1,54 @@
+name: Large media controlled comparison
+on:
+  push:
+    branches: [develop]
+    paths:
+      - .github/workflows/large-media-verification.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  comparison:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: cmake --preset native
+      - run: cmake --build --preset native --target media_benchmark --parallel
+      - name: Compare serial and parallel on the same runner
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p build/large-media
+          lscpu > build/large-media/cpu.txt
+          df -h > build/large-media/storage.txt
+          for item in 1-a 8-a 8-b 1-b; do
+            workers=${item%%-*}
+            build/native/media_benchmark --external-media 128 "$workers" | tee "build/large-media/$item.json"
+            python3 tools/check_performance.py "build/large-media/$item.json" --files 128 --max-seconds 180 --max-rss-mib 256
+          done
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          from statistics import median
+          p = Path("build/large-media")
+          summary = {}
+          for workers in (1, 8):
+              runs = [json.loads((p / f"{workers}-{tag}.json").read_text()) for tag in ("a", "b")]
+              for r in runs:
+                  assert r["input_bytes"] == 128*(54+1024*1024*3)
+                  assert 1 <= r["hash_workers"] <= workers
+                  assert 0 <= r["queue_input_peak"] <= 2*1024*1024
+                  assert 0 <= r["queue_result_peak"] <= 2*1024*1024
+              summary[str(workers)] = {"median_compute_seconds": median(r["compute_seconds"] for r in runs),
+                                       "peak_rss_bytes": max(r["peak_rss_bytes"] for r in runs)}
+          (p/"summary.json").write_text(json.dumps(summary, indent=2))
+          print(json.dumps(summary))
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: large-media-comparison-evidence
+          path: build/large-media
+          if-no-files-found: error

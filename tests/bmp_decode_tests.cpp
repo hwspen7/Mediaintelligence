@@ -1,6 +1,7 @@
 #include "media/bmp_decode.hpp"
 #include "media/private_workspace.hpp"
 #include <chrono>
+#include <array>
 #include <fstream>
 #include <thread>
 #include <iostream>

@@ -2,6 +2,7 @@
 #include "media/fingerprint_cache.hpp"
 #include "media/private_workspace.hpp"
 #include <charconv>
+#include <array>
 #include <chrono>
 #include <fstream>
 #include <iostream>
@@ -46,6 +47,23 @@ std::uint64_t peak_rss_bytes(){
     return static_cast<std::uint64_t>(usage.ru_maxrss)*1024;
 #endif
 }
+// Valid uncompressed BMPs, deterministic pair identities and full-size
+// pixel payloads. Generated data, not a natural-image accuracy corpus.
+void write_large_bmp(const fs::path& path,unsigned pair,std::vector<char>& pixels){
+    std::array<char,54> header{};
+    auto put=[&](std::size_t at,std::uint32_t value,unsigned n){
+        for(unsigned i=0;i<n;++i)header[at+i]=static_cast<char>((value>>(8*i))&255u);
+    };
+    header[0]='B';header[1]='M';
+    put(2,static_cast<std::uint32_t>(54+pixels.size()),4);put(10,54,4);put(14,40,4);
+    put(18,1024,4);put(22,1024,4);put(26,1,2);put(28,24,2);
+    put(34,static_cast<std::uint32_t>(pixels.size()),4);
+    for(unsigned i=0;i<4;++i)pixels[i]=static_cast<char>((pair>>(8*i))&255u);
+    std::ofstream out(path,std::ios::binary);
+    out.write(header.data(),static_cast<std::streamsize>(header.size()));
+    out.write(pixels.data(),static_cast<std::streamsize>(pixels.size()));
+    out.close();if(!out)throw std::runtime_error("Large BMP fixture write failed");
+}
 void verify_groups(const media::DuplicateReport& report,unsigned count){
     if(!report.complete()||report.groups.size()!=count/2)throw std::runtime_error("Benchmark group count mismatch");
     std::vector<bool> seen(count);
@@ -66,19 +84,34 @@ void verify_groups(const media::DuplicateReport& report,unsigned count){
 int main(int argc,char** argv){
     try{
         unsigned count=512;
-        const bool external=argc==3&&std::string_view(argv[1])=="--external";
+        const bool large_media=argc==4&&std::string_view(argv[1])=="--external-media";
+        const bool external=large_media||(argc==3&&std::string_view(argv[1])=="--external");
+        unsigned workers=8;
+        if(large_media){
+            const std::string_view arg(argv[3]);
+            const auto p=std::from_chars(arg.data(),arg.data()+arg.size(),workers);
+            if(p.ec!=std::errc{}||p.ptr!=arg.data()+arg.size()||!workers||workers>8)
+                throw std::invalid_argument("Media benchmark workers must be between 1 and 8");
+        }
         if(argc==2||external){
             const std::string_view arg(argv[external?2:1]);
             const auto p=std::from_chars(arg.data(),arg.data()+arg.size(),count);
             if(p.ec!=std::errc{}||p.ptr!=arg.data()+arg.size()||count<2||count>1000000||count%2)
                 throw std::invalid_argument("Benchmark count must be even and between 2 and 1000000");
         }else if(argc!=1)throw std::invalid_argument("Usage: media_benchmark [--external] [file-count]");
+        if(large_media&&count>512)throw std::invalid_argument("Large BMP workload capped at 512 files");
         Fixture fixture;
         const auto library=fixture.path/"library";
         fs::create_directory(library);
+        std::vector<char> pixels;
+        if(large_media){
+            pixels.resize(1024u*1024u*3u);
+            for(std::size_t i=0;i<pixels.size();++i)pixels[i]=static_cast<char>((i*37u+i/1024u)&255u);
+        }
         for(unsigned i=0;i<count;++i){
             const auto directory=library/std::to_string(i/256);
             fs::create_directory(directory);
+            if(large_media){write_large_bmp(directory/(std::to_string(i)+".bmp"),i/2,pixels);continue;}
             std::ofstream out(directory/(std::to_string(i)+".jpg"),std::ios::binary);
             out<<std::to_string(i/2)<<std::string(1024,'x');
             out.close();
@@ -88,6 +121,14 @@ int main(int argc,char** argv){
         if(external){
             const auto private_dir=media::create_private_workspace(fixture.path/"private");
             media::FingerprintCache cache(private_dir/"external.sqlite");
+            if(large_media){
+                auto settings=cache.load_settings();
+                settings.value.workers=workers;
+                settings.value.io_global=workers;
+                settings.value.io_per_volume=workers;
+                static_cast<void>(cache.save_settings(settings.value,settings.generation));
+                std::vector<char>().swap(pixels);
+            }
             start=std::chrono::steady_clock::now();
             const auto result=cache.refresh_external_duplicates(library);
             const auto compute_seconds=seconds(start);
@@ -127,6 +168,9 @@ int main(int argc,char** argv){
             const auto page_seconds=seconds(start);
             std::cout<<"{\"files\":"<<count<<",\"groups\":"<<groups<<",\"members\":"<<total
                      <<",\"compute_seconds\":"<<compute_seconds<<",\"page_seconds\":"<<page_seconds
+                     <<",\"hash_workers\":"<<result.hash_workers
+                     <<",\"input_bytes\":"<<(large_media?static_cast<std::uint64_t>(count)*(54u+1024u*1024u*3u):0u)
+                     <<",\"queue_input_peak\":"<<result.queued_input_bytes<<",\"queue_result_peak\":"<<result.queued_result_bytes
                      <<",\"peak_rss_bytes\":"<<peak_rss_bytes()<<"}\n";
             return 0;
         }
