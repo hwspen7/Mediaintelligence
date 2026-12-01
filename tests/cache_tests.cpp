@@ -141,22 +141,29 @@ int main() {
         const auto migrated=sandbox.path/"migrated.sqlite";
         fs::copy_file(database,migrated);
         raw_sql(migrated,"DROP TABLE media_settings; PRAGMA user_version=1;");
+        const media::RuntimeSettings config{4,3,1,1024};
         {
-            media::FingerprintCache first(migrated),second(migrated);
+            media::FingerprintCache first(migrated);
             require(first.get(a).hit&&first.load_settings().generation==0,"Migration lost cache data");
-            const media::RuntimeSettings config{4,3,1,1024};
             const auto saved=first.save_settings(config,0);
-            require(saved.generation==1&&second.load_settings().value==config,"Configuration publication failed");
-            bool stale=false;
-            try{static_cast<void>(second.save_settings({},0));}catch(const std::exception&){stale=true;}
-            require(stale,"Stale configuration overwrote newer data");
-            bool invalid=false;
-            try{static_cast<void>(first.save_settings({4,2,3,1024},1));}catch(const std::exception&){invalid=true;}
-            require(invalid&&first.load_settings().value==config,"Invalid configuration published");
+            require(saved.generation==1&&first.load_settings().value==config,"Configuration publication failed");
         }
         {
             media::FingerprintCache reopened(migrated);
-            require(reopened.load_settings().generation==1,"Configuration not durable");
+            require(reopened.load_settings().generation==1&&reopened.load_settings().value==config,
+                    "Configuration not durable");
+            bool stale=false;
+            try{static_cast<void>(reopened.save_settings({},0));}catch(const std::exception&){stale=true;}
+            require(stale,"Stale configuration overwrote newer data");
+            bool invalid=false;
+            try{static_cast<void>(reopened.save_settings({4,2,3,1024},1));}catch(const std::exception&){invalid=true;}
+            require(invalid&&reopened.load_settings().value==config,"Invalid configuration published");
+            std::atomic_uint wins{};
+            require(media::parallel_for(16,4,{},[&](std::size_t,std::stop_token){
+                try{static_cast<void>(reopened.save_settings(config,1));++wins;}
+                catch(const std::runtime_error&){}
+            }),"Concurrent configuration test interrupted");
+            require(wins==1&&reopened.load_settings().generation==2,"Concurrent configuration CAS failed");
         }
         const auto missing=sandbox.path/"missing-schema.sqlite";
         fs::copy_file(migrated,missing);

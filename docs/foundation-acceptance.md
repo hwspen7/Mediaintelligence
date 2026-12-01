@@ -37,7 +37,7 @@ Mutations remain internal. The worker mechanism is resource containment, not a h
 | Binary protocol | Bounded little-endian framed RGB response and CRC32C, parser fuzzing | Request framing and authenticated protocol for untrusted transport |
 | Capability security | Explicit initial-plan approval and durable single-use receipt, action and digest binding | All app mutation entrypoints mandatory, OS sandbox |
 | Evidence verification | Path-bound authenticated claim/completion validation and exact action/plan evidence | Append-only history with independently anchored tip |
-| Configuration | Typed bounded settings, transactional compare-and-swap, external database page limit | UI and all-engine integration |
+| Configuration | Typed bounded settings, transactional compare-and-swap, external database page limit | UI, all-engine integration and independent Windows connection policy |
 | Schema migration | Atomic additive migration from prior cache schema, strict complete current schema, reject future schemas | Migration crash and full historical fixture corpus |
 | Storage topology | Windows volume identity and physical disk mapping, shared disk admission for registered volumes | Dynamic topology invalidation, removable devices, Linux physical mapping and real multi-disk validation |
 | Performance regression | Independent external group oracle, automatic latency/RSS gates and evidence retention | Establish repeated hardware-specific baseline, real media and million-file external path |
