@@ -98,6 +98,25 @@ int main() {
             catch (const media::Cancelled&) { cancelled = true; }
             require(cancelled, "Cached read ignored cancellation");
         }
+        const media::FeatureKey feature{std::string(64,'a'),"rgb",3};
+        const media::FeatureKey other_model{std::string(64,'b'),"rgb",3};
+        const std::array<float,3> vector{1,2,3};
+        {
+            media::FingerprintCache cache(database);
+            cache.store_feature(original.sha256,feature,vector);
+            require(!cache.load_feature(original.sha256,other_model),"Model compatibility ignored");
+            cache.store_feature(original.sha256,other_model,vector);
+            cache.verify_database();
+        }
+        {
+            media::FingerprintCache cache(database);
+            const auto loaded=cache.load_feature(original.sha256,feature);
+            require(loaded && *loaded==std::vector<float>(vector.begin(),vector.end()),"Feature persistence failed");
+            require(cache.prune_features(feature,1)==1 && !cache.load_feature(original.sha256,feature),
+                    "Bounded feature pruning failed");
+            require(cache.load_feature(original.sha256,other_model).has_value(),"Pruning removed unrelated features");
+            cache.verify_database();
+        }
         const auto unrelated = sandbox.path / "unrelated.sqlite";
         write(unrelated, "not a database");
         const auto unrelated_hash = media::fingerprint(unrelated).sha256;

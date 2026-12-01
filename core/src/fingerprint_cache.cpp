@@ -116,6 +116,12 @@ public:
         check(db_, sqlite3_reset(value), "Reset statement");
         check(db_, sqlite3_clear_bindings(value), "Clear statement");
     }
+    void bind_blob(int index, const std::string& bytes) {
+        if (bytes.size() > static_cast<std::size_t>((std::numeric_limits<int>::max)()))
+            throw std::runtime_error("Feature payload too large");
+        check(db_, sqlite3_bind_blob(value, index, bytes.data(), static_cast<int>(bytes.size()),
+                                    SQLITE_TRANSIENT), "Bind feature payload");
+    }
     int step() {
         const auto result = sqlite3_step(value);
         if (result != SQLITE_ROW && result != SQLITE_DONE)
@@ -144,6 +150,7 @@ void require_known_schema(sqlite3* db) {
     const std::map<std::string, std::string> expected{
         {"fingerprints", "CREATE TABLE fingerprints(path TEXT PRIMARY KEY, identity TEXT NOT NULL, digest TEXT NOT NULL CHECK(length(digest)=64)) WITHOUT ROWID"},
         {"media_roots", "CREATE TABLE media_roots(root TEXT PRIMARY KEY, generation INTEGER NOT NULL CHECK(generation>0)) WITHOUT ROWID"},
+        {"media_features", "CREATE TABLE media_features(content TEXT NOT NULL,model TEXT NOT NULL,preprocessing TEXT NOT NULL,dimensions INTEGER NOT NULL CHECK(dimensions BETWEEN 1 AND 65536),payload BLOB NOT NULL CHECK(length(payload)=dimensions*4),PRIMARY KEY(content,model,preprocessing,dimensions)) WITHOUT ROWID"},
         {"media_inventory", "CREATE TABLE media_inventory(root TEXT NOT NULL REFERENCES media_roots(root), path TEXT NOT NULL,kind INTEGER NOT NULL CHECK(kind BETWEEN 0 AND 2), size TEXT NOT NULL,identity TEXT NOT NULL, generation INTEGER NOT NULL CHECK(generation>0),PRIMARY KEY(root,path)) WITHOUT ROWID"}
     };
     std::map<std::string, bool> seen;
@@ -245,6 +252,7 @@ FingerprintCache::FingerprintCache(const fs::path& input) : state_(std::make_uni
                     "kind INTEGER NOT NULL CHECK(kind BETWEEN 0 AND 2), size TEXT NOT NULL,"
                     "identity TEXT NOT NULL, generation INTEGER NOT NULL CHECK(generation>0),"
                     "PRIMARY KEY(root,path)) WITHOUT ROWID");
+        execute(db, "CREATE TABLE IF NOT EXISTS media_features(content TEXT NOT NULL,model TEXT NOT NULL,preprocessing TEXT NOT NULL,dimensions INTEGER NOT NULL CHECK(dimensions BETWEEN 1 AND 65536),payload BLOB NOT NULL CHECK(length(payload)=dimensions*4),PRIMARY KEY(content,model,preprocessing,dimensions)) WITHOUT ROWID");
         execute(db, "COMMIT");
     } catch (...) {
         static_cast<void>(sqlite3_exec(db, "ROLLBACK", nullptr, nullptr, nullptr));
@@ -510,6 +518,66 @@ InventoryPage FingerprintCache::inventory_page(const InventoryCursor& cursor, st
     }
     transaction.commit();
     return page;
+}
+
+namespace {
+void bind_feature_key(Statement& stmt, int first, const FeatureKey& key) {
+    validate_feature_key(key);
+    stmt.bind(first, key.model_sha256);
+    stmt.bind(first+1, key.preprocessing);
+    stmt.bind(first+2, static_cast<sqlite3_int64>(key.dimensions));
+}
+void require_content_digest(const std::string& digest) {
+    if (!digest_valid(digest)) throw std::invalid_argument("Invalid content digest");
+}
+}
+void FingerprintCache::store_feature(const std::string& content, const FeatureKey& key,
+                                     std::span<const float> values) {
+    require_content_digest(content);
+    const auto payload=encode_feature(key,values);
+    std::lock_guard guard(state_->lock);
+    Statement stmt(state_->db, "INSERT OR REPLACE INTO media_features(content,model,preprocessing,dimensions,payload) VALUES(?,?,?,?,?)");
+    stmt.bind(1,content);
+    bind_feature_key(stmt,2,key);
+    stmt.bind_blob(5,payload);
+    done(stmt);
+}
+std::optional<std::vector<float>> FingerprintCache::load_feature(
+    const std::string& content,const FeatureKey& key) const {
+    require_content_digest(content);
+    std::lock_guard guard(state_->lock);
+    Statement stmt(state_->db, "SELECT payload FROM media_features WHERE content=? AND model=? AND preprocessing=? AND dimensions=?");
+    stmt.bind(1,content);
+    bind_feature_key(stmt,2,key);
+    if(stmt.step()==SQLITE_DONE) return std::nullopt;
+    if(sqlite3_column_type(stmt.value,0)!=SQLITE_BLOB ||
+       sqlite3_column_bytes(stmt.value,0)!=static_cast<int>(key.dimensions*4))
+        throw std::runtime_error("Invalid stored feature payload");
+    const auto* bytes=static_cast<const char*>(sqlite3_column_blob(stmt.value,0));
+    if(!bytes) throw std::runtime_error("Missing feature payload");
+    return decode_feature(key,std::string_view(bytes,key.dimensions*4));
+}
+std::size_t FingerprintCache::prune_features(const FeatureKey& key,std::size_t limit) {
+    validate_feature_key(key);
+    if(!limit || limit>4096) throw std::invalid_argument("Invalid prune limit");
+    std::lock_guard guard(state_->lock);
+    Statement stmt(state_->db,
+        "DELETE FROM media_features WHERE model=? AND preprocessing=? AND dimensions=? AND content IN "
+        "(SELECT content FROM media_features WHERE model=? AND preprocessing=? AND dimensions=? ORDER BY content LIMIT ?)");
+    bind_feature_key(stmt,1,key);
+    bind_feature_key(stmt,4,key);
+    stmt.bind(7,static_cast<sqlite3_int64>(limit));
+    done(stmt);
+    return static_cast<std::size_t>(sqlite3_changes(state_->db));
+}
+void FingerprintCache::verify_database() const {
+    std::lock_guard guard(state_->lock);
+    DatabaseTransaction transaction(state_->db,"BEGIN");
+    require_known_schema(state_->db);
+    require_integrity(state_->db);
+    Statement foreign_keys(state_->db,"PRAGMA foreign_key_check");
+    if(foreign_keys.step()!=SQLITE_DONE) throw std::runtime_error("Invalid database references");
+    transaction.commit();
 }
 
 }

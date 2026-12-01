@@ -30,4 +30,5 @@ public:
     [[nodiscard]] std::size_t used() const;
     [[nodiscard]] std::size_t peak() const;
 };
+[[nodiscard]] ResourceBudget& shared_buffer_budget();
 }

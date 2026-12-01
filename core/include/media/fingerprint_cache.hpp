@@ -1,5 +1,7 @@
 #pragma once
 #include "media/file_reader.hpp"
+#include "media/feature_vector.hpp"
+#include <optional>
 #include "media/inventory.hpp"
 
 namespace media {
@@ -60,6 +62,15 @@ public:
     // older cursors instead of silently mixing records from different generations.
     [[nodiscard]] InventoryPage inventory_page(const InventoryCursor& cursor,
                                                 std::size_t limit = 256) const;
+    // Content-addressed derived data. A caller must supply a verified primary
+    // stream digest and exact model/preprocessing key. Not mutation evidence.
+    void store_feature(const std::string& content_sha256, const FeatureKey& key,
+                       std::span<const float> values);
+    [[nodiscard]] std::optional<std::vector<float>> load_feature(
+        const std::string& content_sha256, const FeatureKey& key) const;
+    // Explicit maintenance of reconstructible feature data only.
+    [[nodiscard]] std::size_t prune_features(const FeatureKey& key, std::size_t limit);
+    void verify_database() const;
 private:
     struct State;
     std::unique_ptr<State> state_;

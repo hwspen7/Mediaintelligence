@@ -61,4 +61,9 @@ std::size_t ResourceBudget::peak() const {
     std::lock_guard lock(state_->mutex);
     return state_->peak;
 }
+ResourceBudget& shared_buffer_budget() {
+    static ResourceBudget budget(16 * file_read_block_bytes);
+    return budget;
+}
+
 }

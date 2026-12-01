@@ -19,8 +19,7 @@ DuplicateReport find_exact_duplicates(const Inventory& inventory, unsigned worke
         return report;
     }
     if (!inventory.complete()) return report;
-    ResourceBudget default_budget(16 * file_read_block_bytes);
-    auto& budget = buffer_budget ? *buffer_budget : default_budget;
+    auto& budget = buffer_budget ? *buffer_budget : shared_buffer_budget();
     auto& io = io_scheduler ? *io_scheduler : shared_io_scheduler();
     if (budget.capacity() < 2 * file_read_block_bytes) {
         report.issues.push_back({{}, "Buffer budget must accommodate two read blocks"});
