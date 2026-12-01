@@ -77,6 +77,21 @@ void duplicate_budget() {
         require(static_cast<bool>(out), "Fixture write failed");
     }
     media::ResourceBudget budget(2 * media::file_read_block_bytes);
+    {
+        auto& handles=media::reader_handle_budget();
+        require(handles.used()==0,"Unexpected reader reservation");
+        auto held=handles.acquire_now(handles.capacity()-1);
+        bool exhausted=false;
+        try{media::FileReader reader(sandbox.path/"0.jpg");}
+        catch(const std::runtime_error&){exhausted=true;}
+        require(exhausted&&handles.used()==handles.capacity()-1,"Handle budget failed closed");
+    }
+    require(media::reader_handle_budget().used()==0,"Handle reservation leaked");
+    {
+        media::FileReader reader(sandbox.path/"0.jpg");
+        require(media::reader_handle_budget().used()>0,"Reader did not reserve handles");
+    }
+    require(media::reader_handle_budget().used()==0,"Reader handles leaked");
     const auto report = media::find_exact_duplicates(media::scan(sandbox.path), 16, {}, nullptr, &budget);
     require(report.complete() && report.groups.size() == 1 && report.groups.front().files.size() == 24,
             "Budgeted duplicate scan changed results");

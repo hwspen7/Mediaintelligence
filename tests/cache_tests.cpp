@@ -98,6 +98,27 @@ int main() {
             catch (const media::Cancelled&) { cancelled = true; }
             require(cancelled, "Cached read ignored cancellation");
         }
+        // Corrupt a syntactically valid digest for an otherwise unchanged file.
+        // A strict duplicate scan must repair the hint rather than miss a pair.
+        const auto poison_a=library/"poison-a.jpg",poison_b=library/"poison-b.jpg";
+        write(poison_a,"poison fixture");write(poison_b,"poison fixture");
+        {
+            media::FingerprintCache cache(database);
+            static_cast<void>(cache.get(poison_a));
+            static_cast<void>(cache.get(poison_b));
+        }
+        raw_sql(database,"UPDATE fingerprints SET digest='0000000000000000000000000000000000000000000000000000000000000000' WHERE path LIKE '%poison-a.jpg'");
+        {
+            media::FingerprintCache cache(database);
+            media::Inventory input;
+            input.files={{poison_a,media::MediaKind::image,14},{poison_b,media::MediaKind::image,14}};
+            const auto hinted=media::find_exact_duplicates(input,2,{},&cache,nullptr,nullptr,media::CandidateCachePolicy::performance_hint);
+            require(hinted.complete()&&hinted.groups.empty(),"Poisoned-cache fixture did not reproduce miss");
+            const auto strict=media::find_exact_duplicates(input,2,{},&cache);
+            require(strict.complete()&&strict.groups.size()==1&&strict.verified_cache_hits==1,
+                "Strict cache mode missed a true pair");
+            require(cache.get(poison_a).fingerprint.sha256==media::fingerprint(poison_a).sha256,"Poisoned digest not repaired");
+        }
         const media::FeatureKey feature{std::string(64,'a'),"rgb",3};
         const media::FeatureKey other_model{std::string(64,'b'),"rgb",3};
         const std::array<float,3> vector{1,2,3};

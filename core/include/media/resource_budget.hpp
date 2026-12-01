@@ -26,9 +26,14 @@ public:
     };
     explicit ResourceBudget(std::size_t capacity);
     [[nodiscard]] Lease acquire(std::size_t bytes, std::stop_token stop = {}) const;
+    // Exact nonblocking reservation for nested resources. Fails instead of
+    // waiting while the caller may already own part of the same budget.
+    [[nodiscard]] Lease acquire_now(std::size_t units) const;
     [[nodiscard]] std::size_t capacity() const noexcept;
     [[nodiscard]] std::size_t used() const;
     [[nodiscard]] std::size_t peak() const;
 };
 [[nodiscard]] ResourceBudget& shared_buffer_budget();
+// Native reader handle reservations, not all OS handles in the process.
+[[nodiscard]] ResourceBudget& reader_handle_budget();
 }

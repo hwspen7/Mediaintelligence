@@ -274,7 +274,9 @@ FingerprintCache::FingerprintCache(const fs::path& input) : state_(std::make_uni
 }
 FingerprintCache::~FingerprintCache() = default;
 
-CachedFingerprint FingerprintCache::get(const fs::path& input, std::stop_token stop) {
+CachedFingerprint FingerprintCache::get(const fs::path& input, std::stop_token stop, CacheReadPolicy policy) {
+    if(policy!=CacheReadPolicy::hint_only&&policy!=CacheReadPolicy::verify_digest)
+        throw std::invalid_argument("Invalid cache read policy");
     check_cancelled(stop);
     const auto path = checked_absolute_path(input);
     FileReader reader(path);
@@ -293,16 +295,17 @@ CachedFingerprint FingerprintCache::get(const fs::path& input, std::stop_token s
         }
     }
     check_cancelled(stop);
-    if (cached) {
+    if (cached && policy==CacheReadPolicy::hint_only) {
         FileReader current(path);
         if (reader.identity() != initial || current.identity() != initial)
             throw std::runtime_error("File changed during cache lookup");
-        return {{initial, std::move(*cached)}, true};
+        return {{initial, std::move(*cached)}, true, false};
     }
     auto result = fingerprint(path, stop);
     if (result.identity != initial || reader.identity() != initial)
         throw std::runtime_error("File changed during cache population");
     check_cancelled(stop);
+    if(cached && *cached==result.sha256)return {std::move(result),true,true};
     {
         std::lock_guard guard(state_->lock);
         Statement stmt(state_->db, "INSERT OR REPLACE INTO fingerprints(path,identity,digest) VALUES(?,?,?)");
@@ -311,7 +314,7 @@ CachedFingerprint FingerprintCache::get(const fs::path& input, std::stop_token s
         stmt.bind(3, result.sha256);
         if (stmt.step() != SQLITE_DONE) throw std::runtime_error("Cache write did not complete");
     }
-    return {std::move(result), false};
+    return {std::move(result), false, true};
 }
 
 namespace {

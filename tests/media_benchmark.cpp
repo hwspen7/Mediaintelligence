@@ -102,7 +102,7 @@ int main(int argc,char** argv){
         std::cout<<"{\"files\":"<<count<<",\"groups\":"<<warm.groups.size()
                  <<",\"scan_seconds\":"<<scan_seconds<<",\"index_seconds\":"<<index_seconds
                  <<",\"cold_seconds\":"<<cold_seconds<<",\"warm_seconds\":"<<warm_seconds
-                 <<",\"cache_hits\":"<<warm.cache_hits<<",\"peak_rss_bytes\":"<<peak_rss_bytes()<<"}\n";
+                 <<",\"verified_cache_hits\":"<<warm.verified_cache_hits<<",\"cache_hits\":"<<warm.cache_hits<<",\"peak_rss_bytes\":"<<peak_rss_bytes()<<"}\n";
         return 0;
     }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
 }

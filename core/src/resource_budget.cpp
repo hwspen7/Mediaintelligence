@@ -52,6 +52,14 @@ ResourceBudget::Lease ResourceBudget::acquire(std::size_t bytes, std::stop_token
     state_->peak = std::max(state_->peak, state_->used);
     return Lease(state_, bytes);
 }
+ResourceBudget::Lease ResourceBudget::acquire_now(std::size_t units) const {
+    if(!units||units>state_->capacity)throw std::invalid_argument("Invalid resource reservation");
+    std::lock_guard guard(state_->mutex);
+    if(units>state_->capacity-state_->used)throw std::runtime_error("Native resource budget exhausted");
+    state_->used+=units;
+    state_->peak=std::max(state_->peak,state_->used);
+    return Lease(state_,units);
+}
 std::size_t ResourceBudget::capacity() const noexcept { return state_->capacity; }
 std::size_t ResourceBudget::used() const {
     std::lock_guard lock(state_->mutex);
@@ -63,6 +71,14 @@ std::size_t ResourceBudget::peak() const {
 }
 ResourceBudget& shared_buffer_budget() {
     static ResourceBudget budget(16 * file_read_block_bytes);
+    return budget;
+}
+ResourceBudget& reader_handle_budget(){
+#ifdef _WIN32
+    static ResourceBudget budget(4096);
+#else
+    static ResourceBudget budget(256);
+#endif
     return budget;
 }
 

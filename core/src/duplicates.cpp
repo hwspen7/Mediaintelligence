@@ -11,7 +11,10 @@
 namespace media {
 DuplicateReport find_exact_duplicates(const Inventory& inventory, unsigned workers,
                                       std::stop_token stop, FingerprintCache* cache,
-                                      ResourceBudget* buffer_budget, IoScheduler* io_scheduler) {
+                                      ResourceBudget* buffer_budget, IoScheduler* io_scheduler,
+                                      CandidateCachePolicy cache_policy) {
+    if(cache_policy!=CandidateCachePolicy::verify&&cache_policy!=CandidateCachePolicy::performance_hint)
+        throw std::invalid_argument("Invalid candidate cache policy");
     DuplicateReport report;
     report.issues = inventory.issues;
     if (inventory.cancelled || stop.stop_requested()) {
@@ -42,7 +45,7 @@ DuplicateReport find_exact_duplicates(const Inventory& inventory, unsigned worke
     }
     struct Slot {
         std::optional<Fingerprint> value;
-        bool cached{};
+        bool cached{}, rehashed{};
         std::string error;
     };
     std::vector<Slot> slots(candidates.size());
@@ -58,10 +61,12 @@ DuplicateReport find_exact_duplicates(const Inventory& inventory, unsigned worke
                     const std::array volumes{observed.volume};
                     auto io_lease = io.acquire(volumes, token);
                     auto lease = budget.acquire(file_read_block_bytes, token);
-                    auto result = cache ? cache->get(candidates[index]->path, token) :
-                            CachedFingerprint{fingerprint(candidates[index]->path, token), false};
+                    auto result = cache ? cache->get(candidates[index]->path, token,
+                            cache_policy==CandidateCachePolicy::verify?CacheReadPolicy::verify_digest:CacheReadPolicy::hint_only) :
+                            CachedFingerprint{fingerprint(candidates[index]->path, token), false, true};
                     auto value = std::move(result.fingerprint);
                     slots[index].cached = result.hit;
+                    slots[index].rehashed = result.rehashed;
                     if (value.identity != observed)
                         throw std::runtime_error("File changed while waiting for I/O admission");
                     if (value.identity.size != candidates[index]->size)
@@ -84,7 +89,10 @@ DuplicateReport find_exact_duplicates(const Inventory& inventory, unsigned worke
             report.issues.push_back({candidates[i]->path, slot.error});
             continue;
         }
-        if (slot.cached) ++report.cache_hits;
+        if (slot.cached) {
+            ++report.cache_hits;
+            if(slot.rehashed)++report.verified_cache_hits;
+        }
         else ++report.hashed_files;
         auto key = std::make_pair(slot.value->identity.size, slot.value->sha256);
         buckets[key].push_back({candidates[i]->path, std::move(*slot.value)});

@@ -1,5 +1,6 @@
 #include "media/file_reader.hpp"
 #include "media/path_policy.hpp"
+#include "media/resource_budget.hpp"
 #include <algorithm>
 #include <array>
 #include <cstring>
@@ -111,6 +112,7 @@ std::size_t fill(FileReader& reader, std::span<std::byte> buffer, std::stop_toke
 }
 
 struct FileReader::State {
+    ResourceBudget::Lease handles;
 #ifdef _WIN32
     HANDLE handle = INVALID_HANDLE_VALUE;
     std::vector<HANDLE> directories;
@@ -156,7 +158,11 @@ struct FileReader::State {
 FileReader::FileReader(const std::filesystem::path& path) : state_(std::make_unique<State>()) {
     const auto absolute = checked_absolute_path(path);
     if (!absolute.has_filename()) throw std::runtime_error("File path requires a filename");
+    const auto relative=absolute.parent_path().relative_path();
+    const auto depth=static_cast<std::size_t>(std::distance(relative.begin(),relative.end()));
+    if(depth>256)throw std::runtime_error("Reader directory depth exceeds policy");
 #ifdef _WIN32
+    state_->handles=reader_handle_budget().acquire_now(depth+2);
     auto parent = absolute.root_path();
     state_->lock_directory(parent);
     for (const auto& part : absolute.parent_path().relative_path()) {
@@ -169,6 +175,8 @@ FileReader::FileReader(const std::filesystem::path& path) : state_(std::make_uni
     if (GetFileType(state_->handle) != FILE_TYPE_DISK)
         throw std::runtime_error("Not a disk file");
 #else
+    // At most two directory descriptors during traversal, plus file descriptor.
+    state_->handles=reader_handle_budget().acquire_now(3);
     state_->open_directory_chain(absolute.parent_path());
     state_->handle = openat(state_->directory, absolute.filename().c_str(),
         O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);

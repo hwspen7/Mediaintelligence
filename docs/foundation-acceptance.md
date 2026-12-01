@@ -9,8 +9,8 @@ No component is production-certified solely because its CI passes. The table dis
 | Decoder isolation | Digest-pinned workers, Windows Job Object, explicit shared-memory handle list, bounded 24-bit BMP-to-RGB decoder IPC | Restricted identity, filesystem/network isolation, broader production decoding |
 | Metadata | Primary stream bytes, timestamp/attribute verification, reject mismatching owner/group/DACL and named streams | Full NTFS stream, SACL, extended attribute and archival copy policy |
 | Storage faults | Capacity preflight, native error classification and fail-closed write checks | Actual full volume, device removal, ACL and I/O fault integration tests |
-| Global resources | Shared buffer and volume admission, copy buffer reservation, global 64-worker admission for native parallel groups | Process-wide RSS, handle and third-party thread limits |
-| Integrity | Digest-pinned artifact validation and primary-stream identity audit | Integrate operation-wide authenticated audit records |
+| Global resources | Shared buffer and volume admission, copy buffer reservation, global 64-worker admission and exact fail-fast reader handle reservations | Process-wide RSS, other OS handles and third-party thread limits |
+| Integrity | Digest-pinned artifact validation, primary-stream identity audit and default verified candidate-cache digests | Integrate operation-wide authenticated audit records |
 | Database maintenance | Schema/integrity checks, scoped pruning, page and payload accounting, SQLite page quota, SQLITE_FULL rollback fixture, passive checkpoint, explicit VACUUM and isolated rebuild without touching the original | Physical disk quota/fault tests and verified promotion remain open |
 | Hardware | Logical CPU/memory/AVX2/capacity, best-effort Windows volume extents and NVMe/seek-penalty detection | Independent real-device tests, CPU cache topology and non-Windows device discovery |
 | Scheduling | CPU/memory and detected storage-aware CLI admission, safe runtime limit changes | Automatic live feedback, priority policy and shared physical-disk scheduling across volumes |

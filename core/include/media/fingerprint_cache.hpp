@@ -71,9 +71,11 @@ struct DiagnosticRecord {
     DiagnosticEvent event;
 };
 
+enum class CacheReadPolicy { hint_only, verify_digest };
 struct CachedFingerprint {
     Fingerprint fingerprint;
     bool hit{};
+    bool rehashed{};
 };
 
 // App-owned local database only. A cache hit is a candidate-generation hint,
@@ -85,7 +87,8 @@ public:
     FingerprintCache(const FingerprintCache&) = delete;
     FingerprintCache& operator=(const FingerprintCache&) = delete;
     [[nodiscard]] CachedFingerprint get(const std::filesystem::path& path,
-                                        std::stop_token stop = {});
+                                        std::stop_token stop = {},
+                                        CacheReadPolicy policy = CacheReadPolicy::hint_only);
     // A successful refresh atomically publishes one complete root snapshot.
     // Incomplete and cancelled scans leave the previous snapshot unchanged.
     // The database must be outside the indexed root. The optional synchronous
