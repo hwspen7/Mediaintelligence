@@ -1,5 +1,6 @@
 #include "media/platform_resources.hpp"
 #include "media/path_policy.hpp"
+#include "media/linux_storage.hpp"
 #include <algorithm>
 #include <limits>
 #include <stdexcept>
@@ -15,6 +16,9 @@
 #else
 #include <unistd.h>
 #include <sys/stat.h>
+#ifdef __linux__
+#include <sys/sysmacros.h>
+#endif
 #endif
 
 namespace media {
@@ -172,6 +176,10 @@ StorageTopology discover_storage_topology(const std::filesystem::path& input){
     result.complete=!result.disks.empty()&&std::ranges::all_of(result.disks,[](const auto& disk){
         return disk.medium!=StorageMedium::unknown;
     });
+#elif defined(__linux__)
+    struct stat info{};
+    if(lstat(path.c_str(),&info)==0&&S_ISDIR(info.st_mode))
+        return discover_linux_block_topology("/sys",major(info.st_dev),minor(info.st_dev));
 #else
     static_cast<void>(path);
 #endif
