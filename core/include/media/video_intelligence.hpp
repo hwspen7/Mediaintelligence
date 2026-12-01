@@ -2,6 +2,9 @@
 #include "media/visual_features.hpp"
 namespace media {
 inline constexpr std::size_t video_sample_limit=2048;
+inline constexpr bool video_period_supported(unsigned period) noexcept {
+    return period==250||period==1000||period==5000;
+}
 inline constexpr std::size_t video_sample_wire_bytes=16+visual_dimensions;
 inline constexpr std::size_t video_request_bytes=24;
 struct VideoSample {
@@ -17,7 +20,7 @@ struct VideoMatch {
     ClipMatch alignment;
     double left_coverage{},right_coverage{};
 };
-// Windows-only CPU H.264/MP4 worker, operating on an inherited read-only
+// Windows-only CPU Media Foundation worker (H.264, HEVC, AV1, VP9 when installed), operating on an inherited read-only
 // source handle. No whole-file allocation or path is passed to the codec.
 // Reject unsupported codecs, incomplete sampling and resource-limit failures.
 [[nodiscard]] VideoObservation observe_video(const std::filesystem::path& worker,
