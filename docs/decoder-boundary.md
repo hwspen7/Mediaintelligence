@@ -1,0 +1,5 @@
+# Decoder process boundary
+
+The native BMP worker is launched suspended with an explicit inherited-handle list and a minimal Unicode environment, then assigned to a job limiting process count, memory and lifetime. The controller requires DEP/SEHOP, dynamic-code prohibition, disabled extension points, remote and low-integrity image loading rejection, System32 image preference and child-process creation restriction. The worker checks the relevant runtime mitigation policies before reading the input and restricts subsequent DLL search to System32. Unsupported policies reject the launch; there is no fallback to an unprotected decoder.
+
+The worker does not receive source file paths or the caller's environment. The process still runs under the invoking user's identity; these mechanisms do not remove filesystem or network authority. The trusted executable and its installation directory must remain independently protected. AppContainer or equivalent isolation, production codecs and adversarial boundary testing remain release gates.

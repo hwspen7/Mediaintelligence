@@ -3,6 +3,11 @@
 #include <chrono>
 #include <iostream>
 #include <stdexcept>
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#endif
 namespace {
 void require(bool ok,const char* message){if(!ok)throw std::runtime_error(message);}
 template<class F>void rejects(F f){bool rejected=false;try{f();}catch(const std::exception&){rejected=true;}require(rejected,"Invalid BMP accepted");}
@@ -52,7 +57,9 @@ int main(){
         const auto exe=std::filesystem::path(argv[1]);
         const auto fp=media::fingerprint(exe);
         const media::ArtifactExpectation artifact{fp.identity.size,fp.sha256};
+        require(SetEnvironmentVariableW(L"MEDIAINTELLIGENCE_TEST_SECRET",L"fixture-only")!=FALSE,"Set environment fixture");
         const auto image=media::decode_bmp_in_worker(exe,artifact,workspace.path,b,12);
+        require(SetEnvironmentVariableW(L"MEDIAINTELLIGENCE_TEST_SECRET",nullptr)!=FALSE,"Clear environment fixture");
         require(image.rgb==expected&&image.dimensions.width==2,"IPC pixel mismatch");
         rejects([&]{static_cast<void>(media::decode_bmp_in_worker(exe,artifact,workspace.path,invalid,12));});
         rejects([&]{static_cast<void>(media::decode_bmp_in_worker(exe,artifact,workspace.path,b,11));});

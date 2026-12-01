@@ -65,6 +65,7 @@ media_warnings(media_cli)
 
 if(WIN32)
   add_executable(media_bmp_worker app/worker/bmp_main.cpp)
+  target_compile_definitions(media_bmp_worker PRIVATE _WIN32_WINNT=0x0A00 WINVER=0x0A00)
   target_link_libraries(media_bmp_worker PRIVATE media_core)
   media_warnings(media_bmp_worker)
 endif()

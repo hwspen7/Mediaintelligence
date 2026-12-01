@@ -19,9 +19,28 @@ void write(std::span<std::byte> data,std::size_t offset,std::uint32_t value){
     for(unsigned i=0;i<4;++i)data[offset+i]=static_cast<std::byte>((value>>(8*i))&255u);
 }
 }
+namespace {
+bool mitigations_active(){
+    PROCESS_MITIGATION_DYNAMIC_CODE_POLICY dynamic{};
+    PROCESS_MITIGATION_EXTENSION_POINT_DISABLE_POLICY extensions{};
+    PROCESS_MITIGATION_IMAGE_LOAD_POLICY images{};
+    PROCESS_MITIGATION_CHILD_PROCESS_POLICY child{};
+    const auto process=GetCurrentProcess();
+    BOOL in_job{};
+    return IsProcessInJob(process,nullptr,&in_job)&&in_job&&
+        GetProcessMitigationPolicy(process,ProcessDynamicCodePolicy,&dynamic,sizeof(dynamic))&&
+        dynamic.ProhibitDynamicCode&&!dynamic.AllowThreadOptOut&&
+        GetProcessMitigationPolicy(process,ProcessExtensionPointDisablePolicy,&extensions,sizeof(extensions))&&
+        extensions.DisableExtensionPoints&&
+        GetProcessMitigationPolicy(process,ProcessImageLoadPolicy,&images,sizeof(images))&&
+        images.NoRemoteImages&&images.NoLowMandatoryLabelImages&&images.PreferSystem32Images&&
+        GetProcessMitigationPolicy(process,ProcessChildProcessPolicy,&child,sizeof(child))&&child.NoChildProcessCreation;
+}
+}
 int main(int argc,char** argv){
     try{
-        if(argc!=5)return 2;
+        if(argc!=5||!mitigations_active()||!SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32))return 2;
+        if(GetEnvironmentVariableW(L"MEDIAINTELLIGENCE_TEST_SECRET",nullptr,0)!=0)return 2;
         const auto input=reinterpret_cast<HANDLE>(number(argv[1]));
         const auto input_size=number(argv[2]);
         const auto output=reinterpret_cast<HANDLE>(number(argv[3]));

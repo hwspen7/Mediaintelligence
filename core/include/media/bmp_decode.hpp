@@ -14,7 +14,8 @@ struct DecodedImage{
 [[nodiscard]] DecodedDimensions decode_bmp_rgb(std::span<const std::byte> input,
     std::span<std::byte> output);
 // Windows-only worker with explicit shared-memory handles, fixed-size output
-// and Job Object containment. Not filesystem/network or hostile-code isolation.
+// and Job Object containment, explicit environment and process mitigations.
+// Not filesystem/network or hostile-code isolation.
 [[nodiscard]] DecodedImage decode_bmp_in_worker(const std::filesystem::path& executable,
     const ArtifactExpectation& expected,const std::filesystem::path& workspace,
     std::span<const std::byte> input,std::size_t output_limit=bmp_ipc_limit,
