@@ -19,6 +19,20 @@ std::uintptr_t number(const char* arg){
 struct View{void* value{};~View(){if(value)UnmapViewOfFile(value);}};
 }
 namespace {
+bool restricted_identity(){
+    HANDLE token{};
+    if(!OpenProcessToken(GetCurrentProcess(),TOKEN_QUERY,&token))return false;
+    struct Guard {HANDLE value;~Guard(){CloseHandle(value);}} guard{token};
+    DWORD size{};
+    GetTokenInformation(token,TokenIntegrityLevel,nullptr,0,&size);
+    if(!size||size>4096)return false;
+    std::vector<std::byte> storage(size);
+    if(!GetTokenInformation(token,TokenIntegrityLevel,storage.data(),size,&size))return false;
+    const auto sid=reinterpret_cast<const TOKEN_MANDATORY_LABEL*>(storage.data())->Label.Sid;
+    if(!IsValidSid(sid)||!*GetSidSubAuthorityCount(sid))return false;
+    const auto rid=*GetSidSubAuthority(sid,static_cast<DWORD>(*GetSidSubAuthorityCount(sid)-1));
+    return rid<=SECURITY_MANDATORY_LOW_RID&&IsTokenRestricted(token);
+}
 bool mitigations_active(){
     // Enable and verify before mapping any untrusted input. The native
     // loader and CRT startup are not covered by these runtime policies.
@@ -46,7 +60,7 @@ bool mitigations_active(){
 int main(int argc,char** argv){
     SetErrorMode(SEM_FAILCRITICALERRORS|SEM_NOGPFAULTERRORBOX|SEM_NOOPENFILEERRORBOX);
     try{
-        if(argc!=5||!mitigations_active()||!SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32))return 2;
+        if(argc!=5||!restricted_identity()||!mitigations_active()||!SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32))return 2;
         if(GetEnvironmentVariableW(L"MEDIAINTELLIGENCE_TEST_SECRET",nullptr,0)!=0)return 2;
         const auto input=reinterpret_cast<HANDLE>(number(argv[1]));
         const auto input_size=number(argv[2]);

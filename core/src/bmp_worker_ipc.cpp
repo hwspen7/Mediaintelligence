@@ -11,6 +11,7 @@
 #define NOMINMAX
 #include <windows.h>
 #include <bcrypt.h>
+#include <sddl.h>
 #endif
 namespace media {
 #ifdef _WIN32
@@ -24,6 +25,23 @@ struct Attributes{
 };
 [[noreturn]] void fail(const char* message,DWORD code=GetLastError()){
     throw std::system_error(static_cast<int>(code),std::system_category(),message);
+}
+// A restricted primary token with low mandatory integrity. This removes
+// privileges and blocks writes to ordinary medium-integrity objects. It is
+// not AppContainer and does not revoke all read or network authority.
+void make_decoder_token(Handle& restricted){
+    Handle original;
+    if(!OpenProcessToken(GetCurrentProcess(),TOKEN_QUERY|TOKEN_DUPLICATE|TOKEN_ASSIGN_PRIMARY,&original.value))
+        fail("Open decoder source token");
+    if(!CreateRestrictedToken(original.value,DISABLE_MAX_PRIVILEGE|LUA_TOKEN,0,nullptr,0,nullptr,0,nullptr,&restricted.value))
+        fail("Create restricted decoder token");
+    PSID sid{};
+    if(!ConvertStringSidToSidW(L"S-1-16-4096",&sid))fail("Create low integrity SID");
+    struct Local {PSID value;~Local(){if(value)LocalFree(value);}} label_sid{sid};
+    TOKEN_MANDATORY_LABEL label{};
+    label.Label.Sid=sid;label.Label.Attributes=SE_GROUP_INTEGRITY;
+    if(!SetTokenInformation(restricted.value,TokenIntegrityLevel,&label,
+        static_cast<DWORD>(sizeof(label)+GetLengthSid(sid))))fail("Set decoder integrity");
 }
 std::wstring clean_environment(const std::filesystem::path& work){
     wchar_t windows[MAX_PATH+1]{};
@@ -111,7 +129,9 @@ DecodedImage decode_bmp_in_worker(const std::filesystem::path& executable,
     startup.lpAttributeList=list;
     PROCESS_INFORMATION pi{};
     auto environment=clean_environment(work);
-    if(!CreateProcessW(exe.c_str(),command.data(),nullptr,nullptr,TRUE,
+    Handle restricted;
+    make_decoder_token(restricted);
+    if(!CreateProcessAsUserW(restricted.value,exe.c_str(),command.data(),nullptr,nullptr,TRUE,
         EXTENDED_STARTUPINFO_PRESENT|CREATE_SUSPENDED|CREATE_NO_WINDOW|CREATE_UNICODE_ENVIRONMENT,
         environment.data(),work.c_str(),
         &startup.StartupInfo,&pi))fail("Create decoder worker");
