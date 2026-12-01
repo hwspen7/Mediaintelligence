@@ -1,4 +1,5 @@
 #include "media/file_reader.hpp"
+#include "media/path_policy.hpp"
 #include <algorithm>
 #include <array>
 #include <cstring>
@@ -119,14 +120,16 @@ struct FileReader::State {
 };
 
 FileReader::FileReader(const std::filesystem::path& path) : state_(std::make_unique<State>()) {
+    const auto absolute = checked_absolute_path(path);
+    require_real_directory_chain(absolute.parent_path());
 #ifdef _WIN32
-    state_->handle = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
+    state_->handle = CreateFileW(absolute.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
         OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
     if (state_->handle == INVALID_HANDLE_VALUE) os_error("Open file");
     if (GetFileType(state_->handle) != FILE_TYPE_DISK)
         throw std::runtime_error("Not a disk file");
 #else
-    state_->handle = open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+    state_->handle = open(absolute.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
     if (state_->handle < 0) os_error("Open file");
 #endif
     static_cast<void>(identity());

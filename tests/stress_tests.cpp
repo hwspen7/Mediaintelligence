@@ -108,6 +108,21 @@ void edge_cases(const fs::path& root) {
     try { static_cast<void>(media::equal_contents(a, before.identity, old, before.identity)); }
     catch (const std::exception&) { rejected = true; }
     require(rejected, "Same-content path replacement must be rejected");
+    require(!media::scan(root / ".." / root.filename()).complete(), "Parent traversal accepted");
+    const auto nested = root / "real-directory";
+    fs::create_directory(nested);
+    fs::create_directory(nested / "subdirectory");
+    write(nested / "subdirectory" / "item.jpg", "content");
+    std::error_code dir_link_error;
+    fs::create_directory_symlink(nested, root / "dir-link", dir_link_error);
+    if (!dir_link_error) {
+        require(!media::scan(root / "dir-link" / "subdirectory").complete(),
+                "Ancestor symlink root accepted");
+        bool ancestor_rejected = false;
+        try { static_cast<void>(media::fingerprint(root / "dir-link" / "subdirectory" / "item.jpg")); }
+        catch (const std::exception&) { ancestor_rejected = true; }
+        require(ancestor_rejected, "Ancestor symlink file accepted");
+    } else std::cout << "Directory symlink fixture unavailable: " << dir_link_error.message() << '\\n';
     fs::create_directory(root / "occupied.jpg");
     require(!media::plan_renames({{a, "occupied.jpg"}}).valid(), "Directory collision");
     std::error_code ec;
@@ -119,6 +134,10 @@ void edge_cases(const fs::path& root) {
         require(link_rejected, "Symlink fingerprint accepted");
     } else std::cout << "Symlink fixture unavailable: " << ec.message() << '\n';
 #ifdef _WIN32
+    bool stream_rejected = false;
+    try { static_cast<void>(media::fingerprint(fs::path(a.native() + L":hidden"))); }
+    catch (const std::exception&) { stream_rejected = true; }
+    require(stream_rejected, "Alternate stream path accepted");
     const auto raw = CreateFileW(a.c_str(), GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
     require(raw != INVALID_HANDLE_VALUE, "Exclusive fixture open failed");
     bool busy_rejected = false;

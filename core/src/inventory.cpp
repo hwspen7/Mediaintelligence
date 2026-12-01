@@ -1,4 +1,5 @@
 #include "media/inventory.hpp"
+#include "media/path_policy.hpp"
 #include <algorithm>
 #include <array>
 #include <string_view>
@@ -57,14 +58,12 @@ MediaKind classify(const fs::path& path) {
 Inventory scan(const fs::path& root, std::stop_token stop) {
     Inventory inventory;
     std::error_code ec;
-    const auto absolute = fs::absolute(root, ec);
-    if (ec) { issue(inventory, root, ec); return inventory; }
-    const auto root_status = fs::symlink_status(absolute, ec);
-    if (ec) { issue(inventory, absolute, ec); return inventory; }
-    const bool root_link = is_link(absolute, root_status, ec);
-    if (ec) { issue(inventory, absolute, ec); return inventory; }
-    if (root_link || !fs::is_directory(root_status)) {
-        inventory.issues.push_back({absolute, "Root must be a real directory."});
+    fs::path absolute;
+    try {
+        absolute = checked_absolute_path(root);
+        require_real_directory_chain(absolute);
+    } catch (const std::exception& error) {
+        inventory.issues.push_back({root, error.what()});
         return inventory;
     }
 
@@ -73,12 +72,9 @@ Inventory scan(const fs::path& root, std::stop_token stop) {
         if (stop.stop_requested()) { inventory.cancelled = true; break; }
         auto directory = std::move(pending.back());
         pending.pop_back();
-        const auto status = fs::symlink_status(directory, ec);
-        if (ec) { issue(inventory, directory, ec); continue; }
-        const bool link = is_link(directory, status, ec);
-        if (ec) { issue(inventory, directory, ec); continue; }
-        if (link || !fs::is_directory(status)) {
-            inventory.issues.push_back({directory, "Directory changed during scan."});
+        try { require_real_directory_chain(directory); }
+        catch (const std::exception& error) {
+            inventory.issues.push_back({directory, error.what()});
             continue;
         }
         fs::directory_iterator it(directory, ec), end;

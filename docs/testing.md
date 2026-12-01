@@ -9,7 +9,7 @@ Every native change is compiled with warnings treated as errors on Windows and L
 | Runtime | 8192 indexed tasks, exactly-once dispatch, worker budget, cancellation, injected worker exception, empty workload |
 | Exact recognition | 512 files in 128 directories, equal-size negatives, cross-extension copies, deterministic serial and parallel results |
 | File identity | Replacement by a different file containing identical bytes |
-| File access | Locked file on Windows, FIFO on Linux, symbolic links where supported |
+| File access | Locked file and alternate stream path rejection on Windows, FIFO on Linux, direct and ancestor symbolic links where supported, parent traversal rejection |
 | Rename planning | Existing directory, invalid names, case collisions, stale identity, hardlink aliases |
 | Windows transaction | Normal rename, existing destination, journal collision, stale source, hardlinks |
 | Process interruption | Child process exits immediately after durable intent and immediately after rename; parent verifies journal classification and preserved content |

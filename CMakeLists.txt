@@ -14,6 +14,7 @@ add_library(media_core STATIC
   core/src/rename_plan.cpp
   core/src/parallel.cpp
   core/src/transaction.cpp
+  core/src/path_policy.cpp
 )
 target_include_directories(media_core PUBLIC core/include)
 target_link_libraries(media_core PRIVATE Threads::Threads)

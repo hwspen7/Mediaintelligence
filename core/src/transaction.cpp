@@ -1,4 +1,5 @@
 #include "media/transaction.hpp"
+#include "media/path_policy.hpp"
 #include <algorithm>
 #include <array>
 #include <charconv>
@@ -58,7 +59,7 @@ bool path_equal(const fs::path& a, const fs::path& b) {
     return CompareStringOrdinal(a.c_str(), -1, b.c_str(), -1, TRUE) == CSTR_EQUAL;
 }
 fs::path safe_absolute(const fs::path& input) {
-    const auto path = fs::absolute(input).lexically_normal();
+    const auto path = checked_absolute_path(input);
     const auto drive = path.root_name().native();
     if (drive.size() != 2 || drive[1] != L':' ||
         !((drive[0] >= L'A' && drive[0] <= L'Z') || (drive[0] >= L'a' && drive[0] <= L'z')) ||
@@ -182,7 +183,7 @@ RenameEntry decode(const fs::path& journal, const std::string& data) {
     if (encode(entry) != data) throw std::runtime_error("Noncanonical intent");
     return entry;
 }
-void write_intent(const fs::path& path, const std::string& content) {
+Handle write_intent(const fs::path& path, const std::string& content) {
     auto h = opened(CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
         FILE_ATTRIBUTE_NORMAL | FILE_FLAG_WRITE_THROUGH, nullptr), "Create exclusive intent");
     DWORD count{};
@@ -190,6 +191,7 @@ void write_intent(const fs::path& path, const std::string& content) {
         fail_os("Write intent");
     if (count != content.size()) throw std::runtime_error("Short intent write");
     if (!FlushFileBuffers(h.value)) fail_os("Flush intent");
+    return h;
 }
 std::string read_intent(const fs::path& path) {
     FileReader reader(path);
@@ -247,7 +249,8 @@ void execute_journaled_rename(const RenameEntry& input, const fs::path& journal_
         throw std::runtime_error("Source changed since preview");
     if (locate(entry.destination, entry.identity, false) != Location::absent)
         throw std::runtime_error("Destination is not absent");
-    write_intent(journal, encode(entry));
+    const auto intent = write_intent(journal, encode(entry));
+    static_cast<void>(intent);
     if (hook) hook(RenameCheckpoint::intent_flushed);
     const auto name = entry.destination.native();
     const auto bytes = name.size() * sizeof(wchar_t);

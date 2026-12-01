@@ -1,4 +1,5 @@
 #include "media/rename_plan.hpp"
+#include "media/path_policy.hpp"
 #include <algorithm>
 #include <set>
 #include <string_view>
@@ -27,21 +28,7 @@ struct PathLess {
 #endif
     }
 };
-bool unsafe_parent(const fs::path& path) {
-    for (auto current = path; !current.empty();) {
-        std::error_code ec;
-        const auto status = fs::symlink_status(current, ec);
-        if (ec || fs::is_symlink(status) || !fs::is_directory(status)) return true;
-#ifdef _WIN32
-        const auto attr = GetFileAttributesW(current.c_str());
-        if (attr == INVALID_FILE_ATTRIBUTES || (attr & FILE_ATTRIBUTE_REPARSE_POINT)) return true;
-#endif
-        const auto parent = current.parent_path();
-        if (parent == current) break;
-        current = parent;
-    }
-    return false;
-}
+
 }
 
 bool valid_windows_filename(const fs::path& filename) {
@@ -71,9 +58,9 @@ RenamePlan plan_renames(const std::vector<RenameRequest>& requests) {
         try {
             if (!valid_windows_filename(request.filename))
                 throw std::runtime_error("Invalid Windows filename");
-            const auto source = fs::absolute(request.source).lexically_normal();
+            const auto source = checked_absolute_path(request.source);
             const auto parent = source.parent_path();
-            if (unsafe_parent(parent)) throw std::runtime_error("Unsafe or inaccessible parent");
+            require_real_directory_chain(parent);
             const auto destination = parent / request.filename;
             if (source.extension() != destination.extension())
                 throw std::runtime_error("Changing file extensions is not supported");
