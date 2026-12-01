@@ -15,3 +15,17 @@ The initial restricted-token CI exposed ERROR_ACCESS_DENIED while setting the ma
 The token adjustment-right fix resolved the access-denied initialization step, but Windows CI then timed out launching the worker. Two explicit inherited event handles (modify-state only) now distinguish entry into main from completed identity/policy/IPC initialization. The parent verifies acknowledgement before accepting an output and reports the stage on timeout. This is diagnostic telemetry from a digest-pinned worker, not an authentication mechanism or proof of isolation. The abnormal worker's timeout must occur after acknowledgement; unrelated launch failures cannot satisfy that fixture. No unprotected fallback is introduced.
 
 Startup diagnostic CI localized the timeout to before worker main. The MSVC worker and abnormal-worker fixture now use the Windows subsystem with the standard static CRT main startup entry, and the launcher requests a detached process rather than CREATE_NO_WINDOW. These workers require no console handles. Unexpected initial suspend counts fail closed. This is a targeted console/loader compatibility change, not a confirmed root cause until Windows execution succeeds. Token restrictions, job limits, handle allowlist and runtime policy checks remain mandatory.
+
+## Explicit AppContainer isolation
+
+The IPC controller now exposes an opt-in no-capability AppContainer policy.
+A fresh random profile is created for each invocation, a digest-verified
+worker copy is staged in that profile, and the parent checks the actual
+AppContainer SID and empty capability list before resuming the child.
+The worker independently checks its token before interpreting media. All
+previous handle allowlists, timeouts, memory limits, CRC and nonce checks
+remain in force. An isolation setup error fails the request, never falls
+back to a restricted token. The existing restricted-token default is
+retained until the stricter mode is qualified on supported installations.
+A profile is removed after execution; crash-time profile cleanup and
+independent read/network denial qualification are release gates.

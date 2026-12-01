@@ -44,3 +44,9 @@ of permission to mutate media.
 
 These are release criteria, not completed test results. Keep user-facing
 mutation entrypoints disabled while any applicable safety gate remains open.
+
+The read-only recovery inventory distinguishes authenticated claimed-only
+receipts, completed receipts awaiting enrollment, and the independently
+anchored prefix. It does not perform recovery or classify an ambiguous
+claim as safely completed. Independent anchor storage, claimed-receipt
+resolution and real power interruption qualification remain release gates.

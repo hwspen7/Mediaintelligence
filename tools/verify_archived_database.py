@@ -1,5 +1,6 @@
 """Qualify a closed archived database using a disposable copy, never in place."""
 import argparse
+from contextlib import closing
 import hashlib
 import json
 import os
@@ -29,7 +30,7 @@ def row_evidence(path):
     # Immutable mode is valid only on our offline private copy, never on a
     # live database. The CLI has exited and closed all SQLite handles.
     sidecar_free(path)
-    with sqlite3.connect(path.as_uri() + "?mode=ro&immutable=1", uri=True) as db:
+    with closing(sqlite3.connect(path.as_uri() + "?mode=ro&immutable=1", uri=True)) as db:
         db.execute("PRAGMA trusted_schema=OFF")
         application = db.execute("PRAGMA application_id").fetchone()[0]
         version = db.execute("PRAGMA user_version").fetchone()[0]

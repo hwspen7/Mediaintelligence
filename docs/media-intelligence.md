@@ -25,3 +25,24 @@ The CLI connects the native visual engine to the private workspace, bounded sour
 The signed NuGet Linux SDK may omit the SONAME symlink. Provisioning reads the ELF dynamic metadata with readelf and restores only the validated runtime alias within the isolated SDK; mismatched binaries fail closed. Windows native ONNX parity passed on the six-photo fixture for both pooled models. For the pinned HNSWlib source, the adapter uses explicit random-level insertion under its own mutex instead of the unused deleted-node replacement path that triggered MSVC C4701. No compiler warning is disabled. Size publication is atomic. These changes require fresh platform verification; earlier passing results do not imply the newest revision has passed.
 
 The MSVC C4701 warning persisted even with explicit-level insertion, because the compiler diagnoses the upstream replacement function when instantiating the class. CMake now copies the pinned header directory into the build tree and initializes the single known local declaration in that copy. The source match must occur exactly once; no warning suppression or upstream checkout mutation is used.
+
+## Native pixel-to-embedding and video sampling
+
+The native pixel visitor holds the source handle and decode memory
+reservation through feature extraction. CPU embeddings use an explicit,
+versioned exact area-integrating RGB8-to-NCHW normalization profile; it
+is not silently equivalent to Pillow's antialiased resize. Embedding
+cache entries bind model digest, preprocessing profile, geometry and
+decoded pixels. The normalized vectors are returned under a common
+model/preprocessing comparison key. Accuracy calibration remains required.
+
+The Windows video worker uses Media Foundation for CPU H.264 inside ISO
+BMFF, passing a single inherited read-only file handle to a bounded
+IStream instead of loading whole media files or passing source paths.
+The controller supports 1 s and 5 s sample periods, maximum 2048 samples,
+a 16 GiB source cap, finite process budget and explicit timeout. Timestamp
+and geometry fields are validated separately from IPC framing. Unsupported
+formats, errors and incomplete read loops are rejected rather than
+returned as complete. This is a first native codec path: independent
+real-video decoder/accuracy tests, broader formats, audio, rotation metadata,
+variable-rate/speed alignment and strict isolation qualification remain open.

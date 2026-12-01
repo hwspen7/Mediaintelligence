@@ -47,9 +47,22 @@ jobs:
           else
             cli=build/native/media_cli
           fi
-          python tools/verify_archived_database.py "$cli" build/historical.sqlite build/archive-evidence
+          python - "$cli" <<'PY'
+          import shutil
+          import subprocess
+          import sys
+          import tempfile
+          from pathlib import Path
+          with tempfile.TemporaryDirectory(prefix="media-archive-ci-") as scratch:
+              subprocess.run([sys.executable, "tools/verify_archived_database.py",
+                              sys.argv[1], "build/historical.sqlite", scratch], check=True)
+              reports = list(Path(scratch).glob("media-archive-check-*/report.json"))
+              if len(reports) != 1:
+                  raise RuntimeError("Missing archive evidence")
+              shutil.copyfile(reports[0], "build/archive-evidence/report.json")
+          PY
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: archived-db-${{ matrix.os }}
-          path: build/archive-evidence/media-archive-check-*/report.json
+          path: build/archive-evidence/report.json
           if-no-files-found: error

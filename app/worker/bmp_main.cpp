@@ -37,6 +37,15 @@ bool restricted_identity(){
     if(!IsValidSid(sid)||!*GetSidSubAuthorityCount(sid))return false;
     const auto rid=*GetSidSubAuthority(sid,static_cast<DWORD>(*GetSidSubAuthorityCount(sid)-1));
     if(rid>SECURITY_MANDATORY_LOW_RID)return false;
+    DWORD container{};
+    if(!GetTokenInformation(token,TokenIsAppContainer,&container,sizeof(container),&size))return false;
+    if(container){
+        size=0;GetTokenInformation(token,TokenCapabilities,nullptr,0,&size);
+        if(!size||size>65536)return false;
+        storage.resize(size);
+        if(!GetTokenInformation(token,TokenCapabilities,storage.data(),size,&size))return false;
+        return reinterpret_cast<const TOKEN_GROUPS*>(storage.data())->GroupCount==0;
+    }
     // IsTokenRestricted tests the restricting-SID list, not removed
     // privileges. Validate the actual privilege reduction instead.
     size=0;GetTokenInformation(token,TokenPrivileges,nullptr,0,&size);

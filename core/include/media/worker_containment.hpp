@@ -3,9 +3,11 @@
 #include <chrono>
 
 namespace media {
+enum class WorkerIsolation { restricted_token, app_container };
 struct WorkerLimits {
     std::size_t memory_bytes=256*1024*1024;
     std::uint32_t timeout_ms=30000;
+    WorkerIsolation isolation=WorkerIsolation::restricted_token;
 };
 enum class WorkerOutcome { exited, timed_out, cancelled };
 struct WorkerResult {

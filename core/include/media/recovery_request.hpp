@@ -59,6 +59,18 @@ void verify_operation_chain(const std::filesystem::path& directory,const Evidenc
     const EvidenceAnchor& previous,const std::string& request_id);
 // A completed operation and a completed history append are distinct states.
 // Never retry the file mutation when the receipt exists but enrollment fails.
+// Startup inspection under the mutation gate. A claimed receipt never
+// authorizes automatic replay. A verified anchor is supplied independently.
+struct RecoveryInventory {
+    std::vector<OperationEvidence> unresolved_claims;
+    std::vector<OperationEvidence> pending_enrollment;
+    std::size_t anchored_count{};
+    [[nodiscard]] bool requires_review() const noexcept{
+        return !unresolved_claims.empty()||!pending_enrollment.empty();
+    }
+};
+[[nodiscard]] RecoveryInventory inspect_recovery_inventory(const std::filesystem::path& directory,
+    const EvidenceAnchor& expected);
 struct RecordedOperation {
     bool enrolled{};
     EvidenceAnchor anchor;

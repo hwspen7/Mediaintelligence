@@ -13,6 +13,8 @@
 #include <windows.h>
 #include <bcrypt.h>
 #include <sddl.h>
+#include <userenv.h>
+#include <objbase.h>
 #endif
 namespace media {
 #ifdef _WIN32
@@ -43,6 +45,62 @@ void make_decoder_token(Handle& restricted){
     label.Label.Sid=sid;label.Label.Attributes=SE_GROUP_INTEGRITY;
     if(!SetTokenInformation(restricted.value,TokenIntegrityLevel,&label,
         static_cast<DWORD>(sizeof(label)+GetLengthSid(sid))))fail("Set decoder integrity");
+}
+// Unique, no-capability profile. Stage a verified copy inside the profile
+// instead of granting the sandbox access to the original installation tree.
+struct ContainerProfile {
+    std::wstring name;
+    PSID sid{};
+    std::filesystem::path directory;
+    ~ContainerProfile(){
+        if(sid){FreeSid(sid);static_cast<void>(DeleteAppContainerProfile(name.c_str()));}
+    }
+    void create(std::span<const std::byte> nonce){
+        name=L"MediaIntelligence.Decoder.";
+        constexpr wchar_t digits[]=L"0123456789abcdef";
+        for(auto byte:nonce){
+            const auto n=std::to_integer<unsigned>(byte);
+            name.push_back(digits[n>>4]);name.push_back(digits[n&15]);
+        }
+        if(FAILED(CreateAppContainerProfile(name.c_str(),name.c_str(),L"Isolated media decoder",nullptr,0,&sid)))
+            throw std::runtime_error("Create isolated decoder profile failed");
+        LPWSTR sid_text{};
+        if(!ConvertSidToStringSidW(sid,&sid_text))fail("Convert decoder profile SID");
+        struct Local{LPWSTR value;~Local(){LocalFree(value);}} text{sid_text};
+        LPWSTR path{};
+        const auto hr=GetAppContainerFolderPath(sid_text,&path);
+        struct TaskMemory{LPWSTR value;~TaskMemory(){CoTaskMemFree(value);}} memory{path};
+        if(FAILED(hr)||!path)throw std::runtime_error("Locate isolated decoder profile failed");
+        directory=std::filesystem::path(path);
+    }
+    void cleanup(){
+        if(!sid)return;
+        const auto hr=DeleteAppContainerProfile(name.c_str());
+        if(FAILED(hr))throw std::runtime_error("Remove isolated decoder profile failed");
+        FreeSid(sid);sid=nullptr;
+    }
+};
+void verify_container_process(HANDLE process,PSID expected_sid){
+    Handle token;
+    if(!OpenProcessToken(process,TOKEN_QUERY,&token.value))fail("Open isolated decoder token");
+    DWORD is_container{},length{};
+    if(!GetTokenInformation(token.value,TokenIsAppContainer,&is_container,sizeof(is_container),&length)||!is_container)
+        throw std::runtime_error("Decoder process is not an AppContainer");
+    GetTokenInformation(token.value,TokenAppContainerSid,nullptr,0,&length);
+    if(!length||length>4096)throw std::runtime_error("Invalid decoder container SID extent");
+    std::vector<std::byte> storage(length);
+    if(!GetTokenInformation(token.value,TokenAppContainerSid,storage.data(),length,&length))
+        fail("Read isolated decoder SID");
+    const auto* info=reinterpret_cast<const TOKEN_APPCONTAINER_INFORMATION*>(storage.data());
+    if(!info->TokenAppContainer||!EqualSid(info->TokenAppContainer,expected_sid))
+        throw std::runtime_error("Decoder AppContainer identity mismatch");
+    length=0;GetTokenInformation(token.value,TokenCapabilities,nullptr,0,&length);
+    if(!length||length>65536)throw std::runtime_error("Invalid capability extent");
+    storage.resize(length);
+    if(!GetTokenInformation(token.value,TokenCapabilities,storage.data(),length,&length))
+        fail("Read isolated decoder capabilities");
+    if(reinterpret_cast<const TOKEN_GROUPS*>(storage.data())->GroupCount!=0)
+        throw std::runtime_error("Unexpected decoder capabilities");
 }
 std::wstring clean_environment(const std::filesystem::path& work){
     wchar_t windows[MAX_PATH+1]{};
@@ -83,6 +141,20 @@ std::vector<std::byte> exchange_worker(const std::filesystem::path& executable,
     std::array<std::byte,request_nonce_bytes> nonce{};
     if(BCryptGenRandom(nullptr,reinterpret_cast<PUCHAR>(nonce.data()),static_cast<ULONG>(nonce.size()),BCRYPT_USE_SYSTEM_PREFERRED_RNG)!=0)
         throw std::runtime_error("Generate decoder request nonce failed");
+    ContainerProfile profile;
+    std::unique_ptr<FileReader> staged_reader;
+    auto launch_exe=exe,launch_work=work;
+    const bool isolated=limits.isolation==WorkerIsolation::app_container;
+    if(!isolated&&limits.isolation!=WorkerIsolation::restricted_token)throw std::invalid_argument("Unknown isolation policy");
+    if(isolated){
+        profile.create(nonce);
+        launch_work=profile.directory;
+        launch_exe=launch_work/L"media-decoder.exe";
+        if(!CopyFileW(exe.c_str(),launch_exe.c_str(),TRUE))fail("Stage isolated decoder");
+        staged_reader=std::make_unique<FileReader>(launch_exe);
+        const auto stage=verify_artifact(launch_exe,expected,stop);
+        if(staged_reader->identity()!=stage.identity)throw std::runtime_error("Staged decoder changed");
+    }
     Handle source{CreateFileMappingW(INVALID_HANDLE_VALUE,nullptr,PAGE_READWRITE,0,
         static_cast<DWORD>(request_size),nullptr)};
     Handle target{CreateFileMappingW(INVALID_HANDLE_VALUE,nullptr,PAGE_READWRITE,0,
@@ -109,15 +181,21 @@ std::vector<std::byte> exchange_worker(const std::filesystem::path& executable,
             EVENT_MODIFY_STATE,TRUE,0))fail("Create decoder startup diagnostic events");
     HANDLE handles[]{child_input.value,child_output.value,child_entered.value,child_ready.value,reinterpret_cast<HANDLE>(source_handle)};
     SIZE_T attribute_size{};
-    InitializeProcThreadAttributeList(nullptr,1,0,&attribute_size);
+    InitializeProcThreadAttributeList(nullptr,isolated?2u:1u,0,&attribute_size);
     if(!attribute_size)fail("Size decoder handle list");
     Attributes attributes;
     attributes.storage.resize(attribute_size);
     auto* list=reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(attributes.storage.data());
-    if(!InitializeProcThreadAttributeList(list,1,0,&attribute_size))fail("Initialize decoder handle list");
+    if(!InitializeProcThreadAttributeList(list,isolated?2u:1u,0,&attribute_size))fail("Initialize decoder handle list");
     attributes.value=list;
     if(!UpdateProcThreadAttribute(list,0,PROC_THREAD_ATTRIBUTE_HANDLE_LIST,handles,sizeof(HANDLE)*(source_handle?5u:4u),
         nullptr,nullptr))fail("Restrict inherited handles");
+    SECURITY_CAPABILITIES capabilities{};
+    if(isolated){
+        capabilities.AppContainerSid=profile.sid;
+        if(!UpdateProcThreadAttribute(list,0,PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES,
+            &capabilities,sizeof(capabilities),nullptr,nullptr))fail("Configure isolated decoder identity");
+    }
     Handle job{CreateJobObjectW(nullptr,nullptr)};
     if(!job.value)fail("Create decoder job");
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION info{};
@@ -130,7 +208,7 @@ std::vector<std::byte> exchange_worker(const std::filesystem::path& executable,
     Handle cancelled{CreateEventW(nullptr,TRUE,FALSE,nullptr)};
     if(!cancelled.value)fail("Create decoder cancellation event");
     std::stop_callback callback(stop,[&]{static_cast<void>(SetEvent(cancelled.value));});
-    std::wstring command=L"\""+exe.native()+L"\" "+
+    std::wstring command=L"\""+launch_exe.native()+L"\" "+
         std::to_wstring(reinterpret_cast<std::uintptr_t>(child_input.value))+L" "+
         std::to_wstring(request_size)+L" "+
         std::to_wstring(reinterpret_cast<std::uintptr_t>(child_output.value))+L" "+
@@ -141,13 +219,19 @@ std::vector<std::byte> exchange_worker(const std::filesystem::path& executable,
     startup.StartupInfo.cb=sizeof(startup);
     startup.lpAttributeList=list;
     PROCESS_INFORMATION pi{};
-    auto environment=clean_environment(work);
+    auto environment=clean_environment(launch_work);
     Handle restricted;
-    make_decoder_token(restricted);
-    if(!CreateProcessAsUserW(restricted.value,exe.c_str(),command.data(),nullptr,nullptr,TRUE,
-        EXTENDED_STARTUPINFO_PRESENT|CREATE_SUSPENDED|DETACHED_PROCESS|CREATE_UNICODE_ENVIRONMENT,
-        environment.data(),work.c_str(),
-        &startup.StartupInfo,&pi))fail("Create decoder worker");
+    constexpr DWORD flags=EXTENDED_STARTUPINFO_PRESENT|CREATE_SUSPENDED|DETACHED_PROCESS|CREATE_UNICODE_ENVIRONMENT;
+    if(isolated){
+        if(!CreateProcessW(launch_exe.c_str(),command.data(),nullptr,nullptr,TRUE,flags,
+            environment.data(),launch_work.c_str(),&startup.StartupInfo,&pi))
+            fail("Create AppContainer decoder");
+    }else{
+        make_decoder_token(restricted);
+        if(!CreateProcessAsUserW(restricted.value,launch_exe.c_str(),command.data(),nullptr,nullptr,TRUE,
+            flags,environment.data(),launch_work.c_str(),&startup.StartupInfo,&pi))
+            fail("Create decoder worker");
+    }
     Handle process{pi.hProcess},thread{pi.hThread};
     if(!AssignProcessToJobObject(job.value,process.value)){
         const auto error=GetLastError();
@@ -155,6 +239,7 @@ std::vector<std::byte> exchange_worker(const std::filesystem::path& executable,
         WaitForSingleObject(process.value,5000);
         fail("Assign decoder job",error);
     }
+    if(isolated)verify_container_process(process.value,profile.sid);
     const auto suspend_count=ResumeThread(thread.value);
     if(suspend_count==static_cast<DWORD>(-1))fail("Resume decoder worker");
     if(suspend_count!=1)throw std::runtime_error("Unexpected decoder thread suspend count");
@@ -183,7 +268,9 @@ std::vector<std::byte> exchange_worker(const std::filesystem::path& executable,
         throw std::runtime_error("Decoder response does not match request");
     const auto payload=frame.subspan(request_nonce_bytes);
     if(payload.size()>output_limit+8)throw std::runtime_error("Worker response exceeds limit");
-    return {payload.begin(),payload.end()};
+    std::vector<std::byte> result(payload.begin(),payload.end());
+    if(isolated){staged_reader.reset();profile.cleanup();}
+    return result;
 #else
     static_cast<void>(executable);static_cast<void>(expected);static_cast<void>(workspace);
     static_cast<void>(request_kind);static_cast<void>(response_kind);static_cast<void>(source_handle);
@@ -194,14 +281,15 @@ std::vector<std::byte> exchange_worker(const std::filesystem::path& executable,
 DecodedImage decode_bmp_in_worker(const std::filesystem::path& executable,
     const ArtifactExpectation& expected,const std::filesystem::path& workspace,
     std::span<const std::byte> input,std::size_t output_limit,WorkerLimits limits,std::stop_token stop){
-    const auto frame=exchange_worker(executable,expected,workspace,input,output_limit,limits,stop,
+    auto frame=exchange_worker(executable,expected,workspace,input,output_limit,limits,stop,
         bmp_request_kind,rgb_frame_kind);
     if(frame.size()<8)throw std::runtime_error("Missing image response geometry");
     const auto w=wire_read(frame,0),h=wire_read(frame,4);
     const auto bytes=frame.size()-8;
     if(!w||!h||w>8192||h>8192||static_cast<std::uint64_t>(w)*h*3!=bytes||bytes>output_limit)
         throw std::runtime_error("Invalid decoder response");
-    return {{w,h,bytes},std::vector<std::byte>(frame.begin()+8,frame.end())};
+    frame.erase(frame.begin(),frame.begin()+8);
+    return {{w,h,bytes},std::move(frame)};
 }
 VideoObservation observe_video(const std::filesystem::path& worker,const ArtifactExpectation& artifact,
     const std::filesystem::path& workspace,const std::filesystem::path& source,unsigned period,

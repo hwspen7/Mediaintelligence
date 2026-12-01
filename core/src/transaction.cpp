@@ -1331,6 +1331,34 @@ std::vector<OperationEvidence> pending_operation_evidence(const fs::path& input,
     throw std::runtime_error("Authenticated evidence history requires Windows");
 #endif
 }
+RecoveryInventory inspect_recovery_inventory(const fs::path& input,const EvidenceAnchor& expected){
+#ifdef _WIN32
+    const NativeMutationGuard guard;
+    const auto directory=checked_absolute_path(input);
+    const auto locks=lock_parents(directory);
+    verify_private_workspace(directory);
+    const auto enrolled=verify_chain_locked(directory,expected);
+    RecoveryInventory result;
+    result.anchored_count=enrolled.size();
+    result.pending_enrollment=pending_locked(directory,enrolled);
+    std::size_t claims{};
+    for(const auto& entry:fs::directory_iterator(directory)){
+        if(entry.path().extension()!=".media-claim")continue;
+        if(++claims>evidence_limit)throw std::runtime_error("Recovery inventory capacity exceeded");
+        const auto id=entry.path().stem().string();
+        const auto evidence=inspect_operation_evidence(directory,id);
+        if(evidence.state==RecoveryReceiptState::invalid||evidence.state==RecoveryReceiptState::missing)
+            throw std::runtime_error("Invalid recovery claim");
+        if(evidence.state==RecoveryReceiptState::claimed)result.unresolved_claims.push_back(evidence);
+    }
+    std::ranges::sort(result.unresolved_claims,{},&OperationEvidence::request_id);
+    std::ranges::sort(result.pending_enrollment,{},&OperationEvidence::request_id);
+    return result;
+#else
+    static_cast<void>(input);static_cast<void>(expected);
+    throw std::runtime_error("Authenticated recovery inventory requires Windows");
+#endif
+}
 EvidenceAnchor reconcile_operation_tail(const fs::path& input,const EvidenceAnchor& previous,const std::string& id){
 #ifdef _WIN32
     const NativeMutationGuard guard;
