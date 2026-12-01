@@ -1116,20 +1116,35 @@ ExternalDuplicateSummary FingerprintCache::refresh_external_duplicates(
             }
             finish();
         }
-        // Verify every staged identity again, including singleton candidates.
+        if(hook)hook(ExternalCheckpoint::before_commit,report.members);
+        // Compare a second complete namespace traversal against the staged
+        // candidate set. The transient index is created and removed inside
+        // this transaction; it is never part of the committed cache schema.
+        // Consuming each row also detects repeated observations.
+        execute(db,"CREATE UNIQUE INDEX media_external_recheck_path ON media_external_candidates(path)");
         {
-            Statement rows(db,"SELECT path,identity FROM media_external_candidates");
-            while(rows.step()==SQLITE_ROW){
+            Statement consume(db,"DELETE FROM media_external_candidates WHERE path=? AND identity=?");
+            std::uint64_t observed{};
+            const auto checked=scan_stream(root,[&](const MediaFile& file){
                 check_cancelled(stop);
-                FileReader reader(from_utf8(column_text(rows.value,0)));
-                if(identity_key(reader.identity())!=column_text(rows.value,1))
-                    throw std::runtime_error("Candidate changed before publication");
-            }
+                FileReader reader(file.path);
+                const auto id=reader.identity();
+                if(id.size!=file.size)throw std::runtime_error("File changed during final namespace traversal");
+                consume.bind(1,utf8(file.path));consume.bind(2,identity_key(id));
+                done(consume);
+                if(sqlite3_changes(db)!=1)throw std::runtime_error("New, repeated or changed path before publication");
+                consume.reset();
+                ++observed;
+                return true;
+            },stop);
+            if(checked.cancelled)throw Cancelled{};
+            if(!checked.complete()||observed!=report.files||
+               nonnegative_scalar(db,"SELECT count(*) FROM media_external_candidates")!=0)
+                throw std::runtime_error("Media namespace changed before publication");
         }
-        execute(db,"DELETE FROM media_external_candidates");
+        execute(db,"DROP INDEX media_external_recheck_path");
         Statement state(db,"INSERT OR REPLACE INTO media_external_state VALUES(1,?,?)");
         state.bind(1,static_cast<sqlite3_int64>(previous+1));state.bind(2,utf8(root));done(state);
-        if(hook)hook(ExternalCheckpoint::before_commit,report.members);
         verify_storage();
         require_storage_capacity(discover_storage(state_->path.parent_path()),0,64ull*1024*1024);
         check_cancelled(stop);transaction.commit();

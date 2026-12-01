@@ -62,6 +62,26 @@ int main(){
                 });
                 require(!failed.published&&read(cache,generation)==expected,"Failure published partial results");
             }
+            // Simulate concurrent namespace changes immediately before the
+            // final traversal. A previously published generation must survive.
+            const auto added=root/"late-add.jpg";
+            const auto extra=cache.refresh_external_duplicates(root,{},[&](auto at,std::uint64_t){
+                if(at==media::ExternalCheckpoint::before_commit)write(added,"same");
+            });
+            require(!extra.published&&read(cache,generation)==expected,"Late addition escaped final traversal");
+            fs::remove(added);
+            const auto deleted=root/"256.jpg";
+            const auto missing=cache.refresh_external_duplicates(root,{},[&](auto at,std::uint64_t){
+                if(at==media::ExternalCheckpoint::before_commit)fs::remove(deleted);
+            });
+            require(!missing.published&&read(cache,generation)==expected,"Late deletion escaped final traversal");
+            write(deleted,"256");
+            const auto changed=cache.refresh_external_duplicates(root,{},[&](auto at,std::uint64_t){
+                if(at==media::ExternalCheckpoint::before_commit)write(deleted,"changed-content");
+            });
+            require(!changed.published&&read(cache,generation)==expected,"Late change escaped final traversal");
+            write(deleted,"256");
+            cache.verify_database();
             std::stop_source stop;
             const auto cancelled=cache.refresh_external_duplicates(root,stop.get_token(),[&](auto at,std::uint64_t n){
                 if(at==media::ExternalCheckpoint::candidate_staged&&n==17)stop.request_stop();
