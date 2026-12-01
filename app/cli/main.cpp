@@ -4,6 +4,7 @@
 #include "media/rename_plan.hpp"
 #include "media/workspace_index.hpp"
 #include "media/image_intelligence.hpp"
+#include "media/video_intelligence.hpp"
 #include <iomanip>
 #include <charconv>
 #include <iostream>
@@ -78,13 +79,42 @@ int run(const std::vector<fs::path>& args) {
         std::cout<<"]}\n";
         return 0;
     }
-    if((args.size()==7&&args[0]=="image-compare")||(args.size()==4&&args[0]=="image-compare-bmp")){
+    if(args.size()==7&&(args[0]=="video-compare"||args[0]=="video-compare-appcontainer")){
+        const auto layout=media::open_workspace_layout(args[1]);
+        const media::ArtifactExpectation expected{unsigned_value(args[3]),args[4].string()};
+        media::WorkerLimits limits{256*1024*1024,120000};
+        if(args[0]=="video-compare-appcontainer")limits.isolation=media::WorkerIsolation::app_container;
+        // A sparse result is only diagnostic: short or offset clips can miss the
+        // five-second grid. Always perform the independent one-second review.
+        const auto a=media::observe_video(args[2],expected,layout.temporary,args[5],5000,limits);
+        const auto b=media::observe_video(args[2],expected,layout.temporary,args[6],5000,limits);
+        const auto coarse=media::compare_video(a,b,.97,1);
+        const auto dense_a=media::observe_video(args[2],expected,layout.temporary,args[5],1000,limits);
+        const auto dense_b=media::observe_video(args[2],expected,layout.temporary,args[6],1000,limits);
+        if(a.identity!=dense_a.identity||b.identity!=dense_b.identity)
+            throw std::runtime_error("Video identity changed between sampling passes");
+        const auto dense=media::compare_video(dense_a,dense_b,.97,3);
+        // Scores are candidate evidence, not a deletion or duplicate verdict.
+        std::cout<<std::setprecision(17)<<"{\"coarse_frames\":"<<coarse.alignment.frames
+            <<",\"dense_frames\":"<<dense.alignment.frames
+            <<",\"left_samples\":"<<dense_a.samples.size()
+            <<",\"right_samples\":"<<dense_b.samples.size()
+            <<",\"left_start_ms\":"<<dense.alignment.left_start*1000
+            <<",\"right_start_ms\":"<<dense.alignment.right_start*1000
+            <<",\"mean_similarity\":"<<dense.alignment.mean_similarity
+            <<",\"left_coverage\":"<<dense.left_coverage
+            <<",\"right_coverage\":"<<dense.right_coverage<<"}\n";
+        return 0;
+    }
+    if((args.size()==7&&(args[0]=="image-compare"||args[0]=="image-compare-appcontainer"))||(args.size()==4&&args[0]=="image-compare-bmp")){
         const bool isolated=args.size()==7;
         fs::path worker;
         media::ArtifactExpectation expected;
         if(isolated){worker=args[2];expected={unsigned_value(args[3]),args[4].string()};}
-        const auto left=media::observe_image(args[1],args[args.size()-2],worker,expected);
-        const auto right=media::observe_image(args[1],args.back(),worker,expected);
+        media::WorkerLimits limits{};
+        if(args[0]=="image-compare-appcontainer")limits.isolation=media::WorkerIsolation::app_container;
+        const auto left=media::observe_image(args[1],args[args.size()-2],worker,expected,{},limits);
+        const auto right=media::observe_image(args[1],args.back(),worker,expected,{},limits);
         const auto match=media::compare_images(left.signature,right.signature);
         std::cout<<std::setprecision(17)<<match.similarity<<' '<<match.left_region<<' '
             <<match.right_region<<' '<<match.quarter_turns<<' '
@@ -205,6 +235,9 @@ int run(const std::vector<fs::path>& args) {
     }
     std::cerr << "Usage:\n  media_cli scan <directory>\n"
               << "  media_cli image-compare <workspace> <worker> <worker-bytes> <worker-sha256> <left> <right>\n"
+              << "  media_cli image-compare-appcontainer <workspace> <worker> <worker-bytes> <worker-sha256> <left> <right>\n"
+              << "  media_cli video-compare <workspace> <worker> <worker-bytes> <worker-sha256> <left> <right>\n"
+              << "  media_cli video-compare-appcontainer <workspace> <worker> <worker-bytes> <worker-sha256> <left> <right>\n"
               << "  media_cli image-compare-bmp <workspace> <left> <right>\n"
               << "  media_cli verify-migration-fixture <workspace>\n"
               << "  media_cli storage-probe <directory>\n"
