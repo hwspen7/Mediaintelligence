@@ -38,6 +38,7 @@ bool mitigations_active(){
 }
 }
 int main(int argc,char** argv){
+    SetErrorMode(SEM_FAILCRITICALERRORS|SEM_NOGPFAULTERRORBOX|SEM_NOOPENFILEERRORBOX);
     try{
         if(argc!=5||!mitigations_active()||!SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32))return 2;
         if(GetEnvironmentVariableW(L"MEDIAINTELLIGENCE_TEST_SECRET",nullptr,0)!=0)return 2;

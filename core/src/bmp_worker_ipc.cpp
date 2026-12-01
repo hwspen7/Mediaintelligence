@@ -29,7 +29,8 @@ std::wstring clean_environment(const std::filesystem::path& work){
     if(!n||n>=std::size(windows))fail("Read Windows directory");
     // Sorted explicit Unicode environment. No inherited PATH, credentials,
     // application configuration, user profile or proxy variables.
-    std::wstring result=L"SystemRoot="+std::wstring(windows,n);
+    std::wstring result=L"PATH="+std::wstring(windows,n)+L"\\System32";
+    result.push_back(L'\0');result+=L"SystemRoot="+std::wstring(windows,n);
     result.push_back(L'\0');result+=L"TEMP="+work.native();
     result.push_back(L'\0');result+=L"TMP="+work.native();
     result.push_back(L'\0');result+=L"WINDIR="+std::wstring(windows,n);
@@ -140,7 +141,8 @@ DecodedImage decode_bmp_in_worker(const std::filesystem::path& executable,
     }
     if(wait!=WAIT_OBJECT_0+1)fail("Wait for decoder");
     DWORD code{};
-    if(!GetExitCodeProcess(process.value,&code)||code!=0)throw std::runtime_error("Decoder rejected input");
+    if(!GetExitCodeProcess(process.value,&code))fail("Read decoder exit code");
+    if(code!=0)throw std::runtime_error("Decoder exited with code "+std::to_string(code));
     if(stop.stop_requested())throw Cancelled{};
     const std::span<const std::byte> response(static_cast<const std::byte*>(out.value),response_size);
     const auto w=le(response,4),h=le(response,8),bytes=le(response,12);
