@@ -1,5 +1,6 @@
 #include "media/video_intelligence.hpp"
 #include "media/video_sampling_clock.hpp"
+#include "media/video_geometry.hpp"
 #include "media/binary_protocol.hpp"
 #include <iostream>
 #include <stdexcept>
@@ -9,6 +10,19 @@ template<class F>void reject(F f){try{f();}catch(const std::exception&){return;}
 }
 int main(){
     try{
+        const auto native_geometry=media::video_geometry(160,120);
+        const auto padded=media::video_output_geometry(160,128,{},native_geometry);
+        require(padded.visible==media::VideoRect{0,0,160,120},"H264 padded surface");
+        const auto explicit_crop=media::video_output_geometry(176,128,media::VideoRect{8,4,160,120},native_geometry);
+        require(explicit_crop.visible==media::VideoRect{8,4,160,120},"Explicit display aperture");
+        const auto coded=media::video_geometry(160,128,media::VideoRect{0,0,160,120});
+        require(media::video_output_geometry(160,120,{},coded).visible==native_geometry.visible,"Already cropped output");
+        reject([&]{static_cast<void>(media::video_geometry(160,128,media::VideoRect{0,9,160,120}));});
+        reject([&]{static_cast<void>(media::video_output_geometry(160,144,{},native_geometry));});
+        reject([&]{static_cast<void>(media::video_geometry(8192,8192));});
+        media::VideoGeometryGuard guard;
+        guard.observe(native_geometry);guard.observe(padded);guard.observe(explicit_crop);
+        reject([&]{guard.observe(media::video_geometry(320,240));});
         // Exercise the actual sampling clock on 120 frames at 10 fps,
         // with a 200 ms composition offset and an exclusive end boundary.
         for(const unsigned period:{1000u,5000u}){
