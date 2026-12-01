@@ -13,7 +13,7 @@ public:
     struct Point {std::uint32_t nominal_ms,actual_ms;};
     VideoSamplingClock(unsigned period,unsigned limit,std::uint64_t duration=0):
         period_(static_cast<std::uint64_t>(period)*10000),duration_(duration),limit_(limit){
-        if((period!=1000&&period!=5000)||!limit||limit>2048)
+        if((period!=250&&period!=1000&&period!=5000)||!limit||limit>2048)
             throw std::invalid_argument("Invalid video sampling clock policy");
     }
     std::optional<Point> observe(std::int64_t timestamp){
