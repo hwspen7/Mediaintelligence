@@ -1,4 +1,5 @@
 #include "media/fingerprint_cache.hpp"
+#include "media/private_workspace.hpp"
 #include <chrono>
 #include <cstdlib>
 #include <fstream>
@@ -51,7 +52,16 @@ void compare(const media::MediaSnapshot& a, const media::MediaSnapshot& b) {
                 "Crash changed committed index row");
     }
 }
-int run_child(const fs::path& sandbox, bool committed) {
+int run_child(const fs::path& sandbox, bool committed,bool external=false) {
+    if(external){
+        media::FingerprintCache cache(sandbox/"external-private"/"results.sqlite");
+        const auto result=cache.refresh_external_duplicates(sandbox/"external-library",{},
+            [&](media::ExternalCheckpoint point,std::uint64_t count){
+                if(!committed&&point==media::ExternalCheckpoint::candidate_staged&&count==257)std::_Exit(88);
+            });
+        if(committed&&result.published)std::_Exit(89);
+        return 3;
+    }
     media::FingerprintCache cache(sandbox / "index.sqlite");
     std::size_t staged = 0;
     const auto result = cache.refresh_inventory(sandbox / "library", {},
@@ -62,9 +72,9 @@ int run_child(const fs::path& sandbox, bool committed) {
     return 3;
 }
 #ifdef _WIN32
-unsigned child(const fs::path& exe, const fs::path& root, bool committed) {
+unsigned child(const fs::path& exe, const fs::path& root, bool committed,bool external=false) {
     std::wstring command = L"\"" + exe.native() + L"\" " +
-        (committed ? L"committed" : L"uncommitted") + L" \"" + root.native() + L"\"";
+        (external?(committed?L"external-committed":L"external-uncommitted"):(committed ? L"committed" : L"uncommitted")) + L" \"" + root.native() + L"\"";
     STARTUPINFOW info{};
     info.cb = sizeof(info);
     PROCESS_INFORMATION process{};
@@ -85,9 +95,9 @@ unsigned child(const fs::path& exe, const fs::path& root, bool committed) {
     return code;
 }
 #else
-unsigned child(const fs::path& exe, const fs::path& root, bool committed) {
+unsigned child(const fs::path& exe, const fs::path& root, bool committed,bool external=false) {
     const auto program = exe.string(), directory = root.string();
-    const char* mode = committed ? "committed" : "uncommitted";
+    const char* mode=external?(committed?"external-committed":"external-uncommitted"):(committed?"committed":"uncommitted");
     const auto pid = fork();
     if (pid < 0) throw std::runtime_error("fork failed");
     if (pid == 0) {
@@ -143,21 +153,67 @@ int run(const fs::path& exe) {
                 stable.removed == 0 && stable.unchanged == 640,
                 "Database did not recover to a consistent state");
     }
-    std::cout << "Database crash atomicity and committed durability tests passed.\n";
+    const auto external_root=sandbox.path/"external-library";
+    fs::create_directory(external_root);
+    const auto workspace=media::create_private_workspace(sandbox.path/"external-private");
+    const auto external_db=workspace/"results.sqlite";
+    for(int i=0;i<512;++i)write(external_root/(std::to_string(i)+".jpg"),"same");
+    std::uint64_t generation{};
+    {
+        media::FingerprintCache cache(external_db);
+        const auto result=cache.refresh_external_duplicates(external_root);
+        require(result.published&&result.groups==1&&result.members==512,"Initial external generation");
+        generation=result.generation;
+    }
+    for(int i=0;i<32;++i)write(external_root/("new-"+std::to_string(i)+".jpg"),"pair-"+std::to_string(i/2));
+    require(child(exe,sandbox.path,false,true)==88,"External crash checkpoint missed");
+    {
+        media::FingerprintCache cache(external_db);
+        media::ExternalCursor cursor{generation,{},{}};
+        std::size_t count{};
+        for(;;){
+            const auto page=cache.external_duplicates_page(cursor,37);
+            for(const auto& row:page.members){
+                require(row.path.filename().string().find("new-")==std::string::npos,"Uncommitted external member published");
+                ++count;
+            }
+            if(!page.has_more)break;
+            cursor=page.next;
+        }
+        require(count==512,"Crash lost committed external members");
+    }
+    require(child(exe,sandbox.path,true,true)==89,"Committed external exit checkpoint missed");
+    {
+        media::FingerprintCache cache(external_db);
+        const auto result=cache.external_duplicates_page({generation+1,{},{}},4096);
+        require(result.members.size()==544&&!result.has_more,"Committed external results lost");
+        bool stale=false;
+        try{static_cast<void>(cache.external_duplicates_page({generation,{},{}}));}
+        catch(const std::runtime_error&){stale=true;}
+        require(stale,"Old generation survived committed publication");
+        cache.verify_database();
+    }
+    std::cout << "Database and external result crash atomicity and committed durability tests passed.\n";
     return 0;
 }
 }
 #ifdef _WIN32
 int wmain(int argc, wchar_t** argv) {
     try {
-        if (argc == 3) return run_child(fs::path(argv[2]), std::wstring(argv[1]) == L"committed");
+        if (argc == 3) {
+            const std::wstring mode(argv[1]);
+            return run_child(fs::path(argv[2]),mode==L"committed"||mode==L"external-committed",mode.starts_with(L"external-"));
+        }
         return run(fs::absolute(argv[0]));
     } catch (const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }
 }
 #else
 int main(int argc, char** argv) {
     try {
-        if (argc == 3) return run_child(fs::path(argv[2]), std::string(argv[1]) == "committed");
+        if (argc == 3) {
+            const std::string mode(argv[1]);
+            return run_child(fs::path(argv[2]),mode=="committed"||mode=="external-committed",mode.starts_with("external-"));
+        }
         return run(fs::absolute(argv[0]));
     } catch (const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }
 }

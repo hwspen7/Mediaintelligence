@@ -31,7 +31,7 @@ Mutations remain internal. The worker mechanism is resource containment, not a h
 | --- | --- | --- |
 | External memory | Disk-backed exact grouping and generation-bound result pages | Million-file external path, parallel pipeline and disk quota |
 | Data consistency | Atomic duplicate result publication, rollback and stale cursor rejection | Filesystem snapshot semantics and multi-process stress |
-| Fault injection | External candidate, member and pre-commit failure checkpoints | System-call and process-kill tests for this path |
+| Fault injection | External candidate, member and pre-commit failure checkpoints, page-capacity and independent abrupt process-exit fixtures | Physical disk fault and systematic native system-call failure injection |
 | Deterministic execution | Stable digest/path traversal and object-key paging | Cross-platform ordering and numeric inference reproducibility |
 | Backpressure | Bounded cancellable FIFO in external scan pipeline | Weighted bytes, multi-worker stage scheduling |
 | Binary protocol | Bounded little-endian framed RGB response and CRC32C, parser fuzzing | Request framing and authenticated protocol for untrusted transport |

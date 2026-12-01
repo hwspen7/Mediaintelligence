@@ -75,6 +75,18 @@ int main(){
             require(read(cache,next.generation)==expected,"Repeated result differs");
             cache.verify_database();
         }
+        {
+            media::FingerprintCache limited(work/"limited.sqlite");
+            const auto pages=limited.database_usage().allocated_pages;
+            static_cast<void>(limited.set_database_page_limit(pages));
+            const auto failed=limited.refresh_external_duplicates(root);
+            require(!failed.published&&!failed.issues.empty(),"External allocation ceiling ignored");
+            reject([&]{static_cast<void>(limited.external_duplicates_page({1,{},{}}));});
+            static_cast<void>(limited.set_database_page_limit(pages+4096));
+            const auto recovered=limited.refresh_external_duplicates(root);
+            require(recovered.published&&recovered.generation==1&&read(limited,1)==expected,
+                "External recovery after capacity error failed");
+        }
         std::cout<<"Disk-backed exact groups, paging, failure rollback and determinism passed.\n";
         return 0;
     }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
