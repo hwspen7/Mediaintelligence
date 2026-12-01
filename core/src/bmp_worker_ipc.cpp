@@ -142,7 +142,7 @@ DecodedImage decode_bmp_in_worker(const std::filesystem::path& executable,
     Handle restricted;
     make_decoder_token(restricted);
     if(!CreateProcessAsUserW(restricted.value,exe.c_str(),command.data(),nullptr,nullptr,TRUE,
-        EXTENDED_STARTUPINFO_PRESENT|CREATE_SUSPENDED|CREATE_NO_WINDOW|CREATE_UNICODE_ENVIRONMENT,
+        EXTENDED_STARTUPINFO_PRESENT|CREATE_SUSPENDED|DETACHED_PROCESS|CREATE_UNICODE_ENVIRONMENT,
         environment.data(),work.c_str(),
         &startup.StartupInfo,&pi))fail("Create decoder worker");
     Handle process{pi.hProcess},thread{pi.hThread};
@@ -152,7 +152,9 @@ DecodedImage decode_bmp_in_worker(const std::filesystem::path& executable,
         WaitForSingleObject(process.value,5000);
         fail("Assign decoder job",error);
     }
-    if(ResumeThread(thread.value)==static_cast<DWORD>(-1))fail("Resume decoder worker");
+    const auto suspend_count=ResumeThread(thread.value);
+    if(suspend_count==static_cast<DWORD>(-1))fail("Resume decoder worker");
+    if(suspend_count!=1)throw std::runtime_error("Unexpected decoder thread suspend count");
     const HANDLE events[]{cancelled.value,process.value};
     const auto wait=WaitForMultipleObjects(2,events,FALSE,limits.timeout_ms);
     if(wait==WAIT_TIMEOUT||wait==WAIT_OBJECT_0){
