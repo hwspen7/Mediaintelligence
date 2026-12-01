@@ -63,12 +63,19 @@ int main(int argc,char** argv){
             if(!port||port>65535)return 84;
             WSADATA data{};if(WSAStartup(MAKEWORD(2,2),&data)!=0)return 85;
             const auto sock=socket(AF_INET,SOCK_STREAM,IPPROTO_TCP);
-            if(sock==INVALID_SOCKET){const auto err=WSAGetLastError();WSACleanup();if(err!=WSAEACCES)return 86;}
+            // Return an explicit observation in the first RGB byte:
+            // 1 = access denied, 2 = bounded silent drop, 3 = connected.
+            // The parent, not the probe, decides whether isolation passed.
+            if(sock==INVALID_SOCKET){
+                const auto err=WSAGetLastError();WSACleanup();
+                if(err!=WSAEACCES)return 86;
+                response[40]=std::byte{1};
+            }
             else{
                 sockaddr_in address{};address.sin_family=AF_INET;address.sin_addr.s_addr=htonl(INADDR_LOOPBACK);
                 address.sin_port=htons(static_cast<u_short>(port));
-                // A blocking connect can outlive the entire worker budget.
-                // Bound it explicitly, and never treat a timeout as denial.
+                // WFP may drop AppContainer loopback traffic without an
+                // immediate Winsock error. Report that separately.
                 u_long nonblocking=1;
                 if(ioctlsocket(sock,FIONBIO,&nonblocking)==SOCKET_ERROR){
                     closesocket(sock);WSACleanup();return 88;
@@ -81,15 +88,20 @@ int main(int argc,char** argv){
                     FD_SET(sock,&writable);FD_SET(sock,&exceptional);
                     timeval deadline{3,0};
                     const auto ready=select(0,nullptr,&writable,&exceptional,&deadline);
-                    if(ready==0){closesocket(sock);WSACleanup();return 89;}
-                    if(ready==SOCKET_ERROR){closesocket(sock);WSACleanup();return 90;}
-                    int length=sizeof(err);
-                    if(getsockopt(sock,SOL_SOCKET,SO_ERROR,reinterpret_cast<char*>(&err),&length)==SOCKET_ERROR){
-                        closesocket(sock);WSACleanup();return 91;
+                    if(ready==0){err=WSAETIMEDOUT;}
+                    else{
+                        if(ready==SOCKET_ERROR){closesocket(sock);WSACleanup();return 90;}
+                        int length=sizeof(err);
+                        if(getsockopt(sock,SOL_SOCKET,SO_ERROR,reinterpret_cast<char*>(&err),&length)==SOCKET_ERROR){
+                            closesocket(sock);WSACleanup();return 91;
+                        }
                     }
                 }
                 closesocket(sock);WSACleanup();
-                if(err!=WSAEACCES)return 87;
+                if(err==WSAEACCES)response[40]=std::byte{1};
+                else if(err==WSAETIMEDOUT)response[40]=std::byte{2};
+                else if(err==0)response[40]=std::byte{3};
+                else return 87;
             }
         }
         media::seal_frame(response,media::rgb_frame_kind,27);
