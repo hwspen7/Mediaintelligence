@@ -121,9 +121,11 @@ struct CachedFingerprint {
 
 // App-owned local database only. A cache hit is a candidate-generation hint,
 // never authorization to mutate a file. The caller must still verify equality.
+enum class DatabaseOpenPolicy { exclusive_preflight, trusted_shared };
 class FingerprintCache {
 public:
-    explicit FingerprintCache(const std::filesystem::path& database);
+    explicit FingerprintCache(const std::filesystem::path& database,
+        DatabaseOpenPolicy policy=DatabaseOpenPolicy::exclusive_preflight);
     ~FingerprintCache();
     FingerprintCache(const FingerprintCache&) = delete;
     FingerprintCache& operator=(const FingerprintCache&) = delete;

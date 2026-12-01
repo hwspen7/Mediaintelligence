@@ -77,28 +77,63 @@ bool existing_regular(const fs::path& path) {
         throw std::runtime_error("Database or sidecar is a hardlink alias");
     return true;
 }
-void require_owned_header(const fs::path& path) {
-    FileReader reader(path);
-    const auto initial = reader.identity();
-    std::array<std::byte, 100> header{};
-    std::size_t total = 0;
-    while (total < header.size()) {
-        const auto count = reader.read(std::span(header).subspan(total));
-        if (!count) throw std::runtime_error("Unrecognized database header");
-        total += count;
-    }
-    constexpr char magic[] = "SQLite format 3";
-    if (std::memcmp(header.data(), magic, sizeof(magic)) != 0)
+void validate_owned_header(const std::array<std::byte,100>& header){
+    constexpr char magic[]="SQLite format 3";
+    if(std::memcmp(header.data(),magic,sizeof(magic))!=0)
         throw std::runtime_error("Unrecognized database format");
-    const auto read_u32 = [&](std::size_t offset) {
-        std::uint32_t result = 0;
-        for (std::size_t i = 0; i < 4; ++i)
-            result = (result << 8) | std::to_integer<std::uint32_t>(header[offset + i]);
+    const auto read_u32=[&](std::size_t offset){
+        std::uint32_t result{};
+        for(std::size_t i=0;i<4;++i)result=(result<<8)|std::to_integer<std::uint32_t>(header[offset+i]);
         return result;
     };
-    if (read_u32(68) != static_cast<std::uint32_t>(application_id) ||
-        (read_u32(60) != 1u && read_u32(60) != 2u) || reader.identity() != initial)
+    const auto version=read_u32(60);
+    if(read_u32(68)!=static_cast<std::uint32_t>(application_id)||(version!=1u&&version!=2u))
         throw std::runtime_error("Unrecognized cache database header");
+}
+void require_owned_header(const fs::path& path,DatabaseOpenPolicy policy) {
+#ifdef _WIN32
+    if(policy==DatabaseOpenPolicy::trusted_shared){
+        // The caller has already verified the private parent. This exception
+        // to strict media sharing applies only to application-owned SQLite.
+        struct Handle{
+            HANDLE value;
+            ~Handle(){if(value!=INVALID_HANDLE_VALUE)CloseHandle(value);}
+        };
+        Handle file{CreateFileW(path.c_str(),GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE,
+            nullptr,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT,nullptr)};
+        if(file.value==INVALID_HANDLE_VALUE)
+            throw std::system_error(static_cast<int>(GetLastError()),std::system_category(),"Open shared database header");
+        FILE_BASIC_INFO basic{};FILE_STANDARD_INFO standard{};
+        if(!GetFileInformationByHandleEx(file.value,FileBasicInfo,&basic,sizeof(basic))||
+           !GetFileInformationByHandleEx(file.value,FileStandardInfo,&standard,sizeof(standard))||
+           (basic.FileAttributes&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT))||
+           standard.NumberOfLinks!=1||standard.EndOfFile.QuadPart<100)
+            throw std::runtime_error("Unsafe shared database file");
+        std::array<std::byte,100> header{};
+        DWORD actual{};
+        if(!ReadFile(file.value,header.data(),static_cast<DWORD>(header.size()),&actual,nullptr)||
+           actual!=static_cast<DWORD>(header.size()))
+            throw std::runtime_error("Incomplete shared database header");
+        validate_owned_header(header);
+        // SQLite subsequently validates application ID and schema through its
+        // own transaction/locking protocol. A concurrent checkpoint may
+        // change the physical header; it is not a media identity snapshot.
+        return;
+    }
+#else
+    static_cast<void>(policy);
+#endif
+    FileReader reader(path);
+    const auto initial=reader.identity();
+    std::array<std::byte,100> header{};
+    std::size_t total{};
+    while(total<header.size()){
+        const auto count=reader.read(std::span(header).subspan(total));
+        if(!count)throw std::runtime_error("Unrecognized database header");
+        total+=count;
+    }
+    validate_owned_header(header);
+    if(reader.identity()!=initial)throw std::runtime_error("Cache header changed during preflight");
 }
 
 void check(sqlite3* db, int result, const char* operation) {
@@ -208,14 +243,17 @@ struct FingerprintCache::State {
     ~State() { if (db) sqlite3_close(db); }
 };
 
-FingerprintCache::FingerprintCache(const fs::path& input) : state_(std::make_unique<State>()) {
+FingerprintCache::FingerprintCache(const fs::path& input,DatabaseOpenPolicy policy) : state_(std::make_unique<State>()) {
     const auto database = checked_absolute_path(input);
     state_->path = database;
     require_real_directory_chain(database.parent_path());
     if (database.extension() != ".sqlite")
         throw std::runtime_error("Cache database must have the .sqlite extension");
+    if(policy!=DatabaseOpenPolicy::exclusive_preflight&&policy!=DatabaseOpenPolicy::trusted_shared)
+        throw std::invalid_argument("Invalid database open policy");
+    if(policy==DatabaseOpenPolicy::trusted_shared)verify_private_workspace(database.parent_path());
     const bool exists = existing_regular(database);
-    if (exists) require_owned_header(database);
+    if (exists) require_owned_header(database,policy);
     auto wal = database;
     wal += "-wal";
     auto shm = database;
@@ -254,7 +292,8 @@ FingerprintCache::FingerprintCache(const fs::path& input) : state_(std::make_uni
             throw;
         }
     }
-    require_known_schema(db,scalar_int(db,"PRAGMA user_version")==2);
+    const bool current_schema=scalar_int(db,"PRAGMA user_version")==2;
+    require_known_schema(db,current_schema);
     require_integrity(db);
     {
         Statement mode(db, "PRAGMA journal_mode=WAL");
@@ -265,6 +304,7 @@ FingerprintCache::FingerprintCache(const fs::path& input) : state_(std::make_uni
     Statement validate(db, "SELECT path, identity, digest FROM fingerprints LIMIT 0");
     static_cast<void>(validate.step());
     execute(db, "PRAGMA foreign_keys=ON");
+    if(!current_schema){
     execute(db, "BEGIN IMMEDIATE");
     try {
         execute(db, "CREATE TABLE IF NOT EXISTS media_roots("
@@ -290,6 +330,7 @@ FingerprintCache::FingerprintCache(const fs::path& input) : state_(std::make_uni
     } catch (...) {
         static_cast<void>(sqlite3_exec(db, "ROLLBACK", nullptr, nullptr, nullptr));
         throw;
+    }
     }
     require_known_schema(db,true);
     {

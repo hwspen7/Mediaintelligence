@@ -25,7 +25,7 @@ WorkspaceIndexResult run(const fs::path& workspace,const fs::path& input,
     if(rebuild && (rebuild->size()!=32||!std::ranges::all_of(*rebuild,[](char c){
         return (c>='0'&&c<='9')||(c>='a'&&c<='f');
     })))throw std::invalid_argument("Invalid rebuild identifier");
-    FingerprintCache diagnostics(layout.diagnostics/"events.sqlite");
+    FingerprintCache diagnostics(layout.diagnostics/"events.sqlite",DatabaseOpenPolicy::trusted_shared);
     const auto operation=rebuild?DiagnosticOperation::rebuild:DiagnosticOperation::inventory;
     diagnostics.record_diagnostic({operation,DiagnosticOutcome::started,0,0,0});
     const auto start=std::chrono::steady_clock::now();
@@ -36,7 +36,7 @@ WorkspaceIndexResult run(const fs::path& workspace,const fs::path& input,
             const auto directory=create_private_workspace(layout.cache/("rebuild-"+*rebuild));
             result.database=directory/"media.sqlite";
         }
-        FingerprintCache cache(result.database);
+        FingerprintCache cache(result.database,DatabaseOpenPolicy::trusted_shared);
         result.refresh=cache.refresh_inventory(library,stop);
     }catch(const Cancelled&){result.refresh.cancelled=true;}
     catch(const DatabaseError& e){

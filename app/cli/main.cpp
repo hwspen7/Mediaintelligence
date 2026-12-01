@@ -32,7 +32,7 @@ unsigned worker_count(const fs::path& argument) {
 int run(const std::vector<fs::path>& args) {
     if(args.size()==3&&args[0]=="duplicates-external"){
         const auto layout=media::open_workspace_layout(args[1]);
-        media::FingerprintCache cache(layout.cache/"external.sqlite");
+        media::FingerprintCache cache(layout.cache/"external.sqlite",media::DatabaseOpenPolicy::trusted_shared);
         const auto settings=cache.load_settings().value;
         static_cast<void>(cache.set_database_page_limit(settings.database_pages));
         const auto result=cache.refresh_external_duplicates(args[2]);
