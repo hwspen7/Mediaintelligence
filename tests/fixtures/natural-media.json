@@ -1,0 +1,42 @@
+{
+  "source_commit": "e8a42ba85aaf5fd9322ef9ca51bc21063b22fcae",
+  "source_repository": "https://github.com/scikit-image/scikit-image",
+  "files": [
+    {
+      "name": "astronaut.png",
+      "sha256": "88431cd9653ccd539741b555fb0a46b61558b301d4110412b5bc28b5e3ea6cb5",
+      "bytes": 791555,
+      "credit": "NASA, public domain"
+    },
+    {
+      "name": "camera.png",
+      "sha256": "b0793d2adda0fa6ae899c03989482bff9a42d3d5690fc7e3648f2795d730c23a",
+      "bytes": 139512,
+      "credit": "Lav Varshney, CC0"
+    },
+    {
+      "name": "chelsea.png",
+      "sha256": "596aa1e7cb875eb79f437e310381d26b338a81c2da23439704a73c4651e8c4bb",
+      "bytes": 240512,
+      "credit": "Stefan van der Walt, CC0"
+    },
+    {
+      "name": "coffee.png",
+      "sha256": "cc02f8ca188b167c775a7101b5d767d1e71792cf762c33d6fa15a4599b5a8de7",
+      "bytes": 466706,
+      "credit": "Rachel Michetti, CC0"
+    },
+    {
+      "name": "hubble_deep_field.jpg",
+      "sha256": "3a19c5dd8a927a9334bb1229a6d63711b1c0c767fb27e2286e7c84a3e2c2f5f4",
+      "bytes": 527940,
+      "credit": "NASA, public domain"
+    },
+    {
+      "name": "rocket.jpg",
+      "sha256": "c2dd0de7c538df8d111e479619b129464d0269d0ae5fd18ca91d33a7fdfea95c",
+      "bytes": 112525,
+      "credit": "SpaceX, public domain"
+    }
+  ]
+}

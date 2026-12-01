@@ -1,0 +1,42 @@
+name: Natural media and cross-platform determinism
+on:
+  push:
+    branches: [develop]
+    paths:
+      - .github/workflows/natural-media-verification.yml
+      - tools/verify_natural_media.py
+      - tests/fixtures/natural-media.json
+      - core/src/workspace_index.cpp
+      - app/cli/main.cpp
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  natural:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: cmake --preset native
+      - run: cmake --build --preset native --target media_cli --parallel
+      - name: Verify pinned natural media and canonical exact membership
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            cli=build/native/Release/media_cli.exe
+          else
+            cli=build/native/media_cli
+          fi
+          python tools/verify_natural_media.py "$cli" tests/fixtures/natural-media.json build/natural-media.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: natural-media-${{ matrix.os }}
+          path: build/natural-media.json
+          if-no-files-found: error
