@@ -160,7 +160,7 @@ std::uint32_t checksum(std::string_view bytes) {
     }
     return ~crc;
 }
-std::string encode(const RenameEntry& entry) {
+[[maybe_unused]] std::string encode(const RenameEntry& entry) {
     std::ostringstream out;
     out << "MEDIA_RENAME_INTENT\n" << hex_name(entry.source.filename()) << '\n'
         << hex_name(entry.destination.filename()) << '\n' << entry.identity.volume << '\n'
@@ -736,6 +736,7 @@ bool matches_copy(const fs::path& path, const TransferPlan& plan) {
 }
 #endif
 
+#ifdef MEDIA_ENABLE_INTERNAL_MUTATION
 void execute_journaled_rename(const RenameEntry& input, const fs::path& journal_path,
                              RenameHook hook) {
 #ifdef _WIN32
@@ -771,6 +772,7 @@ void execute_journaled_rename(const RenameEntry& input, const fs::path& journal_
 #endif
 }
 
+#endif
 RenameState inspect_rename_journal(const fs::path& journal_path) {
 #ifdef _WIN32
     try {
@@ -884,7 +886,7 @@ BatchState inspect_batch_rename(const fs::path& input) {
 #endif
 }
 
-void recover_batch_rename(const fs::path& input, BatchGoal goal,
+static void recover_batch_impl(const fs::path& input, BatchGoal goal,
                           std::stop_token stop, BatchHook hook,const RecoveryRequest* request) {
 #ifdef _WIN32
     const NativeMutationGuard mutation;
@@ -1030,7 +1032,7 @@ TransferState inspect_transfer(const fs::path& input) {
 #endif
 }
 
-void recover_transfer(const fs::path& input, TransferGoal goal,
+static void recover_transfer_impl(const fs::path& input, TransferGoal goal,
                       std::stop_token stop, TransferHook hook,const RecoveryRequest* request) {
 #ifdef _WIN32
     const NativeMutationGuard mutation;
@@ -1140,11 +1142,25 @@ std::string batch_rename_plan_digest(const BatchPlan& plan){
     static_cast<void>(plan);throw std::runtime_error("Batch approval requires Windows");
 #endif
 }
+#ifdef MEDIA_ENABLE_INTERNAL_MUTATION
 void execute_transfer(const TransferPlan& plan,std::stop_token stop,TransferHook hook){
     execute_transfer_impl(plan,stop,hook,nullptr);
 }
 void execute_batch_rename(const BatchPlan& plan,std::stop_token stop,BatchHook hook){
     execute_batch_impl(plan,stop,hook,nullptr);
+}
+void recover_batch_rename(const fs::path& input,BatchGoal goal,std::stop_token stop,BatchHook hook,const RecoveryRequest* request){
+    recover_batch_impl(input,goal,stop,hook,request);
+}
+void recover_transfer(const fs::path& input,TransferGoal goal,std::stop_token stop,TransferHook hook,const RecoveryRequest* request){
+    recover_transfer_impl(input,goal,stop,hook,request);
+}
+#endif
+void recover_approved_batch_rename(const fs::path& journal,BatchGoal goal,const RecoveryRequest& request,std::stop_token stop,BatchHook hook){
+    recover_batch_impl(journal,goal,stop,hook,&request);
+}
+void recover_approved_transfer(const fs::path& journal,TransferGoal goal,const RecoveryRequest& request,std::stop_token stop,TransferHook hook){
+    recover_transfer_impl(journal,goal,stop,hook,&request);
 }
 void execute_approved_transfer(const TransferPlan& plan,const MutationApproval& approval,std::stop_token stop,TransferHook hook){
     const RecoveryRequest request{approval.receipt_directory,approval.request_id,approval.expected_plan_sha256,approval.action};

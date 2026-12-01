@@ -273,7 +273,7 @@ int wmain(int argc, wchar_t** argv) {
         must_fail([&]{media::recover_transfer(m.journal,media::TransferGoal::apply,{},nullptr,&request);});
         require(media::inspect_recovery_receipt(receipts,request.request_id)==media::RecoveryReceiptState::missing&&
                 fs::exists(m.destination),"Wrong-action request was consumed or mutated files");
-        media::recover_transfer(m.journal,media::TransferGoal::undo,{},nullptr,&request);
+        media::recover_approved_transfer(m.journal,media::TransferGoal::undo,request);
         require(media::inspect_recovery_receipt(receipts,request.request_id)==media::RecoveryReceiptState::completed,
                 "Recovery completion receipt missing");
         must_fail([&]{media::recover_transfer(m.journal,media::TransferGoal::apply,{},nullptr,&request);});

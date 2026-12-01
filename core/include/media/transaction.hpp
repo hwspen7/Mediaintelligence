@@ -10,7 +10,9 @@ using RenameHook = void (*)(RenameCheckpoint);
 // destination, local NTFS, no replacement, no hardlinks. Not exposed by the CLI.
 // The immutable intent is flushed before the namespace change. A hook is provided
 // for process interruption tests; recovery inspection never modifies any file.
+#ifdef MEDIA_ENABLE_INTERNAL_MUTATION
 void execute_journaled_rename(const RenameEntry& entry,
     const std::filesystem::path& journal, RenameHook hook = nullptr);
+#endif
 [[nodiscard]] RenameState inspect_rename_journal(const std::filesystem::path& journal);
 }

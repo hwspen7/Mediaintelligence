@@ -26,12 +26,18 @@ struct TransferPlan {
 [[nodiscard]] TransferPlan plan_transfer(TransferKind kind,
     const std::filesystem::path& source, const std::filesystem::path& destination,
     const std::filesystem::path& journal, std::stop_token stop = {});
+#ifdef MEDIA_ENABLE_INTERNAL_MUTATION
 void execute_transfer(const TransferPlan& plan, std::stop_token stop = {}, TransferHook hook = nullptr);
+#endif
 // Explicit same-volume relocation replay/undo. Copy replay is allowed only
 // before staging starts; a partial or ambiguous copy is preserved for review.
 // The intent must come from the trusted application journal directory.
+#ifdef MEDIA_ENABLE_INTERNAL_MUTATION
 void recover_transfer(const std::filesystem::path& journal, TransferGoal goal,
     std::stop_token stop = {}, TransferHook hook = nullptr,const RecoveryRequest* request = nullptr);
+#endif
+void recover_approved_transfer(const std::filesystem::path& journal,TransferGoal goal,
+    const RecoveryRequest& request,std::stop_token stop={},TransferHook hook=nullptr);
 // A quarantine is a same-volume relocation into an existing trusted directory.
 // The caller supplies a unique destination and journal; undo uses recover_transfer.
 [[nodiscard]] TransferPlan plan_quarantine(const std::filesystem::path& source,

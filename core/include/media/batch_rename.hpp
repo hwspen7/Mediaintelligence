@@ -29,13 +29,19 @@ struct BatchPlan {
 // Recovery and undo are explicit operations; no automatic replay is performed.
 [[nodiscard]] BatchPlan plan_batch_rename(const std::vector<RenameRequest>& requests,
     const std::filesystem::path& journal, std::stop_token stop = {});
+#ifdef MEDIA_ENABLE_INTERNAL_MUTATION
 void execute_batch_rename(const BatchPlan& plan, std::stop_token stop = {},
     BatchHook hook = nullptr);
+#endif
 [[nodiscard]] BatchState inspect_batch_rename(const std::filesystem::path& journal);
 // The optional request records single-use approval before mutation. The
 // unrecorded overload remains an internal trusted recovery primitive.
+#ifdef MEDIA_ENABLE_INTERNAL_MUTATION
 void recover_batch_rename(const std::filesystem::path& journal, BatchGoal goal,
     std::stop_token stop = {}, BatchHook hook = nullptr,const RecoveryRequest* request = nullptr);
+#endif
+void recover_approved_batch_rename(const std::filesystem::path& journal,BatchGoal goal,
+    const RecoveryRequest& request,std::stop_token stop={},BatchHook hook=nullptr);
 [[nodiscard]] std::string batch_rename_plan_digest(const BatchPlan& plan);
 void execute_approved_batch_rename(const BatchPlan& plan,const MutationApproval& approval,
     std::stop_token stop={},BatchHook hook=nullptr);
