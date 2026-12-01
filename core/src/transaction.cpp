@@ -607,7 +607,7 @@ bool matches_copy(const fs::path& path, const TransferPlan& plan) {
 void execute_journaled_rename(const RenameEntry& input, const fs::path& journal_path,
                              RenameHook hook) {
 #ifdef _WIN32
-    const auto mutation = shared_mutation_gate().acquire();
+    const NativeMutationGuard mutation;
     const RenameEntry entry{safe_absolute(input.source), safe_absolute(input.destination), input.identity};
     const auto journal = safe_absolute(journal_path);
     if (!path_equal(entry.source.parent_path(), entry.destination.parent_path()) ||
@@ -702,7 +702,7 @@ BatchPlan plan_batch_rename(const std::vector<RenameRequest>& requests,
 
 void execute_batch_rename(const BatchPlan& plan, std::stop_token stop, BatchHook hook) {
 #ifdef _WIN32
-    const auto mutation = shared_mutation_gate().acquire();
+    const NativeMutationGuard mutation;
     validate_batch(plan);
     const auto journal = batch_journal(plan.journal);
     const auto locks = lock_parents(journal.parent_path());
@@ -752,7 +752,7 @@ BatchState inspect_batch_rename(const fs::path& input) {
 void recover_batch_rename(const fs::path& input, BatchGoal goal,
                           std::stop_token stop, BatchHook hook) {
 #ifdef _WIN32
-    const auto mutation = shared_mutation_gate().acquire();
+    const NativeMutationGuard mutation;
     const auto journal = batch_journal(input);
     const auto locks = lock_parents(journal.parent_path());
     static_cast<void>(locks);
@@ -801,7 +801,7 @@ TransferPlan plan_transfer(TransferKind kind, const fs::path& source,
 }
 void execute_transfer(const TransferPlan& plan, std::stop_token stop, TransferHook hook) {
 #ifdef _WIN32
-    const auto mutation = shared_mutation_gate().acquire();
+    const NativeMutationGuard mutation;
     validate_transfer(plan);
     const auto source_locks = lock_parents(plan.source.parent_path());
     const auto destination_locks = lock_parents(plan.destination.parent_path());
@@ -886,7 +886,7 @@ TransferState inspect_transfer(const fs::path& input) {
 void recover_transfer(const fs::path& input, TransferGoal goal,
                       std::stop_token stop, TransferHook hook) {
 #ifdef _WIN32
-    const auto mutation = shared_mutation_gate().acquire();
+    const NativeMutationGuard mutation;
     if (goal != TransferGoal::apply && goal != TransferGoal::undo)
         throw std::runtime_error("Unknown transfer goal");
     batch_stop(stop);

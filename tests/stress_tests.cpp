@@ -53,14 +53,21 @@ void scheduler() {
     }), "Parallel dispatch incomplete");
     require(peak.load() <= 7 && active.load() == 0, "Worker budget exceeded");
     for (const auto& v : visits) require(v.load() == 1, "Lost or repeated task");
-    std::stop_source stop;
-    std::atomic_size_t started{};
-    require(!media::parallel_for(count, 4, stop.get_token(),
-        [&](std::size_t, std::stop_token) {
-            started.fetch_add(1);
-            stop.request_stop();
-        }), "Cancellation not propagated");
-    require(started.load() <= 4, "Work admitted after cancellation");
+    for (int round = 0; round < 128; ++round) {
+        std::stop_source stop;
+        std::atomic_size_t started{};
+        require(!media::parallel_for(count, 4, stop.get_token(),
+            [&](std::size_t, std::stop_token) {
+                started.fetch_add(1);
+                stop.request_stop();
+            }), "Cancellation not propagated");
+        require(started.load() <= 4, "Work admitted after cancellation");
+    }
+    std::stop_source pre;
+    pre.request_stop();
+    require(!media::parallel_for(count, 8, pre.get_token(), [](std::size_t, std::stop_token) {
+        throw std::runtime_error("Pre-cancelled task executed");
+    }), "Pre-cancelled workload accepted");
     bool caught = false;
     try {
         static_cast<void>(media::parallel_for(count, 8, {}, [](std::size_t i, std::stop_token) {
@@ -95,7 +102,19 @@ void duplicates(const fs::path& root) {
             require(serial.groups[i].files[j].path == parallel.groups[i].files[j].path,
                     "Serial and parallel results disagree");
     }
-    require(media::scan(root).files.size() == 512, "Source files changed");
+    auto repeated = inventory;
+    repeated.files.push_back(repeated.files.front());
+    const auto invalid = media::find_exact_duplicates(repeated, 4);
+    require(!invalid.complete() && invalid.groups.empty(), "Repeated path accepted");
+    auto incomplete = inventory;
+    incomplete.issues.push_back({root, "Injected discovery failure"});
+    const auto withheld = media::find_exact_duplicates(incomplete, 4);
+    require(!withheld.complete() && withheld.groups.empty() && withheld.hashed_files == 0,
+            "Incomplete inventory published results");
+    fs::remove(inventory.files.front().path);
+    const auto changed = media::find_exact_duplicates(inventory, 4);
+    require(!changed.complete() && changed.groups.empty(), "Partial report published groups");
+    require(media::scan(root).files.size() == 511, "Unexpected fixture modification");
 }
 void edge_cases(const fs::path& root) {
     const auto a = root / "original.jpg";

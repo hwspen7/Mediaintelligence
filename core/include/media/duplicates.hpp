@@ -22,7 +22,8 @@ struct DuplicateReport {
     bool cancelled{};
     [[nodiscard]] bool complete() const noexcept { return !cancelled && issues.empty(); }
 };
-// Results are read-only evidence, not authorization to remove files.
+// Results compare the primary byte stream, not all filesystem metadata/streams.
+// Incomplete reports publish no groups. Results never authorize removal.
 // Workers are bounded to 1..64, and only equal-size candidates are hashed.
 [[nodiscard]] DuplicateReport find_exact_duplicates(const Inventory& inventory,
     unsigned workers = 1, std::stop_token stop = {}, FingerprintCache* cache = nullptr,

@@ -26,4 +26,20 @@ public:
     [[nodiscard]] Lease acquire();
 };
 [[nodiscard]] MutationGate& shared_mutation_gate();
+
+// All native Windows writers must hold this guard. The process-local gate
+// prevents recursive acquisition; the named kernel mutex coordinates cooperating
+// application processes across sessions. Hold and release on the same thread.
+// A released/abandoned mutex does not imply any prior transaction completed.
+class NativeMutationGuard {
+    MutationGate::Lease local_;
+    void* handle_{};
+public:
+    NativeMutationGuard();
+    ~NativeMutationGuard();
+    NativeMutationGuard(const NativeMutationGuard&) = delete;
+    NativeMutationGuard& operator=(const NativeMutationGuard&) = delete;
+    NativeMutationGuard(NativeMutationGuard&&) = delete;
+    NativeMutationGuard& operator=(NativeMutationGuard&&) = delete;
+};
 }

@@ -12,7 +12,7 @@ A native Windows media management project designed around safety, accuracy, and 
 - Streaming discovery with synchronous backpressure and transactional persistent per-root media inventory snapshots, generation-bound keyset pagination, incremental change accounting and removal pruning.
 - Optional persistent fingerprint cache using Windows system SQLite or Linux SQLite, with file identity validation and independent byte verification on exact matches.
 - Internal verified copy and same-volume cross-directory relocation with exclusive staging, no-replace publication and read-only intent inspection. Copies preserve the source and basic timestamps; explicit same-volume relocation undo/replay, pre-staging copy replay and restricted quarantine are supported. General backup, cross-volume moves and automatic transfer recovery remain unsupported.
-- Process-wide FIFO volume-aware I/O admission for exact duplicate detection and a fail-fast native mutation gate.
+- Process-wide FIFO volume-aware I/O admission for exact duplicate detection and a fail-fast native mutation gate with Windows cross-process exclusion.
 - Shared cancellable working-buffer budget with RAII reservations for hashing and exact comparison.
 - Reusable parallel index dispatch with cooperative cancellation and worker exception propagation.
 - Read-only rename previews with Windows filename validation, collision rejection and source identity capture.

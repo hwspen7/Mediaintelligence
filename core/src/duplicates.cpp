@@ -18,6 +18,7 @@ DuplicateReport find_exact_duplicates(const Inventory& inventory, unsigned worke
         report.cancelled = true;
         return report;
     }
+    if (!inventory.complete()) return report;
     ResourceBudget default_budget(16 * file_read_block_bytes);
     auto& budget = buffer_budget ? *buffer_budget : default_budget;
     auto& io = io_scheduler ? *io_scheduler : shared_io_scheduler();
@@ -25,9 +26,14 @@ DuplicateReport find_exact_duplicates(const Inventory& inventory, unsigned worke
         report.issues.push_back({{}, "Buffer budget must accommodate two read blocks"});
         return report;
     }
+    std::set<std::filesystem::path> paths;
     std::map<std::uintmax_t, std::vector<const MediaFile*>> by_size;
     for (const auto& file : inventory.files) {
         if (stop.stop_requested()) { report.cancelled = true; return report; }
+        if (!paths.insert(file.path).second) {
+            report.issues.push_back({file.path, "Repeated inventory path"});
+            return report;
+        }
         by_size[file.size].push_back(&file);
     }
     std::vector<const MediaFile*> candidates;
@@ -135,6 +141,7 @@ DuplicateReport find_exact_duplicates(const Inventory& inventory, unsigned worke
         report.cancelled = true;
         report.groups.clear();
     }
+    if (!report.complete()) report.groups.clear();
     std::ranges::sort(report.groups, [](const auto& a, const auto& b) {
         return a.files.front().path < b.files.front().path;
     });
