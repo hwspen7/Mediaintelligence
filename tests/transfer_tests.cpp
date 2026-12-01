@@ -174,15 +174,18 @@ int wmain(int argc, wchar_t** argv) {
         must_fail([&]{media::execute_approved_transfer(p,wrong);});
         require(!fs::exists(p.journal)&&media::inspect_recovery_receipt(approval_dir,approval.request_id)==
                 media::RecoveryReceiptState::missing,"Invalid approval changed state");
-        media::execute_approved_transfer(p,approval);
+        const media::EvidenceAnchor genesis;
+        auto invalid_anchor=genesis;invalid_anchor.tip=std::string(64,'f');
+        must_fail([&]{static_cast<void>(media::execute_recorded_transfer(p,approval,invalid_anchor));});
+        require(!fs::exists(p.journal)&&!fs::exists(p.destination),"Invalid history anchor allowed mutation");
+        const auto recorded=media::execute_recorded_transfer(p,approval,genesis);
+        require(recorded.enrolled&&recorded.enrollment_error.empty(),"Automatic history enrollment failed");
         const auto evidence=media::inspect_operation_evidence(approval_dir,approval.request_id);
         require(evidence.state==media::RecoveryReceiptState::completed&&evidence.digest==digest&&
             evidence.action=="transfer-copy"&&evidence.journal==p.journal,"Approval evidence mismatch");
         must_fail([&]{media::execute_approved_transfer(p,approval);});
         verify_copy(p);
-        const media::EvidenceAnchor genesis;
-        media::verify_operation_chain(approval_dir,genesis);
-        const auto anchor=media::append_operation_evidence(approval_dir,genesis,approval.request_id);
+        const auto anchor=recorded.anchor;
         require(anchor.count==1&&anchor.tip!=genesis.tip,"Evidence anchor did not advance");
         media::verify_operation_chain(approval_dir,anchor);
         must_fail([&]{media::verify_operation_chain(approval_dir,genesis);});

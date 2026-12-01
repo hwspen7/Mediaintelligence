@@ -5,6 +5,8 @@
 namespace media {
 struct RecoveryRequest;
 struct MutationApproval;
+struct EvidenceAnchor;
+struct RecordedOperation;
 enum class BatchGoal { apply, undo };
 enum class BatchState { original, staged_or_partial, applied, conflict, invalid_journal };
 enum class BatchCheckpoint { intent_flushed, staged, published };
@@ -45,4 +47,10 @@ void recover_approved_batch_rename(const std::filesystem::path& journal,BatchGoa
 [[nodiscard]] std::string batch_rename_plan_digest(const BatchPlan& plan);
 void execute_approved_batch_rename(const BatchPlan& plan,const MutationApproval& approval,
     std::stop_token stop={},BatchHook hook=nullptr);
+[[nodiscard]] RecordedOperation execute_recorded_batch_rename(const BatchPlan& plan,
+    const MutationApproval& approval,const EvidenceAnchor& expected,std::stop_token stop={},BatchHook hook=nullptr);
+[[nodiscard]] RecordedOperation recover_recorded_batch_rename(const std::filesystem::path& journal,
+    BatchGoal goal,const RecoveryRequest& request,const EvidenceAnchor& expected,
+    std::stop_token stop={},BatchHook hook=nullptr);
+
 }

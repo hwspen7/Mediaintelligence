@@ -1296,4 +1296,42 @@ EvidenceAnchor append_operation_evidence(const fs::path& input,const EvidenceAnc
 #endif
 }
 
+namespace {
+template<class Execute>
+RecordedOperation record_after(const fs::path& directory,const std::string& id,
+    const EvidenceAnchor& expected,Execute execute){
+    // Verify before the mutation. A concurrent history change between this
+    // check and enrollment is detected by the append, never overwritten.
+    verify_operation_chain(directory,expected);
+    execute();
+    try{return {true,append_operation_evidence(directory,expected,id),{}};}
+    catch(const std::exception& e){return {false,expected,e.what()};}
+    catch(...){return {false,expected,"Unknown history enrollment failure"};}
+}
+}
+RecordedOperation execute_recorded_transfer(const TransferPlan& plan,const MutationApproval& approval,
+    const EvidenceAnchor& expected,std::stop_token stop,TransferHook hook){
+    return record_after(approval.receipt_directory,approval.request_id,expected,[&]{
+        execute_approved_transfer(plan,approval,stop,hook);
+    });
+}
+RecordedOperation execute_recorded_batch_rename(const BatchPlan& plan,const MutationApproval& approval,
+    const EvidenceAnchor& expected,std::stop_token stop,BatchHook hook){
+    return record_after(approval.receipt_directory,approval.request_id,expected,[&]{
+        execute_approved_batch_rename(plan,approval,stop,hook);
+    });
+}
+RecordedOperation recover_recorded_transfer(const fs::path& journal,TransferGoal goal,
+    const RecoveryRequest& request,const EvidenceAnchor& expected,std::stop_token stop,TransferHook hook){
+    return record_after(request.receipt_directory,request.request_id,expected,[&]{
+        recover_approved_transfer(journal,goal,request,stop,hook);
+    });
+}
+RecordedOperation recover_recorded_batch_rename(const fs::path& journal,BatchGoal goal,
+    const RecoveryRequest& request,const EvidenceAnchor& expected,std::stop_token stop,BatchHook hook){
+    return record_after(request.receipt_directory,request.request_id,expected,[&]{
+        recover_approved_batch_rename(journal,goal,request,stop,hook);
+    });
+}
+
 }

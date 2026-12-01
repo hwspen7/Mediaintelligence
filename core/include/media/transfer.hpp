@@ -4,6 +4,8 @@
 namespace media {
 struct RecoveryRequest;
 struct MutationApproval;
+struct EvidenceAnchor;
+struct RecordedOperation;
 enum class TransferKind { copy, relocate };
 enum class TransferState { original, staging_present, matching_copy, relocated, conflict, invalid_journal };
 enum class TransferGoal { apply, undo };
@@ -48,4 +50,10 @@ void recover_approved_transfer(const std::filesystem::path& journal,TransferGoal
 [[nodiscard]] std::string transfer_plan_digest(const TransferPlan& plan);
 void execute_approved_transfer(const TransferPlan& plan,const MutationApproval& approval,
     std::stop_token stop={},TransferHook hook=nullptr);
+[[nodiscard]] RecordedOperation execute_recorded_transfer(const TransferPlan& plan,
+    const MutationApproval& approval,const EvidenceAnchor& expected,std::stop_token stop={},TransferHook hook=nullptr);
+[[nodiscard]] RecordedOperation recover_recorded_transfer(const std::filesystem::path& journal,
+    TransferGoal goal,const RecoveryRequest& request,const EvidenceAnchor& expected,
+    std::stop_token stop={},TransferHook hook=nullptr);
+
 }

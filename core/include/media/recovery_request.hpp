@@ -46,4 +46,11 @@ struct EvidenceAnchor {
 [[nodiscard]] EvidenceAnchor append_operation_evidence(const std::filesystem::path& directory,
     const EvidenceAnchor& expected,const std::string& request_id);
 void verify_operation_chain(const std::filesystem::path& directory,const EvidenceAnchor& expected);
+// A completed operation and a completed history append are distinct states.
+// Never retry the file mutation when the receipt exists but enrollment fails.
+struct RecordedOperation {
+    bool enrolled{};
+    EvidenceAnchor anchor;
+    std::string enrollment_error;
+};
 }
