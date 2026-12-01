@@ -24,3 +24,12 @@ No component is production-certified solely because its CI passes. The table dis
 | Dependencies | CI actions pinned by commit SHA, configured native SPDX inventory and build artifact digest retained by CI, legacy exact-pin OSV review workflow | Transitive SBOM, native/legacy dependency locking, complete vulnerability and license review, signed distribution |
 
 Mutations remain internal. The worker mechanism is resource containment, not a hostile-code sandbox. A metadata mismatch must reject copy rather than silently weakening permissions. Recorded recovery binds a fresh request ID and expected encrypted journal digest to a durable exclusive DPAPI-protected claim. The completion marker is separate; an interrupted claim is ambiguous and cannot be retried with the same ID. The internal unrecorded recovery entrypoints remain available for trusted reconciliation. This does not prevent deletion/rollback of the receipt store or same-user forgery. No automatic permanent deletion is authorized.
+
+## Extended foundation
+
+| Domain | Implemented | Remaining |
+| --- | --- | --- |
+| External memory | Disk-backed exact grouping and generation-bound result pages | Million-file external path, parallel pipeline and disk quota |
+| Data consistency | Atomic duplicate result publication, rollback and stale cursor rejection | Filesystem snapshot semantics and multi-process stress |
+| Fault injection | External candidate, member and pre-commit failure checkpoints | System-call and process-kill tests for this path |
+| Deterministic execution | Stable digest/path traversal and object-key paging | Cross-platform ordering and numeric inference reproducibility |

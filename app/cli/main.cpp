@@ -30,6 +30,24 @@ unsigned worker_count(const fs::path& argument) {
     return value;
 }
 int run(const std::vector<fs::path>& args) {
+    if(args.size()==3&&args[0]=="duplicates-external"){
+        const auto layout=media::open_workspace_layout(args[1]);
+        media::FingerprintCache cache(layout.cache/"external.sqlite");
+        const auto result=cache.refresh_external_duplicates(args[2]);
+        issues(result.issues);
+        if(!result.published)return 1;
+        std::cout<<"Verified groups: "<<result.groups<<"\nMembers: "<<result.members<<"\n";
+        media::ExternalCursor cursor{result.generation,{},{}};
+        for(;;){
+            const auto page=cache.external_duplicates_page(cursor);
+            for(const auto& member:page.members){
+                std::cout<<member.digest<<"  ";print_path(std::cout,member.path);std::cout<<'\n';
+            }
+            if(!page.has_more)break;
+            cursor=page.next;
+        }
+        return 0;
+    }
     if(args.size()==2&&args[0]=="workspace-init"){
         static_cast<void>(media::create_workspace_layout(args[1]));
         std::cout<<"Private workspace created.\n";
@@ -100,6 +118,7 @@ int run(const std::vector<fs::path>& args) {
         return plan.valid() ? 0 : 1;
     }
     std::cerr << "Usage:\n  media_cli scan <directory>\n"
+              << "  media_cli duplicates-external <workspace> <library>\n"
               << "  media_cli duplicates <directory> [workers]\n"
               << "  media_cli rename-preview <source> <filename> [<source> <filename> ...]\n";
     return 2;

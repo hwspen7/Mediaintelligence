@@ -1,0 +1,5 @@
+# Disk-backed duplicate computation
+
+The external scan writes freshly hashed observations to a SQLite B-tree in a private workspace. It walks ordered digest buckets one row at a time, verifies byte equality against a representative and deduplicates native object identities in a disk-backed result table. A digest collision fails closed rather than silently merging unequal content. Singleton rows are removed. No entire inventory or duplicate group is materialized in application memory. SQLite page cache is configured to approximately 8 MiB, not a hard RSS limit. This implementation hashes singleton files as well and is serial; performance tuning and independent million-file validation remain open.
+
+Publication uses one transaction with monotonically increasing result generations; cancellation, errors or injected checkpoint failures leave the prior result unchanged. Keyset pages are bounded and stale generations are rejected. The scan is an observation, not an atomic filesystem snapshot. Results never authorize mutation. Logical database page limits do not bound WAL or total disk allocation. The private workspace must not overlap the library.

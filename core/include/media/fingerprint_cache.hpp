@@ -34,6 +34,26 @@ struct IndexRefresh {
     std::vector<ScanIssue> issues;
 };
 
+enum class ExternalCheckpoint { candidate_staged, member_verified, before_commit };
+using ExternalHook=std::function<void(ExternalCheckpoint,std::uint64_t)>;
+struct ExternalDuplicateSummary {
+    bool published{},cancelled{};
+    std::uint64_t generation{},files{},groups{},members{},aliases{};
+    std::vector<ScanIssue> issues;
+};
+struct ExternalCursor {
+    std::uint64_t generation{};
+    std::string digest,object;
+};
+struct ExternalMember {
+    std::filesystem::path path;
+    std::string digest,object,identity;
+};
+struct ExternalPage {
+    ExternalCursor next;
+    bool has_more{};
+    std::vector<ExternalMember> members;
+};
 struct FeatureRecord {
     std::string content_sha256;
     std::vector<float> values;
@@ -139,6 +159,13 @@ public:
     [[nodiscard]] FeatureJobProgress commit_feature_job_chunk(const FeatureJob& job,
         std::size_t expected_offset,std::span<const FeatureRecord> records,
         std::uint64_t payload_quota,std::stop_token stop={});
+    // Disk-backed exact duplicate scan, no full inventory or group in RAM.
+    // All result rows publish atomically; a failure retains the prior generation.
+    // Private workspace database only. Primary-stream equality, not mutation authority.
+    [[nodiscard]] ExternalDuplicateSummary refresh_external_duplicates(
+        const std::filesystem::path& root,std::stop_token stop={},const ExternalHook& hook={});
+    [[nodiscard]] ExternalPage external_duplicates_page(const ExternalCursor& cursor,
+        std::size_t limit=256) const;
     [[nodiscard]] DatabaseUsage database_usage() const;
     [[nodiscard]] CheckpointResult checkpoint_database();
     // Explicit offline compaction of this reconstructible cache. Does not

@@ -1,5 +1,7 @@
 #include "media/fingerprint_cache.hpp"
 #include "media/path_policy.hpp"
+#include "media/private_workspace.hpp"
+#include "media/resource_budget.hpp"
 #include <algorithm>
 #include <charconv>
 #include <cstring>
@@ -154,6 +156,9 @@ void require_known_schema(sqlite3* db) {
         {"media_roots", "CREATE TABLE media_roots(root TEXT PRIMARY KEY, generation INTEGER NOT NULL CHECK(generation>0)) WITHOUT ROWID"},
         {"media_diagnostics", "CREATE TABLE media_diagnostics(sequence INTEGER PRIMARY KEY CHECK(sequence>0),operation INTEGER NOT NULL CHECK(operation BETWEEN 0 AND 1),outcome INTEGER NOT NULL CHECK(outcome BETWEEN 0 AND 3),items INTEGER NOT NULL CHECK(items>=0),elapsed INTEGER NOT NULL CHECK(elapsed>=0),native_code INTEGER NOT NULL) WITHOUT ROWID"},
         {"media_feature_jobs", "CREATE TABLE media_feature_jobs(id TEXT PRIMARY KEY,manifest TEXT NOT NULL CHECK(length(manifest)=64),total INTEGER NOT NULL CHECK(total BETWEEN 1 AND 100000),completed INTEGER NOT NULL CHECK(completed BETWEEN 0 AND total)) WITHOUT ROWID"},
+        {"media_external_state", "CREATE TABLE media_external_state(id INTEGER PRIMARY KEY CHECK(id=1),generation INTEGER NOT NULL CHECK(generation>0),root TEXT NOT NULL) WITHOUT ROWID"},
+        {"media_external_candidates", "CREATE TABLE media_external_candidates(digest TEXT NOT NULL,path TEXT NOT NULL,identity TEXT NOT NULL,PRIMARY KEY(digest,path)) WITHOUT ROWID"},
+        {"media_external_members", "CREATE TABLE media_external_members(digest TEXT NOT NULL,object TEXT NOT NULL,path TEXT NOT NULL,identity TEXT NOT NULL,PRIMARY KEY(digest,object)) WITHOUT ROWID"},
         {"media_features", "CREATE TABLE media_features(content TEXT NOT NULL,model TEXT NOT NULL,preprocessing TEXT NOT NULL,dimensions INTEGER NOT NULL CHECK(dimensions BETWEEN 1 AND 65536),payload BLOB NOT NULL CHECK(length(payload)=dimensions*4),PRIMARY KEY(content,model,preprocessing,dimensions)) WITHOUT ROWID"},
         {"media_inventory", "CREATE TABLE media_inventory(root TEXT NOT NULL REFERENCES media_roots(root), path TEXT NOT NULL,kind INTEGER NOT NULL CHECK(kind BETWEEN 0 AND 2), size TEXT NOT NULL,identity TEXT NOT NULL, generation INTEGER NOT NULL CHECK(generation>0),PRIMARY KEY(root,path)) WITHOUT ROWID"}
     };
@@ -258,6 +263,9 @@ FingerprintCache::FingerprintCache(const fs::path& input) : state_(std::make_uni
                     "PRIMARY KEY(root,path)) WITHOUT ROWID");
         execute(db, "CREATE TABLE IF NOT EXISTS media_diagnostics(sequence INTEGER PRIMARY KEY CHECK(sequence>0),operation INTEGER NOT NULL CHECK(operation BETWEEN 0 AND 1),outcome INTEGER NOT NULL CHECK(outcome BETWEEN 0 AND 3),items INTEGER NOT NULL CHECK(items>=0),elapsed INTEGER NOT NULL CHECK(elapsed>=0),native_code INTEGER NOT NULL) WITHOUT ROWID");
         execute(db, "CREATE TABLE IF NOT EXISTS media_feature_jobs(id TEXT PRIMARY KEY,manifest TEXT NOT NULL CHECK(length(manifest)=64),total INTEGER NOT NULL CHECK(total BETWEEN 1 AND 100000),completed INTEGER NOT NULL CHECK(completed BETWEEN 0 AND total)) WITHOUT ROWID");
+        execute(db, "CREATE TABLE IF NOT EXISTS media_external_state(id INTEGER PRIMARY KEY CHECK(id=1),generation INTEGER NOT NULL CHECK(generation>0),root TEXT NOT NULL) WITHOUT ROWID");
+        execute(db, "CREATE TABLE IF NOT EXISTS media_external_candidates(digest TEXT NOT NULL,path TEXT NOT NULL,identity TEXT NOT NULL,PRIMARY KEY(digest,path)) WITHOUT ROWID");
+        execute(db, "CREATE TABLE IF NOT EXISTS media_external_members(digest TEXT NOT NULL,object TEXT NOT NULL,path TEXT NOT NULL,identity TEXT NOT NULL,PRIMARY KEY(digest,object)) WITHOUT ROWID");
         execute(db, "CREATE TABLE IF NOT EXISTS media_features(content TEXT NOT NULL,model TEXT NOT NULL,preprocessing TEXT NOT NULL,dimensions INTEGER NOT NULL CHECK(dimensions BETWEEN 1 AND 65536),payload BLOB NOT NULL CHECK(length(payload)=dimensions*4),PRIMARY KEY(content,model,preprocessing,dimensions)) WITHOUT ROWID");
         execute(db, "COMMIT");
     } catch (...) {
@@ -861,6 +869,141 @@ std::vector<DiagnosticRecord> FingerprintCache::recent_diagnostics(std::size_t l
              static_cast<std::uint64_t>(items),static_cast<std::uint64_t>(elapsed),static_cast<int>(code)}});
     }
     return results;
+}
+
+namespace {
+std::uint64_t external_generation(sqlite3* db){
+    Statement row(db,"SELECT generation FROM media_external_state WHERE id=1");
+    if(row.step()==SQLITE_DONE)return 0;
+    const auto n=sqlite3_column_int64(row.value,0);
+    if(n<=0)throw std::runtime_error("Invalid external result generation");
+    return static_cast<std::uint64_t>(n);
+}
+std::string object_key(const FileIdentity& id){
+    const auto key=identity_key(id);
+    const auto first=key.find(':');
+    return key.substr(0,first+33);
+}
+}
+ExternalDuplicateSummary FingerprintCache::refresh_external_duplicates(
+    const fs::path& input,std::stop_token stop,const ExternalHook& hook){
+    ExternalDuplicateSummary report;
+    try{
+        check_cancelled(stop);
+        verify_private_workspace(state_->path.parent_path());
+        const auto root=checked_absolute_path(input);
+        require_real_directory_chain(root);
+        require_database_outside(state_->path,root);
+        // Do not scan the workspace itself or a subtree of it.
+        require_database_outside(root/"unused.sqlite",state_->path.parent_path());
+        std::lock_guard guard(state_->lock);
+        auto* db=state_->db;
+        execute(db,"PRAGMA temp_store=FILE");
+        execute(db,"PRAGMA cache_size=-8192");
+        DatabaseTransaction transaction(db,"BEGIN IMMEDIATE");
+        const auto previous=external_generation(db);
+        if(previous>=static_cast<std::uint64_t>((std::numeric_limits<sqlite3_int64>::max)()))
+            throw std::runtime_error("External generation exhausted");
+        execute(db,"DELETE FROM media_external_candidates");
+        execute(db,"DELETE FROM media_external_members");
+        {
+            Statement insert(db,"INSERT INTO media_external_candidates VALUES(?,?,?)");
+            const auto scanned=scan_stream(root,[&](const MediaFile& file){
+                check_cancelled(stop);
+                auto lease=shared_buffer_budget().acquire(file_read_block_bytes,stop);
+                const auto fp=fingerprint(file.path,stop);
+                if(fp.identity.size!=file.size)throw std::runtime_error("File size changed during external scan");
+                insert.bind(1,fp.sha256);insert.bind(2,utf8(file.path));insert.bind(3,identity_key(fp.identity));
+                done(insert);insert.reset();
+                ++report.files;
+                if(hook)hook(ExternalCheckpoint::candidate_staged,report.files);
+                return true;
+            },stop);
+            if(scanned.cancelled)throw Cancelled{};
+            if(!scanned.complete())throw std::runtime_error("Incomplete external scan");
+        }
+        {
+            Statement rows(db,"SELECT digest,path,identity FROM media_external_candidates ORDER BY digest,path");
+            Statement member(db,"INSERT OR IGNORE INTO media_external_members VALUES(?,?,?,?)");
+            Statement remove(db,"DELETE FROM media_external_members WHERE digest=?");
+            std::string digest;
+            fs::path representative;
+            FileIdentity representative_id;
+            std::uint64_t count{};
+            const auto finish=[&]{
+                if(!count)return;
+                if(count==1){remove.bind(1,digest);done(remove);remove.reset();}
+                else{++report.groups;report.members+=count;}
+                count=0;
+            };
+            while(rows.step()==SQLITE_ROW){
+                check_cancelled(stop);
+                const auto current=column_text(rows.value,0),name=column_text(rows.value,1),key=column_text(rows.value,2);
+                if(!digest_valid(current))throw std::runtime_error("Invalid candidate digest");
+                const auto path=from_utf8(name);
+                FileReader reader(path);
+                const auto id=reader.identity();
+                if(identity_key(id)!=key)throw std::runtime_error("Candidate identity changed");
+                if(current!=digest){
+                    finish();digest=current;representative=path;representative_id=id;
+                }else if(!id.same_object(representative_id)){
+                    auto lease=shared_buffer_budget().acquire(2*file_read_block_bytes,stop);
+                    if(!equal_contents(representative,representative_id,path,id,stop))
+                        throw std::runtime_error("Digest collision or inconsistent candidate; no results published");
+                }
+                member.bind(1,current);member.bind(2,object_key(id));member.bind(3,name);member.bind(4,key);
+                done(member);
+                if(sqlite3_changes(db)==1)++count;else ++report.aliases;
+                member.reset();
+                if(hook)hook(ExternalCheckpoint::member_verified,report.groups);
+            }
+            finish();
+        }
+        // Verify every staged identity again, including singleton candidates.
+        {
+            Statement rows(db,"SELECT path,identity FROM media_external_candidates");
+            while(rows.step()==SQLITE_ROW){
+                check_cancelled(stop);
+                FileReader reader(from_utf8(column_text(rows.value,0)));
+                if(identity_key(reader.identity())!=column_text(rows.value,1))
+                    throw std::runtime_error("Candidate changed before publication");
+            }
+        }
+        execute(db,"DELETE FROM media_external_candidates");
+        Statement state(db,"INSERT OR REPLACE INTO media_external_state VALUES(1,?,?)");
+        state.bind(1,static_cast<sqlite3_int64>(previous+1));state.bind(2,utf8(root));done(state);
+        if(hook)hook(ExternalCheckpoint::before_commit,report.members);
+        check_cancelled(stop);transaction.commit();
+        report.generation=previous+1;report.published=true;
+    }catch(const Cancelled&){report.cancelled=true;}
+    catch(const std::exception& e){report.issues.push_back({input,e.what()});}
+    if(!report.published)report.files=report.groups=report.members=report.aliases=0;
+    return report;
+}
+ExternalPage FingerprintCache::external_duplicates_page(const ExternalCursor& cursor,std::size_t limit) const{
+    if(!cursor.generation||!limit||limit>4096||
+       (cursor.digest.empty()!=cursor.object.empty())||
+       (!cursor.digest.empty()&&!digest_valid(cursor.digest))||cursor.object.size()>64)
+        throw std::invalid_argument("Invalid external result cursor");
+    std::lock_guard guard(state_->lock);
+    auto* db=state_->db;
+    DatabaseTransaction transaction(db,"BEGIN");
+    if(external_generation(db)!=cursor.generation)throw std::runtime_error("Stale external result cursor");
+    ExternalPage result;result.next=cursor;
+    Statement rows(db,"SELECT digest,object,path,identity FROM media_external_members "
+        "WHERE digest>? OR (digest=? AND object>?) ORDER BY digest,object LIMIT ?");
+    rows.bind(1,cursor.digest);rows.bind(2,cursor.digest);rows.bind(3,cursor.object);
+    rows.bind(4,static_cast<sqlite3_int64>(limit+1));
+    while(rows.step()==SQLITE_ROW){
+        if(result.members.size()==limit){result.has_more=true;break;}
+        auto digest=column_text(rows.value,0),object=column_text(rows.value,1);
+        if(!digest_valid(digest)||object.empty()||object.size()>64)
+            throw std::runtime_error("Invalid external result");
+        result.next={cursor.generation,digest,object};
+        result.members.push_back({from_utf8(column_text(rows.value,2)),std::move(digest),
+            std::move(object),column_text(rows.value,3)});
+    }
+    transaction.commit();return result;
 }
 
 }

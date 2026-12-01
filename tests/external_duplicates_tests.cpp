@@ -1,0 +1,81 @@
+#include "media/fingerprint_cache.hpp"
+#include "media/private_workspace.hpp"
+#include "media/duplicates.hpp"
+#include <chrono>
+#include <fstream>
+#include <iostream>
+#include <set>
+namespace fs=std::filesystem;
+namespace {
+void require(bool ok,const char* msg){if(!ok)throw std::runtime_error(msg);}
+template<class F>void reject(F f){bool failed=false;try{f();}catch(const std::exception&){failed=true;}require(failed,"Expected rejection");}
+struct Fixture{
+    fs::path path;
+    Fixture(){
+        const auto seed=std::chrono::steady_clock::now().time_since_epoch().count();
+        path=fs::temp_directory_path()/("media-external-"+std::to_string(seed));
+        require(fs::create_directory(path),"Fixture exists");
+    }
+    ~Fixture(){std::error_code ec;fs::remove_all(path,ec);}
+};
+void write(const fs::path& p,const std::string& value){
+    std::ofstream out(p,std::ios::binary);out<<value;out.close();require(static_cast<bool>(out),"Fixture write");
+}
+std::set<fs::path> read(media::FingerprintCache& cache,std::uint64_t generation){
+    std::set<fs::path> paths;
+    media::ExternalCursor cursor{generation,{},{}};
+    for(;;){
+        const auto page=cache.external_duplicates_page(cursor,7);
+        require(page.members.size()<=7,"Page exceeded bound");
+        for(const auto& member:page.members)require(paths.insert(member.path).second,"Repeated member");
+        if(!page.has_more)return paths;
+        cursor=page.next;
+    }
+}
+}
+int main(){
+    try{
+        Fixture f;
+        const auto root=f.path/"library";fs::create_directory(root);
+        const auto work=media::create_private_workspace(f.path/"private");
+        for(int i=0;i<257;++i)write(root/(std::to_string(i)+".jpg"),i<200?"same":std::to_string(i));
+        write(root/"pair-a","pair");write(root/"pair-b","pair");
+        std::error_code ec;fs::create_hard_link(root/"0.jpg",root/"alias.jpg",ec);
+        const auto reference=media::find_exact_duplicates(media::scan(root),4);
+        require(reference.complete()&&reference.groups.size()==2,"Reference failure");
+        std::set<fs::path> expected;
+        for(const auto& group:reference.groups)for(const auto& member:group.files)expected.insert(member.path);
+        const auto db=work/"external.sqlite";
+        std::uint64_t generation{};
+        {
+            media::FingerprintCache cache(db);
+            const auto result=cache.refresh_external_duplicates(root);
+            require(result.published&&result.groups==2&&result.members==202,"External result counts");
+            generation=result.generation;
+            require(read(cache,generation)==expected,"External results differ from reference");
+            for(auto point:{media::ExternalCheckpoint::candidate_staged,media::ExternalCheckpoint::member_verified,
+                            media::ExternalCheckpoint::before_commit}){
+                const auto failed=cache.refresh_external_duplicates(root,{},[&](auto at,std::uint64_t){
+                    if(at==point)throw std::runtime_error("Injected checkpoint failure");
+                });
+                require(!failed.published&&read(cache,generation)==expected,"Failure published partial results");
+            }
+            std::stop_source stop;
+            const auto cancelled=cache.refresh_external_duplicates(root,stop.get_token(),[&](auto at,std::uint64_t n){
+                if(at==media::ExternalCheckpoint::candidate_staged&&n==17)stop.request_stop();
+            });
+            require(cancelled.cancelled&&!cancelled.published&&read(cache,generation)==expected,"Cancellation lost generation");
+        }
+        {
+            media::FingerprintCache cache(db);
+            require(read(cache,generation)==expected,"Persisted generation lost");
+            const auto next=cache.refresh_external_duplicates(root);
+            require(next.published&&next.generation==generation+1,"Refresh generation");
+            reject([&]{static_cast<void>(cache.external_duplicates_page({generation,{},{}}));});
+            require(read(cache,next.generation)==expected,"Repeated result differs");
+            cache.verify_database();
+        }
+        std::cout<<"Disk-backed exact groups, paging, failure rollback and determinism passed.\n";
+        return 0;
+    }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
+}
