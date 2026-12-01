@@ -5,6 +5,10 @@ on:
     paths:
       - .github/workflows/native-media-runtime.yml
       - app/worker/**
+      - app/cli/main.cpp
+      - core/src/image_intelligence.cpp
+      - core/include/media/image_intelligence.hpp
+      - core/src/visual_features.cpp
       - core/src/bmp_worker_ipc.cpp
       - core/src/video_intelligence.cpp
       - core/include/media/video_intelligence.hpp
@@ -15,6 +19,8 @@ on:
       - tests/abnormal_bmp_worker.cpp
       - tests/fixtures/native-video/**
       - CMakeLists.txt
+  pull_request:
+    branches: [develop]
   workflow_dispatch:
 permissions:
   contents: read
@@ -29,7 +35,7 @@ jobs:
       - name: Configure and build runtime fixtures
         run: |
           cmake --preset native
-          cmake --build --preset native --target media_video_runtime_tests media_decoder_isolation_tests --parallel
+          cmake --build --preset native --target media_cli media_video_runtime_tests media_decoder_isolation_tests media_video_intelligence_tests --parallel
       - name: Verify native H.264 decode and independent pixel oracle
         run: |
           & build/native/Release/media_video_runtime_tests.exe build/native/Release/media_video_worker.exe tests/fixtures/native-video/colors.mp4
@@ -42,3 +48,28 @@ jobs:
         run: |
           & build/native/Release/media_video_runtime_tests.exe build/native/Release/media_video_worker.exe tests/fixtures/native-video/colors.mp4 strict
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify portable video timeline and singleton regression
+        run: |
+          & build/native/Release/media_video_intelligence_tests.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify two-pass video CLI under both policies
+        shell: pwsh
+        run: |
+          $cli = (Resolve-Path build/native/Release/media_cli.exe).Path
+          $worker = Get-Item build/native/Release/media_video_worker.exe
+          $sha = (Get-FileHash $worker.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          $fixture = (Resolve-Path tests/fixtures/native-video/colors.mp4).Path
+          $before = (Get-FileHash $fixture -Algorithm SHA256).Hash
+          $workspace = Join-Path $env:RUNNER_TEMP ("media-cli-" + [guid]::NewGuid())
+          & $cli workspace-init $workspace
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          foreach ($command in @("video-compare", "video-compare-appcontainer")) {
+            $result = & $cli $command $workspace $worker.FullName $worker.Length $sha $fixture $fixture
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $data = $result | ConvertFrom-Json
+            if ($data.coarse_frames -ne 2 -or $data.dense_frames -ne 6 -or
+                $data.left_coverage -ne 1 -or $data.right_coverage -ne 1 -or $data.mean_similarity -ne 1) {
+              throw "Two-pass video CLI oracle failed: $command"
+            }
+          }
+          if ((Get-FileHash $fixture -Algorithm SHA256).Hash -ne $before) { throw "Fixture changed" }
