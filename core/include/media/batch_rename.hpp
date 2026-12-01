@@ -3,6 +3,7 @@
 #include <stop_token>
 
 namespace media {
+struct RecoveryRequest;
 enum class BatchGoal { apply, undo };
 enum class BatchState { original, staged_or_partial, applied, conflict, invalid_journal };
 enum class BatchCheckpoint { intent_flushed, staged, published };
@@ -30,6 +31,8 @@ struct BatchPlan {
 void execute_batch_rename(const BatchPlan& plan, std::stop_token stop = {},
     BatchHook hook = nullptr);
 [[nodiscard]] BatchState inspect_batch_rename(const std::filesystem::path& journal);
+// The optional request records single-use approval before mutation. The
+// unrecorded overload remains an internal trusted recovery primitive.
 void recover_batch_rename(const std::filesystem::path& journal, BatchGoal goal,
-    std::stop_token stop = {}, BatchHook hook = nullptr);
+    std::stop_token stop = {}, BatchHook hook = nullptr,const RecoveryRequest* request = nullptr);
 }

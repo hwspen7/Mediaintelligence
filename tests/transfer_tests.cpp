@@ -1,4 +1,5 @@
 #include "media/transfer.hpp"
+#include "media/recovery_request.hpp"
 #include "media/private_workspace.hpp"
 #include "media/mutation_gate.hpp"
 #include <chrono>
@@ -220,7 +221,20 @@ int wmain(int argc, wchar_t** argv) {
                 media::fingerprint(pp.source).sha256 == pp.fingerprint.sha256,
                 "Ambiguous staging was modified");
         // Relocation recovery is explicit and idempotent in either direction.
-        media::recover_transfer(m.journal, media::TransferGoal::undo);
+        const auto receipts=media::create_private_workspace(sandbox.path/"receipts");
+        const auto journal_digest=media::fingerprint(m.journal).sha256;
+        media::RecoveryRequest request{receipts,std::string(32,'a'),journal_digest};
+        require(media::inspect_recovery_receipt(receipts,request.request_id)==media::RecoveryReceiptState::missing,
+                "New request unexpectedly exists");
+        media::recover_transfer(m.journal,media::TransferGoal::undo,{},nullptr,&request);
+        require(media::inspect_recovery_receipt(receipts,request.request_id)==media::RecoveryReceiptState::completed,
+                "Recovery completion receipt missing");
+        must_fail([&]{media::recover_transfer(m.journal,media::TransferGoal::apply,{},nullptr,&request);});
+        require(fs::exists(m.source)&&!fs::exists(m.destination),"Repeated approval mutated media");
+        media::RecoveryRequest stale{receipts,std::string(32,'b'),std::string(64,'0')};
+        must_fail([&]{media::recover_transfer(m.journal,media::TransferGoal::apply,{},nullptr,&stale);});
+        require(media::inspect_recovery_receipt(receipts,stale.request_id)==media::RecoveryReceiptState::missing,
+                "Stale request was recorded");
         media::recover_transfer(m.journal, media::TransferGoal::undo);
         require(media::inspect_transfer(m.journal) == media::TransferState::original &&
                 media::fingerprint(m.source).identity.same_object(m.fingerprint.identity),

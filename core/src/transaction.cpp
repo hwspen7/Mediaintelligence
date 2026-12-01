@@ -1,4 +1,5 @@
 #include "media/transaction.hpp"
+#include "media/recovery_request.hpp"
 #include "media/journal_protection.hpp"
 #include "media/mutation_gate.hpp"
 #include "media/transfer.hpp"
@@ -357,7 +358,7 @@ BatchPlan batch_decode(const fs::path& journal, const std::string& data) {
     if (batch_encode(plan) != data) throw std::runtime_error("Noncanonical batch journal");
     return plan;
 }
-std::string read_batch(HANDLE h, const fs::path& journal) {
+std::string read_batch(HANDLE h, const fs::path& journal,std::string* digest=nullptr) {
     const auto initial = query(h, true);
     if (!initial.size || initial.size > journal_envelope_limit)
         throw std::runtime_error("Invalid batch journal size");
@@ -367,12 +368,50 @@ std::string read_batch(HANDLE h, const fs::path& journal) {
         fail_os("Read batch intent");
     if (count != data.size() || query(h, true) != initial)
         throw std::runtime_error("Incomplete or changed batch intent");
+    if(digest)*digest=sha256_bytes(std::as_writable_bytes(std::span(data)));
     return unprotect_journal(journal, data);
 }
 Handle open_batch(const fs::path& journal) {
     return opened(CreateFileW(journal.c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING,
         FILE_FLAG_OPEN_REPARSE_POINT, nullptr), "Open exclusive batch intent");
 }
+bool request_id_valid(const std::string& id) {
+    return id.size()==32 && std::ranges::all_of(id,[](char c){
+        return (c>='0'&&c<='9')||(c>='a'&&c<='f');
+    });
+}
+struct RecoveryClaim {
+    std::vector<Handle> locks;
+    Handle claimed;
+    fs::path completion;
+    std::string body;
+    RecoveryClaim(std::vector<Handle> dirs,Handle file,fs::path marker,std::string content)
+        :locks(std::move(dirs)),claimed(std::move(file)),completion(std::move(marker)),body(std::move(content)){}
+    void complete() {
+        const auto marker=write_intent(completion,"COMPLETED\n"+body);
+        static_cast<void>(marker);
+    }
+};
+std::unique_ptr<RecoveryClaim> claim_recovery(const RecoveryRequest* request,
+    const fs::path& journal,const std::string& digest,std::string_view goal) {
+    if(!request)return {};
+    if(!request_id_valid(request->request_id)||!sha_valid(request->expected_journal_sha256)||
+       request->expected_journal_sha256!=digest)
+        throw std::runtime_error("Invalid or stale recovery request");
+    const auto directory=checked_absolute_path(request->receipt_directory);
+    auto locks=lock_parents(directory);
+    if(fs::equivalent(directory,journal.parent_path()))
+        throw std::runtime_error("Recovery receipts require a separate trusted directory");
+    const auto claim=directory/(request->request_id+".media-claim");
+    const auto completion=directory/(request->request_id+".media-complete");
+    if(locate(completion,{},false)!=Location::absent)
+        throw std::runtime_error("Recovery request already completed or occupied");
+    const auto body="MEDIA_RECOVERY_REQUEST\n"+request->request_id+"\n"+
+        digest+"\n"+std::string(goal)+"\n"+hex_name(journal)+"\n";
+    auto handle=write_intent(claim,body);
+    return std::make_unique<RecoveryClaim>(std::move(locks),std::move(handle),completion,body);
+}
+
 struct Observation {
     fs::path path;
     FileIdentity identity;
@@ -818,18 +857,23 @@ BatchState inspect_batch_rename(const fs::path& input) {
 }
 
 void recover_batch_rename(const fs::path& input, BatchGoal goal,
-                          std::stop_token stop, BatchHook hook) {
+                          std::stop_token stop, BatchHook hook,const RecoveryRequest* request) {
 #ifdef _WIN32
     const NativeMutationGuard mutation;
     const auto journal = batch_journal(input);
     const auto locks = lock_parents(journal.parent_path());
     static_cast<void>(locks);
     const auto intent = open_batch(journal);
-    const auto plan = batch_decode(journal, read_batch(intent.value, journal));
+    std::string digest;
+    const auto plan = batch_decode(journal, read_batch(intent.value, journal,request?&digest:nullptr));
     if (goal != BatchGoal::apply && goal != BatchGoal::undo)
         throw std::runtime_error("Unknown batch goal");
+    batch_stop(stop);
+    const auto claim=claim_recovery(request,journal,digest,goal==BatchGoal::apply?"batch-apply":"batch-undo");
     drive_batch(plan, observe_batch(plan, stop), goal, stop, hook);
+    if(claim)claim->complete();
 #else
+    static_cast<void>(request);
     static_cast<void>(input);
     static_cast<void>(goal);
     static_cast<void>(stop);
@@ -952,7 +996,7 @@ TransferState inspect_transfer(const fs::path& input) {
 }
 
 void recover_transfer(const fs::path& input, TransferGoal goal,
-                      std::stop_token stop, TransferHook hook) {
+                      std::stop_token stop, TransferHook hook,const RecoveryRequest* request) {
 #ifdef _WIN32
     const NativeMutationGuard mutation;
     if (goal != TransferGoal::apply && goal != TransferGoal::undo)
@@ -961,9 +1005,11 @@ void recover_transfer(const fs::path& input, TransferGoal goal,
     const auto journal = safe_absolute(input);
     const auto destination_locks = lock_parents(journal.parent_path());
     const auto intent = open_batch(journal);
-    const auto data = read_batch(intent.value, journal);
+    std::string digest;
+    const auto data = read_batch(intent.value, journal,request?&digest:nullptr);
     if (data.size() > max_journal) throw std::runtime_error("Transfer intent too large");
     const auto plan = transfer_decode(journal, data);
+    const auto claim=claim_recovery(request,journal,digest,goal==TransferGoal::apply?"transfer-apply":"transfer-undo");
     const auto source_locks = lock_parents(plan.source.parent_path());
     static_cast<void>(destination_locks);
     static_cast<void>(source_locks);
@@ -984,6 +1030,7 @@ void recover_transfer(const fs::path& input, TransferGoal goal,
         if (query(source.value, true) != actual.identity)
             throw std::runtime_error("Copy source changed during recovery");
         verified_copy(plan, source.value, stop, hook);
+        if(claim)claim->complete();
         return;
     }
     const bool at_source = original == Location::expected && target == Location::absent;
@@ -995,8 +1042,10 @@ void recover_transfer(const fs::path& input, TransferGoal goal,
     if (!actual.identity.same_object(expected) || actual.identity.size != expected.size ||
         actual.identity.modified != expected.modified || actual.sha256 != plan.fingerprint.sha256)
         throw std::runtime_error("Relocated file changed");
-    if ((at_source && goal == TransferGoal::undo) || (at_target && goal == TransferGoal::apply))
+    if ((at_source && goal == TransferGoal::undo) || (at_target && goal == TransferGoal::apply)) {
+        if(claim)claim->complete();
         return;
+    }
     auto source = opened(CreateFileW(from.c_str(), DELETE | FILE_READ_ATTRIBUTES, FILE_SHARE_READ,
         nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr), "Open relocation recovery source");
     if (query(source.value, true) != actual.identity)
@@ -1015,7 +1064,9 @@ void recover_transfer(const fs::path& input, TransferGoal goal,
     if (!after.same_object(expected) || after.size != expected.size || after.modified != expected.modified)
         throw std::runtime_error("Recovery postcondition failed");
     if (hook) hook(TransferCheckpoint::published, after.size);
+    if(claim)claim->complete();
 #else
+    static_cast<void>(request);
     static_cast<void>(input); static_cast<void>(goal); static_cast<void>(stop); static_cast<void>(hook);
     throw std::runtime_error("Transfer recovery requires Windows NTFS");
 #endif
@@ -1031,6 +1082,38 @@ TransferPlan plan_quarantine(const fs::path& source, const fs::path& directory,
     if (fs::equivalent(checked_absolute_path(source).parent_path(), target))
         throw std::runtime_error("Quarantine must use a separate directory");
     return plan_transfer(TransferKind::relocate, source, target / filename, journal, stop);
+}
+
+RecoveryReceiptState inspect_recovery_receipt(const fs::path& input,const std::string& id) {
+#ifdef _WIN32
+    try {
+        if(!request_id_valid(id))return RecoveryReceiptState::invalid;
+        const auto directory=checked_absolute_path(input);
+        const auto locks=lock_parents(directory);
+        static_cast<void>(locks);
+        const auto claim=directory/(id+".media-claim");
+        const auto completion=directory/(id+".media-complete");
+        if(locate(claim,{},false)==Location::absent)
+            return locate(completion,{},false)==Location::absent?
+                RecoveryReceiptState::missing:RecoveryReceiptState::invalid;
+        const auto body=read_intent(claim);
+        std::istringstream in(body);
+        std::string magic,record_id,digest,goal,path,extra;
+        if(!(in>>magic>>record_id>>digest>>goal>>path)||in>>extra||
+            magic!="MEDIA_RECOVERY_REQUEST"||record_id!=id||!sha_valid(digest)||
+            (goal!="batch-apply"&&goal!="batch-undo"&&goal!="transfer-apply"&&goal!="transfer-undo"))
+            return RecoveryReceiptState::invalid;
+        const auto journal=decode_absolute(path);
+        if(body!="MEDIA_RECOVERY_REQUEST\n"+id+"\n"+digest+"\n"+goal+"\n"+hex_name(journal)+"\n")
+            return RecoveryReceiptState::invalid;
+        if(locate(completion,{},false)==Location::absent)return RecoveryReceiptState::claimed;
+        return read_intent(completion)=="COMPLETED\n"+body?
+            RecoveryReceiptState::completed:RecoveryReceiptState::invalid;
+    }catch(...){return RecoveryReceiptState::invalid;}
+#else
+    static_cast<void>(input);static_cast<void>(id);
+    return RecoveryReceiptState::invalid;
+#endif
 }
 
 }

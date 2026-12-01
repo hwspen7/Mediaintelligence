@@ -43,6 +43,8 @@ private:
     std::unique_ptr<State> state_;
 };
 
+[[nodiscard]] std::string sha256_bytes(std::span<std::byte> bytes);
+
 struct Fingerprint {
     FileIdentity identity;
     std::string sha256;

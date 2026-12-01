@@ -229,6 +229,24 @@ std::size_t FileReader::read(std::span<std::byte> buffer) {
 #endif
 }
 
+std::string sha256_bytes(std::span<std::byte> bytes) {
+    Digest digest;
+    while (!bytes.empty()) {
+        const auto n=std::min(bytes.size(),block_size);
+        digest.update(bytes.first(n));
+        bytes=bytes.subspan(n);
+    }
+    const auto raw=digest.finish();
+    constexpr char hex[]="0123456789abcdef";
+    std::string out;
+    out.reserve(64);
+    for(const auto byte:raw){
+        out.push_back(hex[byte>>4]);
+        out.push_back(hex[byte&15]);
+    }
+    return out;
+}
+
 Fingerprint fingerprint(const std::filesystem::path& path, std::stop_token stop) {
     check_stop(stop);
     FileReader reader(path);

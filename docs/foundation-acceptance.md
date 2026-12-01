@@ -5,7 +5,7 @@ No component is production-certified solely because its CI passes. The table dis
 | Domain | Implemented mechanism | Remaining gate |
 | --- | --- | --- |
 | Trusted workspace | Exclusive private directory creation; protected Windows user/SYSTEM DACL or Linux owner-only mode | Integrate all app-owned stores; reopen validation and hostile parent defense |
-| Transaction history | DPAPI path-bound immutable intents and recovery catalog | Durable authenticated history and rollback/replay resistance |
+| Transaction history | DPAPI path-bound intents, recovery catalog, optional single-use recovery claims and completion receipts | Mandatory application approval path, full history integration and receipt-store rollback/deletion resistance |
 | Decoder isolation | Digest-pinned worker, Windows Job Object, no inherited handles, timeout and cancellation | Restricted identity, filesystem and network isolation, real decoder IPC |
 | Metadata | Primary stream bytes, timestamp/attribute verification, reject mismatching owner/group/DACL and named streams | Full NTFS stream, SACL, extended attribute and archival copy policy |
 | Storage faults | Capacity preflight, native error classification and fail-closed write checks | Actual full volume, device removal, ACL and I/O fault integration tests |
@@ -23,4 +23,4 @@ No component is production-certified solely because its CI passes. The table dis
 | Benchmarking | Generated file fixture, exact group oracle, cold/warm timings | Representative 100k/1M workload, RSS/handles, 72-hour soak |
 | Dependencies | Checkout pinned by full commit SHA; checkout credentials not persisted | Complete SBOM, dependency locking, vulnerability and license review, signed distribution |
 
-Mutations remain internal. The worker mechanism is resource containment, not a hostile-code sandbox. A metadata mismatch must reject copy rather than silently weakening permissions. A protected intent does not establish anti-replay guarantees. No automatic permanent deletion is authorized.
+Mutations remain internal. The worker mechanism is resource containment, not a hostile-code sandbox. A metadata mismatch must reject copy rather than silently weakening permissions. Recorded recovery binds a fresh request ID and expected encrypted journal digest to a durable exclusive DPAPI-protected claim. The completion marker is separate; an interrupted claim is ambiguous and cannot be retried with the same ID. The internal unrecorded recovery entrypoints remain available for trusted reconciliation. This does not prevent deletion/rollback of the receipt store or same-user forgery. No automatic permanent deletion is authorized.

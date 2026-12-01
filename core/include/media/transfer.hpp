@@ -2,6 +2,7 @@
 #include "media/file_reader.hpp"
 
 namespace media {
+struct RecoveryRequest;
 enum class TransferKind { copy, relocate };
 enum class TransferState { original, staging_present, matching_copy, relocated, conflict, invalid_journal };
 enum class TransferGoal { apply, undo };
@@ -29,7 +30,7 @@ void execute_transfer(const TransferPlan& plan, std::stop_token stop = {}, Trans
 // before staging starts; a partial or ambiguous copy is preserved for review.
 // The intent must come from the trusted application journal directory.
 void recover_transfer(const std::filesystem::path& journal, TransferGoal goal,
-    std::stop_token stop = {}, TransferHook hook = nullptr);
+    std::stop_token stop = {}, TransferHook hook = nullptr,const RecoveryRequest* request = nullptr);
 // A quarantine is a same-volume relocation into an existing trusted directory.
 // The caller supplies a unique destination and journal; undo uses recover_transfer.
 [[nodiscard]] TransferPlan plan_quarantine(const std::filesystem::path& source,
