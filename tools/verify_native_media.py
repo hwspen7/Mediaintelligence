@@ -107,6 +107,7 @@ def main():
         require(score >= .97 and hit1 == 1 and hit2 == 1,
                 "Lossy transform or feature-cache oracle failed")
         report["cases"]["image_cross_codec"] = {"score": score, "cache_hits": [hit1, hit2]}
+        print("image_cross_codec:", json.dumps(report["cases"]["image_cross_codec"]), flush=True)
         compare("image", image_worker, bad_image, png, True)
         require(image(png, png)[0] == 1, "Image worker recovery failed")
         report["cases"]["image_recovery"] = True
@@ -118,19 +119,25 @@ def main():
             return data
 
         identical = video(original, original)
+        print("video_self:", json.dumps(identical, allow_nan=False), flush=True)
         require(identical["dense_frames"] == 12 and identical["coarse_frames"] == 3
                 and identical["left_coverage"] == identical["right_coverage"] == 1
-                and identical["mean_similarity"] == 1, "Video self oracle failed")
+                and identical["mean_similarity"] == 1,
+                "Video self oracle failed: " + json.dumps(identical, allow_nan=False))
         resized = video(original, scaled)
+        print("video_transform:", json.dumps(resized, allow_nan=False), flush=True)
         require(resized["dense_frames"] >= 10 and resized["mean_similarity"] >= .97,
                 "Video resize/re-encode oracle failed")
         unrelated = video(original, negative)
+        print("video_negative:", json.dumps(unrelated, allow_nan=False), flush=True)
         require(unrelated["dense_frames"] == 0, "Unrelated video accepted as a match")
         short_result = video(original, short)
+        print("video_short:", json.dumps(short_result, allow_nan=False), flush=True)
         require(short_result["right_samples"] == 2 and short_result["dense_frames"] == 0,
                 "Insufficient short-video evidence was not rejected")
         compare("video", video_worker, broken, original, True)
         recovered = video(original, original)
+        print("video_recovery:", json.dumps(recovered, allow_nan=False), flush=True)
         require(recovered == identical, "Video worker recovery failed")
         report["cases"].update(video_self=identical, video_transform=resized,
                                video_negative=unrelated, video_short=short_result,
