@@ -16,6 +16,25 @@ class ColorTests(unittest.TestCase):
         self.assertAlmostEqual(float(decode(y,**p)[0,0,1]),92.7,delta=1.)
         with self.assertRaises(ValueError):compare_color(x,y,e,p)
         with self.assertRaises(ValueError):decode(x,"srgb","srgb",10)
+    def test_hlg_display_transform(self):
+        x=np.full((64,64,3),32768,np.uint16)
+        e={"space":"rec2020","transfer":"hlg","bit_depth":16,"peak":1000.,"system_gamma":1.2}
+        self.assertAlmostEqual(float(decode(x,**e)[0,0,1]),1000*(1/12)**1.2,delta=.02)
+        self.assertEqual(compare_color(x,x,e,e)["luminance_rmse"],0.)
+        with self.assertRaises(ValueError):decode(x,"rec2020","hlg",16)
+    def test_tagged_png_encoding(self):
+        import tempfile,cv2,struct,zlib
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp)/"tagged.png"
+            x=np.full((64,64,3),32768,np.uint16)
+            self.assertTrue(cv2.imwrite(str(p),x))
+            raw=p.read_bytes();payload=bytes([9,16,0,1]);kind=b"cICP"
+            chunk=struct.pack(">I",4)+kind+payload+struct.pack(">I",zlib.crc32(kind+payload))
+            p.write_bytes(raw[:33]+chunk+raw[33:])
+            enc={"space":"rec2020","transfer":"pq","bit_depth":16}
+            self.assertTrue(np.array_equal(read_png16(p,enc),x))
+            with self.assertRaises(ValueError):read_png16(p,enc|{"transfer":"srgb"})
     def test_encoded_16bit_precision(self):
         import tempfile,cv2
         from pathlib import Path

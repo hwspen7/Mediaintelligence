@@ -12,7 +12,7 @@ MATRICES={
     "rec2020":np.array([[.63695805,.14461690,.16888098],[.26270021,.67799807,.05930172],[0.,.02807269,1.06098506]])}
 WHITE=np.array([.95047,1.,1.08883])
 
-def decode(x,space,transfer,bit_depth):
+def decode(x,space,transfer,bit_depth,peak=None,system_gamma=None):
     require(x.ndim==3 and x.shape[2]==3 and 1<=x.shape[0]*x.shape[1]<=24_000_000 and
         space in MATRICES and type(bit_depth) is int and bit_depth in (8,10,12,16) and
         x.dtype in (np.uint8,np.uint16) and np.max(x)<=2**bit_depth-1 and
@@ -23,7 +23,14 @@ def decode(x,space,transfer,bit_depth):
     elif transfer=="pq":
         require(space=="rec2020","PQ requires declared Rec.2020")
         z=pq_nits(z)
-    else:raise ValueError("Unsupported transfer; explicit HLG display model required")
+    elif transfer=="hlg":
+        require(space=="rec2020" and peak is not None and system_gamma is not None and
+            300<=peak<=4000 and 1.0<=system_gamma<=1.6,"Explicit HLG display peak and system gamma required")
+        a=.17883277;b=1-4*a;c=.5-a*np.log(4*a)
+        scene=np.where(z<=.5,z*z/3,(np.exp((z-c)/a)+b)/12)
+        luma=scene@MATRICES[space][1]
+        z=scene*(peak*np.maximum(luma,1e-12)**(system_gamma-1))[...,None]
+    else:raise ValueError("Unsupported transfer")
     return z@MATRICES[space].T
 
 def lab(xyz):
@@ -56,7 +63,7 @@ def compare_color(a,b,encoding_a,encoding_b):
     require(a.shape==b.shape,"Registered reference geometry")
     # Limit working memory; accumulate metrics without materializing full XYZ
     # and Lab images. P95 uses a bounded deterministic spatial sample.
-    pq_a=encoding_a["transfer"]=="pq";pq_b=encoding_b["transfer"]=="pq"
+    pq_a=encoding_a["transfer"] in ("pq","hlg");pq_b=encoding_b["transfer"] in ("pq","hlg")
     require(pq_a==pq_b,"SDR/HDR comparison requires explicit viewing transform")
     total=0;sum_err=0.;sum_luma=0.;samples=[]
     for lo in range(0,a.shape[0],max(1,65536//a.shape[1])):
@@ -91,18 +98,34 @@ def read_png16(path,encoding):
     with Image.open(path) as im:
         require(im.size==(w,h) and getattr(im,"n_frames",1)==1 and im.getexif().get(274,1)==1,"PNG geometry/orientation")
         require(not im.info.get("icc_profile") and "chromaticity" not in im.info and
-            "gamma" not in im.info and "srgb" not in im.info and "cicp" not in im.info,
+            "gamma" not in im.info and "srgb" not in im.info,
             "Color-tagged RGB16 requires a separately verified encoding path")
     # Reject conflicting color metadata, including cICP even if Pillow
     # does not expose it. Parse bounded PNG chunk headers without payload copies.
     with path.open("rb") as f:
-        f.seek(8);end=path.stat().st_size;count=0;ended=False
+        f.seek(8);end=path.stat().st_size;count=0;ended=False;cicp=None;seen_idat=False
         while f.tell()+12<=end:
             raw=f.read(8);n,kind=struct.unpack(">I4s",raw);count+=1
             require(count<=100000 and f.tell()+n+4<=end,"Malformed PNG chunks")
-            require(kind not in (b"iCCP",b"gAMA",b"cHRM",b"sRGB",b"cICP",b"mDCv",b"cLLi",b"acTL",b"tRNS"),
-                "Unsupported color/animation/transparency metadata")
-            f.seek(n+4,1)
+            require(kind not in (b"iCCP",b"gAMA",b"cHRM",b"sRGB",b"acTL",b"tRNS"),
+                "Conflicting color/animation/transparency metadata")
+            if kind==b"IDAT":seen_idat=True
+            if kind==b"cICP":
+                import zlib
+                require(not seen_idat and cicp is None and n==4,"Invalid cICP chunk")
+                raw=f.read(n);crc=struct.unpack(">I",f.read(4))[0]
+                require(zlib.crc32(kind+raw)==crc,"cICP CRC")
+                cicp=tuple(raw)
+                primaries={"srgb":1,"display_p3":12,"rec2020":9}
+                transfers={"srgb":13,"linear":8,"pq":16,"hlg":18}
+                require(cicp==(primaries[encoding["space"]],transfers[encoding["transfer"]],0,1),
+                    "Declared encoding conflicts with PNG cICP")
+            else:
+                # Mastering/CLL tags are not display calibration. Accept only
+                # expected chunk size; no change to the declared code transfer.
+                if kind in (b"mDCv",b"cLLi"):
+                    require(not seen_idat and n==(24 if kind==b"mDCv" else 8),"Invalid HDR metadata size")
+                f.seek(n+4,1)
             if kind==b"IEND":ended=True;break
         require(ended and f.tell()==end,"Incomplete PNG")
     x=cv2.imdecode(np.fromfile(path,dtype=np.uint8),cv2.IMREAD_UNCHANGED)
@@ -119,12 +142,16 @@ def main():
     for name in ("source","reference"):
         p.add_argument("--"+name+"-sha256",required=True)
         p.add_argument("--"+name+"-space",choices=MATRICES,required=True)
-        p.add_argument("--"+name+"-transfer",choices=("srgb","linear","pq"),required=True)
+        p.add_argument("--"+name+"-transfer",choices=("srgb","linear","pq","hlg"),required=True)
+        p.add_argument("--"+name+"-peak",type=float);p.add_argument("--"+name+"-system-gamma",type=float)
     p.add_argument("--trusted-registered-rgb16",action="store_true",required=True)
     a=p.parse_args();ids=[digest(v) for v in (a.source,a.reference)]
     require(ids==[a.source_sha256,a.reference_sha256] and not a.output.exists(),"Source identity")
     ea={"space":a.source_space,"transfer":a.source_transfer,"bit_depth":16}
     eb={"space":a.reference_space,"transfer":a.reference_transfer,"bit_depth":16}
+    for enc,peak,gamma in ((ea,a.source_peak,a.source_system_gamma),(eb,a.reference_peak,a.reference_system_gamma)):
+        if enc["transfer"]=="hlg":enc.update(peak=peak,system_gamma=gamma)
+        else:require(peak is None and gamma is None,"HLG parameters only for HLG")
     x=read_png16(a.source,ea);y=read_png16(a.reference,eb)
     e=compare_color(x,y,ea,eb);require(ids==[digest(v) for v in (a.source,a.reference)],"Source changed")
     e.update(complete=True,input_sha256=ids,source_encoding=ea,reference_encoding=eb,review_only=True,mutation_authorized=False)
