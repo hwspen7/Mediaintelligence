@@ -200,6 +200,8 @@ public:
         auto* rename_undo=new QPushButton("Undo rename");inspect->addWidget(rename_undo);
         auto* recommend=new QPushButton("Keeper recommendations");inspect->addWidget(recommend);
         auto* batch_archive=new QPushButton("Archive exact group");actions->addWidget(batch_archive);
+        auto* cross_plan=new QPushButton("Cross-volume plan");inspect->addWidget(cross_plan);
+        auto* cross_step=new QPushButton("Cross-volume operation");inspect->addWidget(cross_step);
         groups_->setHeaderLabels({"Category","Group","Archive candidate","Keeper"});
         groups_->setSelectionMode(QAbstractItemView::SingleSelection);
         groups_->header()->setSectionResizeMode(QHeaderView::ResizeToContents);
@@ -288,6 +290,60 @@ public:
             if(out.isEmpty()||QFileInfo::exists(out))return;
             start(path(python_),{QDir(path(repo_)).filePath("tools/scale_audio_review.py"),"--cli",exe("media_cli"),
                 "--worker",args[2],"--worker-sha256",args[4],"--workspace",path(workspace_),"--library",path(library_),"--output",out},{});
+        });
+        connect(cross_plan,&QPushButton::clicked,this,[this]{
+            if(!config()||quarantine_->text().trimmed().isEmpty())return;
+            const auto src=QFileDialog::getOpenFileName(this,"Original source file",path(library_));
+            if(src.isEmpty())return;
+            const auto dest=QFileDialog::getSaveFileName(this,"Destination file in initialized private target directory");
+            if(dest.isEmpty()||QFileInfo::exists(dest))return;
+            const auto proposal=QFileDialog::getSaveFileName(this,"New cross-volume plan",{},"JSON (*.json)");
+            if(proposal.isEmpty()||QFileInfo::exists(proposal))return;
+            start(path(python_),{QDir(path(repo_)).filePath("tools/cross_volume_archive.py"),"--archive",exe("media_archive_review"),
+                "plan","--workspace",path(workspace_),"--source",src,"--destination",dest,"--quarantine",path(quarantine_),
+                "--output",proposal},[this,proposal](const QByteArray& b){append("Cross-volume plan: "+proposal+" "+QString::fromUtf8(b));});
+        });
+        connect(cross_step,&QPushButton::clicked,this,[this]{
+            if(!config()||!anchor())return;
+            const auto proposal=QFileDialog::getOpenFileName(this,"Open cross-volume plan",{},"JSON (*.json)");
+            if(proposal.isEmpty())return;
+            QFile plan_file(proposal);
+            if(!plan_file.open(QIODevice::ReadOnly)||plan_file.size()>1024*1024)return;
+            const auto raw=plan_file.readAll();plan_file.close();
+            const auto data=json(raw);
+            if(data.value("schema").toInt()!=1||data.value("mutation_authorized").toBool(true)||
+                QFileInfo(data.value("workspace").toString()).canonicalFilePath()!=QFileInfo(path(workspace_)).canonicalFilePath())return;
+            const auto sha=QString::fromLatin1(QCryptographicHash::hash(raw,QCryptographicHash::Sha256).toHex());
+            bool ok{};
+            const auto stage=QInputDialog::getItem(this,"Cross-volume operation","Choose separate step",
+                {"status","copy","relocate"},0,false,&ok);
+            if(!ok)return;
+            const QStringList prefix{QDir(path(repo_)).filePath("tools/cross_volume_archive.py"),"--archive",exe("media_archive_review")};
+            const QStringList common{"--plan",proposal,"--plan-sha256",sha};
+            const QStringList anchors{"--anchor-count",count_->text(),"--anchor-tip",tip_->text()};
+            if(stage=="status"){start(path(python_),prefix+QStringList{"status"}+common+anchors,{});return;}
+            const auto receipt=proposal+"."+stage+".receipt.json";
+            if(QFileInfo::exists(receipt)){append("Existing intent; inspect status before proceeding.");return;}
+            const auto message="Source: "+data.value("source").toString()+"\nDestination: "+data.value("destination").toString()+
+                "\nQuarantine: "+data.value("quarantine").toString()+"\nPlan SHA-256: "+sha;
+            if(stage=="copy"){
+                if(QMessageBox::question(this,"Approve verified copy",message+"\nCopy only; retain original.",
+                    QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes)return;
+                start(path(python_),prefix+QStringList{"copy"}+common+anchors+QStringList{"--receipt",receipt},
+                    [this](const QByteArray& r){update_anchor(r);invalidate_review();});
+                return;
+            }
+            start(path(python_),prefix+QStringList{"relocate-preview"}+common,
+                [this,prefix,common,anchors,receipt,message](const QByteArray& b){
+                    const auto approval=json(b).value("approval_sha256").toString();
+                    if(approval.size()!=64)return;
+                    if(QMessageBox::question(this,"Approve source quarantine",message+"\nVerified copy exists. Move original to reversible source-volume quarantine.\nApproval: "+approval,
+                        QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes)return;
+                    start(path(python_),prefix+QStringList{"relocate"}+common+anchors+
+                        QStringList{"--receipt",receipt,"--approval-sha256",approval},
+                        [this](const QByteArray& r){update_anchor(r);invalidate_review();});
+                    invalidate_review();
+                });
         });
         connect(batch_archive,&QPushButton::clicked,this,[this]{
             const auto* item=groups_->currentItem();
