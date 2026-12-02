@@ -94,6 +94,7 @@ inline VideoReview review_video(const VideoObservation& left,const VideoObservat
     if(n*m>262144)throw std::invalid_argument("Video review pair budget exceeded");
     VideoReview result{left.period_ms,{},0,0};
     const auto pass_work=4*n*m;
+    std::size_t verified_matches{};
     if(work_budget>67108864)throw std::invalid_argument("Invalid fixed alignment budget");
     if(pass_work>work_budget){result.search_incomplete=true;return result;}
     result.search_work=pass_work;
@@ -161,7 +162,10 @@ inline VideoReview review_video(const VideoObservation& left,const VideoObservat
         remaining_left-=bi-a+1;remaining_right-=bj-b+1;
         result.left_coverage+=static_cast<double>(bi-a+1)/static_cast<double>(n);
         result.right_coverage+=static_cast<double>(bj-b+1)/static_cast<double>(m);
+        verified_matches+=best.count;
     }
+    result.left_verified_coverage=static_cast<double>(verified_matches)/static_cast<double>(n);
+    result.right_verified_coverage=static_cast<double>(verified_matches)/static_cast<double>(m);
     return result;
 }
 }

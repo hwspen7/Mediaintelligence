@@ -10,7 +10,7 @@ import json
 from pathlib import Path
 import subprocess
 from quality_keeper_review import assess, choose
-from quality_calibration import load_model
+from quality_calibration import LabelIdentity, load_model
 from scale_library_review import digest, require
 
 def evaluate(rows):
@@ -38,6 +38,8 @@ def main():
     p.add_argument("--calibration",type=Path)
     p.add_argument("--calibration-sha256")
     a=p.parse_args()
+    require(bool(a.provenance.strip()),"Nonempty corpus provenance required")
+    cli=a.cli.resolve(strict=True);cli_sha=digest(cli)
     root=a.dataset.resolve(strict=True);ws=a.workspace.resolve(strict=True)
     out=a.output.resolve()
     require(not out.exists() and not out.is_relative_to(root) and not ws.is_relative_to(root) and
@@ -51,7 +53,8 @@ def main():
     development_ids=set(model["development_content_ids"]) if model else set()
     development_digests=set(model["development_digests"]) if model else set()
     measured=[]
-    seen=set();observations={};labels={"image":[],"video":[]};strata={}
+    seen=set();identity=LabelIdentity();observations={};labels={"image":[],"video":[]};strata={}
+    groups={"image":set(),"video":set()}
     with a.pairs.open(encoding="utf-8-sig",newline="") as stream:
         reader=csv.DictReader(stream)
         columns={"left","right","left_sha256","right_sha256","media","preferred","stratum"}
@@ -64,6 +67,8 @@ def main():
                 require(row["content_id"].strip() and row["content_id"] not in development_ids and
                         row["left_sha256"] not in development_digests and row["right_sha256"] not in development_digests,
                         "Development/acceptance content leakage")
+            identity.add(row["left_sha256"],row["right_sha256"],row.get("content_id"),row["preferred"])
+            if row.get("content_id"):groups[media].add(row["content_id"])
             sources=[]
             measurements=[]
             for side in ("left","right"):
@@ -74,7 +79,7 @@ def main():
                 key=(path,media)
                 if key not in observations:
                     worker,worker_sha=workers[media]
-                    proc=subprocess.run([str(a.cli),media+"-quality-appcontainer",str(ws),str(worker),str(worker.stat().st_size),
+                    proc=subprocess.run([str(cli),media+"-quality-appcontainer",str(ws),str(worker),str(worker.stat().st_size),
                         worker_sha,str(path)],capture_output=True,timeout=600)
                     require(proc.returncode==0,proc.stderr.decode("utf-8",errors="replace")[-4000:])
                     observations[key]=(sha,assess(json.loads(proc.stdout),media))
@@ -93,17 +98,18 @@ def main():
     for m,r in results.items():
         unique=len({sha for (_,media),(sha,_) in observations.items() if media==m})
         r["distinct_digests"]=unique
-        r["passed"]=bool(unique>=200 and r["decisive"]>=200 and r["ties"]>=50 and r["precision"]>=.95
+        r["distinct_content_groups"]=len(groups[m]) if model or a.measurements else None
+        r["passed"]=bool(unique>=200 and (not (model or a.measurements) or len(groups[m])>=100) and r["decisive"]>=200 and r["ties"]>=50 and r["precision"]>=.95
                          and r["coverage"]>=.80 and r["tie_false_preference"]<=.05)
     require(digest(a.pairs)==manifest and all(digest(p)==sha for (p,_),(sha,_) in observations.items()),"Quality evidence changed")
-    require(all(digest(w)==sha for w,sha in workers.values()),"Worker changed")
+    require(digest(cli)==cli_sha and all(digest(w)==sha for w,sha in workers.values()),"CLI or worker changed")
     if a.calibration:require(digest(a.calibration)==a.calibration_sha256,"Calibration changed")
     if a.measurements:
         with a.measurements.open("x",encoding="utf-8") as stream:
             json.dump({"schema":2,"provenance":a.provenance,"manifest_sha256":manifest,"rows":measured},stream,allow_nan=False)
     result={"passed":all(r["passed"] for r in results.values()),"provenance":a.provenance,
         "calibration_sha256":a.calibration_sha256,
-        "manifest_sha256":manifest,"media":results,"strata":{m+":"+s:evaluate(rows) for (m,s),rows in strata.items()},
+        "manifest_sha256":manifest,"cli_sha256":cli_sha,"worker_sha256":{m:s for m,(_,s) in workers.items()},"media":results,"strata":{m+":"+s:evaluate(rows) for (m,s),rows in strata.items()},
         "scope":"keeper_preference_not_perceptual_MOS"}
     with out.open("x",encoding="utf-8") as stream:json.dump(result,stream,indent=2,allow_nan=False)
     print(json.dumps(result))

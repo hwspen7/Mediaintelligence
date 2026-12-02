@@ -140,6 +140,12 @@ int main(){
         require(warp.attempted&&!warp.review.segments.empty()&&
             warp.review.segments.front().matched==right.samples.size()&&warp.review.right_coverage==1.,
             "Variable speed alignment");
+        const auto zero_budget=media::review_variable_speed(left,right,0);
+        require(zero_budget.attempted&&zero_budget.band_limited&&zero_budget.review.search_incomplete&&
+            zero_budget.checked_cells==0&&zero_budget.review.segments.empty(),"Zero candidate budget is incomplete");
+        const auto transition_starved=media::review_variable_speed(left,right,262144,{},1);
+        require(transition_starved.band_limited&&transition_starved.review.search_incomplete&&
+            transition_starved.alignment_work<=1,"Transition budget is incomplete");
         const auto tiny_budget=media::review_variable_speed(left,right,1);
         require(tiny_budget.band_limited&&tiny_budget.checked_cells==1,"Alignment work exhaustion explicitly reported");
         media::VideoObservation offset;offset.period_ms=1000;
@@ -170,6 +176,8 @@ int main(){
             multi.review.right_coverage==1.,"More than four disjoint edits");
         const auto fixed=media::review_video(left,many);
         require(!fixed.search_incomplete&&fixed.segments.size()==8&&std::abs(fixed.right_coverage-1)<1e-9,"Fixed multi-edit search");
+        require(std::abs(fixed.left_verified_coverage-.48)<1e-9&&fixed.right_verified_coverage==1.,
+            "Fixed verified coverage is not interval coverage");
         const auto fixed_budget=media::review_video(left,many,.97,{},1);
         require(fixed_budget.search_incomplete&&fixed_budget.segments.empty(),"Fixed work budget");
         media::VideoObservation large;large.period_ms=1000;
@@ -196,6 +204,8 @@ int main(){
             sample.frame.milliseconds=t;sample.actual_milliseconds=t;excerpt.samples.push_back(sample);
         }
         const auto late=media::review_long_video(large,excerpt);
+        require(std::abs(late.review.left_verified_coverage-10./2600)<1e-12&&
+            late.review.right_verified_coverage==1.,"Long verified coverage");
         require(!late.review.segments.empty()&&late.review.segments.front().left_first==2300&&late.review.right_coverage==1.,
             "Bidirectional retrieval of late short excerpt");
         for(auto& frame:right.samples)for(auto& v:frame.detail.luma)v=1-v;

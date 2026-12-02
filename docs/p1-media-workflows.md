@@ -235,3 +235,23 @@ The P1 fixture runner adds eight reordered encoded segments, a 100x encoded
 cross-clock fixture, real-photo reference and degradation comparisons, and
 calibration mechanism tests. Independent held-out quality and edit accuracy
 remain separate release gates.
+
+
+## Bounded search and quality evidence integrity follow-up
+
+The current variable-rate engine uses verified sparse anchors, a 256-sample
+single-axis step bound, separate candidate and transition budgets and residual
+multi-segment extraction. A zero candidate budget is explicitly incomplete,
+not a completed negative. Fixed and long review now publish matched-sample
+coverage separately from interval coverage; long-hypothesis truncation is
+explicitly incomplete. These remain candidate-only searches with sampling,
+spatial and temporal limitations, not an unrestricted edit oracle.
+
+Quality acceptance rejects duplicate unordered SHA-256 pairs even if copies
+have different filenames. A digest cannot be assigned to multiple content
+groups. Calibrated acceptance and development measurement exports require at
+least 100 distinct content groups per media in addition to existing label and
+digest counts. The CLI and both decoder binaries are digest-bound to the
+acceptance report. Content IDs and independent labels still require trustworthy
+external provenance. Native fixtures and independent corpus qualification are
+separate gates; this change does not claim that either was executed.

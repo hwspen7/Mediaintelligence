@@ -2,7 +2,7 @@
 import copy
 import unittest
 import numpy as np
-from quality_calibration import fit, preference, comparable, direction_allowed, evaluate
+from quality_calibration import LabelIdentity, fit, preference, comparable, direction_allowed, evaluate
 from quality_keeper_review import choose
 
 def quality(media,good):
@@ -50,6 +50,17 @@ class CalibrationTests(unittest.TestCase):
         for row in calibration:
             if row["preferred"]!="tie":row["preferred"]="left" if row["preferred"]=="right" else "right"
         with self.assertRaises(ValueError):fit(train,calibration)
+    def test_byte_identity_and_group_integrity(self):
+        a,b,c=("a"*64,"b"*64,"c"*64)
+        identity=LabelIdentity()
+        identity.add(a,b,"scene-1","left")
+        with self.assertRaises(ValueError):identity.add(b,a,"scene-1","right")
+        with self.assertRaises(ValueError):identity.add(a,c,"scene-2","left")
+        with self.assertRaises(ValueError):identity.add(c,c,"scene-3","left")
+        with self.assertRaises(ValueError):identity.add(c,b," scene-1","left")
+        identity.add(a,c,"scene-1","right")
+        identity.add(c,c,"scene-1","tie")
+        self.assertEqual(len(identity.pairs),3)
     def test_threshold(self):
         r=evaluate(np.array([2.,-2.,0.,.5]),np.array([1,-1,0,0]),1)
         self.assertEqual(r["precision"],1)

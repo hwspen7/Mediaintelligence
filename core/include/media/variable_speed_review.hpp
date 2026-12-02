@@ -27,8 +27,8 @@ inline bool intersects(const std::map<std::size_t,std::size_t>& ranges,std::size
 // Sparse full-frame local alignment with independent fine-detail evidence.
 // Supports different sampling clocks, long single-axis jumps, reordered
 // excerpts and residual re-extraction after accepted intervals are masked.
-// Coverage is interval coverage, not the fraction of independently matched
-// frames. This never authorizes a whole-copy edge.
+// Interval coverage includes skipped samples; verified coverage counts only
+// independently matched anchors. This never authorizes a whole-copy edge.
 inline VariableSpeedReview review_variable_speed(const VideoObservation& a,const VideoObservation& b,
     std::size_t budget=262144,std::stop_token stop={},std::size_t transition_budget=0){
     using namespace variable_detail;
@@ -36,8 +36,9 @@ inline VariableSpeedReview review_variable_speed(const VideoObservation& a,const
     if(budget>1048576||transition_budget>33554432)throw std::invalid_argument("Variable speed policy");
     VariableSpeedReview out;out.review.period_ms=a.period_ms;out.review.right_period_ms=b.period_ms;
     const auto n=a.samples.size(),m=b.samples.size();
-    if(n<4||m<4||!budget)return out;
+    if(n<4||m<4)return out;
     out.attempted=true;
+    if(!budget){out.band_limited=true;out.review.search_incomplete=true;return out;}
     if(!transition_budget)transition_budget=std::min<std::size_t>(16777216,budget*32);
     constexpr std::size_t projections=16,block=visual_dimensions/projections;
     static_assert(block*projections==visual_dimensions);

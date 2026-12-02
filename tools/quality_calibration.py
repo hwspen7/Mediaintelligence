@@ -21,6 +21,24 @@ def require(ok,message):
 def digest(p):
     with p.open("rb") as stream:return hashlib.file_digest(stream,"sha256").hexdigest()
 
+class LabelIdentity:
+    """One unordered byte-identity pair, and one content group per digest."""
+    def __init__(self):
+        self.pairs=set()
+        self.groups={}
+    def add(self,left,right,group,preferred):
+        require(all(isinstance(x,str) and len(x)==64 and not set(x)-set("0123456789abcdef")
+                    for x in (left,right)),"Invalid digest")
+        require(preferred in ("left","right","tie"),"Invalid preference")
+        require(left!=right or preferred=="tie","Identical bytes have inconsistent preference")
+        pair=tuple(sorted((left,right)))
+        require(pair not in self.pairs,"Duplicate byte-identity label")
+        if group is not None:
+            require(isinstance(group,str) and bool(group.strip()) and group==group.strip(),"Invalid content ID")
+            require(all(self.groups.get(x,group)==group for x in pair),"Digest assigned to multiple content groups")
+            self.groups.update({x:group for x in pair})
+        self.pairs.add(pair)
+
 def feature_vector(q):
     p=q["perceptual"]
     t=q.get("temporal_quality",{})
@@ -129,16 +147,14 @@ def read_measurements(path):
     data=json.loads(path.read_text(encoding="utf-8"))
     require(data["schema"]==2 and data["provenance"].strip(),"Invalid measurement schema or provenance")
     require(isinstance(data["rows"],list) and len(data["rows"])<=100000,"Measurement row budget")
-    groups=set();digests=set();pairs=set();rows={"image":[],"video":[]}
+    groups=set();digests=set();identity=LabelIdentity();rows={"image":[],"video":[]}
     for r in data["rows"]:
         require(r["media"] in rows and r["content_id"].strip() and r["preferred"] in ("left","right","tie"),"Invalid label")
         ids=(r["left_sha256"],r["right_sha256"])
-        require(all(isinstance(x,str) and len(x)==64 and not set(x)-set("0123456789abcdef") for x in ids),"Invalid digest")
-        pair=tuple(sorted(ids))
-        require(pair not in pairs and (ids[0]!=ids[1] or r["preferred"]=="tie"),"Duplicate or conflicting pair")
-        pairs.add(pair);groups.add(r["content_id"]);digests.update(ids)
+        identity.add(*ids,r["content_id"],r["preferred"])
+        groups.add(r["content_id"]);digests.update(ids)
         rows[r["media"]].append(r)
-    require(len(pairs)<=100000,"Measurement row budget")
+    require(len(identity.pairs)<=100000,"Measurement row budget")
     for media,subset in rows.items():
         require(len({r["content_id"] for r in subset})>=100 and
                 len({r[k] for r in subset for k in ("left_sha256","right_sha256")})>=200,

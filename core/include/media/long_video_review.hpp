@@ -63,7 +63,10 @@ inline LongVideoReview review_long_video(const VideoObservation& a,const VideoOb
             const auto x=std::get<2>(l.first),y=std::get<2>(r.first);
             return std::abs(x)!=std::abs(y)?std::abs(x)<std::abs(y):x<y;
         });
-        if(ordered.size()>long_hypothesis_limit/rates.size())ordered.resize(long_hypothesis_limit/rates.size());
+        if(ordered.size()>long_hypothesis_limit/rates.size()){
+            out.review.search_incomplete=true;
+            ordered.resize(long_hypothesis_limit/rates.size());
+        }
         hypotheses.insert(hypotheses.end(),ordered.begin(),ordered.end());
     }
     struct Run {VideoReviewSegment segment;VideoDetailEvidence detail;};
@@ -137,6 +140,8 @@ inline LongVideoReview review_long_video(const VideoObservation& a,const VideoOb
         out.fine.mean_gradient=gradient/static_cast<double>(out.fine.textured_matches);
         out.fine.verified=true;
     }
+    out.review.left_verified_coverage=static_cast<double>(out.fine.matched)/static_cast<double>(n);
+    out.review.right_verified_coverage=static_cast<double>(out.fine.matched)/static_cast<double>(m);
     out.review.search_work=out.anchor_checks+out.frame_checks;
     out.fine.checked_cells=out.frame_checks;
     return out;
