@@ -129,6 +129,7 @@ jobs:
           build/quality-env/bin/python tools/test_audio_intelligence.py
           build/quality-env/bin/python tools/test_audio_enhancement.py
           build/quality-env/bin/python tools/test_audio_polyphonic_review.py
+          build/quality-env/bin/python tools/test_audio_semantics.py
           build/quality-env/bin/python -m py_compile tools/audio_channel_review.py tools/audio_mos_calibration.py tools/audio_source_separation.py tools/system_job.py tools/verify_system_safety.py tools/release_package.py
           build/quality-env/bin/python tools/test_release_package.py
   sanitizers:
