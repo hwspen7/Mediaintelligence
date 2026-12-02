@@ -164,6 +164,35 @@ int run(const std::vector<fs::path>& args) {
         for(const auto b:rgb){const auto v=std::to_integer<unsigned>(b);std::cout<<hex[v>>4]<<hex[v&15];}
         std::cout<<"\"}\n";return 0;
     }
+    if(args.size()==7&&args[0]=="image-reference-quality-appcontainer"){
+        const auto layout=media::open_workspace_layout(args[1]);
+        const media::ArtifactExpectation expected{unsigned_value(args[3]),args[4].string()};
+        const media::WorkerLimits limits{256*1024*1024,120000,media::WorkerIsolation::app_container};
+        const auto left=media::fingerprint(args[5]),right=media::fingerprint(args[6]);
+        unsigned w{},h{};std::vector<float> a,b;
+        media::visit_image_pixels(layout.root,args[5],args[2],expected,
+            [&](media::RgbView image,const std::string& sha,const std::string&){
+                if(sha!=left.sha256)throw std::runtime_error("Reference content changed");
+                w=image.width;h=image.height;a=media::reference_luma(image);
+            },{},limits);
+        media::visit_image_pixels(layout.root,args[6],args[2],expected,
+            [&](media::RgbView image,const std::string& sha,const std::string&){
+                if(sha!=right.sha256||image.width!=w||image.height!=h)
+                    throw std::runtime_error("Reference identity or geometry mismatch");
+                b=media::reference_luma(image);
+            },{},limits);
+        const auto q=media::compare_luma_quality(a,b,w,h);
+        if(media::FileReader(args[5]).identity()!=left.identity||media::FileReader(args[6]).identity()!=right.identity)
+            throw std::runtime_error("Reference identity changed");
+        std::cout<<std::setprecision(17)<<"{\"review_only\":true,\"scope\":\"registered_full_resolution_luma\","
+            <<"\"width\":"<<w<<",\"height\":"<<h<<",\"mse\":"<<q.mse<<",\"ssim\":"<<q.ssim
+            <<",\"gms_mean\":"<<q.gms_mean<<",\"gmsd_valid_interior\":"<<q.gmsd<<",\"psnr_db\":";
+        if(q.psnr_db)std::cout<<*q.psnr_db;else std::cout<<"null";
+        std::cout<<",\"ms_ssim\":";
+        if(q.ms_ssim)std::cout<<*q.ms_ssim;else std::cout<<"null";
+        std::cout<<",\"ssim_windows\":"<<q.ssim_windows<<",\"gradient_windows\":"<<q.gradient_windows
+            <<",\"identical_luma\":"<<(q.mse==0?"true":"false")<<"}\n";return 0;
+    }
     if(args.size()==6&&(args[0]=="image-quality-appcontainer"||args[0]=="video-quality-appcontainer"||
         args[0]=="video-quality-with-audio-appcontainer"||args[0]=="audio-quality-appcontainer")){
         const auto layout=media::open_workspace_layout(args[1]);
