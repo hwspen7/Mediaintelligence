@@ -1,6 +1,7 @@
 #include "media/video_intelligence.hpp"
 #include "media/binary_protocol.hpp"
 #include <stdexcept>
+#include <algorithm>
 namespace media {
 std::vector<VideoSample> parse_video_samples(std::span<const std::byte> payload,unsigned period){
     if(!video_period_supported(period))throw std::invalid_argument("Unsupported video sample period");
@@ -21,6 +22,7 @@ std::vector<VideoSample> parse_video_samples(std::span<const std::byte> payload,
             sample.frame.grid.values[k]=static_cast<float>(std::to_integer<unsigned>(item[16+k]))/255.0f;
         for(unsigned k=0;k<detail_side*detail_side;++k)
             sample.detail.luma[k]=static_cast<float>(std::to_integer<unsigned>(item[video_detail_offset+k]))/255.0f;
+        std::copy_n(item.begin()+video_rgb_detail_offset,sample.rgb_detail.size(),sample.rgb_detail.begin());
         sample.has_detail=true;
         result.push_back(sample);last=actual;
     }
