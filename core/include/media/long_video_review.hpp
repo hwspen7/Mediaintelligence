@@ -2,70 +2,125 @@
 #include "media/video_candidates.hpp"
 #include "media/video_detail_review.hpp"
 #include <map>
+#include <tuple>
 namespace media {
+inline constexpr std::size_t long_anchor_limit=48,long_hypothesis_limit=12;
 struct LongVideoReview {
     VideoReview review;
     VideoDetailEvidence fine;
     std::size_t anchor_checks{},frame_checks{};
 };
-// Bounded same-speed, shifted-interval search for already decoded long
-// timelines. Offset hypotheses are voted by anchors; verify in streaming
-// order with constant auxiliary memory per hypothesis. No seek or decode
-// extension and no arbitrary-speed claim.
+// Piecewise fixed-rate hypotheses (1:1, 1:2, 2:1). The coarse anchor vote
+// only proposes timing; actual decoded fine structure must agree. Up to
+// four disjoint intervals can survive, including reordered edits.
 inline LongVideoReview review_long_video(const VideoObservation& a,const VideoObservation& b,
     std::stop_token stop={}){
     review_detail::validate(a);review_detail::validate(b);
     if(a.period_ms!=b.period_ms)throw std::invalid_argument("Incompatible long timeline periods");
     LongVideoReview out;out.review.period_ms=a.period_ms;
     const auto n=a.samples.size(),m=b.samples.size();
-    std::map<int,unsigned> votes;
-    for(auto i:select_video_anchors(a,16)){
+    constexpr std::array<std::pair<int,int>,3> rates{{{1,1},{1,2},{2,1}}};
+    using Hypothesis=std::tuple<int,int,int>; // left step, right step, intercept
+    std::map<Hypothesis,unsigned> votes;
+    for(auto i:select_video_anchors(a,long_anchor_limit)){
         if(stop.stop_requested())throw Cancelled{};
         if(!review_detail::textured(a.samples[i].frame.grid))continue;
         for(std::size_t j=0;j<m;++j){
+            if((j&255u)==0&&stop.stop_requested())throw Cancelled{};
             ++out.anchor_checks;
-            if(compare_grids(a.samples[i].frame.grid,b.samples[j].frame.grid)>=.97)
-                ++votes[static_cast<int>(j)-static_cast<int>(i)];
+            if(compare_grids(a.samples[i].frame.grid,b.samples[j].frame.grid)<.97)continue;
+            for(const auto& [da,db]:rates){
+                const int offset=da*static_cast<int>(j)-db*static_cast<int>(i);
+                ++votes[{da,db,offset}];
+            }
+            if(votes.size()>524288)throw std::runtime_error("Long timeline hypothesis budget");
         }
     }
-    std::vector<std::pair<int,unsigned>> offsets(votes.begin(),votes.end());
-    std::sort(offsets.begin(),offsets.end(),[](const auto& l,const auto& r){
-        if(l.second!=r.second)return l.second>r.second;
-        if(std::abs(l.first)!=std::abs(r.first))return std::abs(l.first)<std::abs(r.first);
-        return l.first<r.first;
-    });
-    if(offsets.size()>8)offsets.resize(8);
-    std::size_t best{};
-    for(const auto& [offset,vote]:offsets){
+    std::vector<std::pair<Hypothesis,unsigned>> hypotheses;
+    for(const auto& rate:rates){
+        std::vector<std::pair<Hypothesis,unsigned>> ordered;
+        for(const auto& vote:votes)if(std::get<0>(vote.first)==rate.first&&std::get<1>(vote.first)==rate.second&&vote.second>=2)
+            ordered.push_back(vote);
+        std::sort(ordered.begin(),ordered.end(),[](const auto& l,const auto& r){
+            if(l.second!=r.second)return l.second>r.second;
+            const auto x=std::get<2>(l.first),y=std::get<2>(r.first);
+            return std::abs(x)!=std::abs(y)?std::abs(x)<std::abs(y):x<y;
+        });
+        if(ordered.size()>long_hypothesis_limit/rates.size())ordered.resize(long_hypothesis_limit/rates.size());
+        hypotheses.insert(hypotheses.end(),ordered.begin(),ordered.end());
+    }
+    struct Run {VideoReviewSegment segment;VideoDetailEvidence detail;};
+    std::vector<Run> runs;
+    const auto better=[](const Run& l,const Run& r){
+        if(l.segment.matched!=r.segment.matched)return l.segment.matched>r.segment.matched;
+        if(l.segment.mean_similarity!=r.segment.mean_similarity)return l.segment.mean_similarity>r.segment.mean_similarity;
+        return std::tie(l.segment.left_first,l.segment.right_first,l.segment.left_last,l.segment.right_last)<
+            std::tie(r.segment.left_first,r.segment.right_first,r.segment.left_last,r.segment.right_last);
+    };
+    for(const auto& vote:hypotheses){
         if(stop.stop_requested())throw Cancelled{};
-        if(vote<2)continue;
-        const auto start_a=static_cast<std::size_t>(std::max(0,-offset));
-        const auto start_b=static_cast<std::size_t>(std::max(0,offset));
-        if(start_a>=n||start_b>=m)continue;
-        const auto count=std::min(n-start_a,m-start_b);
-        std::size_t run{},texture{},begin{};
+        const auto [da,db,offset]=vote.first;
+        std::size_t ia{},ib{};
+        for(;ia<n;++ia){
+            const int numerator=db*static_cast<int>(ia)+offset;
+            if(numerator>=0&&numerator%da==0){ib=static_cast<std::size_t>(numerator/da);break;}
+        }
+        if(ia>=n||ib>=m)continue;
+        const auto sa=static_cast<std::size_t>(da),sb=static_cast<std::size_t>(db);
+        std::size_t run{},texture{},begin_a{},begin_b{},last_a{},last_b{};
         double sum{},luma{},gradient{};
-        for(std::size_t k=0;k<count;++k){
+        const auto finish=[&]{
+            if(run>=3&&texture>=3){
+                const auto count=static_cast<double>(run);
+                const auto textured=static_cast<double>(texture);
+                runs.push_back({{begin_a,last_a,begin_b,last_b,run,sum/count,
+                    static_cast<double>(da)/db,VideoSpatialMode::full},
+                    {run,texture,0,1.,luma/count,gradient/textured,true}});
+                if(runs.size()>1024){
+                    std::sort(runs.begin(),runs.end(),better);
+                    runs.resize(512);
+                }
+            }
+            run=texture=0;sum=luma=gradient=0;
+        };
+        for(;ia<n&&ib<m;ia+=sa,ib+=sb){
             if(stop.stop_requested())throw Cancelled{};
             ++out.frame_checks;
-            const auto& x=a.samples[start_a+k];const auto& y=b.samples[start_b+k];
+            const auto& x=a.samples[ia];const auto& y=b.samples[ib];
             const auto coarse=compare_grids(x.frame.grid,y.frame.grid);
             DetailEvidence detail;
             if(coarse>=.97&&x.has_detail&&y.has_detail)detail=compare_detail(x.detail,y.detail,0);
-            if(detail.luma_similarity<.94||(detail.informative&&detail.gradient_cosine<.85)){
-                run=texture=0;sum=luma=gradient=0;continue;
-            }
-            if(!run)begin=k;
+            if(detail.luma_similarity<.94||(detail.informative&&detail.gradient_cosine<.85)){finish();continue;}
+            if(!run){begin_a=ia;begin_b=ib;}
+            last_a=ia;last_b=ib;
             ++run;sum+=coarse;luma+=detail.luma_similarity;
             if(detail.informative){++texture;gradient+=detail.gradient_cosine;}
-            if(run<3||texture<3||run<=best)continue;
-            best=run;
-            out.review.segments={{start_a+begin,start_a+k,start_b+begin,start_b+k,run,
-                sum/static_cast<double>(run),1.,VideoSpatialMode::full}};
-            out.review.left_coverage=static_cast<double>(run)/static_cast<double>(n);
-            out.review.right_coverage=static_cast<double>(run)/static_cast<double>(m);
-            out.fine={run,texture,0,1.,luma/static_cast<double>(run),gradient/static_cast<double>(texture),true};
         }
+        finish();
+    }
+    std::sort(runs.begin(),runs.end(),better);
+    double luma{},gradient{};
+    for(const auto& run:runs){
+        if(stop.stop_requested())throw Cancelled{};
+        const auto& s=run.segment;
+        bool conflict=false;
+        for(const auto& old:out.review.segments)
+            if(!(s.left_last<old.left_first||old.left_last<s.left_first)||
+               !(s.right_last<old.right_first||old.right_last<s.right_first)){conflict=true;break;}
+        if(conflict)continue;
+        out.review.segments.push_back(s);
+        out.review.left_coverage+=static_cast<double>(s.left_last-s.left_first+1)/static_cast<double>(n);
+        out.review.right_coverage+=static_cast<double>(s.right_last-s.right_first+1)/static_cast<double>(m);
+        out.fine.matched+=run.detail.matched;out.fine.textured_matches+=run.detail.textured_matches;
+        luma+=run.detail.mean_luma*static_cast<double>(run.detail.matched);
+        gradient+=run.detail.mean_gradient*static_cast<double>(run.detail.textured_matches);
+        if(out.review.segments.size()==4)break;
+    }
+    if(out.fine.matched){
+        out.fine.coverage=static_cast<double>(out.fine.matched)/static_cast<double>(std::min(n,m));
+        out.fine.mean_luma=luma/static_cast<double>(out.fine.matched);
+        out.fine.mean_gradient=gradient/static_cast<double>(out.fine.textured_matches);
+        out.fine.verified=true;
     }
     out.fine.checked_cells=out.frame_checks;
     return out;
