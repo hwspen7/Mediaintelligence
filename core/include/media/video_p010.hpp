@@ -38,11 +38,38 @@ inline std::array<double,3> p010_encoded_rgb(unsigned y,unsigned u,unsigned v,Vi
         std::clamp(l-2*kb*(1-kb)*cb/kg-2*kr*(1-kr)*cr/kg,0.,1.),
         std::clamp(l+2*(1-kb)*cb,0.,1.)};
 }
-inline std::array<unsigned,3> p010_proxy(std::array<double,3> rgb,VideoYuvMatrix matrix,VideoTransfer transfer){
+inline double hlg_scene(double x){
+    constexpr double a=.17883277,b=.28466892,c=.55991073;
+    x=std::clamp(x,0.,1.);
+    return x<=.5?x*x/3:(std::exp((x-c)/a)+b)/12;
+}
+inline std::array<double,3> p010_linear(std::array<double,3> rgb,VideoYuvMatrix matrix,VideoTransfer transfer){
+    if(transfer==VideoTransfer::sdr)return rgb;
+    if(matrix!=VideoYuvMatrix::bt2020)throw std::invalid_argument("HDR proxy requires BT.2020");
+    if(transfer==VideoTransfer::pq){
+        // Bounded interpolation avoids three expensive power operations per pixel.
+        static const auto lut=[]{
+            std::array<double,4097> values{};
+            for(std::size_t i=0;i<values.size();++i)values[i]=hdr_linear(static_cast<double>(i)/4096,VideoTransfer::pq);
+            return values;
+        }();
+        for(auto& x:rgb){
+            const auto t=std::clamp(x,0.,1.)*4096;
+            const auto k=static_cast<std::size_t>(t);
+            x=k==4096?lut.back():lut[k]+(lut[k+1]-lut[k])*(t-static_cast<double>(k));
+        }
+    }else{
+        // HLG OOTF scales all channels by scene luminance, not three
+        // independent per-channel powers (which would distort chromaticity).
+        for(auto& x:rgb)x=hlg_scene(x);
+        const auto y=.2627*rgb[0]+.6780*rgb[1]+.0593*rgb[2];
+        const auto gain=1000*std::pow(y,.2);
+        for(auto& x:rgb)x*=gain;
+    }
+    return rgb;
+}
+inline std::array<unsigned,3> p010_encode_proxy(std::array<double,3> rgb,VideoTransfer transfer){
     if(transfer!=VideoTransfer::sdr){
-        if(matrix!=VideoYuvMatrix::bt2020)throw std::invalid_argument("HDR proxy requires BT.2020");
-        for(auto& x:rgb)x=hdr_linear(x,transfer);
-        // Linear BT.2020 to BT.709, then bounded luminance compression.
         const auto r=rgb[0],g=rgb[1],b=rgb[2];
         rgb={1.660491*r-.587641*g-.072850*b,-.124550*r+1.132900*g-.008349*b,
             -.018151*r-.100579*g+1.118730*b};
@@ -55,8 +82,11 @@ inline std::array<unsigned,3> p010_proxy(std::array<double,3> rgb,VideoYuvMatrix
     for(unsigned i=0;i<3;++i)out[i]=static_cast<unsigned>(std::lround(std::clamp(rgb[i],0.,1.)*255));
     return out;
 }
+inline std::array<unsigned,3> p010_proxy(std::array<double,3> rgb,VideoYuvMatrix matrix,VideoTransfer transfer){
+    return p010_encode_proxy(p010_linear(rgb,matrix,transfer),transfer);
+}
 // P010 little endian words, upper 10 bits, same positive pitch on both planes.
-// Bin averages retain 10-bit precision until the explicitly defined feature proxy.
+// Bin averages retain 10-bit precision and HDR linear-light energy before tone compression.
 template<unsigned side=8>
 inline std::array<std::byte,side*side*3> video_p010_grid(std::span<const std::byte> bytes,
     std::size_t pitch,const VideoGeometry& geometry,VideoYuvColor color,VideoTransfer transfer){
@@ -78,12 +108,12 @@ inline std::array<std::byte,side*side*3> video_p010_grid(std::span<const std::by
         std::array<double,3> sums{};
         for(unsigned y=y0;y<y1;++y)for(unsigned x=x0;x<x1;++x){
             const auto uv=pitch*h+pitch*(y/2u)+2u*(x&~1u);
-            const auto rgb=p010_encoded_rgb(word(y*pitch+2u*x),word(uv),word(uv+2),color);
+            const auto rgb=p010_linear(p010_encoded_rgb(word(y*pitch+2u*x),word(uv),word(uv+2),color),color.matrix,transfer);
             for(unsigned c=0;c<3;++c)sums[c]+=rgb[c];
         }
         const auto n=static_cast<double>(x1-x0)*(y1-y0);
         for(auto& v:sums)v/=n;
-        const auto rgb=p010_proxy(sums,color.matrix,transfer);
+        const auto rgb=p010_encode_proxy(sums,transfer);
         for(unsigned c=0;c<3;++c)out[(gy*side+gx)*3+c]=static_cast<std::byte>(rgb[c]);
     }
     return out;
