@@ -1,10 +1,12 @@
 #pragma once
 #include "media/image_detail.hpp"
 #include "media/audio_fingerprint.hpp"
+#include "media/perceptual_diagnostics.hpp"
 namespace media {
 struct PixelQuality {
     double mean_luma{},luma_stddev{},laplacian_energy{},edge_energy{},flat_noise{},block_ratio{},clipped_fraction{};
     std::uint64_t pixels{},noise_samples{},block_samples{};
+    PerceptualDiagnostics perceptual{};
 };
 namespace quality_detail {
 template<class Sample> PixelQuality analyze(unsigned w,unsigned h,Sample at,std::stop_token stop){
@@ -44,6 +46,7 @@ template<class Sample> PixelQuality analyze(unsigned w,unsigned h,Sample at,std:
     if(q.noise_samples)q.flat_noise=noise/static_cast<double>(q.noise_samples);
     if(q.block_samples&&internal)q.block_ratio=(block/static_cast<double>(q.block_samples)+1e-6)/
         (interior/static_cast<double>(internal)+1e-6);
+    q.perceptual=perceptual_diagnostics(w,h,at,stop);
     return q;
 }
 }
