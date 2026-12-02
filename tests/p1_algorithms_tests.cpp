@@ -28,7 +28,7 @@ int main(){
         using media::VideoYuvMatrix;using media::VideoYuvRange;using media::VideoTransfer;
         const media::VideoYuvColor color{VideoYuvMatrix::bt709,VideoYuvRange::limited};
         constexpr unsigned w=64,h=64,pitch=w*2;
-        const auto geometry=media::video_geometry(w,h,{0,0,w,h});
+        const auto geometry=media::video_geometry(w,h);
         std::vector<std::byte> p010(pitch*h*3/2);
         const auto word=[&](std::size_t i,unsigned value){
             p010[i]=static_cast<std::byte>((value<<6)&255);
