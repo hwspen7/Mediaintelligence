@@ -5,7 +5,7 @@ from pathlib import Path
 from audio_enhancement import write_pcm24,digest
 from audio_polyphonic_review import build_library
 import numpy as np
-from audio_polyphonic_review import compare,peaks,RATE
+from audio_polyphonic_review import compare,peaks,peaks_file,RATE
 
 def music(seed):
     rng=np.random.default_rng(seed);out=[]
@@ -37,6 +37,19 @@ class PolyphonicTests(unittest.TestCase):
         result=compare(peaks(source,RATE),peaks(cd,44100))
         self.assertTrue(result["verified"],result)
         self.assertGreater(result["verified_target_fraction"],.8)
+    def test_long_stream_geometry(self):
+        import wave
+        rate=8000
+        x=np.tile(music(4),(16,1))
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/"long.wav"
+            with wave.open(str(path),"wb") as f:
+                f.setnchannels(1);f.setsampwidth(2);f.setframerate(rate)
+                f.writeframes(np.rint(x[:,0]*32767).astype("<i2").tobytes())
+            frames=peaks_file(path)
+            self.assertGreater(len(frames),7500)
+            self.assertEqual(len(frames),(len(x)-512)//128+1)
+            self.assertEqual(frames[:400],peaks(x[:rate*8],rate)[:400])
     def test_disk_library(self):
         with tempfile.TemporaryDirectory() as temp:
             root=Path(temp);db=sqlite3.connect(":memory:")

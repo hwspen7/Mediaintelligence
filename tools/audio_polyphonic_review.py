@@ -14,7 +14,8 @@ from audio_enhancement import read_pcm,digest,require,geometry
 RATE=8000
 N=512
 HOP=128
-MAX_WORK=3_000_000
+MAX_WORK=25_000_000
+MAX_FRAMES=112500
 
 def resample(x,rate):
     x=geometry(x,rate)
@@ -25,10 +26,10 @@ def resample(x,rate):
     g=math.gcd(rate,RATE)
     return resample_poly(x,RATE//g,rate//g,axis=0)
 
-def peaks(x,rate):
-    x=resample(x,rate);win=np.hanning(N)
+def peak_frames(x,stop=None):
+    win=np.hanning(N)
     result=[]
-    for start in range(0,len(x)-N+1,HOP):
+    for start in range(0,min(len(x)-N+1,stop if stop is not None else len(x)),HOP):
         spectrum=np.sum(np.abs(np.fft.rfft(x[start:start+N]*win[:,None],axis=0))**2,axis=1)
         local=np.flatnonzero((spectrum[1:-1]>spectrum[:-2])&(spectrum[1:-1]>=spectrum[2:]))+1
         local=local[(local>=5)&(local<=185)]
@@ -36,14 +37,44 @@ def peaks(x,rate):
             local=local[spectrum[local]>=max(1e-7,spectrum[local].max()*.015)]
             local=sorted(sorted(local,key=lambda i:-spectrum[i])[:8])
         result.append(tuple(map(int,local)))
-    require(60<=len(result)<=7500,"Fingerprint duration budget")
     return result
+
+def peaks(x,rate):
+    result=peak_frames(resample(x,rate))
+    require(60<=len(result)<=MAX_FRAMES,"Fingerprint duration budget")
+    return result
+
+def peaks_file(path):
+    """Bounded PCM decoding; keep a full second of resampling context."""
+    import wave
+    with wave.open(str(path),"rb") as f:
+        rate,ch,width,n=f.getframerate(),f.getnchannels(),f.getsampwidth(),f.getnframes()
+        require(8000<=rate<=96000 and 1<=ch<=8 and width in (2,3,4) and rate<=n<=rate*1800,
+            "PCM constellation duration/format policy")
+        result=[]
+        for start in range(0,n,8*rate):
+            lo=max(0,start-rate);hi=min(n,start+9*rate)
+            f.setpos(lo);raw=f.readframes(hi-lo)
+            require(len(raw)==(hi-lo)*ch*width,"Incomplete PCM block")
+            if width==3:
+                b=np.frombuffer(raw,dtype=np.uint8).reshape(-1,3).astype(np.int32)
+                v=(b[:,0]|(b[:,1]<<8)|(b[:,2]<<16));v=(v^0x800000)-0x800000
+            else:v=np.frombuffer(raw,dtype="<i2" if width==2 else "<i4")
+            x=v.reshape(-1,ch).astype(np.float64)/(2**(width*8-1))
+            y=resample(x,rate)
+            offset=(start-lo)*RATE//rate
+            # Exclude frames touching padding at the actual EOF.
+            valid=(n-start)*RATE//rate
+            result.extend(peak_frames(y[offset:offset+valid],8*RATE))
+            require(len(result)<=MAX_FRAMES,"Fingerprint duration budget")
+        require(60<=len(result)<=MAX_FRAMES,"Fingerprint duration budget")
+        return result
 
 def landmarks(frames):
     # Two simultaneous frequencies and a third frequency 16 hops later.
     # Quantized frequencies are deliberately narrow; this channel is not
     # tempo/pitch invariant. Suppress stationary common constellations.
-    result=defaultdict(list)
+    result=defaultdict(list);work=0
     for i in range(0,len(frames)-16,4):
         row=frames[i];later=frames[i+16]
         for j,a in enumerate(row):
@@ -51,12 +82,15 @@ def landmarks(frames):
                 if b-a<4:continue
                 for c in later:
                     if abs(c-a)<3 or abs(c-b)<3:continue
-                    result[(a//2,b//2,c//2)].append(i)
+                    work+=1
+                    require(work<=5_000_000,"Constellation construction budget")
+                    key=(a//2,b//2,c//2)
+                    if len(result[key])<=32:result[key].append(i)
     return result
 
 def compare(source,target,max_work=MAX_WORK):
     require(0<max_work<=MAX_WORK,"Invalid constellation work budget")
-    require(60<=len(source)<=7500 and 60<=len(target)<=7500,"Invalid timeline")
+    require(60<=len(source)<=MAX_FRAMES and 60<=len(target)<=MAX_FRAMES,"Invalid timeline")
     a,b=landmarks(source),landmarks(target)
     votes=Counter();work=0;skipped=0
     for key,origins in a.items():
@@ -128,7 +162,7 @@ def build_library(db,root,max_postings=2_000_000,max_pairs=100_000):
         require(source.is_relative_to(root) and digest(source)==sha,"Polyphonic source changed")
         n+=1
         if db.execute("SELECT 1 FROM poly_feature WHERE sha=?",(sha,)).fetchone():continue
-        x,rate=read_pcm(source);frames=peaks(x,rate)
+        frames=peaks_file(source)
         require(digest(source)==sha,"Polyphonic source changed during decode")
         db.execute("INSERT INTO poly_feature VALUES(?,?)",(sha,json.dumps(frames,separators=(",",":"))))
         for (a,b,c),positions in landmarks(frames).items():
@@ -179,8 +213,7 @@ def main():
     a=p.parse_args();require(not a.output.exists(),"Evidence exists")
     source=a.source.resolve(strict=True);target=a.target.resolve(strict=True)
     hashes=[digest(source),digest(target)]
-    x,rx=read_pcm(source);y,ry=read_pcm(target)
-    result=compare(peaks(x,rx),peaks(y,ry))
+    result=compare(peaks_file(source),peaks_file(target))
     require([digest(source),digest(target)]==hashes,"Source changed")
     result.update(source_sha256=hashes[0],target_sha256=hashes[1])
     with a.output.open("x",encoding="utf-8") as f:json.dump(result,f,indent=2,allow_nan=False)
