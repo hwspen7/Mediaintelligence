@@ -2,6 +2,7 @@
 #include "media/integrity.hpp"
 #include "media/feature_vector.hpp"
 #include "media/image_preprocess.hpp"
+#include "media/image_detail.hpp"
 #include "media/worker_containment.hpp"
 namespace media {
 // Only built with an explicitly provisioned ONNX Runtime CPU SDK.
@@ -27,6 +28,8 @@ struct EmbeddingObservation {
     std::string source_sha256,pixel_sha256;
     FeatureKey key;
     std::vector<float> values;
+    ImageSignature spatial;
+    ImageDetail detail;
     bool cache_hit{};
 };
 // Read-only decoded pixels -> versioned preprocessing -> CPU inference ->
