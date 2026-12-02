@@ -235,6 +235,10 @@ int run(const std::vector<fs::path>& args) {
         double lap{},clipped{},noise{},edge{},block{},block_excess{},luma{},contrast{};
         std::size_t noise_frames{},block_frames{},blur_frames{},robust_noise_frames{};
         media::PerceptualDiagnostics diagnostics;
+        std::array<std::array<std::uint64_t,101>,3> quality_hist{};
+        unsigned color_profile{};bool have_profile=false;
+        std::size_t identical_transitions{},transitions{};
+        std::optional<media::ImageDetail> prior_detail;
         unsigned w{},h{};
         std::uint64_t pixels{},last_ms{};
         const auto video=media::stream_video_pages(args[2],expected,layout.temporary,args[5],1000,
@@ -247,7 +251,15 @@ int run(const std::vector<fs::path>& args) {
                     luma+=q.mean_luma;contrast+=q.luma_stddev;pixels+=q.pixels;
                     if(q.noise_samples){noise+=q.flat_noise;++noise_frames;}
                     if(q.block_samples){block+=q.block_ratio;block_excess+=media::normalized_block_excess(q.block_ratio);++block_frames;}
+                    if(!have_profile){color_profile=sample.color_profile;have_profile=true;}
+                    if(color_profile!=sample.color_profile)throw std::runtime_error("Video color pipeline changed");
+                    if(prior_detail){++transitions;if(media::compare_detail(*prior_detail,sample.detail,0).luma_similarity>=.9995)++identical_transitions;}
+                    prior_detail=sample.detail;
                     const auto& p=q.perceptual;
+                    const auto bin=[](double v){return static_cast<std::size_t>(std::lround(std::clamp(v,0.,1.)*100));};
+                    if(p.blur_support>0)++quality_hist[0][bin(p.blur)];
+                    if(p.noise_samples)++quality_hist[1][bin(p.noise_mad)];
+                    ++quality_hist[2][bin(p.weak_grid)];
                     if(p.blur_support>0){diagnostics.blur+=p.blur;++blur_frames;}
                     diagnostics.blur_support+=p.blur_support;diagnostics.weak_grid+=p.weak_grid;
                     diagnostics.grid_support+=p.grid_support;diagnostics.ringing+=p.ringing;
@@ -266,6 +278,12 @@ int run(const std::vector<fs::path>& args) {
         diagnostics.blur=blur_frames?diagnostics.blur/static_cast<double>(blur_frames):0.;
         diagnostics.noise_mad=robust_noise_frames?diagnostics.noise_mad/static_cast<double>(robust_noise_frames):0.;
         diagnostics.blur_support/=n;diagnostics.weak_grid/=n;diagnostics.grid_support/=n;diagnostics.ringing/=n;
+        const auto p90=[](const auto& hist,std::size_t total){
+            if(!total)return 0.;
+            std::uint64_t cumulative{};
+            for(std::size_t i=0;i<hist.size();++i){cumulative+=hist[i];if(cumulative*10>=9*total)return static_cast<double>(i)/100;}
+            return 1.;
+        };
         std::cout<<"{\"review_only\":true,\"sample_count\":"<<video.samples
             <<",\"width\":"<<w<<",\"height\":"<<h
             <<",\"quality_scope\":\"sampled_full_visible_frames\",\"sampled_pixels\":"<<pixels
@@ -276,7 +294,10 @@ int run(const std::vector<fs::path>& args) {
             <<",\"block_excess_normalized\":"<<(block_frames?block_excess/static_cast<double>(block_frames):0.)
             <<",\"container_bitrate_estimate_bps\":"<<8.*static_cast<double>(video.identity.size)/duration
             <<",\"duration_estimate_seconds\":"<<duration<<",\"perceptual\":";
-        print_perceptual(diagnostics);std::cout<<",\"audio\":";
+        print_perceptual(diagnostics);
+        std::cout<<",\"color_profile\":"<<color_profile<<",\"temporal_quality\":{\"p90_blur\":"<<p90(quality_hist[0],blur_frames)
+            <<",\"p90_noise\":"<<p90(quality_hist[1],robust_noise_frames)<<",\"p90_weak_grid\":"<<p90(quality_hist[2],video.samples)
+            <<",\"near_identical_sample_transitions\":"<<identical_transitions<<",\"sample_transitions\":"<<transitions<<"},\"audio\":";
         if(audio)print_audio(media::analyze_audio(*audio));else std::cout<<"null";
         std::cout<<"}\n";return 0;
     }
