@@ -8,6 +8,7 @@
 #include "media/video_review.hpp"
 #include "media/long_video_review.hpp"
 #include "media/variable_speed_review.hpp"
+#include "media/audio_intelligence.hpp"
 #include <iomanip>
 #include <charconv>
 #include <iostream>
@@ -116,6 +117,20 @@ int run(const std::vector<fs::path>& args) {
         }
         std::cout<<"]}\n";
         return 0;
+    }
+    if(args.size()==7&&args[0]=="audio-compare-appcontainer"){
+        const auto layout=media::open_workspace_layout(args[1]);
+        const media::ArtifactExpectation expected{unsigned_value(args[3]),args[4].string()};
+        const media::WorkerLimits limits{256*1024*1024,120000,media::WorkerIsolation::app_container};
+        const auto a=media::observe_audio(args[2],expected,layout.temporary,args[5],limits);
+        const auto b=media::observe_audio(args[2],expected,layout.temporary,args[6],limits);
+        const auto result=media::compare_audio(a,b);
+        std::cout<<std::setprecision(17)<<"{\"review_only\":true,\"verified\":"<<(result.verified?"true":"false")
+            <<",\"matched\":"<<result.matched<<",\"left_start_ms\":"<<result.left_first*64
+            <<",\"right_start_ms\":"<<result.right_first*64<<",\"mean_similarity\":"<<result.mean_similarity
+            <<",\"left_coverage\":"<<result.left_coverage<<",\"right_coverage\":"<<result.right_coverage
+            <<",\"left_rate\":"<<a.source_rate<<",\"right_rate\":"<<b.source_rate
+            <<",\"left_channels\":"<<a.channels<<",\"right_channels\":"<<b.channels<<"}\n";return 0;
     }
     if(args.size()==6&&(args[0]=="video-paged-summary"||args[0]=="video-paged-summary-appcontainer")){
         const auto layout=media::open_workspace_layout(args[1]);
