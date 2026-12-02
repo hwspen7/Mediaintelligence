@@ -15,6 +15,9 @@ from audio_reference_quality import channel_metrics
 from audio_visual_fusion import fuse
 from hdr_display_color import XYZ_RGB,delta_itp,qualify_profile,interpolate
 from verify_audio_edit_corpus import match_segments
+from audio_source_separation import separate
+from audio_channel_review import compare_channels
+from audio_mos_calibration import FEATURES as AUDIO_FEATURES,fit as fit_audio_mos,predict as predict_audio_mos
 
 def fixture(peaks,rate=1.,pitch=1.,noise=0.,name="fixture"):
     # Independent time mapping and analytic spectral peaks. This tests
@@ -188,5 +191,43 @@ class IndependentEvidenceTests(unittest.TestCase):
         pred[0]["source_first"]=250;pred[0]["source_last"]=499
         self.assertEqual(match_segments(truth,pred),0)
 
+class AdvancedAudioTests(unittest.TestCase):
+    def test_reverse_orientation(self):
+        a=fixture(sequence(),name="source")
+        b=fixture(sequence()[::-1],name="reversed")
+        r=compare_channels(a,b)
+        self.assertTrue(r["reverse"]["verified"],r)
+        self.assertFalse(r["orientation_ambiguous"])
+        self.assertGreater(r["reverse"]["target_interval_coverage"],.85)
+        self.assertTrue(all(x["reverse"] for x in r["reverse"]["segments"]))
+    def test_full_rank_ica(self):
+        rng=np.random.default_rng(55)
+        source=np.column_stack([rng.laplace(size=32000),rng.uniform(-1,1,size=32000)])
+        source/=np.max(np.abs(source),axis=0)
+        mixture=source@np.array([[.6,.8],[.7,-.3]])
+        out,evidence=separate(mixture)
+        similarity=np.abs(np.corrcoef(source.T,out.T)[:2,2:])
+        self.assertTrue(evidence["converged"])
+        self.assertTrue(np.all(similarity.max(1)>.98))
+        self.assertEqual(len(set(similarity.argmax(1))),2)
+        with self.assertRaises(ValueError):separate(np.column_stack([source[:,0],source[:,0]]))
+    def test_audio_mos_mechanism(self):
+        rows=[]
+        for split,n,g in (("train",240,40),("calibration",240,48),("test",240,40)):
+            for i in range(n):
+                x=np.zeros(len(AUDIO_FEATURES))
+                x[0]=.05+.9*((i*37)%n)/(n-1)
+                x[1]=.1+.02*((i*17)%7)
+                rows.append({"sha256":hashlib.sha256(f"audio-{split}-{i}".encode()).hexdigest(),
+                    "content_id":f"{split}-{i%g}","split":split,"domain":"audio_speech",
+                    "stratum":"a" if i%2 else "b","rating_count":25,
+                    "mos":10+80*x[0]+.3*np.sin(i),"features":x.tolist()})
+        models=fit_audio_mos(rows)
+        self.assertTrue(models["audio_speech"]["qualified"])
+        model={"features":list(AUDIO_FEATURES),"evidence_kind":"subjective_audio_corpus_user_attested","domains":models}
+        self.assertIsNotNone(predict_audio_mos(rows[0]["features"],"audio_speech",model)["score"])
+        self.assertIsNone(predict_audio_mos(rows[0]["features"],"audio_music",model)["score"])
+
 if __name__=="__main__":unittest.main()
+
 
