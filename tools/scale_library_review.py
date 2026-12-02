@@ -102,7 +102,7 @@ def ingest(db, report, expected, root, tile_i, tile_j, block, sparse=False):
     require(report["complete"] and report["subset_only"] and report["review_only"] and
             not report["mutation_authorized"],"Native subset is incomplete or unsafe")
     require(report["verification_only"]==sparse,"Wrong native verification mode")
-    require(not any(report.get(k,0) for k in ("registration_deferred","local_deferred","projective_deferred",video_cnn_deferred","variable_deferred","fixed_deferred","edit_deferred")),
+    require(not any(report.get(k,0) for k in ("registration_deferred","local_deferred","projective_deferred","video_cnn_deferred","variable_deferred","fixed_deferred","edit_deferred")),
             "Native verification work was deferred; reduce block size")
     paths=[Path(x["path"]).resolve().relative_to(root).as_posix() for x in report["files"]]
     require(len(paths)==len(expected) and set(paths)==set(expected),"Native subset membership mismatch")
