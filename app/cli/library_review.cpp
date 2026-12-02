@@ -429,8 +429,17 @@ int wmain(int argc,wchar_t** argv){
                 const bool proposed_full=media::full_video_support(review,left->samples.size(),right->samples.size())&&
                     informative(*left)&&informative(*right);
                 std::optional<media::VideoDetailEvidence> fine;
-                if(proposed_full)fine=media::verify_video_detail(*left,*right,review.segments.front());
-                const bool full=fine&&fine->verified;
+                // Test the independent full-frame hypothesis even when an
+                // interior/crop hypothesis narrowly won the coarse score.
+                // This provides negative evidence without promoting a crop.
+                if(review.segments.size()==1){
+                    auto hypothesis=review;
+                    hypothesis.segments.front().mode=media::VideoSpatialMode::full;
+                    if(media::full_video_support(hypothesis,left->samples.size(),right->samples.size())&&
+                       informative(*left)&&informative(*right))
+                        fine=media::verify_video_detail(*left,*right,hypothesis.segments.front());
+                }
+                const bool full=proposed_full&&fine&&fine->verified;
                 if(full)edges.push_back({p.first,p.second,best});
                 evidence.push_back({p,full?"video_full_candidate":proposed_full?"video_detail_unconfirmed":"video_segment_candidate",
                     0,best,0,0,0,0,0,std::move(review),0,{},{},{},std::move(fine)});
