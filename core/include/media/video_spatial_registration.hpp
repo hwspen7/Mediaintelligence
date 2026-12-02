@@ -37,9 +37,9 @@ inline WarpEvidence one_way(const ImageDetail& a,const ImageDetail& b,const H& h
                 // An invalid subpoint invalidates the whole footprint.
                 bool inside=true;
                 for(double dy:{-.85,0.,.85})for(double dx:{-.85,0.,.85}){
-                    const auto u=(px+.5+dx)/32.,v=(py+.5+dy)/32.;
-                    const auto av=sample(a,u,v);
-                    const auto pt=projective_detail::project(h,{u,v});
+                    const auto sample_x=(px+.5+dx)/32.,sample_y=(py+.5+dy)/32.;
+                    const auto av=sample(a,sample_x,sample_y);
+                    const auto pt=projective_detail::project(h,{sample_x,sample_y});
                     const auto bv=pt?sample(b,(*pt)[0],(*pt)[1]):std::nullopt;
                     if(!av||!bv){inside=false;continue;}
                     p+=*av/9;qsum+=*bv/9;
