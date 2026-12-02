@@ -1,0 +1,156 @@
+"""Fit a symmetric preference model on disjoint native measurement corpora.
+
+The model is not MOS. Training and calibration are distinct content groups,
+then independent release acceptance is required. A model that cannot meet
+the calibration precision/coverage/tie gate is never usable for recommendations.
+No pickle or executable model formats.
+"""
+import argparse
+import hashlib
+import json
+import math
+from pathlib import Path
+import numpy as np
+
+FEATURES=("log_pixels","blur_reblur","haar_noise_mad","weak_grid","ringing_proxy",
+          "clipped_fraction","log_edge","luma_stddev","p90_blur","p90_noise","p90_weak_grid")
+
+def require(ok,message):
+    if not ok:raise ValueError(message)
+
+def digest(p):
+    with p.open("rb") as stream:return hashlib.file_digest(stream,"sha256").hexdigest()
+
+def feature_vector(q):
+    p=q["perceptual"]
+    t=q.get("temporal_quality",{})
+    v=[math.log(q["width"]*q["height"]),p["blur_reblur"],p["haar_noise_mad"],p["weak_grid"],
+       p["ringing_proxy"],q["clipped_fraction"],math.log1p(100*q["edge_energy"]),q["luma_stddev"],
+       t.get("p90_blur",p["blur_reblur"]),t.get("p90_noise",p["haar_noise_mad"]),
+       t.get("p90_weak_grid",p["weak_grid"])]
+    require(len(v)==len(FEATURES) and all(math.isfinite(x) and abs(x)<=100 for x in v),"Invalid quality features")
+    return np.asarray(v,dtype=np.float64)
+
+def comparable(a,b):
+    if abs(a["width"]*b["height"]/(a["height"]*b["width"])-1)>.02:return False
+    if a.get("color_profile")!=b.get("color_profile"):return False
+    if "duration_estimate_seconds" in a or "duration_estimate_seconds" in b:
+        if abs(a.get("duration_estimate_seconds",-100)-b.get("duration_estimate_seconds",100))>1.01:return False
+    for q in (a,b):
+        p=q["perceptual"]
+        if min(q["width"],q["height"])<32 or p["blur_support"]<.002 or p["noise_samples"]<64:return False
+    return True
+
+def evaluate(scores,labels,threshold):
+    decisive=np.asarray(labels)!=0
+    predicted=np.where(np.abs(scores)>=threshold,np.sign(scores),0)
+    answered=decisive&(predicted!=0)
+    correct=int(np.sum(answered&(predicted==labels)))
+    n=int(np.sum(answered));d=int(np.sum(decisive));ties=int(np.sum(~decisive))
+    return {"decisive":d,"ties":ties,"correct":correct,"answered":n,
+            "precision":correct/max(1,n),"coverage":n/max(1,d),
+            "tie_false_preference":int(np.sum((~decisive)&(predicted!=0)))/max(1,ties)}
+
+def fit(train,calibration):
+    def convert(rows):
+        x=[];y=[];eligible=[]
+        for r in rows:
+            x.append(feature_vector(r["left"])-feature_vector(r["right"]))
+            y.append({"left":1,"right":-1,"tie":0}[r["preferred"]])
+            eligible.append(comparable(r["left"],r["right"]))
+        return np.asarray(x),np.asarray(y),np.asarray(eligible,dtype=bool)
+    x,y,e=convert(train)
+    z,v,f=convert(calibration)
+    require(int(np.sum((y!=0)&e))>=200 and int(np.sum(v!=0))>=200 and int(np.sum(v==0))>=50,
+            "Insufficient independent calibration labels")
+    x=x[(y!=0)&e];y=y[(y!=0)&e]
+    scale=np.maximum(np.sqrt(np.mean(x*x,axis=0)),.01)
+    x=x/scale;z=z/scale
+    require(np.any(y==1) and np.any(y==-1),"Both preference orientations required")
+    # No intercept: swapping left/right exactly negates the score.
+    weights=np.zeros(x.shape[1])
+    for _ in range(100):
+        margin=np.clip(y*(x@weights),-50,50)
+        p=1/(1+np.exp(margin))
+        gradient=-(x.T@(y*p))/len(y)+.05*weights
+        hessian=(x.T*(p*(1-p)))@x/len(y)+.05*np.eye(x.shape[1])
+        step=np.linalg.solve(hessian,gradient)
+        weights-=step
+        if np.max(np.abs(step))<1e-9:break
+    scores=z@weights;scores[~f]=0
+    # Search only on the calibration split. Abstention counts against
+    # coverage, and ties contribute to their own false-preference gate.
+    thresholds=np.unique(np.concatenate(([1e-6],np.maximum(np.abs(scores),1e-6),
+                                         np.nextafter(np.abs(scores),np.inf))))
+    best=None
+    for threshold in thresholds:
+        if threshold<1e-6:continue
+        result=evaluate(scores,v,threshold)
+        if result["precision"]>=.95 and result["coverage"]>=.80 and result["tie_false_preference"]<=.05:
+            if best is None or (result["coverage"],result["precision"],-result["tie_false_preference"],threshold)>(
+                best[1]["coverage"],best[1]["precision"],-best[1]["tie_false_preference"],best[0]):
+                best=(float(threshold),result)
+    require(best is not None,"Calibration failed precision/coverage/tie gate")
+    return {"weights":weights.tolist(),"scale":scale.tolist(),"threshold":best[0],"calibration":best[1]}
+
+def read_measurements(path):
+    require(path.stat().st_size<=128*1024*1024,"Measurement budget")
+    data=json.loads(path.read_text(encoding="utf-8"))
+    require(data["schema"]==2 and data["provenance"].strip(),"Invalid measurement schema or provenance")
+    groups=set();digests=set();pairs=set();rows={"image":[],"video":[]}
+    for r in data["rows"]:
+        require(r["media"] in rows and r["content_id"].strip() and r["preferred"] in ("left","right","tie"),"Invalid label")
+        ids=(r["left_sha256"],r["right_sha256"])
+        require(all(isinstance(x,str) and len(x)==64 and not set(x)-set("0123456789abcdef") for x in ids),"Invalid digest")
+        pair=tuple(sorted(ids))
+        require(pair not in pairs and (ids[0]!=ids[1] or r["preferred"]=="tie"),"Duplicate or conflicting pair")
+        pairs.add(pair);groups.add(r["content_id"]);digests.update(ids)
+        rows[r["media"]].append(r)
+    require(len(pairs)<=100000,"Measurement row budget")
+    for media,subset in rows.items():
+        require(len({r["content_id"] for r in subset})>=100 and
+                len({r[k] for r in subset for k in ("left_sha256","right_sha256")})>=200,
+                "Insufficient distinct content for "+media)
+    return data,rows,groups,digests
+
+def load_model(path,expected):
+    require(path.stat().st_size<=32*1024*1024 and digest(path)==expected,"Calibration digest mismatch")
+    model=json.loads(path.read_text(encoding="utf-8"))
+    require(model["schema"]==1 and model["features"]==list(FEATURES) and model["qualified"] is True,"Invalid model")
+    require(set(model["media"])=={"image","video"},"Invalid model media")
+    for p in model["media"].values():
+        require(len(p["weights"])==len(p["scale"])==len(FEATURES) and
+                all(math.isfinite(x) and abs(x)<=10000 for x in p["weights"]) and
+                all(math.isfinite(x) and .01<=x<=100 for x in p["scale"]) and
+                math.isfinite(p["threshold"]) and p["threshold"]>=1e-6,"Invalid model parameters")
+        c=p["calibration"]
+        require(c["decisive"]>=200 and c["ties"]>=50 and c["precision"]>=.95 and c["coverage"]>=.80
+                and c["tie_false_preference"]<=.05,"Unqualified calibration")
+    require(digest(path)==expected,"Calibration changed")
+    return model
+
+def preference(a,b,model,media):
+    if not comparable(a,b):return 0
+    p=model["media"][media]
+    score=float(((feature_vector(a)-feature_vector(b))/np.asarray(p["scale"]))@np.asarray(p["weights"]))
+    require(math.isfinite(score),"Invalid preference margin")
+    return 1 if score>=p["threshold"] else -1 if score<=-p["threshold"] else 0
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    for name in ("train","calibration","output"):
+        p.add_argument("--"+name,type=Path,required=True)
+    a=p.parse_args()
+    require(not a.output.exists(),"Model exists")
+    hashes=[digest(a.train),digest(a.calibration)]
+    train,tr,tg,td=read_measurements(a.train);cal,cr,cg,cd=read_measurements(a.calibration)
+    require(not (tg&cg) and not(td&cd),"Content group/digest leakage")
+    models={m:fit(tr[m],cr[m]) for m in tr}
+    require(hashes==[digest(a.train),digest(a.calibration)],"Measurements changed")
+    result={"schema":1,"qualified":True,"features":list(FEATURES),"media":models,
+            "measurement_sha256":hashes,"provenance":[train["provenance"],cal["provenance"]],
+            "development_content_ids":sorted(tg|cg),"development_digests":sorted(td|cd)}
+    with a.output.open("x",encoding="utf-8") as stream:json.dump(result,stream,indent=2,allow_nan=False)
+    print(json.dumps({"calibrated":True,"model_sha256":digest(a.output),"media":{m:v["calibration"] for m,v in models.items()}}))
+if __name__=="__main__":
+    main()
