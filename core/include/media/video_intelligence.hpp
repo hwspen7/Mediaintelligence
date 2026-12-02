@@ -26,7 +26,7 @@ struct VideoSample {
     bool has_detail{};
     std::array<std::byte,detail_side*detail_side*3> rgb_detail{};
     unsigned color_profile{}; // 0 SDR8, 1 P010 SDR, 2 P010 PQ, 3 P010 HLG
-    std::optional<PixelQuality> pixel_quality;
+    std::optional<PixelQuality> pixel_quality{};
 };
 struct VideoObservation {
     FileIdentity identity;
