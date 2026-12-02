@@ -8,6 +8,7 @@
 #include "media/review_grouping.hpp"
 #include "media/video_review.hpp"
 #include "media/video_candidates.hpp"
+#include "media/video_detail_review.hpp"
 #include "media/workspace_index.hpp"
 #include <charconv>
 #include <iomanip>
@@ -71,6 +72,7 @@ struct Evidence {
     media::HashEvidence hash;
     std::optional<media::ImageRegistration> registration;
     std::optional<media::LocalGeometry> local;
+    std::optional<media::VideoDetailEvidence> fine_video;
 };
 std::vector<float> frame_vector(const media::VisualGrid& g,unsigned turn=0){
     std::vector<float> result;result.reserve(1+media::visual_dimensions);
@@ -89,7 +91,9 @@ std::vector<float> frame_vector(const media::VisualGrid& g,unsigned turn=0){
     return result;
 }
 std::vector<float> local_vector(const media::LocalPoint& p){
-    return {p.descriptor.begin(),p.descriptor.end()};
+    std::vector<float> values;values.reserve(p.descriptor.size());
+    for(auto v:p.descriptor)values.push_back(static_cast<float>(v));
+    return values;
 }
 void add_pair(std::set<Pair>& pairs,std::size_t a,std::size_t b){
     if(a==b)return;
@@ -343,7 +347,7 @@ int wmain(int argc,wchar_t** argv){
                     }else ++local_deferred;
                 }
                 const auto match=kind=="image_full_candidate"?full:any;
-                evidence.push_back({p,std::move(kind),cnn,match.similarity,detail.luma_similarity,detail.gradient_cosine,match.left_region,match.right_region,match.quarter_turns,{},cnn2,h,std::move(registration),std::move(local)});
+                evidence.push_back({p,std::move(kind),cnn,match.similarity,detail.luma_similarity,detail.gradient_cosine,match.left_region,match.right_region,match.quarter_turns,{},cnn2,h,std::move(registration),std::move(local),{}});
             }
         }
         const auto image_pairs=pairs.size();pairs.clear();
@@ -422,10 +426,14 @@ int wmain(int argc,wchar_t** argv){
                     }
                     return texture&&motion;
                 };
-                const bool full=media::full_video_support(review,left->samples.size(),right->samples.size())&&
+                const bool proposed_full=media::full_video_support(review,left->samples.size(),right->samples.size())&&
                     informative(*left)&&informative(*right);
+                std::optional<media::VideoDetailEvidence> fine;
+                if(proposed_full)fine=media::verify_video_detail(*left,*right,review.segments.front());
+                const bool full=fine&&fine->verified;
                 if(full)edges.push_back({p.first,p.second,best});
-                evidence.push_back({p,full?"video_full_candidate":"video_segment_candidate",0,best,0,0,0,0,0,std::move(review),0,{},{},{} });
+                evidence.push_back({p,full?"video_full_candidate":proposed_full?"video_detail_unconfirmed":"video_segment_candidate",
+                    0,best,0,0,0,0,0,std::move(review),0,{},{},{},std::move(fine)});
             }
         }
         if(evidence.size()>max_pairs)throw std::runtime_error("Combined evidence budget exceeded");
@@ -499,6 +507,13 @@ int wmain(int argc,wchar_t** argv){
                 }
             }
             if(e.video){
+                if(e.fine_video){
+                    const auto& d=*e.fine_video;
+                    std::cout<<",\"fine_video\":{\"verified\":"<<(d.verified?"true":"false")
+                        <<",\"matched\":"<<d.matched<<",\"textured_matches\":"<<d.textured_matches
+                        <<",\"checked_cells\":"<<d.checked_cells<<",\"coverage\":"<<d.coverage
+                        <<",\"mean_luma\":"<<d.mean_luma<<",\"mean_gradient\":"<<d.mean_gradient<<"}";
+                }
                 const auto& v=*e.video;
                 std::cout<<",\"left_coverage\":"<<v.left_coverage<<",\"right_coverage\":"<<v.right_coverage
                     <<",\"period_ms\":"<<v.period_ms<<",\"segments\":[";
