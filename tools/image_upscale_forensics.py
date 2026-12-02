@@ -13,27 +13,21 @@ def phase_evidence(x):
     require(min(g.shape)>=64,"Resampling evidence requires 64px support")
     rows=[]
     for a in (g,g.T):
-        residual=np.abs(a[:,2:]-2*a[:,1:-1]+a[:,:-2])
-        # Robust column means; remove a slow spatial trend, which could be
-        # caused by the scene itself rather than interpolation.
-        v=np.mean(np.minimum(residual,.15),axis=0,dtype=np.float64)
-        mean=float(v.mean())
-        if mean<1e-5:
-            rows.append({"supported":False,"periods":[]});continue
         result=[]
-        for period in range(2,9):
-            n=len(v)//period
-            if n<8:continue
-            z=v[:n*period].reshape(n,period)
-            denom=np.maximum(z.mean(1,keepdims=True),1e-5)
-            rel=z/denom
-            even=rel[::2].mean(0);odd=rel[1::2].mean(0)
-            # Stable phase across separate blocks is needed. This does not
-            # distinguish artificial image patterns from resampling.
-            amp=float(np.std(rel.mean(0)))
-            consistency=float(np.dot(even-1,odd-1)/(np.linalg.norm(even-1)*np.linalg.norm(odd-1)+1e-12))
-            result.append({"period":period,"phase_modulation":amp,"split_consistency":consistency})
-        rows.append({"supported":True,"periods":result})
+        for order in (1,2):
+            residual=np.abs(np.diff(a,n=order,axis=1))
+            v=np.mean(np.minimum(residual,.15),axis=0,dtype=np.float64)
+            if float(v.mean())<1e-5:continue
+            for period in range(2,9):
+                n=len(v)//period
+                if n<8:continue
+                z=v[:n*period].reshape(n,period)
+                rel=z/np.maximum(z.mean(1,keepdims=True),1e-5)
+                even=rel[::2].mean(0);odd=rel[1::2].mean(0)
+                amp=float(np.std(rel.mean(0)))
+                consistency=float(np.dot(even-1,odd-1)/(np.linalg.norm(even-1)*np.linalg.norm(odd-1)+1e-12))
+                result.append({"derivative_order":order,"period":period,"phase_modulation":amp,"split_consistency":consistency})
+        rows.append({"supported":bool(result),"periods":result})
     return rows
 
 def detail_evidence(x):
