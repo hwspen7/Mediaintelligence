@@ -4,6 +4,8 @@
 #include "media/private_workspace.hpp"
 #include "media/mutation_gate.hpp"
 #include <algorithm>
+#include <array>
+#include <string_view>
 #include <chrono>
 #include <cstdlib>
 #include <fstream>
@@ -77,8 +79,9 @@ void stop_verified(media::TransferCheckpoint p, std::uint64_t) {
 void stop_published(media::TransferCheckpoint p, std::uint64_t) {
     if (p == media::TransferCheckpoint::published) std::_Exit(84);
 }
-DWORD child(const fs::path& exe, const fs::path& root, const wchar_t* mode) {
+DWORD child(const fs::path& exe, const fs::path& root, const wchar_t* mode,const fs::path& target={}) {
     std::wstring command = L"\"" + exe.native() + L"\" " + mode + L" \"" + root.native() + L"\"";
+    if(!target.empty())command+=L" \""+target.native()+L"\"";
     STARTUPINFOW info{};
     info.cb = sizeof(info);
     PROCESS_INFORMATION process{};
@@ -146,8 +149,35 @@ void conflicts(const fs::path& root) {
 #ifdef _WIN32
 int wmain(int argc, wchar_t** argv) {
     try {
-        if (argc == 3) {
-            const auto p = plan(fs::path(argv[2]), media::TransferKind::copy);
+        if(argc==4&&std::wstring_view(argv[1])==L"cross-volume"){
+            const auto source_root=media::create_private_workspace(argv[2]);
+            const auto target_root=media::create_private_workspace(argv[3]);
+            const auto executable=fs::absolute(argv[0]);
+            const std::array<const wchar_t*,4> modes{L"intent",L"block",L"verified",L"published"};
+            const std::array<media::TransferState,4> states{media::TransferState::original,media::TransferState::staging_present,
+                media::TransferState::staging_present,media::TransferState::matching_copy};
+            for(std::size_t i=0;i<modes.size();++i){
+                const auto src=media::create_private_workspace(source_root/std::to_string(i));
+                const auto dst=media::create_private_workspace(target_root/std::to_string(i));
+                write(src/"source.jpg",std::string(900000,'x'));
+                const auto transfer=media::plan_transfer(media::TransferKind::copy,src/"source.jpg",
+                    dst/"target.jpg",dst/"operation.media-transfer");
+                require(child(executable,src,modes[i],dst)==81u+static_cast<DWORD>(i),"Cross-volume checkpoint not reached");
+                require(media::inspect_transfer(transfer.journal)==states[i]&&
+                    media::fingerprint(transfer.source).sha256==transfer.fingerprint.sha256,"Cross-volume source or journal state incorrect");
+                if(i==3){
+                    verify_copy(transfer);
+                    require(media::fingerprint(transfer.destination).identity.volume!=transfer.fingerprint.identity.volume,
+                        "Not a real cross-volume copy");
+                }else require(!fs::exists(transfer.destination),"Unverified cross-volume copy published");
+            }
+            std::cout<<"{\"passed\":true,\"different_volumes\":true,\"process_death_checkpoints\":4,\"originals_preserved\":true}\n";
+            return 0;
+        }
+        if (argc == 3||argc==4) {
+            const auto p = argc==3?plan(fs::path(argv[2]), media::TransferKind::copy):
+                media::plan_transfer(media::TransferKind::copy,fs::path(argv[2])/"source.jpg",
+                    fs::path(argv[3])/"target.jpg",fs::path(argv[3])/"operation.media-transfer");
             const std::wstring mode(argv[1]);
             if (mode == L"intent") media::execute_transfer(p, {}, stop_intent);
             else if (mode == L"block") media::execute_transfer(p, {}, stop_block);
