@@ -98,6 +98,7 @@ def proposals(a,b,max_work):
                     off=u[1][0]-rate*v[1][0]
                     k=(round(rate*40),round(48*math.log2(pitch)),round(off/8))
                     votes.setdefault(k,[]).append((rate,pitch,off,u[1][0],v[1][0]))
+                    require(len(votes)<=65536,"Audio transform hypothesis budget exceeded")
     ordered=sorted(votes.values(),key=lambda z:(-len(z),z[0]))
     return ordered[:MAX_PROPOSALS],{"posting_work":work,"frequent_keys_skipped":frequent,
         "hypotheses":len(ordered),"hypotheses_pruned":max(0,len(ordered)-MAX_PROPOSALS)}
@@ -126,7 +127,7 @@ def verify_hypothesis(ap,af,bp,bf,votes,max_work):
     begin=max(0,math.ceil(-off/rate));end=min(len(bp),math.floor((len(ap)-1-off)/rate)+1)
     if end-begin<MIN_POINTS*STEP:return [],0
     j=np.arange(begin,end,STEP,dtype=np.int64);i=np.rint(rate*j+off).astype(np.int64)
-    work=len(j)*32
+    work=len(j)*32*5
     require(work<=max_work,"Audio spectral verification budget exceeded")
     # Peak correspondence is independent of the coarsely warped spectrum.
     # Pick a local +/- two-hop timing tolerance, never count a missing point.
@@ -178,6 +179,7 @@ def review(left,right,max_work=20_000_000):
     for votes in hypotheses:
         seg,charge=verify_hypothesis(ap,af,bp,bf,votes,max_work-work)
         work+=charge;candidates.extend(seg)
+        require(len(candidates)<=4096,"Audio segment budget exceeded")
     selected=select_segments(candidates)
     ambiguous=False
     for s in selected:
