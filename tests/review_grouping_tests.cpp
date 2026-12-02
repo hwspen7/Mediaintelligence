@@ -4,6 +4,8 @@
 #include "media/video_candidates.hpp"
 #include "media/local_geometry.hpp"
 #include "media/video_detail_review.hpp"
+#include "media/long_video_review.hpp"
+#include "media/representative_quality.hpp"
 #include <iostream>
 #include <array>
 namespace {
@@ -127,6 +129,15 @@ int main(){
         require(consensus.verified&&consensus.matches==16&&consensus.inliers==13&&
             std::abs(consensus.scale-.8)<.001&&std::abs(consensus.rotation_degrees-30)<.01,
             "Similarity consensus with geometric outliers");
+        auto affine=local_a;
+        for(auto& p:affine.points){
+            const auto x=p.x,y=p.y;
+            p.x=.85f*x+.25f*y+.03f;p.y=.15f*x+.60f*y+.05f;
+        }
+        const auto affine_match=media::verify_local(local_a,affine);
+        require(affine_match.verified&&affine_match.affine&&affine_match.inliers==16&&
+            std::abs(affine_match.transform[0]-.85)<.001&&std::abs(affine_match.transform[1]-.25)<.001,
+            "Affine consensus");
         auto reflection=local_a;
         for(auto& p:reflection.points)p.x=1-p.x;
         require(!media::verify_local(local_a,reflection).verified,"Reject reflected geometry");
@@ -143,6 +154,29 @@ int main(){
             "Equal coarse video colors but different fine structures");
         fine_b=fine_a;fine_b.samples.front().has_detail=false;
         require(!media::verify_video_detail(fine_a,fine_b,fine_segment).verified,"Missing detail fails closed");
+        media::VideoObservation long_a;long_a.period_ms=1000;
+        std::uint32_t rng=197;
+        for(unsigned i=0;i<800;++i){
+            auto grid=a.regions[0];
+            for(auto& value:grid.values){rng=rng*1664525u+1013904223u;value=static_cast<float>(rng%1000)/1000.f;}
+            media::VideoSample sample{{i*1000ull,grid},i*1000u};
+            sample.detail=da;sample.has_detail=true;long_a.samples.push_back(sample);
+        }
+        auto long_b=long_a;
+        long_b.samples.erase(long_b.samples.begin(),long_b.samples.begin()+100);
+        for(std::size_t i=0;i<long_b.samples.size();++i){
+            long_b.samples[i].frame.milliseconds=i*1000ull;
+            long_b.samples[i].actual_milliseconds=static_cast<std::uint32_t>(i*1000);
+        }
+        const auto long_match=media::review_long_video(long_a,long_b);
+        require(long_match.review.segments.size()==1&&long_match.review.segments.front().left_first==100&&
+            long_match.review.segments.front().matched==700&&long_match.fine.verified&&
+            long_match.anchor_checks<=16*700&&long_match.frame_checks<=8*700,"Long shifted timeline");
+        for(auto& sample:long_b.samples)sample.detail=db;
+        require(media::review_long_video(long_a,long_b).review.segments.empty(),"Long timeline fine negative");
+        const std::array quality{media::image_quality(da,32,32,1000),media::image_quality(da,64,64,900)};
+        const std::array<std::size_t,2> members{0,1};
+        require(media::choose_representative(members,quality)==1,"Resolution representative");
         std::stop_source source;source.request_stop();
         reject([&]{static_cast<void>(media::review_cliques(3,chain,source.get_token()));});
         std::cout<<"Direct review grouping passed.\n";return 0;
