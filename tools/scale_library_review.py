@@ -97,6 +97,8 @@ def ingest(db, report, expected, root, tile_i, tile_j, block, sparse=False):
     require(report["complete"] and report["subset_only"] and report["review_only"] and
             not report["mutation_authorized"],"Native subset is incomplete or unsafe")
     require(report["verification_only"]==sparse,"Wrong native verification mode")
+    require(not any(report.get(k,0) for k in ("registration_deferred","local_deferred","projective_deferred","video_cnn_deferred")),
+            "Native verification work was deferred; reduce block size")
     paths=[Path(x["path"]).resolve().relative_to(root).as_posix() for x in report["files"]]
     require(len(paths)==len(expected) and set(paths)==set(expected),"Native subset membership mismatch")
     ids=[expected[p][0] for p in paths]
@@ -176,8 +178,10 @@ def sparse_candidates(db, review, common, root, log, budget):
                "WHERE l.file_id<>r.file_id LIMIT ?",(budget+1,))
     require(db.execute("SELECT count(*) FROM candidate").fetchone()[0]<=budget,"Graph candidate budget exceeded")
     db.execute("CREATE INDEX file_sha ON file(sha)")
-    db.execute("INSERT OR IGNORE INTO candidate SELECT a.id,b.id FROM file a JOIN file b ON a.sha=b.sha AND a.id<b.id "
-               "WHERE a.media=b.media AND a.identity<>b.identity LIMIT ?",(budget+1,))
+    remaining=budget-db.execute("SELECT count(*) FROM candidate").fetchone()[0]
+    db.execute("INSERT INTO candidate SELECT a.id,b.id FROM file a JOIN file b ON a.sha=b.sha AND a.id<b.id "
+               "WHERE a.media=b.media AND a.identity<>b.identity AND NOT EXISTS "
+               "(SELECT 1 FROM candidate c WHERE c.a=a.id AND c.b=b.id) LIMIT ?",(remaining+1,))
     require(db.execute("SELECT count(*) FROM candidate").fetchone()[0]<=budget,"Exact candidate budget exceeded")
     db.commit()
 
@@ -232,6 +236,7 @@ def main():
         db.execute("INSERT INTO metadata VALUES('mode',?)",(a.mode,))
         db.execute("INSERT INTO metadata VALUES('library',?)",(str(a.library),))
         db.execute("INSERT INTO metadata VALUES('primary_model_sha256',?)",(a.model_sha256,))
+        db.execute("INSERT INTO metadata VALUES('secondary_model_sha256',?)",(a.secondary_sha256 or "",))
         db.commit()
         with tempfile.TemporaryDirectory(prefix="tile-review-",dir=a.workspace/"temporary") as temp:
             manifest=Path(temp)/"subset.txt"
