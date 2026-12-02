@@ -663,7 +663,7 @@ int wmain(int argc,wchar_t** argv){
             }
         }
         const auto image_pairs=pairs.size();pairs.clear();
-        std::size_t video_anchor_count{},video_anchor_added_pairs{},video_cnn_count{},video_cnn_added_pairs{},video_cnn_cache_hits{},video_cnn_deferred{},variable_deferred{},variable_cells{},variable_alignment_work{};
+        std::size_t video_anchor_count{},video_anchor_added_pairs{},video_cnn_count{},video_cnn_added_pairs{},video_cnn_cache_hits{},video_cnn_deferred{},variable_deferred{},variable_cells{},variable_alignment_work{},fixed_deferred{},fixed_work{},dense_frames{};
         if(frames){
             media::FeatureKey frame_key{std::string(64,'0'),"video-grid-candidate-v1",1+media::visual_dimensions};
             {
@@ -776,8 +776,17 @@ int wmain(int argc,wchar_t** argv){
                 std::optional<media::VideoObservation> short_a,short_b;
                 const auto* left=&*a.video;const auto* right=&*b.video;
                 if(left->samples.size()<3||right->samples.size()<3){
-                    short_a=media::observe_video(vw,ve,layout.temporary,a.file.path,250,video_limits);
-                    short_b=media::observe_video(vw,ve,layout.temporary,b.file.path,250,video_limits);
+                    // The old single-response path could not compare a
+                    // sub-three-second excerpt with a long original.
+                    const auto dense_budget=std::min<std::size_t>(32768,65536-dense_frames);
+                    if(dense_budget<4||4*(left->samples.size()+right->samples.size())>dense_budget)
+                        throw std::runtime_error("Dense short-clip review exceeds tile timeline budget");
+                    short_a=media::observe_video_paged(vw,ve,layout.temporary,a.file.path,250,
+                        static_cast<unsigned>(dense_budget),video_limits);
+                    if(short_a->samples.size()>=dense_budget)throw std::runtime_error("Dense timeline budget exhausted");
+                    short_b=media::observe_video_paged(vw,ve,layout.temporary,b.file.path,250,
+                        static_cast<unsigned>(dense_budget-short_a->samples.size()),video_limits);
+                    dense_frames+=short_a->samples.size()+short_b->samples.size();
                     if(short_a->identity!=a.identity||short_b->identity!=b.identity)
                         throw std::runtime_error("Short review identity mismatch");
                     left=&*short_a;right=&*short_b;
@@ -786,7 +795,7 @@ int wmain(int argc,wchar_t** argv){
                 std::optional<media::LongVideoReview> long_result;
                 media::VideoReview review;
                 if(n>262144){
-                    const auto work=media::long_anchor_limit*right->samples.size()+media::long_hypothesis_limit*std::min(left->samples.size(),right->samples.size());
+                    const auto work=media::long_anchor_limit*(left->samples.size()+right->samples.size())+media::long_hypothesis_limit*std::min(left->samples.size(),right->samples.size());
                     if(work>8000000u-long_work)throw std::runtime_error("Long video alignment work budget exceeded");
                     long_work+=work;
                     long_result=media::review_long_video(*left,*right);
@@ -794,12 +803,15 @@ int wmain(int argc,wchar_t** argv){
                 }else{
                     if(n>4000000u-cells)throw std::runtime_error("Video alignment budget exceeded");
                     cells+=n;
-                    review=media::review_video(*left,*right);
+                    const auto budget=std::min<std::size_t>(16777216,64000000-fixed_work);
+                    review=media::review_video(*left,*right,.97,{},budget);
+                    fixed_work+=review.search_work;
+                    if(review.search_incomplete)++fixed_deferred;
                 }
                 bool variable_only=false;
                 std::size_t previous_matches{};
                 for(const auto& segment:review.segments)previous_matches+=segment.matched;
-                if((review.segments.size()>=4||static_cast<double>(previous_matches)<.90*static_cast<double>(std::min(left->samples.size(),right->samples.size())))&&std::min(left->samples.size(),right->samples.size())>=4){
+                if((review.segments.size()>=4||review.search_incomplete||static_cast<double>(previous_matches)<.90*static_cast<double>(std::min(left->samples.size(),right->samples.size())))&&std::min(left->samples.size(),right->samples.size())>=4){
                     const auto budget=std::min<std::size_t>(1048576,4000000-variable_cells);
                     const auto alignment=std::min<std::size_t>(16777216,64000000-variable_alignment_work);
                     if(!budget||!alignment)throw std::runtime_error("Variable alignment tile budget exhausted");
@@ -899,6 +911,7 @@ int wmain(int argc,wchar_t** argv){
             <<",\"video_cnn_cache_hits\":"<<video_cnn_cache_hits<<",\"video_cnn_deferred\":"<<video_cnn_deferred
             <<",\"variable_deferred\":"<<variable_deferred<<",\"variable_cells\":"<<variable_cells
             <<",\"variable_alignment_work\":"<<variable_alignment_work
+            <<",\"fixed_deferred\":"<<fixed_deferred<<",\"fixed_work\":"<<fixed_work<<",\"dense_frames\":"<<dense_frames
             <<",\"issues\":"<<issues<<",\"files\":[";
         bool first=true;
         for(const auto& item:items){
@@ -976,7 +989,8 @@ int wmain(int argc,wchar_t** argv){
                     <<",\"period_ms\":"<<v.period_ms;
                 if(v.right_period_ms)std::cout<<",\"left_period_ms\":"<<v.period_ms<<",\"right_period_ms\":"<<v.right_period()
                     <<",\"left_verified_coverage\":"<<v.left_verified_coverage<<",\"right_verified_coverage\":"<<v.right_verified_coverage;
-                std::cout<<",\"segments\":[";
+                std::cout<<",\"search_incomplete\":"<<(v.search_incomplete?"true":"false")<<",\"search_work\":"<<v.search_work
+                    <<",\"segments\":[";
                 bool initial=true;
                 for(const auto& s:v.segments){
                     if(!initial)std::cout<<',';
