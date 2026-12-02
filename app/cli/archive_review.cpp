@@ -43,7 +43,8 @@ Preview preview(const fs::path& source,const fs::path& keeper,const fs::path& ar
     media::require_real_directory_chain(keep.parent_path());
     const auto src=media::checked_absolute_path(source);
     const auto kept=media::fingerprint(keep);
-    const auto plan=media::plan_quarantine(src,archive,fs::path(id+src.extension().string()),
+    auto filename=fs::path(id);filename+=src.extension();
+    const auto plan=media::plan_quarantine(src,archive,filename,
         archive/(id+".media-transfer"));
     if(plan.fingerprint.identity.same_object(kept.identity)||fs::equivalent(keep.parent_path(),archive))
         throw std::runtime_error("Keeper must be a distinct file outside quarantine");
