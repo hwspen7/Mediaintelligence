@@ -663,7 +663,7 @@ int wmain(int argc,wchar_t** argv){
             }
         }
         const auto image_pairs=pairs.size();pairs.clear();
-        std::size_t video_anchor_count{},video_anchor_added_pairs{},video_cnn_count{},video_cnn_added_pairs{},video_cnn_cache_hits{},video_cnn_deferred{},variable_deferred{},variable_cells{};
+        std::size_t video_anchor_count{},video_anchor_added_pairs{},video_cnn_count{},video_cnn_added_pairs{},video_cnn_cache_hits{},video_cnn_deferred{},variable_deferred{},variable_cells{},variable_alignment_work{};
         if(frames){
             media::FeatureKey frame_key{std::string(64,'0'),"video-grid-candidate-v1",1+media::visual_dimensions};
             {
@@ -799,9 +799,12 @@ int wmain(int argc,wchar_t** argv){
                 bool variable_only=false;
                 std::size_t previous_matches{};
                 for(const auto& segment:review.segments)previous_matches+=segment.matched;
-                if(static_cast<double>(previous_matches)<.90*static_cast<double>(std::min(left->samples.size(),right->samples.size()))&&std::min(left->samples.size(),right->samples.size())>=4){
-                    const auto budget=std::min<std::size_t>(262144,4000000-variable_cells);
-                    auto variable=media::review_variable_speed(*left,*right,budget);
+                if((review.segments.size()>=4||static_cast<double>(previous_matches)<.90*static_cast<double>(std::min(left->samples.size(),right->samples.size())))&&std::min(left->samples.size(),right->samples.size())>=4){
+                    const auto budget=std::min<std::size_t>(1048576,4000000-variable_cells);
+                    const auto alignment=std::min<std::size_t>(16777216,64000000-variable_alignment_work);
+                    if(!budget||!alignment)throw std::runtime_error("Variable alignment tile budget exhausted");
+                    auto variable=media::review_variable_speed(*left,*right,budget,{},alignment);
+                    variable_alignment_work+=variable.alignment_work;
                     std::size_t variable_matches{};
                     for(const auto& segment:variable.review.segments)variable_matches+=segment.matched;
                     variable_cells+=variable.checked_cells;
@@ -895,6 +898,7 @@ int wmain(int argc,wchar_t** argv){
             <<",\"video_cnn_count\":"<<video_cnn_count<<",\"video_cnn_added_pairs\":"<<video_cnn_added_pairs
             <<",\"video_cnn_cache_hits\":"<<video_cnn_cache_hits<<",\"video_cnn_deferred\":"<<video_cnn_deferred
             <<",\"variable_deferred\":"<<variable_deferred<<",\"variable_cells\":"<<variable_cells
+            <<",\"variable_alignment_work\":"<<variable_alignment_work
             <<",\"issues\":"<<issues<<",\"files\":[";
         bool first=true;
         for(const auto& item:items){
@@ -969,7 +973,10 @@ int wmain(int argc,wchar_t** argv){
                 }
                 const auto& v=*e.video;
                 std::cout<<",\"left_coverage\":"<<v.left_coverage<<",\"right_coverage\":"<<v.right_coverage
-                    <<",\"period_ms\":"<<v.period_ms<<",\"segments\":[";
+                    <<",\"period_ms\":"<<v.period_ms;
+                if(v.right_period_ms)std::cout<<",\"left_period_ms\":"<<v.period_ms<<",\"right_period_ms\":"<<v.right_period()
+                    <<",\"left_verified_coverage\":"<<v.left_verified_coverage<<",\"right_verified_coverage\":"<<v.right_verified_coverage;
+                std::cout<<",\"segments\":[";
                 bool initial=true;
                 for(const auto& s:v.segments){
                     if(!initial)std::cout<<',';
