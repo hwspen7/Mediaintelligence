@@ -10,9 +10,10 @@ inline constexpr bool video_period_supported(unsigned period) noexcept {
 }
 inline constexpr std::size_t video_detail_offset=16+visual_dimensions;
 inline constexpr std::size_t video_rgb_detail_offset=video_detail_offset+detail_side*detail_side;
-inline constexpr std::size_t video_sample_wire_bytes=video_rgb_detail_offset+detail_side*detail_side*3;
+inline constexpr std::size_t video_color_offset=video_rgb_detail_offset+detail_side*detail_side*3;
+inline constexpr std::size_t video_sample_wire_bytes=video_color_offset+4;
 // Versioned worker request: stale workers cannot silently produce the old wire shape.
-inline constexpr std::uint32_t video_wire_version=5;
+inline constexpr std::uint32_t video_wire_version=6;
 inline constexpr std::size_t video_request_bytes=36;
 struct VideoSample {
     FrameSignature frame; // nominal uniform sample grid
@@ -20,6 +21,7 @@ struct VideoSample {
     ImageDetail detail{};
     bool has_detail{};
     std::array<std::byte,detail_side*detail_side*3> rgb_detail{};
+    unsigned color_profile{}; // 0 SDR8, 1 P010 SDR, 2 P010 PQ, 3 P010 HLG
 };
 struct VideoObservation {
     FileIdentity identity;
