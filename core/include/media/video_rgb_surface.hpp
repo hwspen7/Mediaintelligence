@@ -36,10 +36,11 @@ public:
     }
 };
 // Integer area-bin mean of top-down visible BGRX samples; padding is excluded.
-inline std::array<std::byte,192> video_rgb_grid(const VideoRgbSurface& surface,const VideoGeometry& geometry){
+template<unsigned side=8>
+inline std::array<std::byte,side*side*3> video_rgb_grid(const VideoRgbSurface& surface,const VideoGeometry& geometry){
     const auto& r=geometry.visible;
-    std::array<std::byte,192> grid{};
-    constexpr unsigned side=8;
+    static_assert(side==8||side==32);
+    std::array<std::byte,side*side*3> grid{};
     for(unsigned gy=0;gy<side;++gy)for(unsigned gx=0;gx<side;++gx){
         const auto x0=r.x+gx*r.width/side;
         const auto x1=r.x+std::max(gx*r.width/side+1,(gx+1)*r.width/side);
