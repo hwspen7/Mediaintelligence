@@ -37,7 +37,7 @@ def gray(x):
 
 def features(x):
     """Global pyramid plus overlapping native-resolution tiles; spatial quotas."""
-    g=gray(x);h,w=g.shape;detector=cv2.SIFT_create(nfeatures=240,contrastThreshold=.018)
+    g=gray(x);h,w=g.shape;detector=cv2.SIFT_create(nfeatures=400,contrastThreshold=.012)
     points=[];vectors=[]
     def add(v,ox,oy,scale):
         k,d=detector.detectAndCompute(v,None)
@@ -48,19 +48,22 @@ def features(x):
     for limit in (640,1280):
         s=min(1.,limit/max(h,w))
         add(cv2.resize(g,None,fx=s,fy=s,interpolation=cv2.INTER_AREA) if s<1 else g,0,0,s)
-    tile=768;step=576
-    ys=sorted(set(list(range(0,max(1,h-tile+1),step))+[max(0,h-tile)]))
-    xs=sorted(set(list(range(0,max(1,w-tile+1),step))+[max(0,w-tile)]))
-    require(len(xs)*len(ys)<=128,"Tile budget")
-    for y in ys:
-        for x0 in xs:add(g[y:y+tile,x0:x0+tile],x0,y,1.)
+    tile_count=0
+    for tile in (384,768):
+        step=tile*3//4
+        ys=sorted(set(list(range(0,max(1,h-tile+1),step))+[max(0,h-tile)]))
+        xs=sorted(set(list(range(0,max(1,w-tile+1),step))+[max(0,w-tile)]))
+        tile_count+=len(xs)*len(ys)
+        require(tile_count<=512,"Tile budget")
+        for y in ys:
+            for x0 in xs:add(g[y:y+tile,x0:x0+tile],x0,y,1.)
     if not points:return np.empty((0,2)),np.empty((0,128),np.float32)
     # Balanced quotas, suppress duplicate locations/scales across overlapping tiles.
     bins={};chosen=[];seen=set()
     for i in sorted(range(len(points)),key=lambda i:-points[i][3]):
         x0,y,scale,_=points[i];cell=(min(7,int(x0*8/w)),min(7,int(y*8/h)))
         key=(round(x0/3),round(y/3),round(np.log2(max(scale,1))*2))
-        if key in seen or bins.get(cell,0)>=64:continue
+        if key in seen or bins.get(cell,0)>=96:continue
         seen.add(key);bins[cell]=bins.get(cell,0)+1;chosen.append(i)
     a=np.asarray(vectors,np.float32)[chosen]
     # RootSIFT reduces burstiness.
