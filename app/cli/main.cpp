@@ -173,6 +173,7 @@ int run(const std::vector<fs::path>& args) {
             std::cout<<"{\"mean_luma\":"<<q.mean_luma<<",\"luma_stddev\":"<<q.luma_stddev
                 <<",\"laplacian_energy\":"<<q.laplacian_energy<<",\"edge_energy\":"<<q.edge_energy
                 <<",\"flat_noise_proxy\":"<<q.flat_noise<<",\"block_ratio_proxy\":"<<q.block_ratio
+                <<",\"block_excess_normalized\":"<<media::normalized_block_excess(q.block_ratio)
                 <<",\"clipped_fraction\":"<<q.clipped_fraction<<",\"noise_samples\":"<<q.noise_samples
                 <<",\"block_samples\":"<<q.block_samples<<",\"sampled_pixels\":"<<q.pixels<<'}';
         };
@@ -194,7 +195,7 @@ int run(const std::vector<fs::path>& args) {
             const auto audio=media::observe_audio(args[2],expected,layout.temporary,args[5],limits);
             std::cout<<"{\"review_only\":true,\"audio\":";print_audio(media::analyze_audio(audio));std::cout<<"}\n";return 0;
         }
-        double lap{},clipped{},noise{},edge{},block{},luma{},contrast{};
+        double lap{},clipped{},noise{},edge{},block{},block_excess{},luma{},contrast{};
         std::size_t noise_frames{},block_frames{};
         unsigned w{},h{};
         std::uint64_t pixels{},last_ms{};
@@ -207,7 +208,7 @@ int run(const std::vector<fs::path>& args) {
                     lap+=q.laplacian_energy;clipped+=q.clipped_fraction;edge+=q.edge_energy;
                     luma+=q.mean_luma;contrast+=q.luma_stddev;pixels+=q.pixels;
                     if(q.noise_samples){noise+=q.flat_noise;++noise_frames;}
-                    if(q.block_samples){block+=q.block_ratio;++block_frames;}
+                    if(q.block_samples){block+=q.block_ratio;block_excess+=media::normalized_block_excess(q.block_ratio);++block_frames;}
                     last_ms=sample.actual_milliseconds;
                 }
             },limits,{},true);
@@ -225,6 +226,7 @@ int run(const std::vector<fs::path>& args) {
             <<",\"mean_luma\":"<<luma/n<<",\"mean_luma_stddev\":"<<contrast/n
             <<",\"flat_noise_proxy\":"<<(noise_frames?noise/static_cast<double>(noise_frames):0.)
             <<",\"block_ratio_proxy\":"<<(block_frames?block/static_cast<double>(block_frames):0.)
+            <<",\"block_excess_normalized\":"<<(block_frames?block_excess/static_cast<double>(block_frames):0.)
             <<",\"container_bitrate_estimate_bps\":"<<8.*static_cast<double>(video.identity.size)/duration
             <<",\"duration_estimate_seconds\":"<<duration<<",\"audio\":";
         if(audio)print_audio(media::analyze_audio(*audio));else std::cout<<"null";
