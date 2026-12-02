@@ -149,6 +149,7 @@ jobs:
           build/quality-env/bin/python tools/test_image_provenance.py
           build/quality-env/bin/python tools/test_image_binary_forensics.py
           build/quality-env/bin/python tools/test_image_compression_forensics.py
+          build/quality-env/bin/python tools/test_image_localization.py
           build/quality-env/bin/python tools/test_audio_polyphonic_review.py
           build/quality-env/bin/python tools/test_audio_semantics.py
           build/quality-env/bin/python tools/test_audio_separation.py
