@@ -1,6 +1,7 @@
 #include "media/fingerprint_cache.hpp"
+#include "media/persistent_ann.hpp"
 #ifdef MEDIA_ENABLE_FAULT_FIXTURES
-#include "media/testing/io_faults.hpp"
+#include "media/io_faults.hpp"
 #include <cstdlib>
 #endif
 #include "media/path_policy.hpp"
@@ -42,6 +43,22 @@ std::string utf8(const fs::path& path) {
     const auto bytes = path.u8string();
     return std::string(reinterpret_cast<const char*>(bytes.data()), bytes.size());
 }
+// SQLite's default Windows VFS is limited to legacy path lengths.
+struct DatabaseFilename {
+    std::string name;
+    const char* vfs{};
+};
+DatabaseFilename database_filename(const fs::path& path) {
+#ifdef _WIN32
+    // Reserve room for SQLite's journal/WAL/SHM suffixes.
+    if(path.native().size()>=240){
+        if(!sqlite3_vfs_find("win32-longpath"))
+            throw std::runtime_error("SQLite long-path VFS unavailable");
+        return {utf8(fs::path(win32_file_path(path))),"win32-longpath"};
+    }
+#endif
+    return {utf8(path),nullptr};
+}
 std::string identity_key(const FileIdentity& id) {
     constexpr char hex[] = "0123456789abcdef";
     std::string key = std::to_string(id.volume) + ":";
@@ -61,7 +78,12 @@ bool digest_valid(const std::string& value) {
 }
 bool existing_regular(const fs::path& path) {
     std::error_code ec;
-    const auto status = fs::symlink_status(path, ec);
+#ifdef _WIN32
+    const fs::path os_path(win32_file_path(path));
+#else
+    const auto& os_path=path;
+#endif
+    const auto status = fs::symlink_status(os_path, ec);
     if (ec && ec != std::errc::no_such_file_or_directory)
         throw std::system_error(ec, "Inspect database path");
     if (status.type() == fs::file_type::not_found || ec == std::errc::no_such_file_or_directory)
@@ -69,11 +91,11 @@ bool existing_regular(const fs::path& path) {
     if (!fs::is_regular_file(status) || fs::is_symlink(status))
         throw std::runtime_error("Database path is not an ordinary file");
 #ifdef _WIN32
-    const auto attrs = GetFileAttributesW(path.c_str());
+    const auto attrs = GetFileAttributesW(os_path.c_str());
     if (attrs == INVALID_FILE_ATTRIBUTES || (attrs & FILE_ATTRIBUTE_REPARSE_POINT))
         throw std::runtime_error("Database path is a reparse point or inaccessible");
 #endif
-    if (fs::hard_link_count(path) != 1)
+    if (fs::hard_link_count(os_path) != 1)
         throw std::runtime_error("Database or sidecar is a hardlink alias");
     return true;
 }
@@ -99,7 +121,7 @@ void require_owned_header(const fs::path& path,DatabaseOpenPolicy policy) {
             HANDLE value;
             ~Handle(){if(value!=INVALID_HANDLE_VALUE)CloseHandle(value);}
         };
-        Handle file{CreateFileW(path.c_str(),GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE,
+        Handle file{CreateFileW(win32_file_path(path).c_str(),GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE,
             nullptr,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT,nullptr)};
         if(file.value==INVALID_HANDLE_VALUE)
             throw std::system_error(static_cast<int>(GetLastError()),std::system_category(),"Open shared database header");
@@ -265,9 +287,9 @@ FingerprintCache::FingerprintCache(const fs::path& input,DatabaseOpenPolicy poli
     const bool has_journal = existing_regular(journal);
     if (!exists && (has_wal || has_shm || has_journal))
         throw std::runtime_error("Unexpected database sidecar");
-    const auto filename = utf8(database);
-    const auto status = sqlite3_open_v2(filename.c_str(), &state_->db,
-        SQLITE_OPEN_READWRITE | SQLITE_OPEN_FULLMUTEX | (exists ? 0 : SQLITE_OPEN_CREATE), nullptr);
+    const auto filename = database_filename(database);
+    const auto status = sqlite3_open_v2(filename.name.c_str(), &state_->db,
+        SQLITE_OPEN_READWRITE | SQLITE_OPEN_FULLMUTEX | (exists ? 0 : SQLITE_OPEN_CREATE), filename.vfs);
     if (status != SQLITE_OK)
         throw std::runtime_error(state_->db ? sqlite3_errmsg(state_->db) : "Open cache failed");
     auto* db = state_->db;
@@ -1220,4 +1242,292 @@ SettingsSnapshot FingerprintCache::save_settings(const RuntimeSettings& value,st
     transaction.commit();return {expected+1,value};
 }
 
+
+namespace {
+constexpr int graph_application_id=1296649813;
+constexpr std::size_t graph_degree=32,graph_links=16;
+constexpr const char* graph_meta_sql="CREATE TABLE graph_meta(id INTEGER PRIMARY KEY CHECK(id=1),model TEXT NOT NULL,preprocessing TEXT NOT NULL,dimensions INTEGER NOT NULL) WITHOUT ROWID";
+constexpr const char* graph_nodes_sql="CREATE TABLE graph_nodes(id TEXT PRIMARY KEY,payload BLOB NOT NULL) WITHOUT ROWID";
+constexpr const char* graph_edges_sql="CREATE TABLE graph_edges(source TEXT NOT NULL REFERENCES graph_nodes(id) ON DELETE CASCADE,target TEXT NOT NULL REFERENCES graph_nodes(id) ON DELETE CASCADE,PRIMARY KEY(source,target),CHECK(source<>target)) WITHOUT ROWID";
+constexpr const char* graph_target_sql="CREATE INDEX graph_target ON graph_edges(target)";
+void graph_schema(sqlite3* db){
+    const std::map<std::string,std::string> expected{
+        {"graph_meta",graph_meta_sql},{"graph_nodes",graph_nodes_sql},
+        {"graph_edges",graph_edges_sql},{"graph_target",graph_target_sql}};
+    Statement rows(db,"SELECT name,sql FROM sqlite_master ORDER BY name");
+    std::size_t count{};
+    while(rows.step()==SQLITE_ROW){
+        const auto it=expected.find(column_text(rows.value,0));
+        if(it==expected.end()||normalized_schema(column_text(rows.value,1))!=normalized_schema(it->second))
+            throw std::runtime_error("Unexpected persisted graph schema");
+        ++count;
+    }
+    if(count!=expected.size())throw std::runtime_error("Incomplete persisted graph schema");
+}
+std::optional<std::vector<float>> graph_node(sqlite3* db,const FeatureKey& key,const std::string& id){
+    require_content_digest(id);
+    Statement row(db,"SELECT payload FROM graph_nodes WHERE id=?");
+    row.bind(1,id);
+    if(row.step()!=SQLITE_ROW)return {};
+    return feature_column(row.value,0,key);
+}
+std::vector<std::string> graph_neighbors(sqlite3* db,const std::string& id){
+    Statement rows(db,"SELECT target FROM graph_edges WHERE source=? ORDER BY target LIMIT 33");
+    rows.bind(1,id);
+    std::vector<std::string> result;
+    while(rows.step()==SQLITE_ROW){
+        auto target=column_text(rows.value,0);require_content_digest(target);
+        if(target==id||result.size()==graph_degree)throw std::runtime_error("Invalid persisted graph degree");
+        result.push_back(std::move(target));
+    }
+    return result;
+}
+void graph_set_neighbors(sqlite3* db,const std::string& id,std::span<const std::string> neighbors){
+    if(neighbors.size()>graph_degree)throw std::runtime_error("Persisted graph degree exceeded");
+    Statement remove(db,"DELETE FROM graph_edges WHERE source=?");
+    remove.bind(1,id);done(remove);
+    Statement insert(db,"INSERT INTO graph_edges VALUES(?,?)");
+    for(const auto& target:neighbors){
+        insert.bind(1,id);insert.bind(2,target);done(insert);insert.reset();
+    }
+}
+std::vector<FeatureMatch> graph_query(sqlite3* db,const FeatureKey& key,std::span<const float> query,
+    std::size_t k,std::size_t exploration,std::stop_token stop){
+    if(!k||k>128||exploration<k||exploration>1024||query.size()!=key.dimensions)
+        throw std::invalid_argument("Invalid persisted graph search budget");
+    static_cast<void>(encode_feature(key,query));
+    std::set<std::string> visited;
+    std::set<FeatureMatch,decltype(&better_match)> frontier(&better_match);
+    std::vector<FeatureMatch> results;
+    const auto visit=[&](std::string id){
+        check_cancelled(stop);
+        if(!visited.insert(id).second)return;
+        auto values=graph_node(db,key,id);
+        if(!values)throw std::runtime_error("Persisted graph edge lacks node");
+        FeatureMatch hit{std::move(id),cosine_similarity(query,*values)};
+        frontier.insert(hit);results.push_back(std::move(hit));
+    };
+    // Deterministic diverse entry points from both lexical ends.
+    for(const auto* sql:{"SELECT id FROM graph_nodes ORDER BY id LIMIT 8",
+                         "SELECT id FROM graph_nodes ORDER BY id DESC LIMIT 8"}){
+        Statement seeds(db,sql);
+        while(seeds.step()==SQLITE_ROW)visit(column_text(seeds.value,0));
+    }
+    for(std::size_t i=0;i<exploration&&!frontier.empty();++i){
+        check_cancelled(stop);
+        const auto id=frontier.begin()->content_sha256;frontier.erase(frontier.begin());
+        for(auto neighbor:graph_neighbors(db,id))visit(std::move(neighbor));
+    }
+    std::sort(results.begin(),results.end(),better_match);
+    if(results.size()>k)results.resize(k);
+    return results;
+}
+bool graph_insert(sqlite3* db,const FeatureKey& key,const FeatureRecord& record,std::stop_token stop){
+    check_cancelled(stop);require_content_digest(record.content_sha256);
+    const auto payload=encode_feature(key,record.values);
+    if(const auto old=graph_node(db,key,record.content_sha256)){
+        if(encode_feature(key,*old)!=payload)throw std::runtime_error("Persisted graph content identity reused with different vector");
+        return false;
+    }
+    const auto nearest_matches=graph_query(db,key,record.values,graph_links,64,stop);
+    Statement insert(db,"INSERT INTO graph_nodes VALUES(?,?)");
+    insert.bind(1,record.content_sha256);insert.bind_blob(2,payload);done(insert);
+    std::vector<std::string> links;
+    for(const auto& hit:nearest_matches)links.push_back(hit.content_sha256);
+    graph_set_neighbors(db,record.content_sha256,links);
+    for(const auto& id:links){
+        check_cancelled(stop);
+        auto neighbors=graph_neighbors(db,id);neighbors.push_back(record.content_sha256);
+        if(neighbors.size()>graph_degree){
+            const auto center=graph_node(db,key,id);
+            if(!center)throw std::runtime_error("Missing graph center");
+            std::vector<FeatureMatch> scores;
+            for(const auto& target:neighbors){
+                const auto v=graph_node(db,key,target);
+                if(!v)throw std::runtime_error("Missing graph neighbor");
+                scores.push_back({target,cosine_similarity(*center,*v)});
+            }
+            std::sort(scores.begin(),scores.end(),better_match);
+            neighbors.clear();
+            for(std::size_t i=0;i<graph_degree;++i)neighbors.push_back(scores[i].content_sha256);
+        }
+        graph_set_neighbors(db,id,neighbors);
+    }
+    return true;
+}
+bool graph_erase(sqlite3* db,const std::string& id){
+    require_content_digest(id);
+    Statement row(db,"DELETE FROM graph_nodes WHERE id=?");
+    row.bind(1,id);done(row);
+    return sqlite3_changes(db)==1;
+}
+void verify_graph_header(const fs::path& path){
+    FileReader reader(path);
+    const auto identity=reader.identity();
+    std::array<std::byte,100> header{};
+    std::size_t at{};
+    while(at<header.size()){
+        const auto n=reader.read(std::span(header).subspan(at));
+        if(!n)throw std::runtime_error("Truncated graph database header");
+        at+=n;
+    }
+    constexpr char magic[]="SQLite format 3";
+    std::uint32_t id{},version{};
+    for(unsigned i=0;i<4;++i){
+        id=(id<<8)|std::to_integer<std::uint32_t>(header[68+i]);
+        version=(version<<8)|std::to_integer<std::uint32_t>(header[60+i]);
+    }
+    if(std::memcmp(header.data(),magic,sizeof(magic))!=0||id!=static_cast<std::uint32_t>(graph_application_id)||
+       version!=1||reader.identity()!=identity)throw std::runtime_error("Unrecognized graph database header");
+}
+}
+struct PersistentGraphIndex::State {
+    sqlite3* db{};
+    FeatureKey key;
+    std::mutex lock;
+    ~State(){if(db)sqlite3_close(db);}
+};
+PersistentGraphIndex::PersistentGraphIndex(const fs::path& input,const FeatureKey& key,std::uint64_t page_limit):state_(std::make_unique<State>()){
+    if(page_limit<256||page_limit>2147483647ull)throw std::invalid_argument("Invalid graph page budget");
+    validate_feature_key(key);
+    if(key.dimensions>4096)throw std::invalid_argument("Persisted graph dimensions");
+    state_->key=key;
+    const auto path=checked_absolute_path(input);
+    if(path.extension()!=".sqlite")throw std::invalid_argument("Graph database extension");
+    require_real_directory_chain(path.parent_path());verify_private_workspace(path.parent_path());
+    const bool exists=existing_regular(path);
+    if(exists)verify_graph_header(path);
+    for(const auto* suffix:{"-wal","-shm","-journal"}){
+        auto sidecar=path;sidecar+=suffix;
+        if(existing_regular(sidecar)&&!exists)throw std::runtime_error("Unexpected graph sidecar");
+    }
+    const auto filename=database_filename(path);
+    const auto result=sqlite3_open_v2(filename.name.c_str(),&state_->db,SQLITE_OPEN_READWRITE|SQLITE_OPEN_FULLMUTEX|
+        (exists?0:SQLITE_OPEN_CREATE),filename.vfs);
+    if(result!=SQLITE_OK)throw DatabaseError(result,std::string("Open graph database: ")+
+        (state_->db?sqlite3_errmsg(state_->db):"no database handle"));
+    auto* db=state_->db;
+    check(db,sqlite3_busy_timeout(db,5000),"Set graph timeout");
+    execute(db,"PRAGMA trusted_schema=OFF");
+    if(exists){
+        if(scalar_int(db,"PRAGMA application_id")!=graph_application_id||scalar_int(db,"PRAGMA user_version")!=1)
+            throw std::runtime_error("Unrecognized graph database");
+        graph_schema(db);
+    }else{
+        DatabaseTransaction transaction(db,"BEGIN IMMEDIATE");
+        if(scalar_int(db,"PRAGMA application_id")!=0||scalar_int(db,"SELECT count(*) FROM sqlite_master")!=0)
+            throw std::runtime_error("Graph creation namespace changed");
+        execute(db,graph_meta_sql);execute(db,graph_nodes_sql);execute(db,graph_edges_sql);execute(db,graph_target_sql);
+        Statement meta(db,"INSERT INTO graph_meta VALUES(1,?,?,?)");
+        meta.bind(1,key.model_sha256);meta.bind(2,key.preprocessing);meta.bind(3,static_cast<sqlite3_int64>(key.dimensions));done(meta);
+        execute(db,"PRAGMA application_id=1296649813");execute(db,"PRAGMA user_version=1");
+        transaction.commit();
+    }
+    {
+        Statement row(db,"SELECT model,preprocessing,dimensions FROM graph_meta WHERE id=1");
+        if(row.step()!=SQLITE_ROW||column_text(row.value,0)!=key.model_sha256||
+           column_text(row.value,1)!=key.preprocessing||sqlite3_column_int64(row.value,2)!=static_cast<sqlite3_int64>(key.dimensions)||
+           row.step()!=SQLITE_DONE)throw std::runtime_error("Persisted graph compatibility mismatch");
+    }
+    require_integrity(db);
+    execute(db,"PRAGMA foreign_keys=ON");
+    {Statement foreign(db,"PRAGMA foreign_key_check");if(foreign.step()!=SQLITE_DONE)throw std::runtime_error("Invalid graph references");}
+    {Statement mode(db,"PRAGMA journal_mode=WAL");if(mode.step()!=SQLITE_ROW||column_text(mode.value,0)!="wal")throw std::runtime_error("Graph WAL unavailable");}
+    execute(db,"PRAGMA synchronous=FULL");
+    if(nonnegative_scalar(db,"PRAGMA page_count")>page_limit)throw std::runtime_error("Graph exceeds page budget");
+    const auto page_sql="PRAGMA max_page_count="+std::to_string(page_limit);
+    if(nonnegative_scalar(db,page_sql.c_str())!=page_limit)throw std::runtime_error("Graph page budget rejected");
+    execute(db,"PRAGMA temp_store=FILE");
+}
+PersistentGraphIndex::~PersistentGraphIndex()=default;
+std::uint64_t PersistentGraphIndex::size() const{
+    std::lock_guard guard(state_->lock);
+    return nonnegative_scalar(state_->db,"SELECT count(*) FROM graph_nodes");
+}
+std::uint64_t PersistentGraphIndex::data_version() const{
+    std::lock_guard guard(state_->lock);
+    return nonnegative_scalar(state_->db,"PRAGMA data_version");
+}
+bool PersistentGraphIndex::insert(const FeatureRecord& record,std::stop_token stop){
+    std::lock_guard guard(state_->lock);
+    DatabaseTransaction transaction(state_->db,"BEGIN IMMEDIATE");
+    if(nonnegative_scalar(state_->db,"SELECT count(*) FROM graph_nodes")>=1000000&&
+       !graph_node(state_->db,state_->key,record.content_sha256))throw std::runtime_error("Persisted graph node budget");
+    const auto inserted=graph_insert(state_->db,state_->key,record,stop);
+    check_cancelled(stop);transaction.commit();return inserted;
+}
+bool PersistentGraphIndex::erase(const std::string& digest,std::stop_token stop){
+    std::lock_guard guard(state_->lock);
+    DatabaseTransaction transaction(state_->db,"BEGIN IMMEDIATE");
+    check_cancelled(stop);
+    const auto erased=graph_erase(state_->db,digest);
+    check_cancelled(stop);transaction.commit();return erased;
+}
+PersistentGraphUpdate PersistentGraphIndex::synchronize(std::span<const FeatureRecord> records,std::stop_token stop){
+    if(records.size()>20000)throw std::invalid_argument("Graph snapshot budget");
+    std::set<std::string> wanted;
+    for(const auto& r:records){
+        check_cancelled(stop);require_content_digest(r.content_sha256);
+        if(!wanted.insert(r.content_sha256).second)throw std::invalid_argument("Repeated graph member");
+        static_cast<void>(encode_feature(state_->key,r.values));
+    }
+    std::lock_guard guard(state_->lock);
+    auto* db=state_->db;
+    DatabaseTransaction transaction(db,"BEGIN IMMEDIATE");
+    if(nonnegative_scalar(db,"SELECT count(*) FROM graph_nodes")>20000)throw std::runtime_error("Graph snapshot exceeds synchronization policy");
+    PersistentGraphUpdate result;
+    std::vector<std::string> removed;
+    {
+        Statement rows(db,"SELECT id FROM graph_nodes ORDER BY id");
+        while(rows.step()==SQLITE_ROW){
+            check_cancelled(stop);auto id=column_text(rows.value,0);
+            if(!wanted.contains(id))removed.push_back(std::move(id));
+        }
+    }
+    for(const auto& id:removed){check_cancelled(stop);if(graph_erase(db,id))++result.removed;}
+    for(const auto& r:records){
+        if(graph_insert(db,state_->key,r,stop))++result.inserted;else ++result.retained;
+    }
+    check_cancelled(stop);transaction.commit();return result;
+}
+PersistentGraphUpdate PersistentGraphIndex::synchronize_stream(const std::function<void(const Emitter&)>& producer,std::stop_token stop){
+    if(!producer)throw std::invalid_argument("Missing graph producer");
+    std::lock_guard guard(state_->lock);
+    auto* db=state_->db;
+    DatabaseTransaction transaction(db,"BEGIN IMMEDIATE");
+    execute(db,"CREATE TEMP TABLE graph_wanted(id TEXT PRIMARY KEY) WITHOUT ROWID");
+    PersistentGraphUpdate result;
+    std::size_t count{};
+    {
+    Statement wanted(db,"INSERT INTO graph_wanted VALUES(?)");
+    const Emitter emit=[&](const std::string& id,const Supplier& supplier){
+        check_cancelled(stop);
+        if(++count>1000000)throw std::runtime_error("Graph streaming membership budget");
+        require_content_digest(id);
+        wanted.bind(1,id);done(wanted);wanted.reset();
+        if(graph_node(db,state_->key,id)){++result.retained;return;}
+        if(!supplier)throw std::invalid_argument("Missing graph feature supplier");
+        auto values=supplier();
+        if(!graph_insert(db,state_->key,{id,std::move(values)},stop))throw std::runtime_error("Graph changed within transaction");
+        ++result.inserted;
+    };
+    producer(emit);
+    }
+    check_cancelled(stop);
+    execute(db,"DELETE FROM graph_nodes WHERE id NOT IN (SELECT id FROM graph_wanted)");
+    result.removed=static_cast<std::size_t>(sqlite3_changes(db));
+    execute(db,"DROP TABLE graph_wanted");
+    check_cancelled(stop);transaction.commit();return result;
+}
+std::optional<std::vector<float>> PersistentGraphIndex::load(const std::string& digest) const{
+    std::lock_guard guard(state_->lock);
+    return graph_node(state_->db,state_->key,digest);
+}
+std::vector<FeatureMatch> PersistentGraphIndex::search(std::span<const float> query,
+    std::size_t k,std::size_t exploration,std::stop_token stop) const{
+    std::lock_guard guard(state_->lock);
+    DatabaseTransaction transaction(state_->db,"BEGIN");
+    auto result=graph_query(state_->db,state_->key,query,k,exploration,stop);
+    check_cancelled(stop);transaction.commit();return result;
+}
 }

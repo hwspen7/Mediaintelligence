@@ -5,8 +5,8 @@ on:
     paths:
       - .github/workflows/ann-verification.yml
       - core/src/ann_index.cpp
-      - core/include/media/ann_index.hpp
-      - tests/ann_index_tests.cpp
+      - include/media/ann_index.hpp
+      - tests/native/ann_index_tests.cpp
       - CMakeLists.txt
   workflow_dispatch:
 permissions:

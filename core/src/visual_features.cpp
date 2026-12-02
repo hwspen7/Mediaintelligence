@@ -112,7 +112,9 @@ ClipMatch match_clip(std::span<const FrameSignature> a,std::span<const FrameSign
     double threshold,std::size_t minimum,std::stop_token stop){
     unit(threshold);
     if(!minimum||minimum>2048)throw std::invalid_argument("Invalid minimum clip length");
-    if(frame_step(a)!=frame_step(b))throw std::invalid_argument("Frame intervals differ");
+    const auto a_step=frame_step(a),b_step=frame_step(b);
+    // A singleton has no observable interval; compare it without inventing one.
+    if(a_step&&b_step&&a_step!=b_step)throw std::invalid_argument("Frame intervals differ");
     ClipMatch best;
     const auto diagonal=[&](std::size_t i,std::size_t j){
         std::size_t run{};double sum{};

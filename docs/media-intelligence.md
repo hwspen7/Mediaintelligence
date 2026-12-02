@@ -46,3 +46,7 @@ formats, errors and incomplete read loops are rejected rather than
 returned as complete. This is a first native codec path: independent
 real-video decoder/accuracy tests, broader formats, audio, rotation metadata,
 variable-rate/speed alignment and strict isolation qualification remain open.
+
+## Two-pass native video candidate inspection
+
+The CLI now exposes `video-compare` and `video-compare-appcontainer`. Both require a private workspace, digest-pinned worker and two source paths. Five-second sampling is diagnostic; one-second sampling is performed independently even when sparse sampling finds nothing. The source identities must agree across the two passes. The output includes contiguous dense match count, starts, coverage and mean score at the experimental 0.97 threshold with a minimum of three dense frames. This is not exact deduplication, speed-change matching or a general short-clip decision. The 2048-sample cap still bounds the supported one-second review length. The image CLI also exposes `image-compare-appcontainer`; ordinary commands retain their restricted-token default. No command modifies source media. The generated Windows qualification covers H.264 MP4, PNG/JPEG, re-encoding, negative and malformed fixtures; independent population accuracy and broader codecs remain open until separately measured.

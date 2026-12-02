@@ -4,7 +4,7 @@ on:
     branches: [develop]
     paths:
       - .github/workflows/natural-media-verification.yml
-      - tools/verify_natural_media.py
+      - tools/qualification/verify_natural_media.py
       - tests/fixtures/natural-media.json
       - core/src/workspace_index.cpp
       - app/cli/main.cpp
@@ -34,7 +34,7 @@ jobs:
           else
             cli=build/native/media_cli
           fi
-          python tools/verify_natural_media.py "$cli" tests/fixtures/natural-media.json build/natural-media.json
+          python tools/qualification/verify_natural_media.py "$cli" tests/fixtures/natural-media.json build/natural-media.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: natural-media-${{ matrix.os }}

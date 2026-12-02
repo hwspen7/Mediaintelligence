@@ -29,3 +29,7 @@ back to a restricted token. The existing restricted-token default is
 retained until the stricter mode is qualified on supported installations.
 A profile is removed after execution; crash-time profile cleanup and
 independent read/network denial qualification are release gates.
+
+## Exceptional worker termination and positive controls
+
+The native runtime qualification additionally requires positive parent controls for the private read and loopback denial tests, and verifies a correct decode after intentional worker failure. A job termination guard attempts to terminate and wait for a still-running worker on exceptional controller exits before profile teardown. This does not establish parent-crash cleanup or general external network denial.

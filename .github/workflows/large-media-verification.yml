@@ -27,7 +27,7 @@ jobs:
           for item in 1-a 8-a 8-b 1-b; do
             workers=${item%%-*}
             build/native/media_benchmark --external-media 128 "$workers" | tee "build/large-media/$item.json"
-            python3 tools/check_performance.py "build/large-media/$item.json" --files 128 --max-seconds 180 --max-rss-mib 256
+            python3 tools/qualification/check_performance.py "build/large-media/$item.json" --files 128 --max-seconds 180 --max-rss-mib 256
           done
           python3 - <<'PY'
           import json

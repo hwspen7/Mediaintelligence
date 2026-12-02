@@ -61,8 +61,8 @@ static std::filesystem::path private_workspace(const std::filesystem::path& inpu
         &descriptor,nullptr))fail("Create private ACL");
     LocalMemory descriptor_memory{descriptor};
     SECURITY_ATTRIBUTES attributes{sizeof(SECURITY_ATTRIBUTES),descriptor,FALSE};
-    if(create && !CreateDirectoryW(path.c_str(),&attributes))fail("Create exclusive workspace");
-    Handle directory{CreateFileW(path.c_str(),READ_CONTROL | FILE_READ_ATTRIBUTES,
+    if(create && !CreateDirectoryW(win32_file_path(path).c_str(),&attributes))fail("Create exclusive workspace");
+    Handle directory{CreateFileW(win32_file_path(path).c_str(),READ_CONTROL | FILE_READ_ATTRIBUTES,
         FILE_SHARE_READ | FILE_SHARE_WRITE,nullptr,OPEN_EXISTING,
         FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,nullptr)};
     if(directory.value==INVALID_HANDLE_VALUE)fail("Open created workspace");

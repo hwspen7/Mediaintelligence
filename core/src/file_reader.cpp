@@ -1,6 +1,6 @@
 #include "media/file_reader.hpp"
 #ifdef MEDIA_ENABLE_FAULT_FIXTURES
-#include "media/testing/io_faults.hpp"
+#include "media/io_faults.hpp"
 #endif
 #include "media/path_policy.hpp"
 #include "media/resource_budget.hpp"
@@ -127,7 +127,7 @@ struct FileReader::State {
         for (auto it = directories.rbegin(); it != directories.rend(); ++it) CloseHandle(*it);
     }
     void lock_directory(const std::filesystem::path& path) {
-        const auto h = CreateFileW(path.c_str(), FILE_READ_ATTRIBUTES,
+        const auto h = CreateFileW(win32_file_path(path).c_str(), FILE_READ_ATTRIBUTES,
             FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
             FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
         if (h == INVALID_HANDLE_VALUE) os_error("Open parent directory");
@@ -175,7 +175,7 @@ FileReader::FileReader(const std::filesystem::path& path) : state_(std::make_uni
         parent /= part;
         state_->lock_directory(parent);
     }
-    state_->handle = CreateFileW(absolute.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
+    state_->handle = CreateFileW(win32_file_path(absolute).c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
         OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
     if (state_->handle == INVALID_HANDLE_VALUE) os_error("Open file");
     if (GetFileType(state_->handle) != FILE_TYPE_DISK)

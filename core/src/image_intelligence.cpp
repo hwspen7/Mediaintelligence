@@ -40,7 +40,7 @@ ImageSignature expand(std::span<const float> values,unsigned w,unsigned h){
 }
 void visit_image_pixels(const std::filesystem::path& workspace,
     const std::filesystem::path& source,const std::filesystem::path& worker,
-    const ArtifactExpectation& artifact,const ImagePixelVisitor& visitor,std::stop_token stop){
+    const ArtifactExpectation& artifact,const ImagePixelVisitor& visitor,std::stop_token stop,WorkerLimits limits){
     if(!visitor)throw std::invalid_argument("Image pixel visitor required");
     if(stop.stop_requested())throw Cancelled{};
     const auto layout=open_workspace_layout(workspace);
@@ -64,8 +64,9 @@ void visit_image_pixels(const std::filesystem::path& workspace,
     DecodedImage image;
 #ifdef _WIN32
     if(worker.empty()||artifact.sha256.empty())throw std::invalid_argument("Trusted decoder worker required");
-    image=decode_bmp_in_worker(worker,artifact,layout.temporary,encoded,bmp_ipc_limit,{},stop);
+    image=decode_bmp_in_worker(worker,artifact,layout.temporary,encoded,bmp_ipc_limit,limits,stop);
 #else
+    if(limits.isolation!=WorkerIsolation::restricted_token)throw std::invalid_argument("AppContainer requires Windows");
     if(!worker.empty()||!artifact.sha256.empty())throw std::invalid_argument("External decoder unsupported on this platform");
     image.rgb.resize(bmp_ipc_limit);
     image.dimensions=decode_bmp_rgb(encoded,image.rgb);
@@ -82,7 +83,7 @@ void visit_image_pixels(const std::filesystem::path& workspace,
 }
 ImageObservation observe_image(const std::filesystem::path& workspace,
     const std::filesystem::path& source,const std::filesystem::path& worker,
-    const ArtifactExpectation& artifact,std::stop_token stop){
+    const ArtifactExpectation& artifact,std::stop_token stop,WorkerLimits limits){
     ImageObservation observation;
     const auto layout=open_workspace_layout(workspace);
     const auto settings=load_workspace_settings(workspace).value;
@@ -99,7 +100,7 @@ ImageObservation observe_image(const std::filesystem::path& workspace,
         const std::array records{FeatureRecord{pixel_digest,flatten(observation.signature)}};
         cache.store_features(key,records,64ull*1024*1024,stop);
     }
-    },stop);
+    },stop,limits);
     return observation;
 }
 }

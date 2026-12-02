@@ -58,7 +58,7 @@ struct CpuEmbeddingModel::State {
     State(const std::filesystem::path& path,const ArtifactExpectation& expected,std::size_t dim,unsigned threads):
         key{expected.sha256,"rgb224-nchw-reference-pool",dim}{
         validate_feature_key(key);
-        if(dim!=576&&dim!=960)throw std::invalid_argument("Unsupported embedding dimensions");
+        if(dim!=576&&dim!=960&&dim!=512&&dim!=768)throw std::invalid_argument("Unsupported embedding dimensions");
         auto config=options(threads);
         if(!expected.bytes||expected.bytes>128ull*1024*1024)throw std::invalid_argument("Invalid model extent");
         reservation=model_buffer_budget().acquire_now(static_cast<std::size_t>(expected.bytes));
@@ -115,34 +115,42 @@ std::vector<float> CpuEmbeddingModel::infer_rgb(RgbView image,std::stop_token st
 }
 EmbeddingObservation observe_embedding(CpuEmbeddingModel& model,
     const std::filesystem::path& workspace,const std::filesystem::path& source,
-    const std::filesystem::path& worker,const ArtifactExpectation& artifact,std::stop_token stop){
+    const std::filesystem::path& worker,const ArtifactExpectation& artifact,std::stop_token stop,WorkerLimits limits,CpuEmbeddingModel* secondary){
     const auto layout=open_workspace_layout(workspace);
     const auto settings=load_workspace_settings(workspace).value;
     EmbeddingObservation result;
     result.key=model.rgb_feature_key();
+    if(secondary){
+        result.secondary_key=secondary->rgb_feature_key();
+        if(result.secondary_key==result.key)throw std::invalid_argument("Secondary model must be distinct");
+    }
     visit_image_pixels(workspace,source,worker,artifact,[&](RgbView view,const std::string& source_digest,const std::string& pixel_digest){
         result.source_sha256=source_digest;result.pixel_sha256=pixel_digest;
-        // Include geometry in the cache identity: identical flattened pixels
-        // with different dimensions must not collide.
-        result.key.preprocessing+="-"+std::to_string(view.width)+"x"+std::to_string(view.height);
+        result.spatial=describe_image(view,stop);
+        result.detail=describe_detail(view,stop);
+        result.perceptual=perceptual_image(result.detail);
+        result.local=describe_local(view,stop);
         FingerprintCache cache(layout.cache/"embedding.sqlite",DatabaseOpenPolicy::trusted_shared);
         static_cast<void>(cache.set_database_page_limit(settings.database_pages));
-        if(auto cached=cache.load_feature(pixel_digest,result.key)){
-            const auto normalized=normalize_feature(*cached);
-            double error{};
-            for(std::size_t i=0;i<cached->size();++i)
-                error=std::max(error,std::abs(static_cast<double>((*cached)[i])-normalized[i]));
-            if(error>1e-6)throw std::runtime_error("Cached embedding is not normalized");
-            result.values=std::move(*cached);result.cache_hit=true;
-        }else{
-            result.values=normalize_feature(model.infer_rgb(view,stop));
-            const std::array records{FeatureRecord{pixel_digest,result.values}};
-            cache.store_features(result.key,records,64ull*1024*1024,stop);
-        }
-    },stop);
-    // Geometry is a cache namespace, not an incompatibility between
-    // embeddings. All returned normalized vectors share the same profile.
-    result.key=model.rgb_feature_key();
+        const auto observe=[&](CpuEmbeddingModel& selected,FeatureKey key,std::vector<float>& values,bool& hit){
+            // Geometry is a cache namespace, not an embedding compatibility key.
+            key.preprocessing+="-"+std::to_string(view.width)+"x"+std::to_string(view.height);
+            if(auto cached=cache.load_feature(pixel_digest,key)){
+                const auto normalized=normalize_feature(*cached);
+                double error{};
+                for(std::size_t i=0;i<cached->size();++i)
+                    error=std::max(error,std::abs(static_cast<double>((*cached)[i])-normalized[i]));
+                if(error>1e-6)throw std::runtime_error("Cached embedding is not normalized");
+                values=std::move(*cached);hit=true;
+            }else{
+                values=normalize_feature(selected.infer_rgb(view,stop));
+                const std::array records{FeatureRecord{pixel_digest,values}};
+                cache.store_features(key,records,64ull*1024*1024,stop);
+            }
+        };
+        observe(model,result.key,result.values,result.cache_hit);
+        if(secondary)observe(*secondary,result.secondary_key,result.secondary_values,result.secondary_cache_hit);
+    },stop,limits);
     return result;
 }
 }

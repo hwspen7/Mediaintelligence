@@ -1,12 +1,17 @@
 #include "media/bmp_decode.hpp"
 #include "media/video_intelligence.hpp"
+#include "media/video_sampling_clock.hpp"
+#include "media/audio_intelligence.hpp"
 #include "media/binary_protocol.hpp"
 #include "media/private_workspace.hpp"
 #include "media/path_policy.hpp"
 #include <algorithm>
+#include <iterator>
+#include <functional>
 #include <mutex>
 #include <stdexcept>
 #include <system_error>
+#include <string_view>
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -46,24 +51,85 @@ void make_decoder_token(Handle& restricted){
     if(!SetTokenInformation(restricted.value,TokenIntegrityLevel,&label,
         static_cast<DWORD>(sizeof(label)+GetLengthSid(sid))))fail("Set decoder integrity");
 }
+// Only journal names minted by this decoder, inside an ACL-verified workspace.
+// An exclusive handle is held by the controller throughout the profile lifetime.
+constexpr std::wstring_view profile_prefix=L"MediaIntelligence.Decoder.";
+constexpr std::wstring_view marker_suffix=L".profile-lease";
+bool valid_profile_name(std::wstring_view name){
+    if(!name.starts_with(profile_prefix)||name.size()!=profile_prefix.size()+2*request_nonce_bytes)return false;
+    for(const auto c:name.substr(profile_prefix.size()))if(!((c>=L'0'&&c<=L'9')||(c>=L'a'&&c<=L'f')))return false;
+    return true;
+}
+bool profile_removed(HRESULT hr){
+    return SUCCEEDED(hr)||hr==HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND)||
+        hr==HRESULT_FROM_WIN32(ERROR_NOT_FOUND)||hr==HRESULT_FROM_WIN32(ERROR_PATH_NOT_FOUND);
+}
+void erase_lease(HANDLE file){
+    FILE_DISPOSITION_INFO disposition{TRUE};
+    if(!SetFileInformationByHandle(file,FileDispositionInfo,&disposition,sizeof(disposition)))
+        fail("Remove decoder profile lease");
+}
+void recover_profiles(const std::filesystem::path& work){
+    // Bound work on every admission. Do not follow symlinks or remove other
+    // applications' profiles. Sharing violation means another controller owns it.
+    unsigned checked{};
+    for(const auto& entry:std::filesystem::directory_iterator(std::filesystem::path(win32_file_path(work)))){
+        const auto filename=entry.path().filename().native();
+        if(!filename.ends_with(marker_suffix))continue;
+        const auto name=filename.substr(0,filename.size()-marker_suffix.size());
+        if(!valid_profile_name(name))continue;
+        if(++checked>256)throw std::runtime_error("Decoder profile recovery budget exhausted");
+        Handle lease{CreateFileW(win32_file_path(work/entry.path().filename()).c_str(),GENERIC_READ|DELETE,0,nullptr,OPEN_EXISTING,
+            FILE_FLAG_OPEN_REPARSE_POINT,nullptr)};
+        if(lease.value==INVALID_HANDLE_VALUE){
+            const auto error=GetLastError();
+            if(error==ERROR_SHARING_VIOLATION||error==ERROR_FILE_NOT_FOUND)continue;
+            fail("Open decoder profile recovery lease",error);
+        }
+        FILE_ATTRIBUTE_TAG_INFO tag{};
+        LARGE_INTEGER size{};
+        if(!GetFileInformationByHandleEx(lease.value,FileAttributeTagInfo,&tag,sizeof(tag))||
+           !GetFileSizeEx(lease.value,&size)||size.QuadPart!=0||
+           (tag.FileAttributes&(FILE_ATTRIBUTE_REPARSE_POINT|FILE_ATTRIBUTE_DIRECTORY)))
+            throw std::runtime_error("Invalid decoder recovery lease");
+        // The job is terminated by the kernel after controller death. Profile
+        // deletion may transiently fail while that termination is completing.
+        if(profile_removed(DeleteAppContainerProfile(name.c_str())))erase_lease(lease.value);
+    }
+}
 // Unique, no-capability profile. Stage a verified copy inside the profile
 // instead of granting the sandbox access to the original installation tree.
 struct ContainerProfile {
     std::wstring name;
     PSID sid{};
     std::filesystem::path directory;
+    Handle lease;
     ~ContainerProfile(){
-        if(sid){FreeSid(sid);static_cast<void>(DeleteAppContainerProfile(name.c_str()));}
+        if(sid){
+            if(profile_removed(DeleteAppContainerProfile(name.c_str()))){
+                try{erase_lease(lease.value);}catch(...){}
+            }
+            FreeSid(sid);
+        }
     }
-    void create(std::span<const std::byte> nonce){
-        name=L"MediaIntelligence.Decoder.";
+    void create(std::span<const std::byte> nonce,const std::filesystem::path& workspace){
+        name=profile_prefix;
         constexpr wchar_t digits[]=L"0123456789abcdef";
         for(auto byte:nonce){
             const auto n=std::to_integer<unsigned>(byte);
             name.push_back(digits[n>>4]);name.push_back(digits[n&15]);
         }
-        if(FAILED(CreateAppContainerProfile(name.c_str(),name.c_str(),L"Isolated media decoder",nullptr,0,&sid)))
+        const auto path_name=workspace/(name+std::wstring(marker_suffix));
+        lease.value=CreateFileW(win32_file_path(path_name).c_str(),GENERIC_READ|GENERIC_WRITE|DELETE,0,nullptr,
+            CREATE_NEW,FILE_ATTRIBUTE_NORMAL|FILE_FLAG_WRITE_THROUGH|FILE_FLAG_OPEN_REPARSE_POINT,nullptr);
+        if(lease.value==INVALID_HANDLE_VALUE)fail("Create decoder recovery lease");
+        if(!FlushFileBuffers(lease.value))fail("Flush decoder recovery lease");
+        const auto create_status=CreateAppContainerProfile(name.c_str(),name.c_str(),L"Isolated media decoder",nullptr,0,&sid);
+        if(FAILED(create_status)){
+            // Do not remove an existing profile if profile creation collided.
+            if(create_status==HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS))erase_lease(lease.value);
             throw std::runtime_error("Create isolated decoder profile failed");
+        }
         LPWSTR sid_text{};
         if(!ConvertSidToStringSidW(sid,&sid_text))fail("Convert decoder profile SID");
         struct Local{LPWSTR value;~Local(){LocalFree(value);}} text{sid_text};
@@ -76,8 +142,9 @@ struct ContainerProfile {
     void cleanup(){
         if(!sid)return;
         const auto hr=DeleteAppContainerProfile(name.c_str());
-        if(FAILED(hr))throw std::runtime_error("Remove isolated decoder profile failed");
+        if(!profile_removed(hr))throw std::runtime_error("Remove isolated decoder profile failed");
         FreeSid(sid);sid=nullptr;
+        erase_lease(lease.value);
     }
 };
 void verify_container_process(HANDLE process,PSID expected_sid){
@@ -126,7 +193,8 @@ namespace {
 std::vector<std::byte> exchange_worker(const std::filesystem::path& executable,
     const ArtifactExpectation& expected,const std::filesystem::path& workspace,
     std::span<const std::byte> input,std::size_t output_limit,WorkerLimits limits,std::stop_token stop,
-    std::uint32_t request_kind,std::uint32_t response_kind,std::uintptr_t source_handle=0){
+    std::uint32_t request_kind,std::uint32_t response_kind,std::uintptr_t source_handle=0,
+    const std::function<void(std::span<const std::byte>)>& on_page={}){
     if(input.empty()||input.size()>bmp_ipc_limit||!output_limit||output_limit>bmp_ipc_limit||
        limits.memory_bytes<64*1024*1024||!limits.timeout_ms||limits.timeout_ms>600000)
         throw std::invalid_argument("Invalid decoder worker limits");
@@ -151,10 +219,11 @@ std::vector<std::byte> exchange_worker(const std::filesystem::path& executable,
     const bool isolated=limits.isolation==WorkerIsolation::app_container;
     if(!isolated&&limits.isolation!=WorkerIsolation::restricted_token)throw std::invalid_argument("Unknown isolation policy");
     if(isolated){
-        profile.create(nonce);
+        recover_profiles(work);
+        profile.create(nonce,work);
         launch_work=profile.directory;
         launch_exe=launch_work/L"media-decoder.exe";
-        if(!CopyFileW(exe.c_str(),launch_exe.c_str(),TRUE))fail("Stage isolated decoder");
+        if(!CopyFileW(win32_file_path(exe).c_str(),win32_file_path(launch_exe).c_str(),TRUE))fail("Stage isolated decoder");
         staged_reader=std::make_unique<FileReader>(launch_exe);
         const auto stage=verify_artifact(launch_exe,expected,stop);
         if(staged_reader->identity()!=stage.identity)throw std::runtime_error("Staged decoder changed");
@@ -183,16 +252,28 @@ std::vector<std::byte> exchange_worker(const std::filesystem::path& executable,
             EVENT_MODIFY_STATE,TRUE,0)||
        !DuplicateHandle(GetCurrentProcess(),ready.value,GetCurrentProcess(),&child_ready.value,
             EVENT_MODIFY_STATE,TRUE,0))fail("Create decoder startup diagnostic events");
-    HANDLE handles[]{child_input.value,child_output.value,child_entered.value,child_ready.value,reinterpret_cast<HANDLE>(source_handle)};
+    std::vector<HANDLE> handles{child_input.value,child_output.value,child_entered.value,child_ready.value};
+    if(source_handle)handles.push_back(reinterpret_cast<HANDLE>(source_handle));
+    Handle page_ready,ack,child_page_ready,child_ack;
+    if(on_page){
+        if(!source_handle||response_kind!=video_response_kind)throw std::invalid_argument("Invalid streaming worker request");
+        page_ready.value=CreateEventW(nullptr,FALSE,FALSE,nullptr);
+        ack.value=CreateEventW(nullptr,FALSE,FALSE,nullptr);
+        if(!page_ready.value||!ack.value||
+           !DuplicateHandle(GetCurrentProcess(),page_ready.value,GetCurrentProcess(),&child_page_ready.value,EVENT_MODIFY_STATE,TRUE,0)||
+           !DuplicateHandle(GetCurrentProcess(),ack.value,GetCurrentProcess(),&child_ack.value,SYNCHRONIZE,TRUE,0))
+            fail("Create video streaming events");
+        handles.push_back(child_page_ready.value);handles.push_back(child_ack.value);
+    }
     SIZE_T attribute_size{};
-    InitializeProcThreadAttributeList(nullptr,isolated?2u:1u,0,&attribute_size);
+    InitializeProcThreadAttributeList(nullptr,isolated?3u:2u,0,&attribute_size);
     if(!attribute_size)fail("Size decoder handle list");
     Attributes attributes;
     attributes.storage.resize(attribute_size);
     auto* list=reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(attributes.storage.data());
-    if(!InitializeProcThreadAttributeList(list,isolated?2u:1u,0,&attribute_size))fail("Initialize decoder handle list");
+    if(!InitializeProcThreadAttributeList(list,isolated?3u:2u,0,&attribute_size))fail("Initialize decoder handle list");
     attributes.value=list;
-    if(!UpdateProcThreadAttribute(list,0,PROC_THREAD_ATTRIBUTE_HANDLE_LIST,handles,sizeof(HANDLE)*(source_handle?5u:4u),
+    if(!UpdateProcThreadAttribute(list,0,PROC_THREAD_ATTRIBUTE_HANDLE_LIST,handles.data(),sizeof(HANDLE)*handles.size(),
         nullptr,nullptr))fail("Restrict inherited handles");
     SECURITY_CAPABILITIES capabilities{};
     if(isolated){
@@ -209,6 +290,11 @@ std::vector<std::byte> exchange_worker(const std::filesystem::path& executable,
     info.ProcessMemoryLimit=limits.memory_bytes;
     if(!SetInformationJobObject(job.value,JobObjectExtendedLimitInformation,&info,sizeof(info)))
         fail("Configure decoder job");
+    // Assign the job atomically at process creation. This closes the orphan
+    // window between CreateProcess and AssignProcessToJobObject.
+    HANDLE job_list[]{job.value};
+    if(!UpdateProcThreadAttribute(list,0,PROC_THREAD_ATTRIBUTE_JOB_LIST,job_list,sizeof(job_list),nullptr,nullptr))
+        fail("Configure creation-time decoder job");
     Handle cancelled{CreateEventW(nullptr,TRUE,FALSE,nullptr)};
     if(!cancelled.value)fail("Create decoder cancellation event");
     std::stop_callback callback(stop,[&]{static_cast<void>(SetEvent(cancelled.value));});
@@ -219,6 +305,8 @@ std::vector<std::byte> exchange_worker(const std::filesystem::path& executable,
         std::to_wstring(response_size)+L" "+
         std::to_wstring(reinterpret_cast<std::uintptr_t>(child_entered.value))+L" "+
         std::to_wstring(reinterpret_cast<std::uintptr_t>(child_ready.value));
+    if(on_page)command+=L" "+std::to_wstring(reinterpret_cast<std::uintptr_t>(child_page_ready.value))+L" "+
+        std::to_wstring(reinterpret_cast<std::uintptr_t>(child_ack.value));
     STARTUPINFOEXW startup{};
     startup.StartupInfo.cb=sizeof(startup);
     startup.lpAttributeList=list;
@@ -237,18 +325,46 @@ std::vector<std::byte> exchange_worker(const std::filesystem::path& executable,
             fail("Create decoder worker");
     }
     Handle process{pi.hProcess},thread{pi.hThread};
-    if(!AssignProcessToJobObject(job.value,process.value)){
-        const auto error=GetLastError();
+    BOOL assigned{};
+    if(!IsProcessInJob(process.value,job.value,&assigned)||!assigned){
         TerminateProcess(process.value,1);
         WaitForSingleObject(process.value,5000);
-        fail("Assign decoder job",error);
+        throw std::runtime_error("Creation-time decoder job assignment not confirmed");
     }
+    // Terminate on exceptional controller exits before staged executable
+    // handles and profile resources are released.
+    struct WorkerCleanup {
+        HANDLE job,process;
+        ~WorkerCleanup(){
+            if(WaitForSingleObject(process,0)!=WAIT_OBJECT_0){
+                static_cast<void>(TerminateJobObject(job,1));
+                static_cast<void>(WaitForSingleObject(process,5000));
+            }
+        }
+    } cleanup{job.value,process.value};
     if(isolated)verify_container_process(process.value,profile.sid);
     const auto suspend_count=ResumeThread(thread.value);
     if(suspend_count==static_cast<DWORD>(-1))fail("Resume decoder worker");
     if(suspend_count!=1)throw std::runtime_error("Unexpected decoder thread suspend count");
-    const HANDLE events[]{cancelled.value,process.value};
-    const auto wait=WaitForMultipleObjects(2,events,FALSE,limits.timeout_ms);
+    const HANDLE events[]{cancelled.value,process.value,page_ready.value};
+    const auto start=GetTickCount64();
+    DWORD wait{};
+    for(;;){
+        const auto elapsed=GetTickCount64()-start;
+        if(elapsed>=limits.timeout_ms){wait=WAIT_TIMEOUT;break;}
+        wait=WaitForMultipleObjects(on_page?3u:2u,events,FALSE,static_cast<DWORD>(limits.timeout_ms-elapsed));
+        if(!on_page||wait!=WAIT_OBJECT_0+2)break;
+        if(stop.stop_requested())throw Cancelled{};
+        const std::span<const std::byte> raw(static_cast<const std::byte*>(out.value),response_size);
+        const auto page=open_frame(raw,response_kind);
+        if(page.size()<request_nonce_bytes||!std::equal(nonce.begin(),nonce.end(),page.begin())||
+           page.size()-request_nonce_bytes>output_limit)
+            throw std::runtime_error("Invalid continuous video page frame");
+        // Copy and validate before acknowledging reuse of the shared mapping.
+        const std::vector<std::byte> stable(page.begin()+request_nonce_bytes,page.end());
+        on_page(stable);
+        if(!SetEvent(ack.value))fail("Acknowledge video page");
+    }
     if(wait==WAIT_TIMEOUT||wait==WAIT_OBJECT_0){
         if(!TerminateJobObject(job.value,1)||WaitForSingleObject(process.value,5000)!=WAIT_OBJECT_0)
             throw std::runtime_error("Decoder termination not confirmed");
@@ -277,6 +393,8 @@ std::vector<std::byte> exchange_worker(const std::filesystem::path& executable,
                 }
             }catch(const std::exception&){}
         }
+        if(response_kind==video_response_kind&&code==3&&detail==VideoSamplingCadenceUnavailable::message)
+            throw VideoSamplingCadenceUnavailable{};
         throw std::runtime_error("Decoder exited with code "+std::to_string(code)+(detail.empty()?"":": "+detail));
     }
     if(stop.stop_requested())throw Cancelled{};
@@ -293,7 +411,7 @@ std::vector<std::byte> exchange_worker(const std::filesystem::path& executable,
     return result;
 #else
     static_cast<void>(executable);static_cast<void>(expected);static_cast<void>(workspace);
-    static_cast<void>(request_kind);static_cast<void>(response_kind);static_cast<void>(source_handle);
+    static_cast<void>(request_kind);static_cast<void>(response_kind);static_cast<void>(source_handle);static_cast<void>(on_page);
     throw std::runtime_error("Native decoder IPC requires Windows");
 #endif
 }
@@ -311,32 +429,141 @@ DecodedImage decode_bmp_in_worker(const std::filesystem::path& executable,
     frame.erase(frame.begin(),frame.begin()+8);
     return {{w,h,bytes},std::move(frame)};
 }
-VideoObservation observe_video(const std::filesystem::path& worker,const ArtifactExpectation& artifact,
+namespace {
+VideoPage video_page_impl(const std::filesystem::path& worker,const ArtifactExpectation& artifact,
     const std::filesystem::path& workspace,const std::filesystem::path& source,unsigned period,
-    WorkerLimits limits,std::stop_token stop){
-    if(period!=1000&&period!=5000)throw std::invalid_argument("Unsupported video sample period");
+    unsigned first,unsigned count,bool paged,WorkerLimits limits,std::stop_token stop){
+    if(!count||count>video_sample_limit||first>=video_timeline_limit||count>video_timeline_limit-first)
+        throw std::invalid_argument("Invalid page extent");
+    if(!video_period_supported(period))throw std::invalid_argument("Unsupported video sample period");
     if(stop.stop_requested())throw Cancelled{};
 #ifdef _WIN32
     FileReader reader(source);
     const auto before=reader.identity();
-    if(before.size<12||before.size>16ull*1024*1024*1024)throw std::invalid_argument("Video size exceeds policy");
+    if(before.size<12||before.size>video_source_size_limit)throw std::invalid_argument("Video size exceeds policy");
     Handle held{reinterpret_cast<HANDLE>(reader.duplicate_worker_read_handle())};
     const auto value=static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(held.value));
     std::array<std::byte,video_request_bytes> request{};
-    wire_write(request,0,period);wire_write(request,4,static_cast<std::uint32_t>(video_sample_limit));
+    wire_write(request,0,period);wire_write(request,4,count);
     wire_write(request,8,static_cast<std::uint32_t>(value));
     wire_write(request,12,static_cast<std::uint32_t>(value>>32));
     wire_write(request,16,static_cast<std::uint32_t>(before.size));
     wire_write(request,20,static_cast<std::uint32_t>(before.size>>32));
-    const auto payload=exchange_worker(worker,artifact,workspace,request,4+video_sample_limit*video_sample_wire_bytes,
+    wire_write(request,24,video_wire_version);
+    wire_write(request,28,first);wire_write(request,32,paged?1u:0u);
+    auto payload=exchange_worker(worker,artifact,workspace,request,4+static_cast<std::size_t>(count)*video_sample_wire_bytes,
         limits,stop,video_request_kind,video_response_kind,reinterpret_cast<std::uintptr_t>(held.value));
     if(reader.identity()!=before)throw std::runtime_error("Video changed during decoding");
     if(stop.stop_requested())throw Cancelled{};
-    return {before,period,parse_video_samples(payload,period)};
+    const auto header=wire_read(payload,0);
+    const bool more=(header&video_more_flag)!=0;
+    const auto actual=header&~video_more_flag;
+    if(actual>count||(more&&(!paged||actual!=count)))throw std::runtime_error("Invalid video page completion");
+    wire_write(payload,0,actual);
+    return {before,parse_video_samples(payload,period,first),more};
 #else
     static_cast<void>(worker);static_cast<void>(artifact);static_cast<void>(workspace);
-    static_cast<void>(source);static_cast<void>(limits);
+    static_cast<void>(source);static_cast<void>(limits);static_cast<void>(paged);
     throw std::runtime_error("Native video decoding requires Windows");
+#endif
+}
+}
+VideoObservation observe_video(const std::filesystem::path& worker,const ArtifactExpectation& artifact,
+    const std::filesystem::path& workspace,const std::filesystem::path& source,unsigned period,
+    WorkerLimits limits,std::stop_token stop){
+    auto page=video_page_impl(worker,artifact,workspace,source,period,0,static_cast<unsigned>(video_sample_limit),false,limits,stop);
+    return {page.identity,period,std::move(page.samples)};
+}
+VideoPage observe_video_page(const std::filesystem::path& worker,const ArtifactExpectation& artifact,
+    const std::filesystem::path& workspace,const std::filesystem::path& source,unsigned period,
+    unsigned first,unsigned count,WorkerLimits limits,std::stop_token stop){
+    return video_page_impl(worker,artifact,workspace,source,period,first,count,true,limits,stop);
+}
+VideoStreamSummary stream_video_pages(const std::filesystem::path& worker,const ArtifactExpectation& artifact,
+    const std::filesystem::path& workspace,const std::filesystem::path& source,unsigned period,
+    unsigned total_budget,unsigned page_capacity,const VideoPageVisitor& visitor,WorkerLimits limits,std::stop_token stop,bool full_quality,bool full_geometry){
+    if((full_quality&&full_geometry)||(period==video_all_frames_period&&!full_quality))throw std::invalid_argument("Conflicting video stream modes");
+    if(!total_budget||total_budget>video_timeline_limit||!page_capacity||page_capacity>video_sample_limit||!visitor)
+        throw std::invalid_argument("Invalid streaming policy");
+#ifdef _WIN32
+    if(!video_period_supported(period)&&period!=video_all_frames_period)throw std::invalid_argument("Unsupported video sample period");
+    FileReader reader(source);
+    const auto before=reader.identity();
+    if(before.size<12||before.size>video_source_size_limit)throw std::invalid_argument("Video size exceeds policy");
+    Handle held{reinterpret_cast<HANDLE>(reader.duplicate_worker_read_handle())};
+    const auto value=static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(held.value));
+    const auto count=std::min(page_capacity,total_budget);
+    std::array<std::byte,video_request_bytes> request{};
+    wire_write(request,0,period);wire_write(request,4,count);
+    wire_write(request,8,static_cast<std::uint32_t>(value));wire_write(request,12,static_cast<std::uint32_t>(value>>32));
+    wire_write(request,16,static_cast<std::uint32_t>(before.size));wire_write(request,20,static_cast<std::uint32_t>(before.size>>32));
+    wire_write(request,24,video_wire_version);wire_write(request,28,0);wire_write(request,32,period==video_all_frames_period?video_all_frames_mode:full_geometry?6u:full_quality?4u:2u);
+    const auto stride=period==video_all_frames_period?video_all_frames_wire_bytes:full_geometry?video_geometry_sample_wire_bytes:video_sample_wire_bytes;
+    VideoStreamSummary result{before,0,0,period};
+    std::uint32_t last{};
+    const auto append=[&](std::span<const std::byte> input,bool more){
+        if(reader.identity()!=before)throw std::runtime_error("Video changed during continuous decoding");
+        const auto header=wire_read(input,0),actual=header&~video_more_flag;
+        if(((header&video_more_flag)!=0)!=more||!actual||actual>count||
+           (more&&actual!=count)||actual>total_budget-result.samples)
+            throw std::runtime_error("Invalid continuous page or timeline budget");
+        std::vector<std::byte> payload(input.begin(),input.end());wire_write(payload,0,actual);
+        auto page=parse_video_samples(payload,period,static_cast<unsigned>(result.samples),full_geometry);
+        if(result.samples&&page.front().actual_milliseconds<=last)
+            throw std::runtime_error("Continuous timeline not monotone");
+        last=page.back().actual_milliseconds;
+        for(const auto& sample:page)if(sample.pixel_quality.has_value()!=full_quality||sample.geometry.has_value()!=full_geometry||
+            sample.quality_pyramid.has_value()!=(period==video_all_frames_period))
+            throw std::runtime_error("Unexpected quality evidence");
+        if(more&&result.samples+page.size()==total_budget)throw std::runtime_error("Timeline budget exhausted before EOF");
+        if(stop.stop_requested())throw Cancelled{};
+        visitor(page);
+        result.samples+=page.size();++result.pages;
+    };
+    const auto final=exchange_worker(worker,artifact,workspace,request,4+static_cast<std::size_t>(count)*stride,
+        limits,stop,video_request_kind,video_response_kind,reinterpret_cast<std::uintptr_t>(held.value),
+        [&](std::span<const std::byte> page){append(page,true);});
+    append(final,false);
+    return result;
+#else
+    static_cast<void>(worker);static_cast<void>(artifact);static_cast<void>(workspace);static_cast<void>(source);
+    static_cast<void>(period);static_cast<void>(limits);static_cast<void>(stop);static_cast<void>(full_quality);static_cast<void>(full_geometry);
+    throw std::runtime_error("Native video decoding requires Windows");
+#endif
+}
+VideoObservation observe_video_paged(const std::filesystem::path& worker,const ArtifactExpectation& artifact,
+    const std::filesystem::path& workspace,const std::filesystem::path& source,unsigned period,
+    unsigned total_budget,WorkerLimits limits,std::stop_token stop,bool full_geometry){
+    VideoObservation result{{},period,{}};
+    const auto summary=stream_video_pages(worker,artifact,workspace,source,period,total_budget,
+        full_geometry?64u:static_cast<unsigned>(video_sample_limit),[&](std::span<const VideoSample> page){
+            result.samples.insert(result.samples.end(),page.begin(),page.end());
+        },limits,stop,false,full_geometry);
+    result.identity=summary.identity;return result;
+}
+AudioObservation observe_audio(const std::filesystem::path& worker,const ArtifactExpectation& artifact,
+    const std::filesystem::path& workspace,const std::filesystem::path& source,WorkerLimits limits,std::stop_token stop,unsigned selected_channel){
+    if(selected_channel>audio_channel_limit)throw std::invalid_argument("Invalid audio channel selection");
+#ifdef _WIN32
+    FileReader reader(source);const auto before=reader.identity();
+    if(before.size<12||before.size>16ull*1024*1024*1024)throw std::invalid_argument("Audio source size");
+    Handle held{reinterpret_cast<HANDLE>(reader.duplicate_worker_read_handle())};
+    const auto value=static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(held.value));
+    std::array<std::byte,video_request_bytes> request{};
+    wire_write(request,4,static_cast<std::uint32_t>(audio_frame_limit));
+    wire_write(request,8,static_cast<std::uint32_t>(value));wire_write(request,12,static_cast<std::uint32_t>(value>>32));
+    wire_write(request,16,static_cast<std::uint32_t>(before.size));wire_write(request,20,static_cast<std::uint32_t>(before.size>>32));
+    wire_write(request,24,audio_wire_version);wire_write(request,28,selected_channel);wire_write(request,32,audio_request_mode);
+    const auto payload=exchange_worker(worker,artifact,workspace,request,audio_wire_header+audio_frame_limit*audio_wire_frame+audio_quality_bytes,
+        limits,stop,video_request_kind,video_response_kind,reinterpret_cast<std::uintptr_t>(held.value));
+    auto result=parse_audio_samples(payload);
+    if(selected_channel&&result.channels!=1)throw std::runtime_error("Selected audio channel response mismatch");
+    if(reader.identity()!=before)throw std::runtime_error("Audio source changed during decoding");
+    result.identity=before;return result;
+#else
+    static_cast<void>(worker);static_cast<void>(artifact);static_cast<void>(workspace);static_cast<void>(source);
+    static_cast<void>(limits);static_cast<void>(stop);
+    throw std::runtime_error("Native audio decoding requires Windows");
 #endif
 }
 }

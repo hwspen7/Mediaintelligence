@@ -3,7 +3,7 @@ on:
   push:
     branches: [develop]
     paths:
-      - tests/media_benchmark.cpp
+      - tests/native/media_benchmark.cpp
       - .github/workflows/extended-foundation.yml
   workflow_dispatch:
     inputs:
