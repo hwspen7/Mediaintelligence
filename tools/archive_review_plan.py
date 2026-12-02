@@ -54,9 +54,12 @@ def make_plan(a):
     print(json.dumps({"proposals":len(entries),"plan_sha256":digest(out),"mutation_authorized":False}))
 def apply_plan(a):
     plan_path=a.plan.resolve(strict=True)
-    require(plan_path.stat().st_size<=8*1024*1024 and digest(plan_path)==a.approve_plan_sha256,
+    import hashlib
+    with plan_path.open("rb") as stream:
+        raw=stream.read(8*1024*1024+1)
+    require(len(raw)<=8*1024*1024 and hashlib.sha256(raw).hexdigest()==a.approve_plan_sha256,
             "Proposal digest mismatch")
-    plan=json.loads(plan_path.read_text(encoding="utf-8"))
+    plan=json.loads(raw)
     require(plan["schema"]==1 and plan["review_only"] and not plan["mutation_authorized"] and
             plan["category"] in ("exact","near"),"Invalid proposal")
     require(plan["category"]!="near" or a.allow_visual_review,"Visual archive requires separate explicit acknowledgement")
