@@ -2,7 +2,9 @@
 #include "media/visual_features.hpp"
 #include "media/image_detail.hpp"
 namespace media {
-inline constexpr std::size_t video_sample_limit=2048;
+inline constexpr std::size_t video_sample_limit=2048; // per worker response
+inline constexpr unsigned video_timeline_limit=65536;
+inline constexpr std::uint32_t video_more_flag=0x80000000u;
 inline constexpr bool video_period_supported(unsigned period) noexcept {
     return period==250||period==1000||period==5000;
 }
@@ -10,8 +12,8 @@ inline constexpr std::size_t video_detail_offset=16+visual_dimensions;
 inline constexpr std::size_t video_rgb_detail_offset=video_detail_offset+detail_side*detail_side;
 inline constexpr std::size_t video_sample_wire_bytes=video_rgb_detail_offset+detail_side*detail_side*3;
 // Versioned worker request: stale workers cannot silently produce the old wire shape.
-inline constexpr std::uint32_t video_wire_version=3;
-inline constexpr std::size_t video_request_bytes=28;
+inline constexpr std::uint32_t video_wire_version=4;
+inline constexpr std::size_t video_request_bytes=36;
 struct VideoSample {
     FrameSignature frame; // nominal uniform sample grid
     std::uint32_t actual_milliseconds{};
@@ -35,8 +37,19 @@ struct VideoMatch {
     const ArtifactExpectation& artifact,const std::filesystem::path& workspace,
     const std::filesystem::path& source,unsigned period_ms=5000,
     WorkerLimits limits={256*1024*1024,120000},std::stop_token stop={});
+struct VideoPage {FileIdentity identity;std::vector<VideoSample> samples;bool more{};};
+// Replay from the first decoded picture to preserve the content-relative clock.
+// Bounded response; no seek approximation. A page does not assert whole-file coverage.
+[[nodiscard]] VideoPage observe_video_page(const std::filesystem::path& worker,
+    const ArtifactExpectation& artifact,const std::filesystem::path& workspace,
+    const std::filesystem::path& source,unsigned period_ms,unsigned first,unsigned count,
+    WorkerLimits limits={256*1024*1024,120000},std::stop_token stop={});
+[[nodiscard]] VideoObservation observe_video_paged(const std::filesystem::path& worker,
+    const ArtifactExpectation& artifact,const std::filesystem::path& workspace,
+    const std::filesystem::path& source,unsigned period_ms,unsigned total_budget,
+    WorkerLimits limits={256*1024*1024,120000},std::stop_token stop={});
 // Validate wire payload independently of the worker. No partial output accepted.
-[[nodiscard]] std::vector<VideoSample> parse_video_samples(std::span<const std::byte> payload,unsigned period_ms);
+[[nodiscard]] std::vector<VideoSample> parse_video_samples(std::span<const std::byte> payload,unsigned period_ms,unsigned first=0);
 [[nodiscard]] VideoMatch compare_video(const VideoObservation& left,const VideoObservation& right,
     double threshold,std::size_t minimum_frames,std::stop_token stop={});
 }
