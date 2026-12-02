@@ -10,6 +10,7 @@
 #include "media/variable_speed_review.hpp"
 #include "media/audio_intelligence.hpp"
 #include "media/quality_analysis.hpp"
+#include "media/perceptual_reference.hpp"
 #include "media/path_policy.hpp"
 #include <iomanip>
 #include <charconv>
@@ -169,13 +170,20 @@ int run(const std::vector<fs::path>& args) {
         const media::ArtifactExpectation expected{unsigned_value(args[3]),args[4].string()};
         const media::WorkerLimits limits{256*1024*1024,120000,media::WorkerIsolation::app_container};
         std::cout<<std::setprecision(17);
-        const auto print_quality=[](const media::PixelQuality& q){
+        const auto print_perceptual=[](const media::PerceptualDiagnostics& p){
+            std::cout<<"{\"blur_reblur\":"<<p.blur<<",\"blur_support\":"<<p.blur_support
+                <<",\"haar_noise_mad\":"<<p.noise_mad<<",\"weak_grid\":"<<p.weak_grid
+                <<",\"grid_support\":"<<p.grid_support<<",\"ringing_proxy\":"<<p.ringing
+                <<",\"noise_samples\":"<<p.noise_samples<<'}';
+        };
+        const auto print_quality=[&](const media::PixelQuality& q){
             std::cout<<"{\"mean_luma\":"<<q.mean_luma<<",\"luma_stddev\":"<<q.luma_stddev
                 <<",\"laplacian_energy\":"<<q.laplacian_energy<<",\"edge_energy\":"<<q.edge_energy
                 <<",\"flat_noise_proxy\":"<<q.flat_noise<<",\"block_ratio_proxy\":"<<q.block_ratio
                 <<",\"block_excess_normalized\":"<<media::normalized_block_excess(q.block_ratio)
                 <<",\"clipped_fraction\":"<<q.clipped_fraction<<",\"noise_samples\":"<<q.noise_samples
-                <<",\"block_samples\":"<<q.block_samples<<",\"sampled_pixels\":"<<q.pixels<<'}';
+                <<",\"block_samples\":"<<q.block_samples<<",\"sampled_pixels\":"<<q.pixels<<",\"perceptual\":";
+            print_perceptual(q.perceptual);std::cout<<'}';
         };
         const auto print_audio=[](const media::AudioQuality& q){
             std::cout<<"{\"decoded_seconds\":"<<q.seconds<<",\"informative_fraction\":"<<q.informative_fraction
@@ -196,7 +204,8 @@ int run(const std::vector<fs::path>& args) {
             std::cout<<"{\"review_only\":true,\"audio\":";print_audio(media::analyze_audio(audio));std::cout<<"}\n";return 0;
         }
         double lap{},clipped{},noise{},edge{},block{},block_excess{},luma{},contrast{};
-        std::size_t noise_frames{},block_frames{};
+        std::size_t noise_frames{},block_frames{},blur_frames{},robust_noise_frames{};
+        media::PerceptualDiagnostics diagnostics;
         unsigned w{},h{};
         std::uint64_t pixels{},last_ms{};
         const auto video=media::stream_video_pages(args[2],expected,layout.temporary,args[5],1000,
@@ -209,6 +218,12 @@ int run(const std::vector<fs::path>& args) {
                     luma+=q.mean_luma;contrast+=q.luma_stddev;pixels+=q.pixels;
                     if(q.noise_samples){noise+=q.flat_noise;++noise_frames;}
                     if(q.block_samples){block+=q.block_ratio;block_excess+=media::normalized_block_excess(q.block_ratio);++block_frames;}
+                    const auto& p=q.perceptual;
+                    if(p.blur_support>0){diagnostics.blur+=p.blur;++blur_frames;}
+                    diagnostics.blur_support+=p.blur_support;diagnostics.weak_grid+=p.weak_grid;
+                    diagnostics.grid_support+=p.grid_support;diagnostics.ringing+=p.ringing;
+                    if(p.noise_samples){diagnostics.noise_mad+=p.noise_mad;++robust_noise_frames;}
+                    diagnostics.noise_samples+=p.noise_samples;
                     last_ms=sample.actual_milliseconds;
                 }
             },limits,{},true);
@@ -219,6 +234,9 @@ int run(const std::vector<fs::path>& args) {
         }
         const auto n=static_cast<double>(video.samples);
         const auto duration=(static_cast<double>(last_ms)+1000)/1000;
+        diagnostics.blur=blur_frames?diagnostics.blur/static_cast<double>(blur_frames):0.;
+        diagnostics.noise_mad=robust_noise_frames?diagnostics.noise_mad/static_cast<double>(robust_noise_frames):0.;
+        diagnostics.blur_support/=n;diagnostics.weak_grid/=n;diagnostics.grid_support/=n;diagnostics.ringing/=n;
         std::cout<<"{\"review_only\":true,\"sample_count\":"<<video.samples
             <<",\"width\":"<<w<<",\"height\":"<<h
             <<",\"quality_scope\":\"sampled_full_visible_frames\",\"sampled_pixels\":"<<pixels
@@ -228,7 +246,8 @@ int run(const std::vector<fs::path>& args) {
             <<",\"block_ratio_proxy\":"<<(block_frames?block/static_cast<double>(block_frames):0.)
             <<",\"block_excess_normalized\":"<<(block_frames?block_excess/static_cast<double>(block_frames):0.)
             <<",\"container_bitrate_estimate_bps\":"<<8.*static_cast<double>(video.identity.size)/duration
-            <<",\"duration_estimate_seconds\":"<<duration<<",\"audio\":";
+            <<",\"duration_estimate_seconds\":"<<duration<<",\"perceptual\":";
+        print_perceptual(diagnostics);std::cout<<",\"audio\":";
         if(audio)print_audio(media::analyze_audio(*audio));else std::cout<<"null";
         std::cout<<"}\n";return 0;
     }
