@@ -15,6 +15,7 @@ from quality_reference_review import digest,require
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     for k in ("repo","scratch","output"):p.add_argument("--"+k,type=Path,required=True)
+    p.add_argument("--build",type=Path,required=True,help="Windows Release build for actual isolated RGB qualification")
     a=p.parse_args()
     a.repo=a.repo.resolve(strict=True);a.scratch=a.scratch.resolve(strict=True)
     require(not a.output.exists(),"Report exists")
@@ -51,7 +52,10 @@ def main():
         ("12_binary_ai_runtime","test_image_binary_forensics.py"),
         ("13_jpeg_quantization_hypotheses","test_image_compression_forensics.py"),
         ("14_dense_localization_onnx","test_image_localization.py"),
-        ("15_independent_production_metrics","test_image_production.py")):
+        ("15_independent_production_metrics","test_image_production.py"),
+        ("17_resampling_phase_and_detail","test_image_upscale_forensics.py"),
+        ("18_named_model_adapter_contracts","test_image_pretrained_models.py"),
+        ("19_native_rgb_protocol","test_image_native_pixels.py")):
         check(name,lambda script=script:run([sys.executable,a.repo/"tools"/script,"-v"]))
     def crop():
         from test_image_precision_review import texture
@@ -78,7 +82,33 @@ def main():
             require(n["valid"].all() and np.max(n["values"])==0,"Exact image difference")
         return {"layers":len(layers),"output":str(out),"source_sha256":sha,"source_unchanged":True}
     check("16_encoded_heatmap_roundtrip",heatmap_roundtrip)
-    report["passed"]=len(report["cases"])==16 and all(x["passed"] for x in report["cases"].values());save()
+    def isolated_heatmap():
+        from image_native_pixels import decode
+        exe=a.build/"Release";cli=exe/"media_cli.exe";worker=exe/"media_bmp_worker.exe"
+        require(cli.is_file() and worker.is_file(),"Native Windows Release artifacts not built")
+        ws=base/"native-workspace";run([cli,"workspace-init",ws])
+        x=np.random.default_rng(19).integers(16,240,(128,192,3),dtype=np.uint8)
+        path=base/"native.bmp";Image.fromarray(x).save(path);sha=digest(path)
+        cs,ws_sha=digest(cli),digest(worker)
+        y=decode(path,sha,cli,cs,worker,ws_sha,ws)
+        require(np.array_equal(x,y),"Native RGB pixel parity")
+        try:decode(path,"0"*64,cli,cs,worker,ws_sha,ws)
+        except ValueError:pass
+        else:raise ValueError("Wrong source hash accepted")
+        out=base/"native-evidence"
+        run([sys.executable,a.repo/"tools/image_evidence_maps.py","--source",path,"--source-sha256",sha,
+            "--reference",path,"--reference-sha256",sha,"--output",out,
+            "--native-cli",cli,"--native-cli-sha256",cs,"--native-worker",worker,
+            "--native-worker-sha256",ws_sha,"--native-workspace",ws])
+        record=json.loads((out/"evidence.json").read_text(encoding="utf-8"))
+        require(record["complete"] and record["decode_policy"]=="native_appcontainer_rgb8" and
+            record["registration"]["identical_decoded_pixels"] and digest(path)==sha,"Isolated heatmap evidence")
+        for row in record["quality"].values():
+            require(digest(out/row["numeric"])==row["numeric_sha256"] and digest(out/row["overlay"])==row["overlay_sha256"],"Output integrity")
+        return {"pixel_parity":True,"source_unchanged":True,"native_cli_sha256":cs,"worker_sha256":ws_sha,
+            "output":str(out),"scope":"actual_native_appcontainer_decode_and_rgb8_heatmaps"}
+    check("20_native_appcontainer_heatmap_roundtrip",isolated_heatmap)
+    report["passed"]=len(report["cases"])==20 and all(x["passed"] for x in report["cases"].values());save()
     print(json.dumps({"passed":report["passed"],"release_passed":False,"report":str(a.output)}))
     if not report["passed"]:raise SystemExit(1)
 if __name__=="__main__":main()
