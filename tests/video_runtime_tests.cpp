@@ -44,6 +44,16 @@ int wmain(int argc,wchar_t** argv){
         }
         require(media::compare_grids(dense.samples[0].frame.grid,coarse.samples[0].frame.grid)==1&&
             media::compare_grids(dense.samples[5].frame.grid,coarse.samples[1].frame.grid)==1,"Coarse/dense mismatch");
+        const auto p0=media::observe_video_page(worker,artifact,workspace.path,source,1000,0,2,limits);
+        const auto p1=media::observe_video_page(worker,artifact,workspace.path,source,1000,2,2,limits);
+        const auto p2=media::observe_video_page(worker,artifact,workspace.path,source,1000,4,2,limits);
+        require(p0.more&&p1.more&&!p2.more,"Paged exact end boundary");
+        std::size_t ordinal{};
+        for(const auto* page:{&p0,&p1,&p2})for(const auto& sample:page->samples){
+            require(sample.frame.milliseconds==dense.samples[ordinal].frame.milliseconds&&
+                sample.rgb_detail==dense.samples[ordinal].rgb_detail,"Page parity");++ordinal;
+        }
+        require(ordinal==6,"Complete page coverage");
         const auto repeat=media::observe_video(worker,artifact,workspace.path,source,1000,limits);
         require(media::compare_video(dense,repeat,.99,6).alignment.frames==6,"Repeated video mismatch");
         const auto bad=workspace.path/"malformed.mp4";
