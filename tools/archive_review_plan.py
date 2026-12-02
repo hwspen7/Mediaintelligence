@@ -5,6 +5,7 @@ No deletion, no automatic near-duplicate approval, and no automatic replay.
 Each operation has an independently recorded native receipt and undo.
 """
 import argparse
+from contextlib import closing
 import json
 from pathlib import Path
 import secrets
@@ -22,7 +23,7 @@ def make_plan(a):
     out=a.output.resolve()
     require(not out.exists(),"Proposal already exists")
     before=digest(db_path)
-    with sqlite3.connect(db_path.as_uri()+"?mode=ro",uri=True) as db:
+    with closing(sqlite3.connect(db_path.as_uri()+"?mode=ro",uri=True)) as db:
         require(db.execute("SELECT value FROM metadata WHERE key='status'").fetchone()==("complete",),"Incomplete review database")
         root=Path(db.execute("SELECT value FROM metadata WHERE key='library'").fetchone()[0]).resolve(strict=True)
         require(outside(root,workspace) and outside(root,target) and not out.is_relative_to(root),"Unsafe proposal location")
