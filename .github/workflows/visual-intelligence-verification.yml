@@ -4,11 +4,11 @@ on:
     branches: [develop]
     paths:
       - .github/workflows/visual-intelligence-verification.yml
-      - tools/qualification/verify_visual_intelligence.py
-      - core/src/image_intelligence.cpp
-      - core/src/visual_features.cpp
-      - app/worker/**
-      - app/cli/main.cpp
+      - qualification/image/verify_visual_intelligence.py
+      - engine/image/image_intelligence.cpp
+      - engine/image/visual_features.cpp
+      - applications/worker/**
+      - applications/cli/main.cpp
   workflow_dispatch:
 permissions:
   contents: read
@@ -35,10 +35,10 @@ jobs:
           set -euo pipefail
           if [[ "$RUNNER_OS" == Windows ]]; then
             cmake --build --preset native --target media_cli media_bmp_worker --parallel
-            python tools/qualification/verify_visual_intelligence.py build/native/Release/media_cli.exe tests/fixtures/natural-media.json build/visual.json --worker build/native/Release/media_bmp_worker.exe
+            python qualification/image/verify_visual_intelligence.py build/native/Release/media_cli.exe fixtures/corpora/natural-media.json build/visual.json --worker build/native/Release/media_bmp_worker.exe
           else
             cmake --build --preset native --target media_cli --parallel
-            python tools/qualification/verify_visual_intelligence.py build/native/media_cli tests/fixtures/natural-media.json build/visual.json
+            python qualification/image/verify_visual_intelligence.py build/native/media_cli fixtures/corpora/natural-media.json build/visual.json
           fi
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()

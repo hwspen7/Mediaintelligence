@@ -4,8 +4,8 @@ on:
     branches: [develop]
     paths:
       - .github/workflows/local-qualification-smoke.yml
-      - tools/qualification/run_qualification.py
-      - tests/native/resident_soak.cpp
+      - qualification/release/run_qualification.py
+      - tests/performance/resident_soak.cpp
   workflow_dispatch:
 permissions:
   contents: read
@@ -25,8 +25,8 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/qualification"
-          python -m py_compile tools/qualification/run_qualification.py
-          python tools/qualification/run_qualification.py --profile soak --scratch "$RUNNER_TEMP/qualification" --soak-hours 0.001 --soak-files 128 --workers 4
+          python -m py_compile qualification/release/run_qualification.py
+          python qualification/release/run_qualification.py --profile soak --scratch "$RUNNER_TEMP/qualification" --soak-hours 0.001 --soak-files 128 --workers 4
           mkdir -p build/qualification-evidence
           cp "$RUNNER_TEMP"/qualification/media-qualification-*/report.json build/qualification-evidence/
           cp "$RUNNER_TEMP"/qualification/media-qualification-*/resident-soak.log build/qualification-evidence/

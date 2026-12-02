@@ -4,11 +4,11 @@ on:
     branches: [develop]
     paths:
       - .github/workflows/native-onnx-verification.yml
-      - core/src/onnx_inference.cpp
-      - include/media/onnx_inference.hpp
-      - app/cli/onnx_probe.cpp
-      - tools/dependencies/provision_onnx_sdk.py
-      - tools/qualification/verify_native_onnx.py
+      - engine/inference/onnx_inference.cpp
+      - include/inference/onnx_inference.hpp
+      - applications/cli/onnx_probe.cpp
+      - tooling/dependencies/provision_onnx_sdk.py
+      - qualification/inference/verify_native_onnx.py
       - CMakeLists.txt
   workflow_dispatch:
 permissions:
@@ -32,7 +32,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          sdk="$(python tools/dependencies/provision_onnx_sdk.py "$RUNNER_TEMP/media-onnx-sdk")"
+          sdk="$(python tooling/dependencies/provision_onnx_sdk.py "$RUNNER_TEMP/media-onnx-sdk")"
           cmake --preset native -DMEDIA_ONNX_ROOT="$sdk"
           cmake --build --preset native --target media_onnx_probe --parallel
           if [[ "$RUNNER_OS" == Windows ]]; then
@@ -50,9 +50,9 @@ jobs:
             probe=build/native/media_onnx_probe
           fi
           if [[ "$RUNNER_OS" == Windows ]]; then
-            python tools/qualification/verify_native_onnx.py "$probe" . build/native-onnx.json --worker build/native/Release/media_bmp_worker.exe
+            python qualification/inference/verify_native_onnx.py "$probe" . build/native-onnx.json --worker build/native/Release/media_bmp_worker.exe
           else
-            python tools/qualification/verify_native_onnx.py "$probe" . build/native-onnx.json
+            python qualification/inference/verify_native_onnx.py "$probe" . build/native-onnx.json
           fi
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:

@@ -24,7 +24,7 @@ jobs:
           set -o pipefail
           mkdir -p build/million-external
           build/native/media_benchmark --external 1000000 | tee build/million-external/result.json
-          python3 tools/qualification/check_performance.py build/million-external/result.json --files 1000000 --max-seconds 1800 --max-rss-mib 256
+          python3 qualification/performance/check_performance.py build/million-external/result.json --files 1000000 --max-seconds 1800 --max-rss-mib 256
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: million-external-evidence

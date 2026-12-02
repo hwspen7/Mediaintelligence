@@ -4,28 +4,28 @@ on:
     branches: [develop]
     paths:
       - .github/workflows/native-media-runtime.yml
-      - app/worker/**
-      - app/cli/main.cpp
-      - core/src/image_intelligence.cpp
-      - include/media/image_intelligence.hpp
-      - core/src/visual_features.cpp
-      - core/src/bmp_worker_ipc.cpp
-      - core/src/video_intelligence.cpp
-      - include/media/video_intelligence.hpp
-      - include/media/video_review.hpp
-      - include/media/video_sampling_clock.hpp
-      - include/media/video_geometry.hpp
-      - tests/native/video_intelligence_tests.cpp
-      - tools/qualification/verify_advanced_media.py
-      - tools/qualification/verify_image_corpus.py
-      - tools/library/build_disc21_pairs.py
-      - tools/qualification/run_qualification.py
-      - include/media/worker_containment.hpp
-      - include/media/binary_protocol.hpp
-      - tests/native/decoder_isolation_tests.cpp
-      - tests/native/video_runtime_tests.cpp
-      - tests/native/abnormal_bmp_worker.cpp
-      - tests/native-video/**
+      - applications/worker/**
+      - applications/cli/main.cpp
+      - engine/image/image_intelligence.cpp
+      - include/image/image_intelligence.hpp
+      - engine/image/visual_features.cpp
+      - engine/image/bmp_worker_ipc.cpp
+      - engine/video/video_intelligence.cpp
+      - include/video/video_intelligence.hpp
+      - include/video/video_review.hpp
+      - include/video/video_sampling_clock.hpp
+      - include/video/video_geometry.hpp
+      - tests/video/video_intelligence_tests.cpp
+      - qualification/video/verify_advanced_media.py
+      - qualification/image/verify_image_corpus.py
+      - analysis/library/build_disc21_pairs.py
+      - qualification/release/run_qualification.py
+      - include/security/worker_containment.hpp
+      - include/runtime/binary_protocol.hpp
+      - tests/security/decoder_isolation_tests.cpp
+      - tests/video/video_runtime_tests.cpp
+      - tests/image/abnormal_bmp_worker.cpp
+      - fixtures/native-video/**
       - CMakeLists.txt
   pull_request:
     branches: [develop]
@@ -46,7 +46,7 @@ jobs:
           cmake --build --preset native --target media_cli media_video_runtime_tests media_decoder_isolation_tests media_video_intelligence_tests --parallel
       - name: Verify native H.264 decode and independent pixel oracle
         run: |
-          & build/native/Release/media_video_runtime_tests.exe build/native/Release/media_video_worker.exe tests/native-video/colors.mp4
+          & build/native/Release/media_video_runtime_tests.exe build/native/Release/media_video_worker.exe fixtures/native-video/colors.mp4
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Verify AppContainer read and network denial
         run: |
@@ -54,7 +54,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Verify native video in the strict isolation policy
         run: |
-          & build/native/Release/media_video_runtime_tests.exe build/native/Release/media_video_worker.exe tests/native-video/colors.mp4 strict
+          & build/native/Release/media_video_runtime_tests.exe build/native/Release/media_video_worker.exe fixtures/native-video/colors.mp4 strict
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Verify portable video timeline and singleton regression
         run: |
@@ -78,7 +78,7 @@ jobs:
           $cli = (Resolve-Path build/native/Release/media_cli.exe).Path
           $worker = Get-Item build/native/Release/media_video_worker.exe
           $sha = (Get-FileHash $worker.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
-          $fixture = (Resolve-Path tests/native-video/colors.mp4).Path
+          $fixture = (Resolve-Path fixtures/native-video/colors.mp4).Path
           $before = (Get-FileHash $fixture -Algorithm SHA256).Hash
           $workspace = Join-Path $env:MEDIA_CI_WORKSPACE_PARENT ("media-cli-" + [guid]::NewGuid())
           & $cli workspace-init $workspace
@@ -98,7 +98,7 @@ jobs:
           $cli = (Resolve-Path build/native/Release/media_cli.exe).Path
           $worker = Get-Item build/native/Release/media_video_worker.exe
           $sha = (Get-FileHash $worker.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
-          $fixture = (Resolve-Path tests/native-video/colors.mp4).Path
+          $fixture = (Resolve-Path fixtures/native-video/colors.mp4).Path
           $workspace = Join-Path $env:MEDIA_CI_WORKSPACE_PARENT ("media-review-" + [guid]::NewGuid())
           & $cli workspace-init $workspace
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -114,5 +114,5 @@ jobs:
           }
       - name: Check qualification scripts
         run: |
-          python -m py_compile tools/qualification/verify_advanced_media.py tools/qualification/verify_image_corpus.py tools/library/build_disc21_pairs.py tools/qualification/run_qualification.py
+          python -m py_compile qualification/video/verify_advanced_media.py qualification/image/verify_image_corpus.py analysis/library/build_disc21_pairs.py qualification/release/run_qualification.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
