@@ -1,6 +1,7 @@
 #pragma once
 #include "media/video_review.hpp"
 #include <map>
+#include <iterator>
 #include <tuple>
 namespace media {
 inline constexpr std::size_t variable_max_step=256;
@@ -93,6 +94,7 @@ inline VariableSpeedReview review_variable_speed(const VideoObservation& a,const
         std::sort(anchors.begin()+static_cast<std::ptrdiff_t>(row_start),anchors.end(),
             [](const Anchor& x,const Anchor& y){return x.j<y.j;});
     }
+    if(anchors.empty())return out;
     // Sorted sparse adjacency: range queries visit actual verified anchors,
     // not all 256 hypothetical steps. Both indices store immutable IDs.
     std::vector<std::vector<std::size_t>> rows(n),cols(m);
@@ -185,6 +187,7 @@ inline VariableSpeedReview review_variable_speed(const VideoObservation& a,const
     });
     out.review.left_coverage=static_cast<double>(covered_left)/static_cast<double>(n);
     out.review.right_coverage=static_cast<double>(covered_right)/static_cast<double>(m);
+    out.review.search_incomplete=out.band_limited;out.review.search_work=out.alignment_work;
     out.review.left_verified_coverage=static_cast<double>(matched)/static_cast<double>(n);
     out.review.right_verified_coverage=static_cast<double>(matched)/static_cast<double>(m);
     return out;
