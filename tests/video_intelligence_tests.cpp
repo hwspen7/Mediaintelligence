@@ -184,11 +184,16 @@ int main(){
             for(unsigned c=0;c<media::visual_dimensions;++c)item[16+c]=static_cast<std::byte>(i*100);
             for(unsigned c=0;c<media::detail_side*media::detail_side;++c)
                 item[media::video_detail_offset+c]=static_cast<std::byte>((c+i)%256);
+            for(unsigned c=0;c<media::detail_side*media::detail_side*3;++c)
+                item[media::video_rgb_detail_offset+c]=static_cast<std::byte>((c/3+i)%256);
         }
         auto samples=media::parse_video_samples(bytes,1000);
         require(samples.size()==3&&samples[2].actual_milliseconds==2020,"Sample parse");
         require(samples[2].has_detail&&samples[2].detail.luma[253]==1.f&&samples[2].detail.luma[254]==0.f,
             "Fine structure wire sample");
+        require(samples[2].rgb_detail[253*3+2]==std::byte{255},"RGB detail wire sample");
+        auto inconsistent=bytes;inconsistent[4+media::video_detail_offset]=std::byte{1};
+        reject([&]{static_cast<void>(media::parse_video_samples(inconsistent,1000));});
         std::vector<std::byte> legacy(4+3*(16+media::visual_dimensions));
         media::wire_write(legacy,0,3);
         reject([&]{static_cast<void>(media::parse_video_samples(legacy,1000));});
