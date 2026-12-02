@@ -172,9 +172,69 @@ def scale(root,s):
         metric["tn"]+metric["fp"]>=200 and min(metric["precision"],metric["recall"])>=.95,
         "files":n,"distinct":distinct,"features":features,"pair_metrics":metric,"throughput_qualified":False}
 
+def four_class_origin(root,s):
+    from image_forensics import model_scores
+    from image_forensic_calibration import fit
+    session,m,mp,fp=model(s)
+    rows=s["rows"];require(400<=len(rows)<=100000,"Independent four-class corpus")
+    measured=[]
+    for row in rows:
+        path=checked(root,row["image"])
+        z=model_scores(read_image(path),session,m)
+        measured.append({"split":row["split"],"label":row["label"],"group":row["group"],
+            "sha256":row["image"]["sha256"],"scores":z["mean_scores"],"view_disagreement":z["view_disagreement"]})
+        require(digest(path)==row["image"]["sha256"],"Source changed")
+    result=fit(measured)
+    require(digest(mp)==s["model_sha256"] and digest(fp)==s["manifest_sha256"],"Model changed")
+    return {"passed":result["qualified"],**result}
+
+def compression_history(root,s):
+    from image_compression_forensics import analyze
+    rows=s["rows"];require(300<=len(rows)<=10000 and group_count(rows)>=100,"Independent JPEG history corpus")
+    q=float(s["aligned_threshold"]);g=float(s["displaced_threshold"])
+    require(.05<=q<=.9 and .2<=g<=5,"Predeclared thresholds")
+    groups=defaultdict(list);seen=set()
+    for row in rows:
+        path=checked(root,row["image"]);kind=row["history"]
+        require(kind in ("single","aligned_double","displaced_double") and row["image"]["sha256"] not in seen,"JPEG label")
+        seen.add(row["image"]["sha256"]);e=analyze(path)
+        qscore=max((h["hole_excess"] for f in e["frequencies"] for h in f["top_hypotheses"]),default=0.)
+        gscore=max((v["median_excess"] for axis in e.get("displaced_grid",{}).get("axes",[]) for v in axis["phases"]
+            if v["phase"]!=0 and v["support_fraction"]>=.6),default=0.)
+        groups[kind].append((kind!="single",qscore>=q or gscore>=g))
+        require(digest(path)==row["image"]["sha256"],"JPEG changed")
+    results={k:pairs_metrics(v) for k,v in groups.items()}
+    ok=set(results)=={"single","aligned_double","displaced_double"} and all(len(v)>=100 for v in groups.values())
+    if ok:
+        ok=results["single"]["fp"]/len(groups["single"])<=.02 and all(results[k]["recall"]>=.90 for k in ("aligned_double","displaced_double"))
+    return {"passed":bool(ok),"strata":results,"scope":"double_compression_detection_not_exact_history"}
+
+def signed_provenance(root,s):
+    from image_provenance import verify
+    anchors=checked(root,s["anchors"])
+    rows=s["rows"];require(40<=len(rows)<=1000,"Independent signed, modified and unsigned assets")
+    counts=defaultdict(lambda:[0,0]);seen=set()
+    for row in rows:
+        path=checked(root,row["image"]);kind=row["case"]
+        require(kind in ("trusted","tampered","untrusted","unsigned") and row["image"]["sha256"] not in seen,"Provenance label")
+        seen.add(row["image"]["sha256"])
+        e=verify(path,anchors,s["anchors"]["sha256"])
+        status=e["status"]
+        # Arbitrary SDK failures do not count as valid negative evidence.
+        ok=(status=="trusted_manifest" if kind=="trusted" else
+            status=="unverified_or_invalid" if kind=="tampered" else
+            status=="valid_not_trusted" if kind=="untrusted" else
+            status=="manifest_not_established")
+        counts[kind][0]+=int(ok);counts[kind][1]+=1
+        require(digest(path)==row["image"]["sha256"],"Provenance asset changed")
+    require(digest(anchors)==s["anchors"]["sha256"],"Trust bundle changed")
+    ok=set(counts)=={"trusted","tampered","untrusted","unsigned"} and all(n>=10 and k==n for k,n in counts.values())
+    return {"passed":ok,"cases":dict(counts),"scope":"local_trust_bundle_validation_not_claim_truth"}
+
 STAGES={"matching":matching,"learned_matching":lambda r,s:matching(r,s,True),"localization":localization,
-    "binary_ai":binary,"deep_quality":quality,"keeper":keeper,"million_index":scale}
-OTHER=("four_class_origin","ai_upscale","compression_history","encoded_hdr_display","signed_provenance","sandbox_stress")
+    "binary_ai":binary,"deep_quality":quality,"keeper":keeper,"million_index":scale,
+    "four_class_origin":four_class_origin,"compression_history":compression_history,"signed_provenance":signed_provenance}
+OTHER=("ai_upscale","encoded_hdr_display","sandbox_stress")
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)

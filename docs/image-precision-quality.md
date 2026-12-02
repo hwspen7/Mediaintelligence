@@ -131,3 +131,57 @@ stage requires actual one-million-file inventory, >=500k distinct feature
 records and independent pair precision/recall; current regional posting
 budget and rare-key retrieval have not been proven to scale to this target.
 No release authorization follows from engineering fixture success.
+
+
+## Focused precision closure iteration
+
+Engineering suite now has twenty required checks on Windows:
+python tools/verify_image_precision.py --repo REPO --build BUILD --scratch SCRATCH --output NEW_JSON
+
+Rebuild the native Release binaries first. image-rgb-appcontainer exports a
+bounded binary RGB8 frame from the existing no-capability AppContainer image
+worker. Python heatmaps can use --native-cli/--native-cli-sha256,
+--native-worker/--native-worker-sha256 and --native-workspace instead of
+--trusted-images. The desktop heatmap entry now requires the configured
+native build and initialized workspace. This path never decodes compressed
+image bytes in Python, but does not certify ICC/HDR color conversion or
+sandbox arbitrary model execution. The actual Windows BMP fixture compares
+all RGB samples and checks the heatmap output digests.
+
+--localization-model and --localization-manifest with their SHA256 arguments
+add the dense score overlay to the existing heatmap report and desktop
+layer selector. Real mask weights and independent mask annotation are still
+required. Native RGB8 inference must be independently calibrated for that
+decoder's color representation.
+
+Optional large-library mode --image-precision-sparse uses eight 30-bit
+centered descriptor projection bands with explicit posting and pair budgets
+(--image-precision-postings, --image-precision-pairs). Saturated keys and
+usable shared postings are reported. It is approximate: no claim of
+million-file recall or throughput. Old snapshots are invalidated by algorithm
+signature changes. It does not solve mirror candidate recall universally.
+
+image_upscale_forensics.py adds phase modulation of first/second derivatives,
+split consistency and multiscale detail residuals. It detects evidence of
+resampling, not whether AI caused it. A separately trained and validated
+AI-upscale classifier remains an open gate.
+
+image_pretrained_models.py explicitly provisions pinned SuperPoint safetensors
+and named MANIQA/MUSIQ ONNX exports, with immutable revisions, file hashes
+and local-only inference. These are not bundled; the IQA exports use 224px
+input, and the MUSIQ export is not the original multiscale architecture.
+Verify model licenses and download only with --approve-network-download.
+Actual pretrained inference and independent performance remain untested.
+
+The RGB16 PNG reader checks matching cICP tags rather than treating them as
+unlabeled. Explicit Rec.2020 HLG display peak and system gamma are required;
+this is a numerical viewing model, not physical display validation. TIFF,
+RAW and unsupported color metadata remain outside the verified path.
+
+The real-corpus runner now also evaluates four-class origin calibration,
+aligned/displaced double-JPEG detection, and actual local C2PA signature
+verification. These require externally supplied labels, dependencies and
+real assets; a synthetic fixture cannot qualify them. The signature gate
+fails on arbitrary SDK errors. AI upscale, physical HDR/display and sustained
+sandbox stress remain separately required. No release gate is declared
+closed from the engineering suite.
