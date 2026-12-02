@@ -17,7 +17,6 @@ import sys
 import tempfile
 import traceback
 import wave
-from verify_p0_workflows import archive_gate
 
 def require(ok,msg):
     if not ok:
