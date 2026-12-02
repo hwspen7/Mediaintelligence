@@ -48,7 +48,7 @@ Large real recall, precision and resource budgets require real qualification.
 ## Separation
 
 Existing tools/audio_source_separation.py accepts --method ica (default),
-hpss or onnx. HPSS uses complementary median-based time-frequency masks,
+hpss, onnx or hdemucs. HPSS uses complementary median-based time-frequency masks,
 joint across channels. It separates harmonic/percussive components, not
 named instruments or vocals. ONNX requires a trusted single waveform
 model file, independently supplied SHA256 and digest-bound JSON manifest:
@@ -57,7 +57,8 @@ Fixed tensor float input [1,C,N], output [1,S,C,N], CPU runtime,
 overlapping Hann blocks. Residual is explicitly returned. External model
 preparation, weights and independent stem accuracy are required. The
 existing trusted FFmpeg path is used; no untrusted media or remote model
-execution is authorized. Components are NumPy arrays (not playback WAVs).
+execution is authorized. Components are NumPy arrays; optional --wav-derivatives exports PCM24 with a common peak-safe gain.
+The hdemucs method uses torchaudio 2.7-compatible hdemucs_high with a locally approved checkpoint (weights_only=True, no automatic download). It accepts 44.1 kHz mono/stereo, <=30 seconds, and returns drums/bass/other/vocals plus unexplained residual. Official model and checkpoint provenance: https://docs.pytorch.org/audio/2.7.0/_modules/torchaudio/pipelines/_source_separation_pipeline.html . The upstream PLUS checkpoint used MUSDB-HQ test content; qualification must use separate independent recordings, not the same test set. Real checkpoint inference has not yet been verified in this project.
 
 ## Semantic recognition and search
 

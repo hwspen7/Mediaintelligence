@@ -126,14 +126,50 @@ def separate_model(pcm,rate,model_path,expected,manifest):
         "component_names":names+["unexplained_residual"],"model_sha256":expected,
         "residual_rms":float(np.sqrt(np.mean(residual**2))),"independent_source_identity_proven":False}
 
+def separate_hdemucs(pcm,rate,checkpoint,expected):
+    """Explicit local Hybrid Demucs checkpoint; no implicit downloads."""
+    import torch
+    from torchaudio.models import hdemucs_high
+    from audio_enhancement import geometry
+    x=geometry(pcm,rate)
+    require(rate==44100 and x.shape[1] in (1,2) and len(x)<=30*rate,
+        "Hybrid Demucs requires 44.1 kHz mono/stereo and <=30 seconds")
+    require(checkpoint.stat().st_size<=1024**3 and digest(checkpoint)==expected,"Hybrid Demucs checkpoint identity")
+    names=["drums","bass","other","vocals"]
+    torch.set_num_threads(2)
+    model=hdemucs_high(sources=names).eval()
+    state=torch.load(checkpoint,map_location="cpu",weights_only=True)
+    model.load_state_dict(state,strict=True);del state
+    stereo=np.repeat(x,2,axis=1) if x.shape[1]==1 else x
+    reference=stereo.mean(1);mean=float(reference.mean());scale=float(reference.std())
+    require(scale>1e-5 and scale>=.1*np.sqrt(np.mean(stereo**2)),"Silent or cancelling Hybrid Demucs input")
+    n=rate*6;hop=n//2;win=np.hanning(n+1)[:-1]
+    padded=np.pad((stereo-mean)/scale,((hop,n),(0,0)))
+    result=np.zeros((4,len(padded),2),dtype=np.float64);weight=np.zeros(len(padded))
+    with torch.inference_mode():
+        for i in range(0,len(padded)-n+1,hop):
+            y=model(torch.from_numpy(padded[i:i+n].T[None].astype(np.float32))).cpu().numpy()
+            require(y.shape==(1,4,2,n) and np.isfinite(y).all() and np.max(np.abs(y))<=100,"Invalid Hybrid Demucs output")
+            result[:,i:i+n]+=y[0].transpose(0,2,1)*win[None,:,None];weight[i:i+n]+=win
+    require(np.min(weight[hop:hop+len(x)])>.1,"Stem overlap incomplete")
+    result=result[:,hop:hop+len(x)]/weight[None,hop:hop+len(x),None]*scale
+    if x.shape[1]==1:result=result.mean(2,keepdims=True)
+    # Put DC and any unexplained energy in a separately labeled residual.
+    residual=x-result.sum(0)
+    require(digest(checkpoint)==expected,"Hybrid Demucs checkpoint changed")
+    return np.concatenate([result,residual[None]],axis=0),{"scope":"hybrid_demucs_pretrained_unqualified",
+        "component_names":names+["unexplained_residual"],"model_sha256":expected,
+        "residual_rms":float(np.sqrt(np.mean(residual**2))),"independent_source_identity_proven":False}
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     for k in ("ffmpeg","ffprobe","source","output"):p.add_argument("--"+k,type=Path,required=True)
     p.add_argument("--trusted-corpus",action="store_true",required=True)
     p.add_argument("--max-seconds",type=int,default=30)
-    p.add_argument("--method",choices=("ica","hpss","onnx"),default="ica")
+    p.add_argument("--method",choices=("ica","hpss","onnx","hdemucs"),default="ica")
     p.add_argument("--model",type=Path);p.add_argument("--model-sha256")
     p.add_argument("--model-manifest",type=Path);p.add_argument("--model-manifest-sha256")
+    p.add_argument("--wav-derivatives",action="store_true")
     a=p.parse_args();require(1<=a.max_seconds<=60 and not a.output.exists(),"Invalid separation output")
     files=[x.resolve(strict=True) for x in (a.ffmpeg,a.ffprobe,a.source)]
     hashes=[digest(x) for x in files]
@@ -145,6 +181,9 @@ def main():
         components=[separated[:,i] for i in range(channels)]
     elif a.method=="hpss":
         components,evidence=harmonic_percussive(x,rate)
+    elif a.method=="hdemucs":
+        require(a.model and a.model_sha256,"Explicit trusted Hybrid Demucs checkpoint required")
+        components,evidence=separate_hdemucs(x,rate,a.model,a.model_sha256)
     else:
         require(all((a.model,a.model_sha256,a.model_manifest,a.model_manifest_sha256)) and
             a.model_manifest.stat().st_size<=65536 and digest(a.model_manifest)==a.model_manifest_sha256,"Explicit trusted model manifest required")
@@ -156,6 +195,17 @@ def main():
     # Preserve original amplitude for HPSS/ONNX. ICA has arbitrary scales.
     for i,component in enumerate(components,1):
         with (a.output/f"component-{i}.npy").open("xb") as out:np.save(out,component.astype(np.float32),allow_pickle=False)
+    if a.wav_derivatives:
+        from audio_enhancement import write_pcm24
+        peak=max(float(np.max(np.abs(c))) for c in components)
+        gain=min(1.,.999/max(peak,1e-9))
+        for i,c in enumerate(components,1):
+            pcm=np.asarray(c,dtype=np.float64)
+            if pcm.ndim==1:pcm=pcm[:,None]
+            write_pcm24(a.output/f"component-{i}.wav",pcm*gain,rate)
+        evidence["wav_common_gain"]=gain
+        evidence["wav_derivative_sha256"]={p.name:digest(p) for p in a.output.glob("*.wav")}
+    require([digest(x) for x in files]==hashes,"Separation source changed before evidence")
     evidence.update(rate=rate,channels=channels,layout=layout,source_sha256=hashes[2],review_only=True,mutation_authorized=False)
     with (a.output/"evidence.json").open("x",encoding="utf-8") as out:json.dump(evidence,out,indent=2,allow_nan=False)
     print(json.dumps(evidence))
