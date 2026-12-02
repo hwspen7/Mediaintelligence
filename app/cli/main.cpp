@@ -62,17 +62,22 @@ void json_string(std::string_view value){
     std::cout<<'"';
 }
 int run(const std::vector<fs::path>& args) {
-    if(args.size()==2&&args[0]=="inventory-jsonl"){
+    if(args.size()==2&&(args[0]=="inventory-jsonl"||args[0]=="audio-inventory-jsonl")){
+        const bool audio_inventory=args[0]=="audio-inventory-jsonl";
         const auto root=fs::absolute(args[1]).lexically_normal();
         std::size_t count{};
         const auto result=media::scan_stream(root,[&](const media::MediaFile& file){
-            if(file.kind==media::MediaKind::other)return true;
+            if(audio_inventory){
+                auto ext=file.path.extension().u8string();
+                for(auto& ch:ext)if(ch>=u8'A'&&ch<=u8'Z')ch=static_cast<char8_t>(ch-u8'A'+u8'a');
+                if(ext!=u8".wav"&&ext!=u8".mp3"&&ext!=u8".m4a")return true;
+            }else if(file.kind==media::MediaKind::other)return true;
             const auto fp=media::fingerprint(file.path);
             if(fp.identity.size!=file.size)throw std::runtime_error("Discovery identity changed");
             const auto relative=file.path.lexically_relative(root).generic_u8string();
             std::cout<<"{\"kind\":\"file\",\"path\":";
             json_string({reinterpret_cast<const char*>(relative.data()),relative.size()});
-            std::cout<<",\"media\":\""<<(file.kind==media::MediaKind::image?"image":"video")<<"\",\"sha256\":";
+            std::cout<<",\"media\":\""<<(audio_inventory?"audio":file.kind==media::MediaKind::image?"image":"video")<<"\",\"sha256\":";
             json_string(fp.sha256);
             std::cout<<",\"identity\":\""<<fp.identity.volume<<':';
             constexpr char hex[]="0123456789abcdef";
@@ -250,6 +255,27 @@ int run(const std::vector<fs::path>& args) {
                 <<",\"mean_similarity\":"<<e.match.mean_similarity<<'}';
         }
         std::cout<<"]}\n";return unavailable?2:0;
+    }
+    if(args.size()==6&&args[0]=="audio-fingerprint-appcontainer"){
+        const auto layout=media::open_workspace_layout(args[1]);
+        const media::ArtifactExpectation expected{unsigned_value(args[3]),args[4].string()};
+        const media::WorkerLimits limits{256*1024*1024,120000,media::WorkerIsolation::app_container};
+        const auto before=media::fingerprint(args[5]);
+        const auto observation=media::observe_audio(args[2],expected,layout.temporary,args[5],limits);
+        if(observation.identity!=before.identity||media::FileReader(args[5]).identity()!=before.identity)
+            throw std::runtime_error("Audio source identity changed");
+        std::cout<<"{\"schema\":1,\"source_sha256\":";json_string(before.sha256);
+        std::cout<<",\"frames\":[";
+        bool first=true;
+        constexpr char hex[]="0123456789abcdef";
+        for(const auto& frame:observation.frames){
+            if(!first)std::cout<<',';
+            first=false;
+            std::cout<<'['<<frame.peak<<",\"";
+            for(const auto v:frame.bands)std::cout<<hex[v>>4]<<hex[v&15];
+            std::cout<<"\"]";
+        }
+        std::cout<<"]}\n";return 0;
     }
     if(args.size()==7&&args[0]=="audio-compare-appcontainer"){
         const auto layout=media::open_workspace_layout(args[1]);
