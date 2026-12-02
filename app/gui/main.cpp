@@ -116,6 +116,74 @@ class Window final : public QMainWindow {
         }
         QSqlDatabase::removeDatabase(name);
     }
+    static bool audio_page(const QString& database,const QString& library,qint64 offset,
+        QList<QStringList>& rows,bool& more,QString& error){
+        rows.clear();more=false;error.clear();
+        const auto name="audio-"+QUuid::createUuid().toString(QUuid::WithoutBraces);
+        bool ok=false;
+        {
+            auto db=QSqlDatabase::addDatabase("QSQLITE",name);
+            db.setConnectOptions("QSQLITE_OPEN_READONLY");db.setDatabaseName(database);
+            if(!db.open())error=db.lastError().text();
+            else{
+                QSqlQuery q(db);
+                if(!q.exec("SELECT value FROM metadata WHERE key='status'")||!q.next()||q.value(0).toString()!="complete")
+                    error="Incomplete audio database";
+                else if(!q.exec("SELECT value FROM metadata WHERE key='library'")||!q.next()||
+                    QFileInfo(q.value(0).toString()).canonicalFilePath()!=QFileInfo(library).canonicalFilePath()||
+                    QFileInfo(library).canonicalFilePath().isEmpty())error="Audio database library mismatch";
+                else{
+                    const bool complex=db.tables().contains("edit_edge");
+                    QString sql="SELECT 'native',f.path,g.path,substr(e.evidence,1,16384) FROM edge e JOIN file f ON e.a=f.id JOIN file g ON e.b=g.id";
+                    if(complex)sql+=" UNION ALL SELECT 'complex',f.path,g.path,substr(e.evidence,1,16384) FROM edit_edge e JOIN file f ON e.a=f.id JOIN file g ON e.b=g.id";
+                    sql+=" ORDER BY 1,2,3 LIMIT ? OFFSET ?";
+                    q.prepare(sql);q.addBindValue(page_size_+1);q.addBindValue(offset);
+                    if(!q.exec())error=q.lastError().text();
+                    else{
+                        while(q.next()){
+                            if(rows.size()==page_size_){more=true;break;}
+                            rows.push_back({q.value(0).toString(),q.value(1).toString(),q.value(2).toString(),q.value(3).toString()});
+                        }
+                        ok=true;
+                    }
+                }
+                db.close();
+            }
+        }
+        QSqlDatabase::removeDatabase(name);
+        return ok;
+    }
+    void show_audio_database(const QString& database){
+        QDialog dialog(this);dialog.setWindowTitle("Audio intelligence | read-only evidence");dialog.resize(940,620);
+        auto* layout=new QVBoxLayout(&dialog);
+        auto* note=new QLabel("Native and transformed-excerpt candidates. Review only; no archive or deletion authorization.");
+        note->setWordWrap(true);layout->addWidget(note);
+        auto* table=new QTableWidget;table->setColumnCount(3);table->setHorizontalHeaderLabels({"Channel","Source","Target"});
+        table->setEditTriggers(QAbstractItemView::NoEditTriggers);table->setSelectionBehavior(QAbstractItemView::SelectRows);
+        table->setSelectionMode(QAbstractItemView::SingleSelection);table->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
+        layout->addWidget(table);
+        auto* evidence=new QPlainTextEdit;evidence->setReadOnly(true);layout->addWidget(evidence);
+        auto* actions=new QHBoxLayout;layout->addLayout(actions);
+        auto* prev=new QPushButton("Previous");auto* next=new QPushButton("Next");auto* page=new QLabel;
+        actions->addWidget(prev);actions->addWidget(next);actions->addWidget(page);actions->addStretch();
+        qint64 offset{};QList<QStringList> rows;
+        auto load=[&]{
+            bool more{};QString error;
+            table->setRowCount(0);evidence->clear();
+            const bool ok=audio_page(database,path(library_),offset,rows,more,error);
+            if(!ok){evidence->setPlainText(error);prev->setEnabled(false);next->setEnabled(false);return;}
+            table->setRowCount(static_cast<int>(rows.size()));
+            for(int i=0;i<rows.size();++i)for(int j=0;j<3;++j)table->setItem(i,j,new QTableWidgetItem(rows[i][j]));
+            prev->setEnabled(offset>0);next->setEnabled(more);
+            page->setText(QString("Rows %1–%2").arg(rows.isEmpty()?0:offset+1).arg(offset+rows.size()));
+        };
+        connect(prev,&QPushButton::clicked,&dialog,[&]{offset=std::max<qint64>(0,offset-page_size_);load();});
+        connect(next,&QPushButton::clicked,&dialog,[&]{offset+=page_size_;load();});
+        connect(table,&QTableWidget::currentCellChanged,&dialog,[&](int row,int,int,int){
+            if(row>=0&&row<rows.size())evidence->setPlainText(rows[row][3]);
+        });
+        load();dialog.exec();
+    }
     void invalidate_review(){
         groups_->clear();database_.clear();previous_->setEnabled(false);next_->setEnabled(false);page_label_->clear();
     }
@@ -197,6 +265,8 @@ public:
         auto* quality=new QPushButton("Selected file quality");inspect->addWidget(quality);
         auto* status=new QPushButton("Recovery status");inspect->addWidget(status);
         auto* audio_scan=new QPushButton("Audio library review");inspect->addWidget(audio_scan);
+        auto* audio_open=new QPushButton("Audio evidence");inspect->addWidget(audio_open);
+        auto* audio_quality=new QPushButton("Audio quality");inspect->addWidget(audio_quality);
         auto* rename=new QPushButton("Batch rename");inspect->addWidget(rename);
         auto* rename_undo=new QPushButton("Undo rename");inspect->addWidget(rename_undo);
         auto* recommend=new QPushButton("Keeper recommendations");inspect->addWidget(recommend);
@@ -290,7 +360,25 @@ public:
             const auto out=QFileDialog::getSaveFileName(this,"New audio review database",{},"SQLite (*.sqlite)");
             if(out.isEmpty()||QFileInfo::exists(out))return;
             start(path(python_),{QDir(path(repo_)).filePath("tools/scale_audio_review.py"),"--cli",exe("media_cli"),
-                "--worker",args[2],"--worker-sha256",args[4],"--workspace",path(workspace_),"--library",path(library_),"--output",out},{});
+                "--worker",args[2],"--worker-sha256",args[4],"--workspace",path(workspace_),"--library",path(library_),"--output",out,"--complex-edits"},
+                [this,out](const QByteArray&){show_audio_database(out);});
+        });
+        connect(audio_open,&QPushButton::clicked,this,[this]{
+            if(library_->text().trimmed().isEmpty())return;
+            const auto db=QFileDialog::getOpenFileName(this,"Open completed audio evidence",{},"SQLite (*.sqlite)");
+            if(!db.isEmpty())show_audio_database(db);
+        });
+        connect(audio_quality,&QPushButton::clicked,this,[this]{
+            if(workspace_->text().trimmed().isEmpty())return;
+            const auto source=QFileDialog::getOpenFileName(this,"Audio quality review",path(library_),"Audio (*.wav *.mp3 *.m4a);;Video (*.mp4 *.mov *.m4v)");
+            if(source.isEmpty())return;
+            auto args=worker_args("audio.mp4");if(args.isEmpty())return;
+            args[0]="audio-quality-appcontainer";args[5]=source;
+            start(exe("media_cli"),args,[this](const QByteArray& b){
+                QDialog dialog(this);dialog.setWindowTitle("Native audio quality diagnostics");dialog.resize(740,560);
+                auto* layout=new QVBoxLayout(&dialog);auto* output=new QPlainTextEdit;output->setReadOnly(true);
+                output->setPlainText(QString::fromUtf8(QJsonDocument(json(b)).toJson(QJsonDocument::Indented)));layout->addWidget(output);dialog.exec();
+            });
         });
         connect(cross_plan,&QPushButton::clicked,this,[this]{
             if(!config()||quarantine_->text().trimmed().isEmpty())return;
@@ -536,7 +624,30 @@ public:
         const auto original=review_root_;review_root_=temp.filePath("missing");load_groups();
         if(groups_->topLevelItemCount()!=0)return false;
         review_root_=original;load_groups();invalidate_review();
-        return groups_->topLevelItemCount()==0&&!next_->isEnabled()&&!previous_->isEnabled();
+        if(groups_->topLevelItemCount()!=0||next_->isEnabled()||previous_->isEnabled())return false;
+        const auto audio_db=temp.filePath("audio.sqlite");
+        const auto audio_connection=QUuid::createUuid().toString(QUuid::Id128);
+        bool audio_built=false;
+        {
+            auto db=QSqlDatabase::addDatabase("QSQLITE",audio_connection);db.setDatabaseName(audio_db);
+            if(db.open()){
+                QSqlQuery q(db);
+                audio_built=q.exec("CREATE TABLE metadata(key TEXT,value TEXT)")&&
+                    q.exec("INSERT INTO metadata VALUES('status','complete')")&&
+                    q.exec("CREATE TABLE file(id INTEGER PRIMARY KEY,path TEXT)")&&
+                    q.exec("INSERT INTO file VALUES(1,'a.wav'),(2,'b.wav')")&&
+                    q.exec("CREATE TABLE edge(a INTEGER,b INTEGER,evidence TEXT)")&&
+                    q.exec("INSERT INTO edge VALUES(1,2,'{}')")&&
+                    q.exec("CREATE TABLE edit_edge(a INTEGER,b INTEGER,evidence TEXT)")&&
+                    q.exec("INSERT INTO edit_edge VALUES(1,2,'{}')");
+                if(audio_built){q.prepare("INSERT INTO metadata VALUES('library',?)");q.addBindValue(temp.path());audio_built=q.exec();}
+                db.close();
+            }
+        }
+        QSqlDatabase::removeDatabase(audio_connection);
+        QList<QStringList> rows;bool more{};QString error;
+        return audio_built&&audio_page(audio_db,temp.path(),0,rows,more,error)&&rows.size()==2&&!more&&
+            !audio_page(audio_db,temp.filePath("missing"),0,rows,more,error);
     }
 protected:
     void closeEvent(QCloseEvent* event)override{
