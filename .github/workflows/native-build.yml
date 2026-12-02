@@ -146,6 +146,7 @@ jobs:
           build/quality-env/bin/python tools/test_image_color_precision.py
           build/quality-env/bin/python tools/test_image_learned_matching.py
           build/quality-env/bin/python tools/test_image_evidence_maps.py
+          build/quality-env/bin/python tools/test_image_provenance.py
           build/quality-env/bin/python tools/test_audio_polyphonic_review.py
           build/quality-env/bin/python tools/test_audio_semantics.py
           build/quality-env/bin/python tools/test_audio_separation.py
