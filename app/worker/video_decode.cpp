@@ -371,7 +371,7 @@ std::size_t decode_video_samples(std::span<const std::byte> request,std::span<st
        response.size()<4+static_cast<std::size_t>(limit)*stride)
         throw std::invalid_argument("Invalid sampling limits");
     const auto handle_value=read64(request,8),length=read64(request,16);
-    if(!handle_value||handle_value>std::numeric_limits<std::uintptr_t>::max()||length<12||length>16ull*1024*1024*1024)
+    if(!handle_value||handle_value>std::numeric_limits<std::uintptr_t>::max()||length<12||length>media::video_source_size_limit)
         throw std::invalid_argument("Invalid video source extent");
     const auto handle=reinterpret_cast<HANDLE>(static_cast<std::uintptr_t>(handle_value));
     LARGE_INTEGER size{};if(GetFileType(handle)!=FILE_TYPE_DISK||!GetFileSizeEx(handle,&size)||

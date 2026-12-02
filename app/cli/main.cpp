@@ -500,11 +500,16 @@ int run(const std::vector<fs::path>& args) {
             <<",\"left_rate\":"<<a.source_rate<<",\"right_rate\":"<<b.source_rate
             <<",\"left_channels\":"<<a.channels<<",\"right_channels\":"<<b.channels<<"}\n";return 0;
     }
-    if(args.size()==6&&(args[0]=="video-paged-summary"||args[0]=="video-paged-summary-appcontainer")){
+    if((args.size()==6||args.size()==7)&&(args[0]=="video-paged-summary"||args[0]=="video-paged-summary-appcontainer")){
         const auto layout=media::open_workspace_layout(args[1]);
         const media::ArtifactExpectation expected{unsigned_value(args[3]),args[4].string()};
         media::WorkerLimits limits{256*1024*1024,120000};
         if(args[0]=="video-paged-summary-appcontainer")limits.isolation=media::WorkerIsolation::app_container;
+        if(args.size()==7){
+            const auto timeout=unsigned_value(args[6]);
+            if(!timeout||timeout>600000)throw std::invalid_argument("Invalid video summary timeout");
+            limits.timeout_ms=static_cast<unsigned>(timeout);
+        }
         std::vector<std::uint64_t> starts;
         std::uint64_t last{};
         const auto result=media::stream_video_pages(args[2],expected,layout.temporary,args[5],1000,

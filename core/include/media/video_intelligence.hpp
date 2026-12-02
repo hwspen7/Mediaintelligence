@@ -8,6 +8,9 @@
 namespace media {
 inline constexpr std::size_t video_sample_limit=2048; // per worker response
 inline constexpr unsigned video_timeline_limit=65536;
+// The inherited IStream uses checked 64-bit offsets; this bounds the
+// container extent separately from decoded samples and worker memory.
+inline constexpr std::uint64_t video_source_size_limit=256ull*1024*1024*1024;
 inline constexpr std::uint32_t video_more_flag=0x80000000u;
 inline constexpr unsigned video_all_frames_period=0; // exclusive to quality streaming
 inline constexpr unsigned video_all_frames_mode=8;

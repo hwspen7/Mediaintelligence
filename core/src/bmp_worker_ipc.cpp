@@ -440,7 +440,7 @@ VideoPage video_page_impl(const std::filesystem::path& worker,const ArtifactExpe
 #ifdef _WIN32
     FileReader reader(source);
     const auto before=reader.identity();
-    if(before.size<12||before.size>16ull*1024*1024*1024)throw std::invalid_argument("Video size exceeds policy");
+    if(before.size<12||before.size>video_source_size_limit)throw std::invalid_argument("Video size exceeds policy");
     Handle held{reinterpret_cast<HANDLE>(reader.duplicate_worker_read_handle())};
     const auto value=static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(held.value));
     std::array<std::byte,video_request_bytes> request{};
@@ -489,7 +489,7 @@ VideoStreamSummary stream_video_pages(const std::filesystem::path& worker,const 
     if(!video_period_supported(period)&&period!=video_all_frames_period)throw std::invalid_argument("Unsupported video sample period");
     FileReader reader(source);
     const auto before=reader.identity();
-    if(before.size<12||before.size>16ull*1024*1024*1024)throw std::invalid_argument("Video size exceeds policy");
+    if(before.size<12||before.size>video_source_size_limit)throw std::invalid_argument("Video size exceeds policy");
     Handle held{reinterpret_cast<HANDLE>(reader.duplicate_worker_read_handle())};
     const auto value=static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(held.value));
     const auto count=std::min(page_capacity,total_budget);
