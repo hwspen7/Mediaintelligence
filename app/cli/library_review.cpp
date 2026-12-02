@@ -1,4 +1,5 @@
 #include "media/ann_index.hpp"
+#include "media/sharded_ann.hpp"
 #include "media/duplicates.hpp"
 #include "media/image_intelligence.hpp"
 #include "media/image_registration.hpp"
@@ -191,17 +192,20 @@ int wmain(int argc,wchar_t** argv){
                 !(exact_id[a]!=items.size()&&exact_id[a]==exact_id[b]);
         };
         std::size_t cnn_pairs{},visual_added_pairs{},secondary_added_pairs{},hash_added_pairs{},registration_attempts{},registration_deferred{};
-        std::size_t local_added_pairs{},local_index_points{},local_attempts{},local_deferred{};
+        std::size_t local_added_pairs{},local_index_points{},local_attempts{},local_deferred{},cnn_shards{},cnn_peak_shard{};
         if(images){
             {
-            media::ApproximateFeatureIndex index(model_key,images,ann_budget);
-            std::map<std::string,std::size_t> lookup;
-            for(std::size_t i=0;i<items.size();++i)if(items[i].embedding){
-                auto key=label(i);index.add({key,items[i].embedding->values});lookup.emplace(std::move(key),i);
-            }
-            for(std::size_t i=0;i<items.size();++i)if(items[i].embedding)
-                for(const auto& hit:index.search(items[i].embedding->values,32,64,128)){
-                    const auto j=lookup.at(hit.content_sha256);
+                std::vector<media::FeatureRecord> records;
+                std::map<std::string,std::size_t> lookup;
+                std::vector<std::size_t> owners;
+                for(std::size_t i=0;i<items.size();++i)if(items[i].embedding){
+                    auto key=label(i);records.push_back({key,items[i].embedding->values});
+                    lookup.emplace(std::move(key),i);owners.push_back(i);
+                }
+                const auto search=media::search_sharded(model_key,records);
+                cnn_shards=search.shards;cnn_peak_shard=search.peak_shard_records;
+                for(std::size_t k=0;k<owners.size();++k)for(const auto& hit:search.matches[k]){
+                    const auto j=lookup.at(hit.content_sha256),i=owners[k];
                     if(hit.similarity>=cnn_candidate&&eligible(i,j))add_pair(pairs,i,j);
                 }
             }
@@ -540,6 +544,7 @@ int wmain(int argc,wchar_t** argv){
             <<",\"hash_added_pairs\":"<<hash_added_pairs<<",\"registration_attempts\":"<<registration_attempts
             <<",\"registration_deferred\":"<<registration_deferred
             <<",\"image_pairs\":"<<image_pairs<<",\"cnn_pairs\":"<<cnn_pairs
+            <<",\"cnn_shards\":"<<cnn_shards<<",\"cnn_peak_shard\":"<<cnn_peak_shard
             <<",\"visual_added_pairs\":"<<visual_added_pairs<<",\"video_pairs\":"<<pairs.size()
             <<",\"video_anchor_count\":"<<video_anchor_count<<",\"video_anchor_added_pairs\":"<<video_anchor_added_pairs
             <<",\"video_cnn_count\":"<<video_cnn_count<<",\"video_cnn_added_pairs\":"<<video_cnn_added_pairs
