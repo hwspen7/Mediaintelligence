@@ -56,6 +56,24 @@ Preview preview(const fs::path& source,const fs::path& keeper,const fs::path& ar
         utf8(keep)+"\n"+kept.sha256+"\n"+identity_text(kept.identity));
     return {plan,kept,keep,plan_sha,approval,exact};
 }
+const char* receipt_state(media::RecoveryReceiptState state){
+    switch(state){
+        case media::RecoveryReceiptState::missing:return "missing";
+        case media::RecoveryReceiptState::claimed:return "claimed";
+        case media::RecoveryReceiptState::completed:return "completed";
+        default:return "invalid";
+    }
+}
+const char* transfer_state(media::TransferState state){
+    switch(state){
+        case media::TransferState::original:return "original";
+        case media::TransferState::staging_present:return "staging_present";
+        case media::TransferState::matching_copy:return "matching_copy";
+        case media::TransferState::relocated:return "relocated";
+        case media::TransferState::conflict:return "conflict";
+        default:return "invalid_journal";
+    }
+}
 void result(const media::RecordedOperation& r){
     std::cout<<"{\"enrolled\":"<<(r.enrolled?"true":"false")<<",\"anchor_count\":"<<r.anchor.count
         <<",\"anchor_tip\":\""<<r.anchor.tip<<"\"}\n";
@@ -88,6 +106,30 @@ int wmain(int argc,wchar_t** argv){
                 {layout.receipts,id,plan_sha,media::RecoveryAction::transfer_copy},anchor));
             return 0;
         }
+        if(command=="operation-status"&&argc==6){
+            const auto layout=media::open_workspace_layout(argv[2]);
+            const auto id=ascii(argv[3]);const media::EvidenceAnchor anchor{integer(argv[4]),ascii(argv[5])};
+            if(!hex(id,32)||!hex(anchor.tip,64))throw std::invalid_argument("Invalid status request");
+            const auto e=media::inspect_operation_evidence(layout.receipts,id);
+            const auto pending=media::inspect_recovery_inventory(layout.receipts,anchor);
+            const auto contains=[&](const auto& list){
+                for(const auto& row:list)if(row.request_id==id)return true;
+                return false;
+            };
+            std::cout<<"{\"receipt\":\""<<receipt_state(e.state)<<"\",\"transfer\":\""
+                <<(e.journal.empty()?"unknown":transfer_state(media::inspect_transfer(e.journal)))
+                <<"\",\"pending_enrollment\":"<<(contains(pending.pending_enrollment)?"true":"false")
+                <<",\"unresolved_claim\":"<<(contains(pending.unresolved_claims)?"true":"false")
+                <<",\"requires_review\":"<<(pending.requires_review()?"true":"false")
+                <<",\"mutation_authorized\":false}\n";return 0;
+        }
+        if(command=="reconcile-tail"&&argc==6){
+            const auto layout=media::open_workspace_layout(argv[2]);
+            const auto id=ascii(argv[3]);const media::EvidenceAnchor previous{integer(argv[4]),ascii(argv[5])};
+            if(!hex(id,32)||!hex(previous.tip,64))throw std::invalid_argument("Invalid reconciliation request");
+            const auto next=media::reconcile_operation_tail(layout.receipts,previous,id);
+            std::cout<<"{\"anchor_count\":"<<next.count<<",\"anchor_tip\":\""<<next.tip<<"\",\"mutation_authorized\":false}\n";return 0;
+        }
         if(command=="copy-status"&&argc==4){
             const auto layout=media::open_workspace_layout(argv[2]);
             const auto e=media::inspect_operation_evidence(layout.receipts,ascii(argv[3]));
@@ -110,8 +152,9 @@ int wmain(int argc,wchar_t** argv){
                 throw std::runtime_error("Approval does not match current exact plan and keeper");
             // The caller must explicitly approve this digest and retain the
             // anchor independently. No report or similarity score is authority.
-            if(media::fingerprint(p.keeper_path).sha256!=p.keeper.sha256||
-               media::FileReader(p.keeper_path).identity()!=p.keeper.identity)
+            const media::FileReader held_keeper(p.keeper_path);
+            if(held_keeper.identity()!=p.keeper.identity||media::fingerprint(p.keeper_path).sha256!=p.keeper.sha256||
+               held_keeper.identity()!=p.keeper.identity)
                 throw std::runtime_error("Keeper changed after preview");
             result(media::execute_recorded_transfer(p.plan,
                 {layout.receipts,id,p.plan_sha,media::RecoveryAction::transfer_relocate},anchor));
