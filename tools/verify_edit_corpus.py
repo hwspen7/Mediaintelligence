@@ -11,7 +11,7 @@ from pathlib import Path
 import subprocess
 from collections import defaultdict
 
-STRATA=("reverse","reuse","rotation","crop","overlay","variable_rate","negative")
+STRATA=("reverse","reuse","rotation","crop","overlay","affine","projective","variable_rate","negative")
 
 def require(ok,message):
     if not ok:raise ValueError(message)
@@ -29,7 +29,7 @@ def validate_segments(rows,n,m,predicted=False):
         a,b,c,d=(s[k] for k in ("source_first","source_last","target_first","target_last"))
         require(all(type(v) is int for v in (a,b,c,d)) and 0<=a<=b<n and last<c<=d<m,
                 "Invalid or overlapping segment")
-        require(type(s["reverse"]) is bool and type(s["spatial_mode"]) is int and 0<=s["spatial_mode"]<=6,
+        require(type(s["reverse"]) is bool and type(s["spatial_mode"]) is int and 0<=s["spatial_mode"]<=11,
                 "Invalid transformation label")
         if predicted:require(type(s["matched"]) is int and 4<=s["matched"]<=min(b-a+1,d-c+1),"Invalid matched count")
         last=d
@@ -108,9 +108,11 @@ def main():
             expected=row["segments"]
             require(isinstance(expected,list) and bool(expected)==(stratum!="negative"),"Positive/negative mismatch")
             if stratum=="reverse":require(any(s["reverse"] for s in expected),"Missing reverse label")
-            if stratum=="rotation":require(any(s["spatial_mode"] in (1,2,3) for s in expected),"Missing rotation label")
-            if stratum=="crop":require(any(s["spatial_mode"] in (4,5) for s in expected),"Missing crop label")
-            if stratum=="overlay":require(any(s["spatial_mode"]==6 for s in expected),"Missing overlay label")
+            if stratum=="rotation":require(any(s["spatial_mode"] in (1,2,3,8) for s in expected),"Missing rotation label")
+            if stratum=="crop":require(any(s["spatial_mode"] in (4,5,7) for s in expected),"Missing crop label")
+            if stratum=="overlay":require(any(s["spatial_mode"] in (6,11) for s in expected),"Missing overlay label")
+            if stratum=="affine":require(any(s["spatial_mode"]==9 for s in expected),"Missing affine label")
+            if stratum=="projective":require(any(s["spatial_mode"]==10 for s in expected),"Missing projective label")
             if stratum=="reuse":require(any(max(x["source_first"],y["source_first"])<=min(x["source_last"],y["source_last"])
                 for i,x in enumerate(expected) for y in expected[i+1:]),"Missing source reuse")
             proc=subprocess.run([str(cli),"video-edit-review-appcontainer",str(ws),str(worker),

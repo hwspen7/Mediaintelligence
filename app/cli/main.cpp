@@ -484,6 +484,8 @@ int run(const std::vector<fs::path>& args) {
             <<",\"pair_checks\":"<<result.pair_checks<<",\"transition_checks\":"<<result.transition_checks
             <<",\"candidates\":"<<result.candidates<<",\"anchors\":"<<result.anchors<<",\"retrieval_work\":"<<result.retrieval_work
             <<",\"approximate_retrieval\":"<<(result.approximate_retrieval?"true":"false")<<",\"ambiguous\":"<<(result.ambiguous?"true":"false")
+            <<",\"geometry_approximate\":"<<(result.geometry_approximate?"true":"false")<<",\"geometry_incomplete\":"<<(result.geometry_incomplete?"true":"false")
+            <<",\"geometry_checks\":"<<result.geometry_checks<<",\"geometry_postings\":"<<result.geometry_postings
             <<",\"source_verified_coverage\":"<<result.source_verified_coverage
             <<",\"target_verified_coverage\":"<<result.target_verified_coverage<<",\"source_interval_coverage\":"<<result.source_interval_coverage
             <<",\"target_interval_coverage\":"<<result.target_interval_coverage<<",\"segments\":[";
@@ -494,7 +496,14 @@ int run(const std::vector<fs::path>& args) {
             std::cout<<"{\"source_first\":"<<s.source_first<<",\"source_last\":"<<s.source_last
                 <<",\"target_first\":"<<s.target_first<<",\"target_last\":"<<s.target_last<<",\"matched\":"<<s.matched
                 <<",\"mean_similarity\":"<<s.mean_similarity<<",\"speed_ratio\":"<<s.speed_ratio
-                <<",\"spatial_mode\":"<<static_cast<unsigned>(s.spatial)<<",\"reverse\":"<<(s.reverse?"true":"false")<<'}';
+                <<",\"spatial_mode\":"<<static_cast<unsigned>(s.spatial)<<",\"reverse\":"<<(s.reverse?"true":"false")
+                <<",\"geometric_anchors\":"<<s.geometric_anchors<<",\"representative_transform\":";
+            if(s.geometric_anchors){
+                std::cout<<'[';
+                for(std::size_t k=0;k<s.representative_transform.size();++k){if(k)std::cout<<',';std::cout<<s.representative_transform[k];}
+                std::cout<<']';
+            }else std::cout<<"null";
+            std::cout<<'}';
         }
         std::cout<<"]}\n";return 0;
     }

@@ -218,6 +218,22 @@ int main(){
         for(unsigned j=4;j<8;++j)aa.push_back({20+j,j,media::EditSpatial::rotate90,1.});
         media::edit_detail::optimize(left,left,aa,oracle,100000,{});
         require(oracle.segments.size()==2&&std::abs(oracle.target_verified_coverage-.08)<1e-12,"Global anchor DAG segment switch");
+        // Verify spatial evidence separately from approximate retrieval.
+        // A broad, dynamic watermark can be masked by distributed tiles.
+        auto overlay=left.samples[5].detail;
+        for(unsigned y=0;y<8;++y)for(unsigned x=0;x<16;++x)overlay.luma[y*32+x]=.95f;
+        const auto masked=media::video_geometry::verify_warp(left.samples[5].detail,overlay,media::video_geometry::identity);
+        require(masked.verified&&masked.support>=.70,"Distributed watermark evidence");
+        require(!media::video_geometry::verify_warp(left.samples[5].detail,left.samples[6].detail,media::video_geometry::identity).verified,
+            "Unrelated warp rejection");
+        auto warped_detail=left.samples[5].detail;
+        for(unsigned y=0;y<32;++y)for(unsigned x=0;x<32;++x)
+            warped_detail.luma[y*32+x]=left.samples[5].detail.luma[y*32+std::min(x+2,31u)];
+        const media::video_geometry::H translated{1,0,-2./32,0,1,0,0,0,1};
+        require(media::video_geometry::verify_warp(left.samples[5].detail,warped_detail,translated).verified,
+            "Noncentral translation independent warp evidence");
+        const media::video_geometry::H singular{0,0,0,0,0,0,0,0,1};
+        require(!media::video_geometry::verify_warp(left.samples[5].detail,warped_detail,singular).verified,"Degenerate warp rejected");
         const auto rotation=media::review_edits(left,rotated);
         require(!rotation.incomplete&&rotation.target_verified_coverage==1.&&rotation.segments.size()==1&&
             rotation.segments[0].spatial==media::EditSpatial::rotate90,"Joint spatial and temporal rotation");
