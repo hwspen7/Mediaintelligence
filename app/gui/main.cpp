@@ -6,11 +6,15 @@
 #include <QRegularExpression>
 #include <QDir>
 #include <QFileInfo>
+#include <QCryptographicHash>
+#include <QImage>
+#include <QPixmap>
 #include <QUuid>
 #include <QTimer>
 #include <QCloseEvent>
 #include <functional>
 #include <algorithm>
+#include <utility>
 
 class Window final : public QMainWindow {
     QWidget* panel_=new QWidget;
@@ -105,6 +109,51 @@ class Window final : public QMainWindow {
         }
         QSqlDatabase::removeDatabase(name);
     }
+    void invalidate_review(){
+        groups_->clear();database_.clear();previous_->setEnabled(false);next_->setEnabled(false);page_label_->clear();
+    }
+    QStringList worker_args(const QString& source)const{
+        const auto suffix=QFileInfo(source).suffix().toLower();
+        const bool video=QStringList{"mp4","mkv","mov","m4v","webm","avi","wmv","mpeg","mpg","mts","m2ts","3gp"}.contains(suffix);
+        const auto worker=exe(video?"media_video_worker":"media_bmp_worker");
+        QFile file(worker);
+        if(!file.open(QIODevice::ReadOnly)||file.size()<=0||file.size()>64*1024*1024)return {};
+        const auto size=file.size();
+        QCryptographicHash hash(QCryptographicHash::Sha256);
+        if(!hash.addData(&file)||file.size()!=size)return {};
+        return {video?"video":"image",path(workspace_),worker,QString::number(size),QString::fromLatin1(hash.result().toHex()),source};
+    }
+    void preview_one(const QString& source,const QString& expected,std::function<void(QImage)> done){
+        auto args=worker_args(source);
+        if(args.isEmpty()){append("Worker unavailable");return;}
+        args[0]+="-preview-appcontainer";
+        start(exe("media_cli"),args,[this,expected,done=std::move(done)](const QByteArray& b){
+            const auto data=json(b);
+            const int w=data.value("width").toInt(),h=data.value("height").toInt();
+            const auto hex=data.value("rgb_hex").toString().toLatin1();
+            if(w<=0||h<=0||w>192||h>192||hex.size()!=w*h*6||data.value("source_sha256").toString()!=expected){
+                append("Preview evidence changed or malformed");return;
+            }
+            const auto rgb=QByteArray::fromHex(hex);
+            if(rgb.size()!=w*h*3)return;
+            const QImage image(reinterpret_cast<const uchar*>(rgb.constData()),w,h,w*3,QImage::Format_RGB888);
+            done(image.copy());
+        });
+    }
+    void show_pair(const QImage& source,const QImage& keeper){
+        QDialog dialog(this);dialog.setWindowTitle("Isolated media previews");auto* layout=new QVBoxLayout(&dialog);
+        auto* row=new QHBoxLayout;layout->addLayout(row);
+        for(const auto& entry:{std::pair{QString("Archive candidate"),source},std::pair{QString("Keeper"),keeper}}){
+            auto* col=new QVBoxLayout;row->addLayout(col);col->addWidget(new QLabel(entry.first));
+            auto* picture=new QLabel;
+            picture->setPixmap(QPixmap::fromImage(entry.second).scaled(384,384,Qt::KeepAspectRatio,Qt::SmoothTransformation));
+            col->addWidget(picture);
+        }
+        auto* note=new QLabel("Image thumbnails or first sampled video frames only. Not complete playback or duplicate authority.");
+        note->setWordWrap(true);layout->addWidget(note);
+        auto* close=new QPushButton("Close");layout->addWidget(close);connect(close,&QPushButton::clicked,&dialog,&QDialog::accept);
+        dialog.exec();
+    }
     bool anchor()const{
         bool ok{};static_cast<void>(count_->text().toULongLong(&ok));
         return ok&&QRegularExpression("^[0-9a-f]{64}$").match(tip_->text()).hasMatch();
@@ -136,6 +185,11 @@ public:
         auto* reopen=new QPushButton("Open review database");actions->addWidget(reopen);
         auto* archive=new QPushButton("Review selected archive");actions->addWidget(archive);
         auto* undo=new QPushButton("Undo recorded archive");actions->addWidget(undo);
+        auto* inspect=new QHBoxLayout;root->addLayout(inspect);
+        auto* pair=new QPushButton("Compare previews");inspect->addWidget(pair);
+        auto* quality=new QPushButton("Selected file quality");inspect->addWidget(quality);
+        auto* status=new QPushButton("Recovery status");inspect->addWidget(status);
+        auto* audio_scan=new QPushButton("Audio library review");inspect->addWidget(audio_scan);
         groups_->setHeaderLabels({"Category","Group","Archive candidate","Keeper"});
         groups_->setSelectionMode(QAbstractItemView::SingleSelection);
         groups_->header()->setSectionResizeMode(QHeaderView::ResizeToContents);
@@ -193,6 +247,35 @@ public:
             if(selected.isEmpty())return;
             database_=selected;review_root_=path(library_);page_offset_=0;load_groups();
         });
+        connect(pair,&QPushButton::clicked,this,[this]{
+            const auto* item=groups_->currentItem();if(!item)return;
+            const auto src=item->data(0,Qt::UserRole).toString(),keep=item->data(1,Qt::UserRole).toString();
+            const auto sha=item->data(2,Qt::UserRole).toString(),keep_sha=item->data(3,Qt::UserRole).toString();
+            preview_one(src,sha,[this,keep,keep_sha](QImage first){
+                preview_one(keep,keep_sha,[this,first=std::move(first)](QImage second){show_pair(first,second);});
+            });
+        });
+        connect(quality,&QPushButton::clicked,this,[this]{
+            const auto* item=groups_->currentItem();if(!item)return;
+            auto args=worker_args(item->data(0,Qt::UserRole).toString());
+            if(args.isEmpty())return;
+            args[0]+="-quality-appcontainer";
+            start(exe("media_cli"),args,{});
+        });
+        connect(status,&QPushButton::clicked,this,[this]{
+            if(!anchor())return;
+            bool ok{};const auto id=QInputDialog::getText(this,"Recovery status","Request ID",QLineEdit::Normal,{},&ok);
+            if(!ok||!QRegularExpression("^[0-9a-f]{32}$").match(id).hasMatch())return;
+            start(exe("media_archive_review"),{"operation-status",path(workspace_),id,count_->text(),tip_->text()},{});
+        });
+        connect(audio_scan,&QPushButton::clicked,this,[this]{
+            const auto args=worker_args("audio.mp4");
+            if(args.isEmpty()||library_->text().trimmed().isEmpty()||repo_->text().trimmed().isEmpty()||python_->text().trimmed().isEmpty())return;
+            const auto out=QFileDialog::getSaveFileName(this,"New audio review database",{},"SQLite (*.sqlite)");
+            if(out.isEmpty()||QFileInfo::exists(out))return;
+            start(path(python_),{QDir(path(repo_)).filePath("tools/scale_audio_review.py"),"--cli",exe("media_cli"),
+                "--worker",args[2],"--worker-sha256",args[4],"--workspace",path(workspace_),"--library",path(library_),"--output",out},{});
+        });
         connect(archive,&QPushButton::clicked,this,[this]{
             auto* item=groups_->currentItem();
             if(!item||!anchor()||quarantine_->text().trimmed().isEmpty()||
@@ -212,7 +295,7 @@ public:
                         "\nConfirm only after reviewing both files. No permanent deletion.";
                     if(QMessageBox::question(this,"Explicit archive approval",message,QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes)return;
                     start(exe("media_archive_review"),QStringList{"apply"}+common+QStringList{approval,count_->text(),tip_->text()},
-                        [this,id](const QByteArray& r){update_anchor(r);append("Archive request ID: "+id);groups_->clear();});
+                        [this,id](const QByteArray& r){update_anchor(r);append("Archive request ID: "+id);invalidate_review();});
                 });
         });
         connect(undo,&QPushButton::clicked,this,[this]{
@@ -226,7 +309,7 @@ public:
                 if(QMessageBox::question(this,"Approve undo","Restore archived source using verified journal "+sha+"?",
                     QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes)return;
                 start(exe("media_archive_review"),{"undo",ws,prior,id,sha,count_->text(),tip_->text()},
-                    [this](const QByteArray& r){update_anchor(r);groups_->clear();});
+                    [this](const QByteArray& r){update_anchor(r);invalidate_review();});
             });
         });
     }
