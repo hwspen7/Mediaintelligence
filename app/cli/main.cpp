@@ -219,6 +219,20 @@ int run(const std::vector<fs::path>& args) {
                 <<",\"block_samples\":"<<q.block_samples<<",\"sampled_pixels\":"<<q.pixels<<",\"perceptual\":";
             print_perceptual(q.perceptual);std::cout<<'}';
         };
+        const auto print_pyramid=[](const media::QualityPyramid& pyramid,unsigned width,unsigned height,double frames){
+            std::cout<<'[';
+            for(unsigned k=0;k<2;++k){
+                if(k)std::cout<<',';
+                const auto factor=2u<<k;
+                const auto& p=pyramid[k];
+                std::cout<<"{\"factor\":"<<factor<<",\"width\":"<<(width+factor-1)/factor
+                    <<",\"height\":"<<(height+factor-1)/factor<<",\"blur\":"<<p.blur/frames
+                    <<",\"blur_support\":"<<p.blur_support/frames<<",\"noise\":"<<p.noise/frames
+                    <<",\"weak_grid\":"<<p.weak_grid/frames<<",\"ringing\":"<<p.ringing/frames
+                    <<",\"edge\":"<<p.edge/frames<<",\"noise_samples\":"<<p.noise_samples<<'}';
+            }
+            std::cout<<']';
+        };
         const auto print_nss=[](const media::NaturalStatistics& x){
             std::cout<<"[";
             for(std::size_t k=0;k<x.values.size();++k){if(k)std::cout<<',';std::cout<<x.values[k];}
@@ -230,14 +244,16 @@ int run(const std::vector<fs::path>& args) {
                 <<",\"pcm_peak\":"<<q.peak<<",\"pcm_clipped_fraction\":"<<q.clipped_fraction<<'}';
         };
         if(args[0]=="image-quality-appcontainer"){
-            media::PixelQuality quality;media::NaturalStatistics nss;unsigned w{},h{};
+            media::PixelQuality quality;media::NaturalStatistics nss;media::QualityPyramid pyramid{};unsigned w{},h{};
             media::visit_image_pixels(layout.root,args[5],args[2],expected,
                 [&](media::RgbView image,const std::string&,const std::string&){
                     w=image.width;h=image.height;quality=media::analyze_pixels(image);
+                    pyramid=media::analyze_image_pyramid(image);
                     nss=media::natural_statistics(media::describe_detail(image));
                 },{},limits);
             std::cout<<"{\"review_only\":true,\"width\":"<<w<<",\"height\":"<<h<<",\"quality\":";
-            print_quality(quality);std::cout<<",\"natural_statistics\":";print_nss(nss);std::cout<<"}\n";return 0;
+            print_quality(quality);std::cout<<",\"natural_statistics\":";print_nss(nss);
+            std::cout<<",\"quality_pyramid\":";print_pyramid(pyramid,w,h,1.);std::cout<<"}\n";return 0;
         }
         if(args[0]=="audio-quality-appcontainer"){
             const auto audio=media::observe_audio(args[2],expected,layout.temporary,args[5],limits);
@@ -252,6 +268,7 @@ int run(const std::vector<fs::path>& args) {
         const bool all_frames=args[0]=="video-quality-all-frames-appcontainer";
         const unsigned quality_period=all_frames?media::video_all_frames_period:args[0]=="video-quality-dense-appcontainer"?250u:1000u;
         media::FrameCadenceAnalyzer cadence;
+        media::QualityPyramid pyramid{};
         std::optional<media::ImageDetail> cadence_prior;
         unsigned w{},h{};
         std::uint64_t pixels{},last_ms{};
@@ -272,6 +289,13 @@ int run(const std::vector<fs::path>& args) {
                         cadence.append(sample.actual_milliseconds,cadence_prior?
                             media::compare_detail(*cadence_prior,sample.detail,0).luma_similarity:1.);
                         cadence_prior=sample.detail;
+                        for(unsigned k=0;k<2;++k){
+                            const auto& src=sample.quality_pyramid.value()[k];
+                            auto& dst=pyramid[k];
+                            dst.blur+=src.blur;dst.blur_support+=src.blur_support;dst.noise+=src.noise;
+                            dst.weak_grid+=src.weak_grid;dst.ringing+=src.ringing;dst.edge+=src.edge;
+                            dst.noise_samples+=src.noise_samples;
+                        }
                     }
                     const auto statistics=media::natural_statistics(sample.detail);
                     for(std::size_t k=0;k<nss.values.size();++k)nss.values[k]+=statistics.values[k];
@@ -332,8 +356,10 @@ int run(const std::vector<fs::path>& args) {
             <<",\"jitter_mad_ms\":"<<timing.jitter_mad_ms<<",\"long_gap_candidates\":"<<timing.long_gap_candidates
             <<",\"missing_nominal_slots\":"<<timing.missing_nominal_slots<<",\"repeat_transitions\":"<<timing.repeat_transitions
             <<",\"bracketed_hold_runs\":"<<timing.bracketed_hold_runs<<",\"bracketed_hold_transitions\":"<<timing.bracketed_hold_transitions
-            <<",\"player_stall_observed\":false,\"scope\":\"decoded_pts_and_content_candidates\"}";
+            <<",\"player_stall_observed\":null,\"scope\":\"decoded_pts_and_content_candidates\"}";
         else std::cout<<"null";
+        std::cout<<",\"quality_pyramid\":";
+        if(all_frames)print_pyramid(pyramid,w,h,n);else std::cout<<"null";
         std::cout<<",\"audio\":";
         if(audio)print_audio(media::analyze_audio(*audio));else std::cout<<"null";
         std::cout<<"}\n";return 0;

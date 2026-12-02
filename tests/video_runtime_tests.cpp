@@ -88,7 +88,7 @@ int wmain(int argc,wchar_t** argv){
         const auto all_frames=media::stream_video_pages(worker,artifact,workspace.path,source,media::video_all_frames_period,
             media::video_timeline_limit,2,[&](std::span<const media::VideoSample> page){
                 for(const auto& frame:page){
-                    require(frame.pixel_quality.has_value()&&frame.actual_milliseconds==frame.frame.milliseconds,
+                    require(frame.pixel_quality.has_value()&&frame.quality_pyramid.has_value()&&frame.actual_milliseconds==frame.frame.milliseconds,
                         "All-frame native quality and timestamp");
                     ++all_count;
                 }

@@ -4,7 +4,7 @@
 #include <algorithm>
 namespace media {
 std::vector<VideoSample> parse_video_samples(std::span<const std::byte> payload,unsigned period,unsigned first,bool full_geometry){
-    const auto stride=full_geometry?video_geometry_sample_wire_bytes:video_sample_wire_bytes;
+    const auto stride=period==video_all_frames_period?video_all_frames_wire_bytes:full_geometry?video_geometry_sample_wire_bytes:video_sample_wire_bytes;
     if(!video_period_supported(period)&&(period!=video_all_frames_period||full_geometry))throw std::invalid_argument("Unsupported video sample period");
     if(payload.size()<4)throw std::invalid_argument("Missing video sample count");
     const auto count=wire_read(payload,0);
@@ -85,7 +85,24 @@ std::vector<VideoSample> parse_video_samples(std::span<const std::byte> payload,
                 throw std::invalid_argument("Unexpected geometry padding");
             local_detail::validate(geometry);sample.geometry=std::move(geometry);
         }
-        if(period==video_all_frames_period&&!sample.pixel_quality)throw std::invalid_argument("Missing all-frame quality evidence");
+        if(period==video_all_frames_period){
+            if(!sample.pixel_quality)throw std::invalid_argument("Missing all-frame quality evidence");
+            QualityPyramid pyramid{};
+            for(unsigned k=0;k<2;++k){
+                const auto offset=video_sample_wire_bytes+k*28;
+                const auto get=[&](unsigned i,double maximum){
+                    const auto value=wire_read(item,offset+4*i)/1000000.;
+                    if(value>maximum)throw std::invalid_argument("Invalid pyramid quality metric");
+                    return value;
+                };
+                auto& p=pyramid[k];
+                p={get(0,1),get(1,1),get(2,1),get(3,1),get(4,1),get(5,2),wire_read(item,offset+24)};
+                const auto factor=2u<<k;
+                if(p.noise_samples>static_cast<std::uint64_t>((w+factor-1)/factor)*((h+factor-1)/factor)||
+                   (!p.blur_support&&p.blur))throw std::invalid_argument("Invalid pyramid quality support");
+            }
+            sample.quality_pyramid=pyramid;
+        }
         sample.has_detail=true;
         result.push_back(sample);last=actual;
     }

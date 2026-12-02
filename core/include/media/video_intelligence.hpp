@@ -27,6 +27,8 @@ inline constexpr std::size_t video_geometry_point_bytes=76;
 inline constexpr std::size_t video_geometry_offset=video_sample_wire_bytes;
 inline constexpr std::size_t video_geometry_sample_wire_bytes=video_geometry_offset+4+video_geometry_point_limit*video_geometry_point_bytes;
 static_assert(4+video_sample_limit*video_geometry_sample_wire_bytes<=bmp_ipc_limit);
+inline constexpr std::size_t video_all_frames_wire_bytes=video_sample_wire_bytes+2*28;
+static_assert(4+video_sample_limit*video_all_frames_wire_bytes<=bmp_ipc_limit);
 inline constexpr std::size_t video_request_bytes=36;
 struct VideoSample {
     FrameSignature frame; // nominal uniform sample grid
@@ -37,6 +39,7 @@ struct VideoSample {
     unsigned color_profile{}; // 0 SDR8, 1 P010 SDR, 2 P010 PQ, 3 P010 HLG
     std::optional<PixelQuality> pixel_quality{};
     std::optional<LocalFeatures> geometry{};
+    std::optional<QualityPyramid> quality_pyramid{};
 };
 struct VideoObservation {
     FileIdentity identity;

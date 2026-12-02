@@ -58,7 +58,7 @@ public:
             for(auto gap:gaps_)if(gap>1.5*out.median_interval_ms){
                 ++out.long_gap_candidates;
                 const auto slots=std::llround(gap/out.median_interval_ms);
-                if(slots>1&&std::abs(gap-slots*out.median_interval_ms)<=tolerance)
+                if(slots>1&&std::abs(static_cast<double>(gap)-static_cast<double>(slots)*out.median_interval_ms)<=tolerance)
                     out.missing_nominal_slots+=static_cast<std::size_t>(slots-1);
             }
         }

@@ -162,6 +162,12 @@ int main(){
             require(point&&point->actual_ms==timestamp&&point->nominal_ms==timestamp,"All-frame timestamp parity");
             cadence_test.append(timestamp,i==3||i==4?1.:.8);
         }
+        const auto flat_pyramid=media::analyze_quality_pyramid(65,63,[](unsigned,unsigned){return .4;});
+        const auto checker_pyramid=media::analyze_quality_pyramid(65,63,[](unsigned x,unsigned y){
+            return ((x/4+y/4)&1u)?.8:.2;
+        });
+        require(flat_pyramid[0].edge==0&&flat_pyramid[1].edge==0&&
+            checker_pyramid[0].edge>0&&checker_pyramid[1].edge>0,"Native odd-extent quality pyramid");
         const auto timing=cadence_test.finish();
         require(timing.frames==12&&timing.regular_cadence_supported&&timing.nominal_fps==25&&
             timing.long_gap_candidates==1&&timing.missing_nominal_slots==2&&timing.bracketed_hold_runs==1,

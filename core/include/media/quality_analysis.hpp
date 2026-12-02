@@ -59,6 +59,49 @@ inline PixelQuality analyze_pixels(RgbView image,std::stop_token stop={}){
             29.*std::to_integer<unsigned>(image.pixels[i+2]))/(256*255);
     },stop);
 }
+// Native visible-pixel area pyramid. Reduced scales are independent
+// measurements, not resized 32x32 thumbnails. Preserve odd edge blocks.
+struct ScaleDiagnostics {
+    double blur{},blur_support{},noise{},weak_grid{},ringing{},edge{};
+    std::uint64_t noise_samples{};
+};
+using QualityPyramid=std::array<ScaleDiagnostics,2>;
+template<class Sample> inline QualityPyramid analyze_quality_pyramid(unsigned w,unsigned h,Sample at,std::stop_token stop={}){
+    if(!w||!h||w>8192||h>8192)throw std::invalid_argument("Invalid quality pyramid extent");
+    QualityPyramid result{};
+    for(unsigned k=0;k<2;++k){
+        const auto factor=2u<<k,nw=(w+factor-1)/factor,nh=(h+factor-1)/factor;
+        std::vector<float> plane(static_cast<std::size_t>(nw)*nh);
+        for(unsigned y=0;y<nh;++y){
+            if(stop.stop_requested())throw Cancelled{};
+            for(unsigned x=0;x<nw;++x){
+                const auto x1=std::min(w,(x+1)*factor),y1=std::min(h,(y+1)*factor);
+                double sum{};unsigned count{};
+                for(unsigned yy=y*factor;yy<y1;++yy)for(unsigned xx=x*factor;xx<x1;++xx){
+                    const double value=at(xx,yy);
+                    if(!std::isfinite(value)||value<0||value>1)throw std::invalid_argument("Invalid pyramid pixel");
+                    sum+=value;++count;
+                }
+                plane[static_cast<std::size_t>(y)*nw+x]=static_cast<float>(sum/count);
+            }
+        }
+        const auto q=quality_detail::analyze(nw,nh,[&](unsigned x,unsigned y){
+            return static_cast<double>(plane[static_cast<std::size_t>(y)*nw+x]);
+        },stop);
+        const auto& p=q.perceptual;
+        result[k]={p.blur,p.blur_support,p.noise_mad,p.weak_grid,p.ringing,q.edge_energy,p.noise_samples};
+    }
+    return result;
+}
+inline QualityPyramid analyze_image_pyramid(RgbView image,std::stop_token stop={}){
+    if(static_cast<std::uint64_t>(image.width)*image.height*3!=image.pixels.size()||image.pixels.size()>bmp_ipc_limit)
+        throw std::invalid_argument("Invalid RGB pyramid extent");
+    return analyze_quality_pyramid(image.width,image.height,[&](unsigned x,unsigned y){
+        const auto i=(static_cast<std::size_t>(y)*image.width+x)*3;
+        return (77.*std::to_integer<unsigned>(image.pixels[i])+150.*std::to_integer<unsigned>(image.pixels[i+1])+
+            29.*std::to_integer<unsigned>(image.pixels[i+2]))/(256*255);
+    },stop);
+}
 inline PixelQuality analyze_thumbnail(const ImageDetail& detail){
     return quality_detail::analyze(32,32,[&](unsigned x,unsigned y){return static_cast<double>(detail.luma[y*32+x]);},{});
 }
