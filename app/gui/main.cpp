@@ -1,0 +1,204 @@
+#include <QtWidgets>
+#include <QtSql>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QProcess>
+#include <QCloseEvent>
+#include <functional>
+
+class Window final : public QMainWindow {
+    QWidget* panel_=new QWidget;
+    QFormLayout* form_=new QFormLayout;
+    QLineEdit *python_=new QLineEdit,*repo_=new QLineEdit,*bin_=new QLineEdit,
+        *workspace_=new QLineEdit,*library_=new QLineEdit,*model_=new QLineEdit,
+        *sha_=new QLineEdit,*quarantine_=new QLineEdit,*count_=new QLineEdit("0"),
+        *tip_=new QLineEdit(QString(64,'0'));
+    QTreeWidget* groups_=new QTreeWidget;
+    QPlainTextEdit* log_=new QPlainTextEdit;
+    QProcess process_;
+    QByteArray output_;
+    QString database_;
+    std::function<void(const QByteArray&)> completed_;
+    bool output_overflow_{};
+    static QString path(QLineEdit* e){return QDir::cleanPath(e->text().trimmed());}
+    QString exe(const QString& name)const{return QDir(path(bin_)).filePath(name+".exe");}
+    void append(const QString& value){log_->appendPlainText(value);}
+    void field(const QString& title,QLineEdit* edit,bool directory){
+        auto* row=new QWidget;auto* layout=new QHBoxLayout(row);
+        layout->setContentsMargins(0,0,0,0);layout->addWidget(edit);
+        auto* browse=new QPushButton("Browse");layout->addWidget(browse);
+        connect(browse,&QPushButton::clicked,this,[this,edit,directory]{
+            const auto selected=directory?QFileDialog::getExistingDirectory(this,"Select directory",edit->text()):
+                QFileDialog::getOpenFileName(this,"Select file",edit->text());
+            if(!selected.isEmpty())edit->setText(selected);
+        });
+        form_->addRow(title,row);
+    }
+    bool config()const{
+        for(auto* e:{python_,repo_,bin_,workspace_,library_,model_})if(e->text().trimmed().isEmpty())return false;
+        return QFileInfo(path(python_)).isFile()&&QFileInfo(path(model_)).isFile()&&
+            QFileInfo(path(repo_)).isDir()&&QFileInfo(path(bin_)).isDir()&&QFileInfo(path(library_)).isDir()&&
+            QRegularExpression("^[0-9a-f]{64}$").match(sha_->text()).hasMatch();
+    }
+    void start(const QString& program,const QStringList& args,std::function<void(const QByteArray&)> done){
+        if(process_.state()!=QProcess::NotRunning)return;
+        output_.clear();output_overflow_=false;completed_=std::move(done);panel_->setEnabled(false);
+        append("Running "+program);
+        process_.setProgram(program);process_.setArguments(args);process_.start();
+    }
+    static QJsonObject json(const QByteArray& bytes){
+        QJsonParseError error{};const auto doc=QJsonDocument::fromJson(bytes,&error);
+        if(error.error!=QJsonParseError::NoError||!doc.isObject())return {};
+        return doc.object();
+    }
+    void load_groups(){
+        groups_->clear();
+        const QString name="review-"+QUuid::createUuid().toString(QUuid::WithoutBraces);
+        {
+            auto db=QSqlDatabase::addDatabase("QSQLITE",name);
+            db.setConnectOptions("QSQLITE_OPEN_READONLY");db.setDatabaseName(database_);
+            if(!db.open())append("Cannot open review evidence: "+db.lastError().text());
+            else{
+                QSqlQuery status(db);
+                if(!status.exec("SELECT value FROM metadata WHERE key='status'")||!status.next()||status.value(0).toString()!="complete")
+                    append("Incomplete report: no archive selections enabled");
+                else{
+                    QSqlQuery query(db);
+                    if(!query.exec("SELECT g.category,g.representative,f.path,k.path FROM grouped g JOIN file f ON f.id=g.member JOIN file k ON k.id=g.representative WHERE g.member<>g.representative ORDER BY g.category,g.representative,g.member LIMIT 5001"))
+                        append(query.lastError().text());
+                    else{
+                        int n{};
+                        while(query.next()){
+                            if(n++==5000){append("Showing first 5,000 review entries only; database retains the rest.");break;}
+                            auto* row=new QTreeWidgetItem(groups_,QStringList{query.value(0).toString(),query.value(1).toString(),
+                                query.value(2).toString(),query.value(3).toString()});
+                            row->setData(0,Qt::UserRole,QDir(path(library_)).filePath(query.value(2).toString()));
+                            row->setData(1,Qt::UserRole,QDir(path(library_)).filePath(query.value(3).toString()));
+                        }
+                        append("Review entries loaded. Select an exact or near row; no automatic deletion.");
+                    }
+                }
+                db.close();
+            }
+        }
+        QSqlDatabase::removeDatabase(name);
+    }
+    bool anchor()const{
+        bool ok{};static_cast<void>(count_->text().toULongLong(&ok));
+        return ok&&QRegularExpression("^[0-9a-f]{64}$").match(tip_->text()).hasMatch();
+    }
+    void update_anchor(const QByteArray& bytes){
+        const auto data=json(bytes);
+        if(!data.value("enrolled").toBool()||!data.contains("anchor_count")||!data.contains("anchor_tip")){
+            append("Receipt enrollment not confirmed. Reconcile before retry.");return;
+        }
+        count_->setText(QString::number(data.value("anchor_count").toInteger()));
+        tip_->setText(data.value("anchor_tip").toString());
+        append("Retain anchor independently: "+count_->text()+" "+tip_->text());
+    }
+public:
+    Window(){
+        setWindowTitle("MediaIntelligence - review workspace");resize(1140,850);
+        auto* root=new QVBoxLayout(panel_);
+        auto* heading=new QLabel("MediaIntelligence | CPU media review");
+        heading->setStyleSheet("font-size:22px;font-weight:600;padding:8px 0;");root->addWidget(heading);
+        root->addLayout(form_);
+        field("Python executable",python_,false);field("Repository",repo_,true);field("Release binaries",bin_,true);
+        field("Private workspace",workspace_,true);field("Media library",library_,true);field("Primary ONNX",model_,false);
+        form_->addRow("Trusted model SHA-256",sha_);field("Private quarantine",quarantine_,true);
+        form_->addRow("History anchor count",count_);form_->addRow("History anchor tip",tip_);
+        auto* actions=new QHBoxLayout;root->addLayout(actions);
+        auto* init=new QPushButton("Initialize workspace");actions->addWidget(init);
+        auto* scan=new QPushButton("Scan and review");actions->addWidget(scan);
+        auto* archive=new QPushButton("Review selected archive");actions->addWidget(archive);
+        auto* undo=new QPushButton("Undo recorded archive");actions->addWidget(undo);
+        groups_->setHeaderLabels({"Category","Group","Archive candidate","Keeper"});
+        groups_->setSelectionMode(QAbstractItemView::SingleSelection);
+        groups_->header()->setSectionResizeMode(QHeaderView::ResizeToContents);
+        root->addWidget(groups_,3);log_->setReadOnly(true);log_->setMaximumBlockCount(2000);root->addWidget(log_,1);
+        setCentralWidget(panel_);
+        connect(&process_,&QProcess::readyReadStandardOutput,this,[this]{
+            const auto bytes=process_.readAllStandardOutput();
+            if(output_.size()+bytes.size()>16*1024*1024){output_overflow_=true;process_.kill();return;}
+            output_+=bytes;
+        });
+        connect(&process_,&QProcess::readyReadStandardError,this,[this]{
+            append(QString::fromUtf8(process_.readAllStandardError()));
+        });
+        connect(&process_,&QProcess::errorOccurred,this,[this](QProcess::ProcessError error){
+            append(process_.errorString());
+            if(error==QProcess::FailedToStart){completed_={};panel_->setEnabled(true);}
+        });
+        connect(&process_,qOverload<int,QProcess::ExitStatus>(&QProcess::finished),this,[this](int code,QProcess::ExitStatus status){
+            output_+=process_.readAllStandardOutput();
+            panel_->setEnabled(true);auto done=std::move(completed_);completed_={};
+            if(code!=0||status!=QProcess::NormalExit||output_overflow_){
+                append("Task failed or output limit exceeded; no automatic replay. Exit "+QString::number(code));return;
+            }
+            append(QString::fromUtf8(output_.left(8192)));
+            if(done)done(output_);
+        });
+        connect(init,&QPushButton::clicked,this,[this]{
+            if(workspace_->text().trimmed().isEmpty()||bin_->text().trimmed().isEmpty())return;
+            start(exe("media_cli"),{"workspace-init",path(workspace_)},{});
+        });
+        connect(scan,&QPushButton::clicked,this,[this]{
+            if(!config()){QMessageBox::warning(this,"Configuration","Set paths and trusted model digest.");return;}
+            const auto out=QFileDialog::getSaveFileName(this,"New review database",{},"SQLite (*.sqlite)");
+            if(out.isEmpty()||QFileInfo::exists(out))return;
+            groups_->clear();database_=out;
+            const auto script=QDir(path(repo_)).filePath("tools/scale_library_review.py");
+            start(path(python_),{script,"--cli",exe("media_cli"),"--review",exe("media_library_review"),
+                "--image-worker",exe("media_bmp_worker"),"--video-worker",exe("media_video_worker"),
+                "--workspace",path(workspace_),"--library",path(library_),"--model",path(model_),
+                "--model-sha256",sha_->text(),"--output",out,"--mode","sparse"},
+                [this](const QByteArray& b){if(json(b).value("complete").toBool())load_groups();});
+        });
+        connect(archive,&QPushButton::clicked,this,[this]{
+            auto* item=groups_->currentItem();
+            if(!item||!anchor()||quarantine_->text().trimmed().isEmpty())return;
+            const auto src=item->data(0,Qt::UserRole).toString(),keep=item->data(1,Qt::UserRole).toString();
+            const auto mode=item->text(0)=="exact"?QString("exact"):QString("visual-review");
+            const auto id=QUuid::createUuid().toString(QUuid::Id128).toLower();
+            const QStringList common{path(workspace_),src,keep,path(quarantine_),id,mode};
+            start(exe("media_archive_review"),QStringList{"preview"}+common,
+                [this,common,id,src,keep,mode](const QByteArray& b){
+                    const auto approval=json(b).value("approval_sha256").toString();
+                    if(approval.size()!=64)return;
+                    const auto message="Move to private quarantine (reversible).\nCandidate: "+src+"\nKeeper: "+keep+
+                        "\nMode: "+mode+"\nApproval: "+approval+"\nRequest ID: "+id+
+                        "\nConfirm only after reviewing both files. No permanent deletion.";
+                    if(QMessageBox::question(this,"Explicit archive approval",message,QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes)return;
+                    start(exe("media_archive_review"),QStringList{"apply"}+common+QStringList{approval,count_->text(),tip_->text()},
+                        [this,id](const QByteArray& r){update_anchor(r);append("Archive request ID: "+id);groups_->clear();});
+                });
+        });
+        connect(undo,&QPushButton::clicked,this,[this]{
+            if(!anchor())return;
+            bool ok{};const auto prior=QInputDialog::getText(this,"Undo","Completed archive request ID",QLineEdit::Normal,{},&ok);
+            if(!ok||!QRegularExpression("^[0-9a-f]{32}$").match(prior).hasMatch())return;
+            const auto id=QUuid::createUuid().toString(QUuid::Id128).toLower();
+            const auto ws=path(workspace_);
+            start(exe("media_archive_review"),{"undo-preview",ws,prior,id},[this,ws,prior,id](const QByteArray& b){
+                const auto sha=json(b).value("journal_sha256").toString();if(sha.size()!=64)return;
+                if(QMessageBox::question(this,"Approve undo","Restore archived source using verified journal "+sha+"?",
+                    QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes)return;
+                start(exe("media_archive_review"),{"undo",ws,prior,id,sha,count_->text(),tip_->text()},
+                    [this](const QByteArray& r){update_anchor(r);groups_->clear();});
+            });
+        });
+    }
+protected:
+    void closeEvent(QCloseEvent* event)override{
+        if(process_.state()!=QProcess::NotRunning){
+            append("Active task: close is disabled until completion; do not interrupt a mutation.");
+            event->ignore();return;
+        }
+        QMainWindow::closeEvent(event);
+    }
+};
+int main(int argc,char** argv){
+    QApplication app(argc,argv);Window window;window.show();
+    if(app.arguments().contains("--smoke"))QTimer::singleShot(0,&app,&QApplication::quit);
+    return app.exec();
+}
