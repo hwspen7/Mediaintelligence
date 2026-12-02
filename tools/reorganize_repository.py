@@ -46,6 +46,10 @@ def resolve(n):
     if n in mods:return mods[n]
     if n.split(".")[0] in {"common","feature","service","util"}:return "legacy."+n
     return n
+def resolve_mock(n):
+    for key in sorted(mods,key=len,reverse=True):
+        if n==key or n.startswith(key+"."):return mods[key]+n[len(key):]
+    return resolve(n)
 def rewrite_imports(s,p):
     tree=ast.parse(s,filename=p)
     lines=s.splitlines(keepends=True);starts=[0]
@@ -78,8 +82,9 @@ def rewrite_imports(s,p):
             f=node.func
             n=f.attr if isinstance(f,ast.Attribute) else f.id if isinstance(f,ast.Name) else ""
             a=node.args[0]
-            if n in {"import_module","__import__"} and isinstance(a,ast.Constant) and isinstance(a.value,str):
-                target=resolve(a.value)
+            mock_call=n=="patch" or (isinstance(f,ast.Attribute) and isinstance(f.value,ast.Name) and f.value.id=="patch" and n in {"multiple","dict"})
+            if (n in {"import_module","__import__"} or mock_call) and isinstance(a,ast.Constant) and isinstance(a.value,str):
+                target=resolve_mock(a.value) if mock_call else resolve(a.value)
                 if target!=a.value:replace(a,repr(target))
     for a,b,v in sorted(edits,reverse=True):s=s[:a]+v+s[b:]
     return s
@@ -166,6 +171,13 @@ for p in sorted(actual):
                 if m.startswith(("tools.","legacy.","tests.python.")):
                     q=root/m.replace(".","/")
                     if not (q.with_suffix(".py").is_file() or q.is_dir()):errors.append((p,node.lineno,m))
+            if isinstance(node,ast.Call) and node.args:
+                f=node.func
+                name=f.attr if isinstance(f,ast.Attribute) else f.id if isinstance(f,ast.Name) else ""
+                arg=node.args[0]
+                mock_call=name=="patch" or (isinstance(f,ast.Attribute) and isinstance(f.value,ast.Name) and f.value.id=="patch" and name in {"multiple","dict"})
+                if mock_call and isinstance(arg,ast.Constant) and isinstance(arg.value,str):
+                    if resolve_mock(arg.value)!=arg.value:errors.append((p,node.lineno,"stale mock target",arg.value))
         if re.search(r"(['\"])tools\1\s*/",s):errors.append((p,"unresolved split tool path"))
 if errors:raise RuntimeError("\n".join(map(str,errors)))
 print("Layout and static references PASS:",len(actual),"tracked files;",sum(p!=v for p,v in moves.items()),"moves")
