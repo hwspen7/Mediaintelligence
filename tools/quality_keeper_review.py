@@ -67,6 +67,7 @@ def main():
     for name in ("database","workspace","cli","image-worker","video-worker","output"):
         p.add_argument("--"+name,type=Path,required=True)
     p.add_argument("--max-files",type=int,default=1000)
+    p.add_argument("--trusted-image-version-review",action="store_true",help="Additional conservative full-field image evidence; can veto a recommendation")
     p.add_argument("--calibration",type=Path)
     p.add_argument("--calibration-sha256")
     for name in ("mos-model","joint-metadata","reference-evidence"):
@@ -159,8 +160,20 @@ def main():
                 best=next(x for x in rows if x["id"]==winner)
                 confidence=[{"against":x["id"],**preference_evidence(best["quality"],x["quality"],model,media)}
                             for x in rows if x is not best]
+            version_evidence=None
+            if media=="image" and a.trusted_image_version_review:
+                from image_precision_review import read_image
+                from image_version_review import select_group
+                if len(rows)<=16:
+                    version_evidence=select_group([read_image(root/x["path"]) for x in rows])
+                    preferred=version_evidence["preferred_index"]
+                    if preferred is None or rows[preferred]["id"]!=winner:
+                        winner=None
+                else:
+                    version_evidence={"status":"group_budget_exceeded"};winner=None
+                scope+="_full_field_and_quality_veto"
             results.append({"representative":rep,"suggested_keeper":winner,"members":rows,"pair_margin_evidence":confidence,
-                            "recommendation_scope":scope,"joint_pair_evidence":joint})
+                            "recommendation_scope":scope,"joint_pair_evidence":joint,"image_version_evidence":version_evidence})
         for group in results:
             for row in group["members"]:
                 require(digest(root/row["path"])==row["sha256"],"Media changed before publication")
