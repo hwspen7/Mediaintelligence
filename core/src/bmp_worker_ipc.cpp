@@ -4,6 +4,7 @@
 #include "media/private_workspace.hpp"
 #include "media/path_policy.hpp"
 #include <algorithm>
+#include <iterator>
 #include <mutex>
 #include <stdexcept>
 #include <system_error>
