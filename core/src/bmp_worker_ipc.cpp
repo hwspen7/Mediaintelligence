@@ -391,9 +391,12 @@ DecodedImage decode_bmp_in_worker(const std::filesystem::path& executable,
     frame.erase(frame.begin(),frame.begin()+8);
     return {{w,h,bytes},std::move(frame)};
 }
-VideoObservation observe_video(const std::filesystem::path& worker,const ArtifactExpectation& artifact,
+namespace {
+VideoPage video_page_impl(const std::filesystem::path& worker,const ArtifactExpectation& artifact,
     const std::filesystem::path& workspace,const std::filesystem::path& source,unsigned period,
-    WorkerLimits limits,std::stop_token stop){
+    unsigned first,unsigned count,bool paged,WorkerLimits limits,std::stop_token stop){
+    if(!count||count>video_sample_limit||first>=video_timeline_limit||count>video_timeline_limit-first)
+        throw std::invalid_argument("Invalid page extent");
     if(!video_period_supported(period))throw std::invalid_argument("Unsupported video sample period");
     if(stop.stop_requested())throw Cancelled{};
 #ifdef _WIN32
@@ -403,21 +406,56 @@ VideoObservation observe_video(const std::filesystem::path& worker,const Artifac
     Handle held{reinterpret_cast<HANDLE>(reader.duplicate_worker_read_handle())};
     const auto value=static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(held.value));
     std::array<std::byte,video_request_bytes> request{};
-    wire_write(request,0,period);wire_write(request,4,static_cast<std::uint32_t>(video_sample_limit));
+    wire_write(request,0,period);wire_write(request,4,count);
     wire_write(request,8,static_cast<std::uint32_t>(value));
     wire_write(request,12,static_cast<std::uint32_t>(value>>32));
     wire_write(request,16,static_cast<std::uint32_t>(before.size));
     wire_write(request,20,static_cast<std::uint32_t>(before.size>>32));
     wire_write(request,24,video_wire_version);
-    const auto payload=exchange_worker(worker,artifact,workspace,request,4+video_sample_limit*video_sample_wire_bytes,
+    wire_write(request,28,first);wire_write(request,32,paged?1u:0u);
+    auto payload=exchange_worker(worker,artifact,workspace,request,4+static_cast<std::size_t>(count)*video_sample_wire_bytes,
         limits,stop,video_request_kind,video_response_kind,reinterpret_cast<std::uintptr_t>(held.value));
     if(reader.identity()!=before)throw std::runtime_error("Video changed during decoding");
     if(stop.stop_requested())throw Cancelled{};
-    return {before,period,parse_video_samples(payload,period)};
+    const auto header=wire_read(payload,0);
+    const bool more=(header&video_more_flag)!=0;
+    const auto actual=header&~video_more_flag;
+    if(actual>count||(more&&(!paged||actual!=count)))throw std::runtime_error("Invalid video page completion");
+    wire_write(payload,0,actual);
+    return {before,parse_video_samples(payload,period,first),more};
 #else
     static_cast<void>(worker);static_cast<void>(artifact);static_cast<void>(workspace);
-    static_cast<void>(source);static_cast<void>(limits);
+    static_cast<void>(source);static_cast<void>(limits);static_cast<void>(paged);
     throw std::runtime_error("Native video decoding requires Windows");
 #endif
+}
+}
+VideoObservation observe_video(const std::filesystem::path& worker,const ArtifactExpectation& artifact,
+    const std::filesystem::path& workspace,const std::filesystem::path& source,unsigned period,
+    WorkerLimits limits,std::stop_token stop){
+    auto page=video_page_impl(worker,artifact,workspace,source,period,0,static_cast<unsigned>(video_sample_limit),false,limits,stop);
+    return {page.identity,period,std::move(page.samples)};
+}
+VideoPage observe_video_page(const std::filesystem::path& worker,const ArtifactExpectation& artifact,
+    const std::filesystem::path& workspace,const std::filesystem::path& source,unsigned period,
+    unsigned first,unsigned count,WorkerLimits limits,std::stop_token stop){
+    return video_page_impl(worker,artifact,workspace,source,period,first,count,true,limits,stop);
+}
+VideoObservation observe_video_paged(const std::filesystem::path& worker,const ArtifactExpectation& artifact,
+    const std::filesystem::path& workspace,const std::filesystem::path& source,unsigned period,
+    unsigned total_budget,WorkerLimits limits,std::stop_token stop){
+    if(!total_budget||total_budget>video_timeline_limit)throw std::invalid_argument("Invalid timeline budget");
+    VideoObservation result{FileReader(source).identity(),period,{}};
+    for(;;){
+        if(stop.stop_requested())throw Cancelled{};
+        const auto first=static_cast<unsigned>(result.samples.size());
+        const auto count=std::min(static_cast<unsigned>(video_sample_limit),total_budget-first);
+        auto page=observe_video_page(worker,artifact,workspace,source,period,first,count,limits,stop);
+        if(page.identity!=result.identity||(!result.samples.empty()&&page.samples.front().actual_milliseconds<=result.samples.back().actual_milliseconds))
+            throw std::runtime_error("Video page identity or timeline changed");
+        result.samples.insert(result.samples.end(),std::make_move_iterator(page.samples.begin()),std::make_move_iterator(page.samples.end()));
+        if(!page.more)return result;
+        if(result.samples.size()==total_budget)throw std::runtime_error("Timeline budget exhausted before end of stream");
+    }
 }
 }
