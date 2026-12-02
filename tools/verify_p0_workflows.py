@@ -22,6 +22,7 @@ from verify_cpu_inference import load_model
 from verify_native_onnx import Pooled
 from verify_library_review import fixture_library
 from scale_library_review import digest, require, run, FULL
+from qualification_cleanup import cleanup_fixture
 
 def invoke(exe,args,expected=True):
     result=subprocess.run([str(exe),*map(str,args)],capture_output=True,timeout=180)
@@ -195,7 +196,7 @@ def main():
         print("Running mixed-library gate",flush=True)
         report["mixed_library"]=native_fixture(a,base,path,cli,review,iw,vw,archive)
         try:
-            shutil.rmtree(base)
+            cleanup_fixture(base,a.scratch)
             report["fixture_cleanup"]="complete"
         except OSError as cleanup_error:
             report["fixture_cleanup"]="retained"

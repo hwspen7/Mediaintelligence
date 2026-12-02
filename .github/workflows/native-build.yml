@@ -98,8 +98,13 @@ jobs:
       - name: Native process tree and package publication contracts
         run: |
           python tools/test_qualification_dependencies.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python tools/test_system_job.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python tools/test_release_package.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python tools/test_qualification_cleanup.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
   quality-math:
     runs-on: ubuntu-latest
     timeout-minutes: 10
