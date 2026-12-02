@@ -13,6 +13,7 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import time
 
 import torch
 from verify_cpu_inference import load_model
@@ -136,11 +137,20 @@ def main():
     p.add_argument("--dataset",type=Path)
     p.add_argument("--pairs",type=Path)
     p.add_argument("--provenance")
+    p.add_argument("--scale-dataset",type=Path,help="Separate authorized mixed-media scale library")
+    p.add_argument("--require-release",action="store_true")
+    p.add_argument("--skip-baseline",action="store_true",help="Run P0 fixture only; cannot produce release pass")
     a=p.parse_args()
     if os.name!="nt":p.error("Windows native qualification required")
     for field in ("build","repo","scratch","ffmpeg"):
         setattr(a,field,getattr(a,field).resolve(strict=True))
     a.output=a.output.resolve()
+    if a.require_release and (not a.dataset or not a.scale_dataset or a.skip_baseline):
+        p.error("Release gate requires independent corpus, scale dataset and baseline regression")
+    if a.scale_dataset:
+        a.scale_dataset=a.scale_dataset.resolve(strict=True)
+        require(not a.output.is_relative_to(a.scale_dataset) and not a.scratch.is_relative_to(a.scale_dataset),
+                "Scale evidence must remain outside library")
     require(not a.output.exists(),"Evidence already exists")
     require(not any((a.dataset,a.pairs,a.provenance)) or all((a.dataset,a.pairs,a.provenance)),"All corpus arguments required")
     if a.dataset:
@@ -152,7 +162,7 @@ def main():
     cli,review,iw,vw,archive=(exe/x for x in ("media_cli.exe","media_library_review.exe","media_bmp_worker.exe",
                                                "media_video_worker.exe","media_archive_review.exe"))
     report={"fixture_passed":False,"p0_release_passed":False,"corpus":{"status":"not_run"},
-            "production_scale":{"status":"not_run"}}
+            "production_scale":{"status":"not_run"},"baseline":{"status":"not_run"}}
     evidence=a.output.with_suffix(".evidence")
     evidence.mkdir()
     try:
@@ -170,6 +180,13 @@ def main():
             report["archive"]=archive_gate(archive,cli,base)
             report["mixed_library"]=native_fixture(a,base,path,cli,review,iw,vw,archive)
         report["fixture_passed"]=True
+        if not a.skip_baseline:
+            baseline=evidence/"baseline.json"
+            subprocess.run([sys.executable,str(a.repo/"tools/qualify_remaining_algorithms.py"),
+                "--build",str(a.build),"--repo",str(a.repo),"--scratch",str(a.scratch),
+                "--ffmpeg",str(a.ffmpeg),"--output",str(baseline)],check=True,timeout=21600)
+            report["baseline"]=json.loads(baseline.read_text(encoding="utf-8"))
+            require(report["baseline"]["fixture_passed"],"Baseline regression gate failed")
         if a.dataset:
             ws=evidence/"corpus-workspace"
             run(cli,["workspace-init",ws])
@@ -184,6 +201,27 @@ def main():
                 "--provenance",a.provenance,"--output",str(corpus_report)],timeout=3600)
             report["corpus"]=json.loads(corpus_report.read_text(encoding="utf-8")) if corpus_report.exists() else {"status":"failed"}
             require(result.returncode==0 and report["corpus"].get("passed"),"Independent P0 precision gates failed")
+        if a.scale_dataset:
+            ws=evidence/"scale-workspace"
+            run(cli,["workspace-init",ws])
+            database=evidence/"scale.sqlite"
+            command=[sys.executable,a.repo/"tools/scale_library_review.py","--cli",cli,"--review",review,
+                     "--image-worker",iw,"--video-worker",vw,"--workspace",ws,"--library",a.scale_dataset,
+                     "--model",path,"--model-sha256",digest(path),"--output",database,"--mode","sparse"]
+            start=time.monotonic()
+            summary=json.loads(run(command[0],command[1:],86400))
+            elapsed=time.monotonic()-start
+            with sqlite3.connect(database) as db:
+                counts=dict(db.execute("SELECT media,count(*) FROM file GROUP BY media"))
+            # Provisional 10k mixed-media acceptance gate, not a million-file
+            # or minimum-throughput claim. Actual time is always reported.
+            ok=summary["complete"] and summary["files"]>=10000 and all(counts.get(k,0)>=1000 for k in ("image","video"))
+            report["production_scale"]={"passed":ok,"counts":counts,"seconds":elapsed,
+                "files_per_second":summary["files"]/max(elapsed,1e-6),"summary":summary}
+            require(ok,"Mixed production scale gate failed")
+        report["p0_release_passed"]=bool(report["fixture_passed"] and report["baseline"].get("fixture_passed") is True and
+            report["corpus"].get("passed") is True and report["production_scale"].get("passed") is True)
+        if a.require_release:require(report["p0_release_passed"],"P0 release gates incomplete")
     finally:
         with a.output.open("x",encoding="utf-8") as stream:
             json.dump(report,stream,indent=2,allow_nan=False)
