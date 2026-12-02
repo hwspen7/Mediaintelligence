@@ -173,6 +173,27 @@ def main():
         require(len(warped["segments"])==1 and warped["segments"][0]["matched"]==len(selected) and
                 warped["right_coverage"]==1,"Encoded variable-speed oracle")
         report["variable_speed"]=warped;save()
+        print("Running multi-edit and cross-rate fixtures",flush=True)
+        sequence=[frames[j] for start in (84,72,60,48,36,24,12,0) for j in range(start,start+6)]
+        edited_raw=base/"multi-edit.rgb";edited_raw.write_bytes(b"".join(sequence))
+        edited=base/"multi-edit.mp4"
+        encode("-f","rawvideo","-pixel_format","rgb24","-video_size","64x64","-framerate","1","-i",edited_raw,
+               "-an","-c:v","libx264","-crf","12","-g","1","-pix_fmt","yuv420p",edited)
+        multi=media("video-variable-review-appcontainer",videos[0],edited)
+        report["multi_edit"]=multi;save()
+        require(not multi["variable_budget_exhausted"] and len(multi["segments"])==8 and
+                sum(x["matched"] for x in multi["segments"])==48 and multi["right_verified_coverage"]==1,
+                "Eight encoded reordered excerpts")
+        extreme_raw=base/"extreme-rate.rgb";extreme_raw.write_bytes(b"".join(frames[j] for j in (5,30,55,80)))
+        extreme=base/"extreme-rate.mp4"
+        encode("-f","rawvideo","-pixel_format","rgb24","-video_size","64x64","-framerate","4","-i",extreme_raw,
+               "-an","-c:v","libx264","-crf","12","-g","1","-pix_fmt","yuv420p",extreme)
+        rate=media("video-cross-rate-review-appcontainer",videos[0],extreme,1000,250)
+        report["cross_rate"]=rate;save()
+        require(not rate["variable_budget_exhausted"] and rate["left_period_ms"]==1000 and rate["right_period_ms"]==250 and
+                len(rate["segments"])==1 and rate["segments"][0]["matched"]==4 and
+                rate["segments"][0]["speed_ratio"]==100 and rate["right_verified_coverage"]==1,
+                "Encoded cross-clock 100x rate oracle")
         print("Running native 10-bit/HDR fixtures",flush=True)
         report["p010"]={}
         for name,trc,matrix,primaries,profile in (("sdr10","bt709","bt709","bt709",1),
@@ -285,6 +306,42 @@ def main():
                          "library":batch,"disk_library":disk_result,"assisted":assisted}
         require(0<=iq["quality"]["block_excess_normalized"]<=1 and 0<=quality["block_excess_normalized"]<=1,
                 "Normalized block diagnostic bounds")
+        require(iq["quality"]["perceptual"]["weak_grid"]==0,"Strong stripe must not be weak block evidence")
+        require(quality["color_profile"]==0 and "p90_blur" in quality["temporal_quality"],"Video temporal quality evidence")
+        print("Running independent reference-quality oracle",flush=True)
+        import numpy as np
+        from skimage import data
+        from skimage.metrics import structural_similarity
+        from PIL import ImageFilter
+        reference=Image.fromarray(data.camera()).convert("RGB")
+        clean=base/"quality-original.png";reference.save(clean)
+        jpeg=base/"quality-compressed.jpg";reference.save(jpeg,quality=8)
+        original_luma=np.asarray(reference.convert("L"),dtype=np.float64)/255
+        known={"identity":reference,"blur":reference.filter(ImageFilter.GaussianBlur(radius=3))}
+        rng=np.random.default_rng(1024)
+        noise=np.clip(np.asarray(reference.convert("L"),dtype=np.float64)+rng.normal(0,10,original_luma.shape),0,255)
+        known["noise"]=Image.fromarray(np.rint(noise).astype(np.uint8)).convert("RGB")
+        # Decode the JPEG independently into lossless PNG for an exact
+        # pixel comparison across WIC/Pillow rather than codec-rounding variance.
+        with Image.open(jpeg) as compressed_image:known["jpeg8"]=compressed_image.convert("RGB")
+        quality_reference={}
+        for kind,variant in known.items():
+            target=base/("quality-"+kind+".png");variant.save(target)
+            common_image=[ws,iw,iw.stat().st_size,digest(iw)]
+            metrics=invoke(cli,["image-reference-quality-appcontainer",*common_image,clean,target])
+            oracle=structural_similarity(original_luma,np.asarray(variant.convert("L"),dtype=np.float64)/255,
+                                         gaussian_weights=True,sigma=1.5,use_sample_covariance=False,data_range=1)
+            measured=invoke(cli,["image-quality-appcontainer",*common_image,target])["quality"]["perceptual"]
+            quality_reference[kind]={"native":metrics,"ssim_oracle":float(oracle),"absolute_error":abs(metrics["ssim"]-oracle),
+                                     "diagnostics":measured}
+            report["quality_reference"]=quality_reference;save()
+            require(abs(metrics["ssim"]-oracle)<=2e-6 and metrics["ms_ssim"] is not None,"SSIM independent Gaussian oracle")
+            if kind=="identity":require(metrics["identical_luma"] and metrics["psnr_db"] is None and metrics["ssim"]>=.999999,"Reference identity")
+            else:require(not metrics["identical_luma"] and metrics["ssim"]<.99,"Perceptual degradation oracle")
+        require(quality_reference["blur"]["diagnostics"]["blur_reblur"]>quality_reference["identity"]["diagnostics"]["blur_reblur"]+.15 and
+                quality_reference["noise"]["diagnostics"]["haar_noise_mad"]>quality_reference["identity"]["diagnostics"]["haar_noise_mad"]+.01 and
+                quality_reference["jpeg8"]["diagnostics"]["weak_grid"]>quality_reference["identity"]["diagnostics"]["weak_grid"]+.05,
+                "Actual photo degradation discrimination")
         report["quality"]={"image":iq,"video":quality};save()
         report["rename"]=rename_gate(cli,archive,base);save()
         print("Running verified copy and rollback",flush=True)
