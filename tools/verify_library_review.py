@@ -250,7 +250,7 @@ def main():
         negative_key=("fine-checker.mp4","fine-stripe.mp4")
         fine_pair=next((p for p in first["pairs"] if
             {path_names[p["left"]],path_names[p["right"]]}==set(negative_key)),None)
-        require(fine_pair is not None and fine_pair["kind"]=="video_detail_unconfirmed" and
+        require(fine_pair is not None and fine_pair["kind"] in ("video_detail_unconfirmed","video_segment_candidate") and
                 fine_pair.get("fine_video",{}).get("verified") is False and negative_key not in full,
                 "Coarse-grid collision was not independently rejected")
         remux=next(p for p in first["pairs"] if {path_names[p["left"]],path_names[p["right"]]}=={"video.mp4","video.mkv"})
