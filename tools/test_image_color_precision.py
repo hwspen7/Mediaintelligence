@@ -1,6 +1,6 @@
 import unittest
 import numpy as np
-from image_color_precision import delta_e00,compare_color,decode
+from image_color_precision import delta_e00,compare_color,decode,read_png16
 class ColorTests(unittest.TestCase):
     def test_reference_delta_e(self):
         # Published CIEDE2000 numerical reference pair.
@@ -16,4 +16,17 @@ class ColorTests(unittest.TestCase):
         self.assertAlmostEqual(float(decode(y,**p)[0,0,1]),92.7,delta=1.)
         with self.assertRaises(ValueError):compare_color(x,y,e,p)
         with self.assertRaises(ValueError):decode(x,"srgb","srgb",10)
+    def test_encoded_16bit_precision(self):
+        import tempfile,cv2
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp)/"rgb16.png"
+            x=np.full((64,64,3),32768,np.uint16);x[0,0]=[32769,32770,32771]
+            self.assertTrue(cv2.imwrite(str(p),x[:,:,::-1]))
+            enc={"space":"rec2020","transfer":"pq","bit_depth":16}
+            y=read_png16(p,enc)
+            self.assertTrue(np.array_equal(x,y))
+            self.assertEqual(compare_color(x,y,enc,enc)["luminance_rmse"],0)
+            changed=x.copy();changed[0,0,1]+=1
+            self.assertGreater(compare_color(x,changed,enc,enc)["luminance_rmse"],0)
 if __name__=="__main__":unittest.main()

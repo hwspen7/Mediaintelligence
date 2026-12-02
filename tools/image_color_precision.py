@@ -69,3 +69,65 @@ def compare_color(a,b,encoding_a,encoding_b):
     return {"pixels":total,"luminance_rmse":float(np.sqrt(sum_luma/total)),"luminance_unit":"cd/m2" if pq_a else "relative",
         "delta_e00_mean":None if pq_a else sum_err/total,"delta_e00_p95_sampled":None if pq_a else float(np.quantile(samples,.95)),
         "physical_display_calibrated":False,"metadata_encoding_assumed_correct":True}
+
+
+def read_png16(path,encoding):
+    """Read actual RGB16 PNG samples without an 8-bit conversion.
+
+    Caller explicitly declares code encoding. Embedded profiles/transfer
+    metadata are not silently overridden; ambiguous tags are refused.
+    Coordinates remain file-order (not EXIF-oriented).
+    """
+    import cv2
+    import struct
+    from PIL import Image
+    from quality_reference_review import digest
+    require(path.stat().st_size<=192*1024**2,"Encoded file budget")
+    identity=digest(path)
+    with path.open("rb") as f:header=f.read(33)
+    require(len(header)==33 and header[:8]==b"\x89PNG\r\n\x1a\n" and header[12:16]==b"IHDR","PNG header")
+    w,h,depth,color,comp,filtering,interlace=struct.unpack(">IIBBBBB",header[16:29])
+    require(0<w*h<=24_000_000 and depth==16 and color==2 and encoding["bit_depth"]==16,"RGB16 PNG required")
+    with Image.open(path) as im:
+        require(im.size==(w,h) and getattr(im,"n_frames",1)==1 and im.getexif().get(274,1)==1,"PNG geometry/orientation")
+        require(not im.info.get("icc_profile") and "chromaticity" not in im.info and
+            "gamma" not in im.info and "srgb" not in im.info and "cicp" not in im.info,
+            "Color-tagged RGB16 requires a separately verified encoding path")
+    # Reject conflicting color metadata, including cICP even if Pillow
+    # does not expose it. Parse bounded PNG chunk headers without payload copies.
+    with path.open("rb") as f:
+        f.seek(8);end=path.stat().st_size;count=0;ended=False
+        while f.tell()+12<=end:
+            raw=f.read(8);n,kind=struct.unpack(">I4s",raw);count+=1
+            require(count<=100000 and f.tell()+n+4<=end,"Malformed PNG chunks")
+            require(kind not in (b"iCCP",b"gAMA",b"cHRM",b"sRGB",b"cICP",b"mDCv",b"cLLi",b"acTL",b"tRNS"),
+                "Unsupported color/animation/transparency metadata")
+            f.seek(n+4,1)
+            if kind==b"IEND":ended=True;break
+        require(ended and f.tell()==end,"Incomplete PNG")
+    x=cv2.imread(str(path),cv2.IMREAD_UNCHANGED)
+    require(x is not None and x.dtype==np.uint16 and x.shape==(h,w,3),"Decoder did not preserve RGB16")
+    require(digest(path)==identity,"PNG changed")
+    return np.ascontiguousarray(x[:,:,::-1])
+
+def main():
+    import argparse,json
+    from pathlib import Path
+    from quality_reference_review import digest
+    p=argparse.ArgumentParser(description=__doc__)
+    for k in ("source","reference","output"):p.add_argument("--"+k,type=Path,required=True)
+    for name in ("source","reference"):
+        p.add_argument("--"+name+"-sha256",required=True)
+        p.add_argument("--"+name+"-space",choices=MATRICES,required=True)
+        p.add_argument("--"+name+"-transfer",choices=("srgb","linear","pq"),required=True)
+    p.add_argument("--trusted-registered-rgb16",action="store_true",required=True)
+    a=p.parse_args();ids=[digest(v) for v in (a.source,a.reference)]
+    require(ids==[a.source_sha256,a.reference_sha256] and not a.output.exists(),"Source identity")
+    ea={"space":a.source_space,"transfer":a.source_transfer,"bit_depth":16}
+    eb={"space":a.reference_space,"transfer":a.reference_transfer,"bit_depth":16}
+    x=read_png16(a.source,ea);y=read_png16(a.reference,eb)
+    e=compare_color(x,y,ea,eb);require(ids==[digest(v) for v in (a.source,a.reference)],"Source changed")
+    e.update(complete=True,input_sha256=ids,source_encoding=ea,reference_encoding=eb,review_only=True,mutation_authorized=False)
+    with a.output.open("x",encoding="utf-8") as f:json.dump(e,f,indent=2,allow_nan=False)
+    print(json.dumps(e))
+if __name__=="__main__":main()
