@@ -187,12 +187,22 @@ def main():
     p.add_argument("--dataset",type=Path)
     p.add_argument("--pairs",type=Path)
     p.add_argument("--provenance")
+    p.add_argument("--ablation",action="store_true",help="Compare primary-only and dual-model on the same independently labeled corpus")
+    p.add_argument("--extra-model",type=Path,help="Trusted exported alternative secondary ONNX model")
+    p.add_argument("--extra-sha256")
+    p.add_argument("--extra-dimensions",type=int,choices=(512,768))
     args=p.parse_args()
     if os.name!="nt":
         p.error("Windows native library review required")
     if any((args.dataset,args.pairs,args.provenance)) and not all((args.dataset,args.pairs,args.provenance)):
         p.error("All corpus options are required together")
     require(not args.output.exists(),"Evidence already exists")
+    if args.ablation and not args.dataset:
+        p.error("--ablation requires an independent corpus")
+    if any((args.extra_model,args.extra_sha256,args.extra_dimensions)) and not all((args.extra_model,args.extra_sha256,args.extra_dimensions)):
+        p.error("All extra model options are required together")
+    if args.extra_model and not args.ablation:
+        p.error("Extra model comparison requires --ablation")
     if args.dataset:
         corpus_root=args.dataset.resolve(strict=True)
         require(not args.scratch.resolve().is_relative_to(corpus_root) and not args.output.resolve().is_relative_to(corpus_root),
@@ -218,8 +228,8 @@ def main():
         artifacts=[identity(p) for p in (args.review,args.cli,args.image_worker,args.video_worker,args.ffmpeg,model_path,second_path)]
         common=[*identity(model_path),576,1,*identity(args.image_worker),*identity(args.video_worker),
                 *identity(second_path),960]
-        def scan(library,workspace):
-            return json.loads(run(args.review,[workspace,library,*common],1800))
+        def scan(library,workspace,selected=common):
+            return json.loads(run(args.review,[workspace,library,*selected],1800))
         library=base/"library"
         fixture_library(library,args.repo,args.ffmpeg)
         workspace=base/"workspace"
@@ -290,6 +300,21 @@ def main():
             result=scan(root,ws)
             report["corpus"]=corpus_gate(result,root,manifest,args.provenance,original)
             report["corpus"]["manifest_sha256"]=label_digest
+            if args.ablation:
+                baseline=base/"primary-only-workspace"
+                run(args.cli,["workspace-init",baseline])
+                primary_result=scan(root,baseline,common[:-4])
+                report["ablation"]={"primary_only":corpus_gate(primary_result,root,manifest,args.provenance,original),
+                                    "dual_mobilenet":report["corpus"]}
+                if args.extra_model:
+                    artifact=identity(args.extra_model.resolve(strict=True))
+                    require(artifact[1]<=128*1024*1024 and artifact[2]==args.extra_sha256,"Extra model identity mismatch")
+                    artifacts.append(artifact)
+                    alternative=base/"alternative-model-workspace"
+                    run(args.cli,["workspace-init",alternative])
+                    other=scan(root,alternative,[*common[:-4],*artifact,args.extra_dimensions])
+                    report["ablation"]["alternative_secondary"]=corpus_gate(other,root,manifest,args.provenance,original)
+                    report["ablation"]["alternative_sha256"]=artifact[2]
             require(digest(args.pairs)==label_digest and all(digest(p)==d for p,d in original.items()),
                     "External corpus or labels changed")
         require(all(p.stat().st_size==size and digest(p)==sha for p,size,sha in artifacts),"Artifact changed")
