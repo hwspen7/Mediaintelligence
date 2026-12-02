@@ -10,7 +10,7 @@ not automatically enabled on arbitrary untrusted media.
 tools/audio_enhancement.py --source <PCM WAV> --source-sha256 <hash>
 --trusted-pcm --output <new WAV> --report <new JSON> [--dc] [--hum 50|60]
 [--harmonics 3] [--noise-interval START END] [--strength 1]
-[--repair-short-clips] [--peak-db -3]
+[--repair-short-clips] [--declick] [--peak-db -3]
 
 Input integer PCM16/24/32 WAV, 8–96 kHz, 1–8 channels, at most 120 seconds
 and 8 million samples across channels. Noise-only interval must be explicit.
@@ -18,7 +18,7 @@ DC and stationary hum subtraction, bounded interpolation of short clipping,
 profile spectral subtraction, shared interchannel mask, sample peak gain.
 Output PCM24, distinct new file, no overwrites. Channel order is retained;
 original codec metadata and multichannel speaker layout are not certified.
-Long clipped plateaus cannot be restored. Explicit hum subtraction can
+Long clipped plateaus cannot be restored. Explicit declick detects isolated single-sample impulses using a local robust residual and neighbor continuity; genuine transients can still be mistaken for defects. Explicit hum subtraction can
 remove wanted musical content at the same frequency. No original detail or
 subjective improvement is asserted. Output and input hashes are recorded.
 

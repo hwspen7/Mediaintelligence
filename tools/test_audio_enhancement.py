@@ -33,6 +33,16 @@ class EnhancementTests(unittest.TestCase):
         with self.assertRaises(ValueError):enhance(x,rate,noise_interval=(0,.01))
         with self.assertRaises(ValueError):enhance(x,rate)
         with self.assertRaises(ValueError):enhance(x*float("nan"),rate,dc=True)
+    def test_isolated_clicks(self):
+        rate=16000;t=np.arange(rate*2)/rate
+        clean=(.1*np.sin(2*np.pi*120*t))[:,None];x=clean.copy()
+        x[1000]=.9;x[12000]=-.9
+        y,e=enhance(x,rate,declick=True)
+        self.assertEqual(e["click_samples_repaired"],2)
+        self.assertLess(np.mean((y-clean)**2),np.mean((x-clean)**2)/100)
+        untouched,info=enhance(clean,rate,declick=True)
+        self.assertEqual(info["click_samples_repaired"],0)
+        self.assertTrue(np.array_equal(untouched,clean))
     def test_loudness_gain_bound(self):
         g,db=loudness_gain({"integrated_lufs":-28.,"true_peak_dbtp":-12.},-20.,-1.)
         self.assertAlmostEqual(db,8.)

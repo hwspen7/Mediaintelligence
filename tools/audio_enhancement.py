@@ -66,6 +66,29 @@ def repair_clipped(x,rate,max_ms=1.):
             count+=hi-lo
     return y,count
 
+def repair_clicks(x,rate,threshold=12.):
+    """Explicit conservative single-sample impulse interpolation.
+
+    Use both surrounding first differences and a local robust residual.
+    A transient is not necessarily damage; no automatic enablement.
+    """
+    from scipy.ndimage import median_filter
+    require(math.isfinite(threshold) and 8<=threshold<=30,"Click threshold policy")
+    y=x.copy();repaired=0
+    width=max(9,2*int(rate*.0005)+1)
+    for ch in range(x.shape[1]):
+        v=x[:,ch];median=median_filter(v,size=width,mode="nearest")
+        residual=np.abs(v-median)
+        scale=1.4826*median_filter(residual,size=width,mode="nearest")
+        indices=np.flatnonzero((residual>threshold*np.maximum(scale,.003))&(residual>.10))
+        for i in indices:
+            if i<2 or i>=len(v)-2:continue
+            local=max(abs(v[i-1]-v[i-2]),abs(v[i+2]-v[i+1]),.003)
+            if (abs(v[i-1]-v[i+1])<=3*local and
+                min(abs(v[i]-v[i-1]),abs(v[i]-v[i+1]))>threshold*local):
+                y[i,ch]=(v[i-1]+v[i+1])/2;repaired+=1
+    return y,repaired
+
 def spectral_denoise(x,rate,noise_interval,strength=1.0,floor=.18):
     require(0<strength<=2 and .08<=floor<=1,"Invalid spectral suppression")
     lo,hi=noise_interval
@@ -92,10 +115,11 @@ def spectral_denoise(x,rate,noise_interval,strength=1.0,floor=.18):
     require(np.min(weight[n:n+len(x)])>.1,"Incomplete spectral reconstruction")
     return out[n:n+len(x)]/weight[n:n+len(x),None]
 
-def enhance(x,rate,*,dc=False,hum=None,harmonics=3,noise_interval=None,strength=1.,repair=False,peak_db=None):
-    x=geometry(x,rate);y=x.copy();steps=[];repaired=0
-    require(dc or hum is not None or noise_interval is not None or repair or peak_db is not None,"Select explicit restoration operations")
+def enhance(x,rate,*,dc=False,hum=None,harmonics=3,noise_interval=None,strength=1.,repair=False,declick=False,peak_db=None):
+    x=geometry(x,rate);y=x.copy();steps=[];repaired=0;clicks=0
+    require(dc or hum is not None or noise_interval is not None or repair or declick or peak_db is not None,"Select explicit restoration operations")
     if repair:y,repaired=repair_clipped(y,rate);steps.append("short_clip_interpolation")
+    if declick:y,clicks=repair_clicks(y,rate);steps.append("isolated_click_interpolation")
     if dc:y-=y.mean(0);steps.append("dc_removal")
     if hum is not None:y=remove_hum(y,rate,hum,harmonics);steps.append("explicit_hum_subtraction")
     if noise_interval is not None:y=spectral_denoise(y,rate,noise_interval,strength);steps.append("profile_spectral_denoise")
@@ -107,11 +131,13 @@ def enhance(x,rate,*,dc=False,hum=None,harmonics=3,noise_interval=None,strength=
     if peak*gain>.999:gain=min(gain,.999/peak)
     y*=gain
     require(np.isfinite(y).all() and y.shape==x.shape and np.max(np.abs(y))<=.99900001,"Invalid restoration result")
-    return y,{"operations":steps,"short_clip_samples_repaired":repaired,"linear_gain":gain,
+    return y,{"operations":steps,"short_clip_samples_repaired":repaired,"click_samples_repaired":clicks,"linear_gain":gain,
         "before":diagnostics(x),"after":diagnostics(y),"sample_count":len(y),"rate":rate,"channels":y.shape[1],
         "subjective_improvement_proven":False,"true_peak_limited":False,"original_detail_recovered":False}
 
 def write_pcm24(path,x,rate):
+    x=geometry(x,rate)
+    require(np.max(np.abs(x))<=.99900001,"PCM24 amplitude bound")
     v=np.rint(x*8388608).astype(np.int32).ravel()
     b=np.column_stack([v&255,(v>>8)&255,(v>>16)&255]).astype(np.uint8)
     with path.open("xb") as stream:
@@ -161,6 +187,7 @@ def main():
     p.add_argument("--dc",action="store_true");p.add_argument("--hum",type=int,choices=(50,60))
     p.add_argument("--harmonics",type=int,default=3);p.add_argument("--noise-interval",type=float,nargs=2)
     p.add_argument("--strength",type=float,default=1.);p.add_argument("--repair-short-clips",action="store_true")
+    p.add_argument("--declick",action="store_true")
     p.add_argument("--peak-db",type=float)
     p.add_argument("--target-lufs",type=float);p.add_argument("--ceiling-dbtp",type=float,default=-1.)
     p.add_argument("--ffmpeg",type=Path)
@@ -173,9 +200,9 @@ def main():
     x,rate=read_pcm(source)
     require(a.target_lufs is None or (a.peak_db is None and a.ffmpeg is not None and a.ffmpeg_sha256 and
         digest(a.ffmpeg)==a.ffmpeg_sha256),"Loudness requires a digest-bound trusted FFmpeg and no competing peak target")
-    if any((a.dc,a.hum,a.noise_interval,a.repair_short_clips)) or a.peak_db is not None:
+    if any((a.dc,a.hum,a.noise_interval,a.repair_short_clips,a.declick)) or a.peak_db is not None:
         y,e=enhance(x,rate,dc=a.dc,hum=a.hum,harmonics=a.harmonics,noise_interval=a.noise_interval,
-            strength=a.strength,repair=a.repair_short_clips,peak_db=a.peak_db)
+            strength=a.strength,repair=a.repair_short_clips,declick=a.declick,peak_db=a.peak_db)
     else:
         require(a.target_lufs is not None,"Select explicit restoration operations")
         y,e=enhance(x,rate,peak_db=-1.)
