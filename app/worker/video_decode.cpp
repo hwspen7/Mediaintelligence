@@ -110,6 +110,15 @@ media::VideoYuvColor yuv_color(IMFMediaType* native,IMFMediaType* current,const 
     }
     return {m,header.range};
 }
+void write_detail(std::span<std::byte> item,const std::array<std::byte,32*32*3>& rgb){
+    if(item.size()!=media::video_sample_wire_bytes)throw std::runtime_error("Invalid video detail wire extent");
+    for(unsigned i=0;i<32*32;++i){
+        const auto p=3*i;
+        const auto value=77u*std::to_integer<unsigned>(rgb[p])+150u*std::to_integer<unsigned>(rgb[p+1])+
+            29u*std::to_integer<unsigned>(rgb[p+2]);
+        item[media::video_detail_offset+i]=static_cast<std::byte>((value+128)/256);
+    }
+}
 void samples_from_nv12(IMFSample* sample,IMFMediaType* native,IMFMediaType* current,
     const media::VideoGeometry& geometry,const media::Vp9ColorHeader& header,std::span<std::byte> item){
     const auto w=geometry.width,h=geometry.height;
@@ -118,6 +127,8 @@ void samples_from_nv12(IMFSample* sample,IMFMediaType* native,IMFMediaType* curr
     check(sample->ConvertToContiguousBuffer(buffer.GetAddressOf()),"NV12 frame buffer");
     const auto emit=[&](std::span<const std::byte> bytes,std::size_t pitch){
         const auto grid=media::video_nv12_grid(bytes,pitch,geometry,color);
+        const auto detail=media::video_nv12_grid<32>(bytes,pitch,geometry,color);
+        write_detail(item,detail);
         media::wire_write(item,8,geometry.visible.width);
         media::wire_write(item,12,geometry.visible.height);
         std::copy(grid.begin(),grid.end(),item.begin()+16);
@@ -155,6 +166,8 @@ void samples_from_rgb(IMFSample* sample,IMFMediaType* type,const media::VideoGeo
     const auto emit=[&](const media::VideoRgbSurface& surface){
         media::wire_write(item,8,visible.width);media::wire_write(item,12,visible.height);
         const auto grid=media::video_rgb_grid(surface,geometry);
+        const auto detail=media::video_rgb_grid<32>(surface,geometry);
+        write_detail(item,detail);
         std::copy(grid.begin(),grid.end(),item.begin()+16);
     };
     // Prefer the actual physical layout of the individual decoded buffer.
