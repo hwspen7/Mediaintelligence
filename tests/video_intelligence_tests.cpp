@@ -182,9 +182,16 @@ int main(){
             media::wire_write(item,0,i*1000);media::wire_write(item,4,i*1000+20);
             media::wire_write(item,8,1920);media::wire_write(item,12,1080);
             for(unsigned c=0;c<media::visual_dimensions;++c)item[16+c]=static_cast<std::byte>(i*100);
+            for(unsigned c=0;c<media::detail_side*media::detail_side;++c)
+                item[media::video_detail_offset+c]=static_cast<std::byte>((c+i)%256);
         }
         auto samples=media::parse_video_samples(bytes,1000);
         require(samples.size()==3&&samples[2].actual_milliseconds==2020,"Sample parse");
+        require(samples[2].has_detail&&samples[2].detail.luma[253]==1.f&&samples[2].detail.luma[254]==0.f,
+            "Fine structure wire sample");
+        std::vector<std::byte> legacy(4+3*(16+media::visual_dimensions));
+        media::wire_write(legacy,0,3);
+        reject([&]{static_cast<void>(media::parse_video_samples(legacy,1000));});
         media::VideoObservation a{{},1000,samples},b=a;
         auto match=media::compare_video(a,b,.99,3);
         require(match.alignment.frames==3&&match.left_coverage==1&&match.right_coverage==1,"Video self match");
