@@ -3,7 +3,7 @@
 #include "media/worker_containment.hpp"
 #include "media/binary_protocol.hpp"
 namespace media {
-inline constexpr std::size_t audio_wire_header=20,audio_wire_frame=3+audio_bands;
+inline constexpr std::size_t audio_wire_header=36,audio_wire_frame=3+audio_bands;
 inline constexpr std::uint32_t audio_request_mode=3;
 inline AudioObservation parse_audio_samples(std::span<const std::byte> payload){
     if(payload.size()<audio_wire_header)throw std::invalid_argument("Truncated audio response");
@@ -15,7 +15,11 @@ inline AudioObservation parse_audio_samples(std::span<const std::byte> payload){
     const auto resampled=input*audio_rate/rate;
     if(resampled<audio_window||count!=1+(resampled-audio_window)/audio_hop)
         throw std::invalid_argument("Audio response duration mismatch");
-    AudioObservation result{{},rate,channels,input,{}};
+    const auto clipped=wire_read(payload,20)|(static_cast<std::uint64_t>(wire_read(payload,24))<<32);
+    const auto rms=wire_read(payload,28),peak=wire_read(payload,32);
+    if(clipped>input*channels||rms>1000000||peak>1000000||rms>peak)
+        throw std::invalid_argument("Invalid audio amplitude evidence");
+    AudioObservation result{{},rate,channels,input,{},clipped,input*channels,rms/1000000.,peak/1000000.};
     result.frames.reserve(count);
     for(unsigned i=0;i<count;++i){
         const auto data=payload.subspan(audio_wire_header+i*audio_wire_frame,audio_wire_frame);
