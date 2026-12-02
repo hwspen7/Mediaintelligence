@@ -1471,6 +1471,7 @@ PersistentGraphUpdate PersistentGraphIndex::synchronize_stream(const std::functi
     execute(db,"CREATE TEMP TABLE graph_wanted(id TEXT PRIMARY KEY) WITHOUT ROWID");
     PersistentGraphUpdate result;
     std::size_t count{};
+    {
     Statement wanted(db,"INSERT INTO graph_wanted VALUES(?)");
     const Emitter emit=[&](const std::string& id,const Supplier& supplier){
         check_cancelled(stop);
@@ -1484,11 +1485,10 @@ PersistentGraphUpdate PersistentGraphIndex::synchronize_stream(const std::functi
         ++result.inserted;
     };
     producer(emit);
+    }
     check_cancelled(stop);
     execute(db,"DELETE FROM graph_nodes WHERE id NOT IN (SELECT id FROM graph_wanted)");
     result.removed=static_cast<std::size_t>(sqlite3_changes(db));
-    // Finalize the prepared statement before dropping its table.
-    wanted.reset();
     execute(db,"DROP TABLE graph_wanted");
     check_cancelled(stop);transaction.commit();return result;
 }
