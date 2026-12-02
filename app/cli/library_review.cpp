@@ -7,6 +7,7 @@
 #include "media/path_policy.hpp"
 #include "media/private_workspace.hpp"
 #include "media/review_grouping.hpp"
+#include "media/representative_quality.hpp"
 #include "media/video_review.hpp"
 #include "media/video_candidates.hpp"
 #include "media/video_detail_review.hpp"
@@ -521,6 +522,20 @@ int wmain(int argc,wchar_t** argv){
         }
         if(evidence.size()>max_pairs)throw std::runtime_error("Combined evidence budget exceeded");
         const auto groups=media::review_cliques(items.size(),edges);
+        std::vector<media::ReviewQuality> qualities;
+        for(const auto& item:items){
+            media::ReviewQuality q{0,item.identity.size,0,false};
+            if(item.embedding){
+                const auto& grid=item.embedding->spatial.regions[0];
+                q=media::image_quality(item.embedding->detail,grid.width,grid.height,item.identity.size);
+            }else if(item.video&&!item.video->samples.empty()){
+                // Video resolution is observable; bitrate, audio and HDR quality
+                // are not inferred from container size.
+                const auto& grid=item.video->samples.front().frame.grid;
+                q={static_cast<std::uint64_t>(grid.width)*grid.height,0,0,true};
+            }
+            qualities.push_back(q);
+        }
         for(const auto& item:items)require_identity(item);
         // Verify membership again; an inventory is not an OS snapshot.
         std::size_t observed{};
@@ -565,6 +580,16 @@ int wmain(int argc,wchar_t** argv){
         };
         std::cout<<"],\"exact_groups\":[";group_list(exact_groups);
         std::cout<<"],\"review_groups\":[";group_list(groups);
+        std::cout<<"],\"exact_representatives\":[";
+        for(std::size_t i=0;i<exact_groups.size();++i){
+            if(i)std::cout<<',';
+            std::cout<<media::choose_representative(exact_groups[i],qualities);
+        }
+        std::cout<<"],\"review_representatives\":[";
+        for(std::size_t i=0;i<groups.size();++i){
+            if(i)std::cout<<',';
+            std::cout<<media::choose_representative(groups[i],qualities);
+        }
         std::cout<<"],\"pairs\":[";first=true;
         for(const auto& e:evidence){
             if(!first)std::cout<<',';
@@ -581,7 +606,10 @@ int wmain(int argc,wchar_t** argv){
                     std::cout<<",\"local_geometry\":{\"verified\":"<<(g.verified?"true":"false")
                         <<",\"matches\":"<<g.matches<<",\"inliers\":"<<g.inliers<<",\"inlier_ratio\":"<<g.inlier_ratio
                         <<",\"scale\":"<<g.scale<<",\"rotation_degrees\":"<<g.rotation_degrees<<",\"rms\":"<<g.rms
-                        <<",\"left_extent\":"<<g.left_extent<<",\"right_extent\":"<<g.right_extent<<"}";
+                        <<",\"left_extent\":"<<g.left_extent<<",\"right_extent\":"<<g.right_extent
+                        <<",\"affine\":"<<(g.affine?"true":"false")<<",\"transform\":[";
+                    for(std::size_t k=0;k<g.transform.size();++k){if(k)std::cout<<',';std::cout<<g.transform[k];}
+                    std::cout<<"]}";
                 }
                 if(e.registration){
                     const auto& r=*e.registration;
