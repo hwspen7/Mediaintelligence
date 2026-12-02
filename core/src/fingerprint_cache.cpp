@@ -1308,11 +1308,11 @@ bool graph_insert(sqlite3* db,const FeatureKey& key,const FeatureRecord& record,
         if(encode_feature(key,*old)!=payload)throw std::runtime_error("Persisted graph content identity reused with different vector");
         return false;
     }
-    auto near=graph_query(db,key,record.values,graph_links,64,stop);
+    const auto nearest_matches=graph_query(db,key,record.values,graph_links,64,stop);
     Statement insert(db,"INSERT INTO graph_nodes VALUES(?,?)");
     insert.bind(1,record.content_sha256);insert.bind_blob(2,payload);done(insert);
     std::vector<std::string> links;
-    for(const auto& hit:near)links.push_back(hit.content_sha256);
+    for(const auto& hit:nearest_matches)links.push_back(hit.content_sha256);
     graph_set_neighbors(db,record.content_sha256,links);
     for(const auto& id:links){
         check_cancelled(stop);
