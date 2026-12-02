@@ -135,6 +135,8 @@ def main():
         print("Running portable P1 regression",flush=True)
         invoke(exe/"media_p1_algorithms_tests.exe",[])
         report["algorithms"]={"passed":True};save()
+        invoke(sys.executable,[a.repo/"tools/test_quality_calibration.py"])
+        report["quality_calibration_mechanism"]={"passed":True,"scope":"synthetic_mechanism_not_real_accuracy"};save()
         ws=base/"workspace"
         invoke(cli,["workspace-init",ws])
         common=[ws,worker,worker.stat().st_size,digest(worker)]
