@@ -44,12 +44,45 @@ def coefficient_evidence(y,qt):
     return {"frequencies":results,"scope":"aligned_coarse_to_fine_double_quantization_compatibility",
         "compression_history_proven":False,"ai_origin_proven":False}
 
+def displaced_grid_evidence(x):
+    """Look for persistent nonzero JPEG block phase in decoded luminance.
+
+    This is a boundary-discontinuity proxy, not proof of nonaligned double
+    JPEG compression. Repeated structures and resampling can imitate it.
+    """
+    from image_precision_review import gray
+    g=gray(x).astype(np.float32)/255
+    require(min(g.shape)>=128,"Grid analysis support")
+    rows=[]
+    for a in (g,g.T):
+        profiles=[]
+        for start in range(0,len(a)-31,32):
+            v=np.mean(np.minimum(np.abs(np.diff(a[start:start+32],axis=1)),.10),axis=0)
+            if v.mean()<1e-5:continue
+            n=len(v)//8;z=v[:n*8].reshape(n,8).mean(0)
+            profiles.append(z/max(float(z.mean()),1e-5))
+        if len(profiles)<4:rows.append({"supported":False,"phases":[]});continue
+        z=np.asarray(profiles);mean=np.median(z,axis=0)
+        details=[]
+        for k in range(8):
+            phase=(k+1)%8
+            other=np.delete(z,k,axis=1)
+            excess=z[:,k]-np.median(other,axis=1)
+            details.append({"phase":phase,"median_excess":float(np.median(excess)),
+                "support_fraction":float(np.mean(excess>.2))})
+        rows.append({"supported":True,"strips":len(profiles),
+            "phases":sorted(details,key=lambda d:-d["median_excess"])})
+    return {"axes":rows,"nonaligned_double_jpeg_proven":False,"compression_history_proven":False}
+
 def analyze(source):
     import jpeglib
     sha=digest(source)
     with Image.open(source) as im:
         require(im.format=="JPEG" and im.width*im.height<=24_000_000,"Trusted JPEG required")
+    from image_precision_review import read_image
     jpeg=jpeglib.read_dct(str(source));e=coefficient_evidence(jpeg.Y,jpeg.get_component_qt(0))
+    x=read_image(source)
+    if min(x.shape[:2])>=128:e["displaced_grid"]=displaced_grid_evidence(x)
     require(digest(source)==sha,"JPEG changed")
     e.update(complete=True,source_sha256=sha,review_only=True,mutation_authorized=False)
     return e

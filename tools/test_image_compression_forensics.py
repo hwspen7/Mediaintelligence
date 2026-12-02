@@ -1,6 +1,6 @@
 import unittest
 import numpy as np
-from image_compression_forensics import coefficient_evidence
+from image_compression_forensics import coefficient_evidence,displaced_grid_evidence
 class CompressionTests(unittest.TestCase):
     def test_aligned_quantization_pattern(self):
         rng=np.random.default_rng(19);y=np.zeros((64,64,8,8),np.int16);qt=np.full((8,8),3,np.int16)
@@ -12,6 +12,14 @@ class CompressionTests(unittest.TestCase):
         self.assertGreater(candidates[0]["hole_excess"],.3)
         self.assertFalse(e["compression_history_proven"])
         self.assertEqual(coefficient_evidence(np.zeros_like(y),qt)["frequencies"],[])
+    def test_displaced_grid(self):
+        rng=np.random.default_rng(31)
+        x=np.repeat(np.repeat(rng.integers(20,235,(40,40,1),dtype=np.uint8),8,0),8,1)
+        x=np.repeat(x,3,2)[3:259,5:261].copy()
+        e=displaced_grid_evidence(x)
+        self.assertEqual(e["axes"][0]["phases"][0]["phase"],3)
+        self.assertEqual(e["axes"][1]["phases"][0]["phase"],5)
+        self.assertFalse(e["nonaligned_double_jpeg_proven"])
     def test_invalid(self):
         with self.assertRaises(ValueError):coefficient_evidence(np.zeros((4,4)),np.ones((8,8)))
 if __name__=="__main__":unittest.main()
