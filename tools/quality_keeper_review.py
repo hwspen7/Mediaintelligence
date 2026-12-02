@@ -13,40 +13,57 @@ import sqlite3
 import subprocess
 from scale_library_review import digest, require, FULL
 
+from quality_calibration import comparable, preference, load_model
+
 def assess(report, media):
     require(report["review_only"] is True,"Invalid quality report")
     w,h=report["width"],report["height"]
     require(type(w) is int and type(h) is int and 0<w<=8192 and 0<h<=8192,"Invalid geometry")
     q=report["quality"] if media=="image" else report
     values={k:q[k] for k in ("clipped_fraction","laplacian_energy","edge_energy","flat_noise_proxy","block_excess_normalized")}
+    values["luma_stddev"]=q["luma_stddev"] if media=="image" else q["mean_luma_stddev"]
     require(all(math.isfinite(v) and v>=0 for v in values.values()),"Invalid quality measurements")
-    require(values["clipped_fraction"]<=1 and values["block_excess_normalized"]<=1,"Invalid normalized metric")
+    require(values["clipped_fraction"]<=1 and values["block_excess_normalized"]<=1 and values["luma_stddev"]<=1,
+            "Invalid normalized metric")
+    p=q["perceptual"]
+    keys=("blur_reblur","blur_support","haar_noise_mad","weak_grid","grid_support","ringing_proxy")
+    require(all(math.isfinite(p[k]) and 0<=p[k]<=1 for k in keys) and
+            type(p["noise_samples"]) is int and 0<=p["noise_samples"]<=q["sampled_pixels"],"Invalid perceptual evidence")
+    values["perceptual"]={k:p[k] for k in (*keys,"noise_samples")}
     if media=="video":
         require(report["quality_scope"]=="sampled_full_visible_frames" and report["sample_count"]>0,"Invalid video scope")
+        require(type(q["color_profile"]) is int and 0<=q["color_profile"]<=3 and
+                math.isfinite(q["duration_estimate_seconds"]) and q["duration_estimate_seconds"]>0,"Invalid video metadata")
+        t=q["temporal_quality"]
+        require(all(math.isfinite(t[k]) and 0<=t[k]<=1 for k in ("p90_blur","p90_noise","p90_weak_grid")),"Invalid temporal quality")
+        values.update(color_profile=q["color_profile"],duration_estimate_seconds=q["duration_estimate_seconds"],
+                      temporal_quality={k:t[k] for k in ("p90_blur","p90_noise","p90_weak_grid")})
     return dict(width=w,height=h,**values)
 
-def dominates(a,b):
-    # Only comparable geometry. No ranking based on noise, block phase,
-    # brightness, or sharpness alone. Real upscaling can still fool this
-    # heuristic, therefore the output is recommendation-only.
-    if abs(a["width"]*b["height"]/(a["height"]*b["width"])-1)>.02:
+def dominates(a,b,model=None,media="image"):
+    if not comparable(a,b):return False
+    if a["width"]<b["width"] or a["height"]<b["height"]:return False
+    if a["clipped_fraction"]>b["clipped_fraction"]+.005:return False
+    x,y=a["perceptual"],b["perceptual"]
+    # A calibrated preference cannot override severe degradation in an
+    # independent measurement. A high raw grid ratio is not a codec verdict.
+    if x["haar_noise_mad"]>y["haar_noise_mad"]+.015 or x["weak_grid"]>y["weak_grid"]+.08 or x["blur_reblur"]>y["blur_reblur"]+.08:
         return False
-    if a["width"]<b["width"] or a["height"]<b["height"]:
-        return False
-    if a["clipped_fraction"]>b["clipped_fraction"]+.005:
-        return False
-    if a["flat_noise_proxy"]>b["flat_noise_proxy"]+.005:
-        return False
-    if a["block_excess_normalized"]>b["block_excess_normalized"]+.05:
-        return False
-    if a["edge_energy"]<.95*b["edge_energy"]:
-        return False
-    # No preference when all measured benefits are marginal.
-    return (a["width"]*a["height"]>=1.25*b["width"]*b["height"] or
+    if media=="video":
+        t,u=a["temporal_quality"],b["temporal_quality"]
+        if any(t[k]>u[k]+.08 for k in ("p90_blur","p90_noise","p90_weak_grid")):return False
+    if model is not None:
+        return preference(a,b,model,media)==1
+    # Uncalibrated fallback: resolution alone never qualifies. Require
+    # independent, materially improved measurements with no major regression.
+    better=(x["blur_reblur"]+.12<y["blur_reblur"],
+            x["haar_noise_mad"]+.015<y["haar_noise_mad"],
+            x["weak_grid"]+.12<y["weak_grid"] and y["grid_support"]>=.15,
             a["clipped_fraction"]+.02<b["clipped_fraction"])
+    return sum(better)>=2
 
-def choose(rows):
-    winners=[x for x in rows if all(x is y or dominates(x["quality"],y["quality"]) for y in rows)]
+def choose(rows,model=None,media="image"):
+    winners=[x for x in rows if all(x is y or dominates(x["quality"],y["quality"],model,media) for y in rows)]
     return winners[0]["id"] if len(rows)>1 and len(winners)==1 else None
 
 def main():
@@ -54,8 +71,12 @@ def main():
     for name in ("database","workspace","cli","image-worker","video-worker","output"):
         p.add_argument("--"+name,type=Path,required=True)
     p.add_argument("--max-files",type=int,default=1000)
+    p.add_argument("--calibration",type=Path)
+    p.add_argument("--calibration-sha256")
     a=p.parse_args()
     require(1<=a.max_files<=10000,"Invalid quality work budget")
+    require(bool(a.calibration)==bool(a.calibration_sha256),"Supply both calibration artifact and digest")
+    model=load_model(a.calibration,a.calibration_sha256) if a.calibration else None
     dbpath=a.database.resolve(strict=True)
     ws=a.workspace.resolve(strict=True)
     out=a.output.resolve()
@@ -90,13 +111,17 @@ def main():
                 q=assess(json.loads(proc.stdout),media)
                 require(digest(source)==sha,"Media changed during quality measurement")
                 rows.append({"id":ident,"path":rel,"sha256":sha,"quality":q})
-            results.append({"representative":rep,"suggested_keeper":choose(rows),"members":rows})
+            media=members[0][2]
+            results.append({"representative":rep,"suggested_keeper":choose(rows,model,media),"members":rows,
+                            "recommendation_scope":"visual_only_audio_and_metadata_require_review" if media=="video" else "visual_only"})
         for group in results:
             for row in group["members"]:
                 require(digest(root/row["path"])==row["sha256"],"Media changed before publication")
     require(digest(dbpath)==before and all(digest(w)==s for w,s in workers.values()),"Evidence or worker changed")
+    if a.calibration:require(digest(a.calibration)==a.calibration_sha256,"Calibration changed")
     result={"complete":True,"review_only":True,"mutation_authorized":False,
-            "calibrated_perceptual_score":False,"review_sha256":before,"groups":results}
+            "calibrated_perceptual_score":False,"calibrated_preference":model is not None,
+            "calibration_sha256":a.calibration_sha256,"review_sha256":before,"groups":results}
     with out.open("x",encoding="utf-8") as stream:
         json.dump(result,stream,indent=2,allow_nan=False)
     print(json.dumps({"complete":True,"groups":len(results),"recommended":sum(x["suggested_keeper"] is not None for x in results)}))
