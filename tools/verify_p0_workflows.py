@@ -64,7 +64,7 @@ def archive_gate(archive,cli,base):
     invoke(archive,["undo",ws,rid,undo_id,undo["journal_sha256"],1,result["anchor_tip"]],False)
     return {"passed":True,"operations":2,"stale_and_replay_rejected":True,"source_restored":True}
 
-def native_fixture(a,base,model,cli,review,iw,vw):
+def native_fixture(a,base,model,cli,review,iw,vw,archive):
     fixtures=base/"fixtures"
     fixture_library(fixtures,a.repo,a.ffmpeg)
     library=base/"mixed"
@@ -108,6 +108,25 @@ def native_fixture(a,base,model,cli,review,iw,vw):
                         require(kind_row and (kind_row[0]=="exact" if category=="exact" else kind_row[0] in FULL),"Transitive false merge")
         results[mode]=data
     require(before=={x.name:digest(x) for x in library.iterdir()},"Mixed fixture source changed")
+    target=base/"planned-quarantine"
+    invoke(archive,["init",target])
+    proposal=base/"proposals.json"
+    plan_command=[a.repo/"tools/archive_review_plan.py","--archive",archive]
+    plan=json.loads(run(sys.executable,[*plan_command,"preview","--database",base/"sparse.sqlite",
+        "--workspace",base/"sparse-workspace","--quarantine",target,"--output",proposal]))
+    entries=json.loads(proposal.read_text(encoding="utf-8"))["entries"]
+    require(plan["proposals"]==1 and len(entries)==1,"Expected exact archive proposal")
+    entry=entries[0]
+    applied=json.loads(run(sys.executable,[*plan_command,"apply","--plan",proposal,"--approve-plan-sha256",plan["plan_sha256"],
+        "--approve-id",entry["id"],"--anchor-count",0,"--anchor-tip","0"*64,"--progress",base/"progress.jsonl"]))
+    source=Path(entry["source"]);keeper=Path(entry["keeper"])
+    require(applied["complete"] and applied["operations"]==1 and not source.exists() and keeper.exists(),"Grouped archive plan did not apply")
+    undo_id="c"*32
+    undo=invoke(archive,["undo-preview",base/"sparse-workspace",entry["id"],undo_id])
+    restored=invoke(archive,["undo",base/"sparse-workspace",entry["id"],undo_id,undo["journal_sha256"],
+                             applied["anchor_count"],applied["anchor_tip"]])
+    require(restored["enrolled"] and before=={x.name:digest(x) for x in library.iterdir()},"Grouped archive undo failed")
+    results["group_archive"]={"passed":True,"source_restored":True}
     return results
 
 def main():
@@ -149,7 +168,7 @@ def main():
         with tempfile.TemporaryDirectory(prefix="p0-native-",dir=a.scratch) as tmp:
             base=Path(tmp)
             report["archive"]=archive_gate(archive,cli,base)
-            report["mixed_library"]=native_fixture(a,base,path,cli,review,iw,vw)
+            report["mixed_library"]=native_fixture(a,base,path,cli,review,iw,vw,archive)
         report["fixture_passed"]=True
         if a.dataset:
             ws=evidence/"corpus-workspace"
