@@ -142,7 +142,7 @@ if(BUILD_TESTING)
   media_warnings(media_schema_history_tests)
   add_test(NAME schema_history COMMAND media_schema_history_tests "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/schema")
   set_tests_properties(schema_history PROPERTIES TIMEOUT 90)
-  foreach(test IN ITEMS inventory foundation stress transaction cache batch budget transfer index stream recovery_catalog scheduler process_gate watcher database_crash journal_protection media_probe intelligence_foundation platform_resources containment feature_search controlled_runtime model_manifest workspace_index metadata_audit feature_job external_duplicates pipeline_protocol physical_scheduler database_concurrency allocation_fault linux_storage visual_features image_preprocess video_intelligence)
+  foreach(test IN ITEMS inventory foundation stress transaction cache batch budget transfer index stream recovery_catalog scheduler process_gate watcher database_crash journal_protection media_probe intelligence_foundation platform_resources containment feature_search controlled_runtime model_manifest workspace_index metadata_audit feature_job external_duplicates pipeline_protocol physical_scheduler database_concurrency allocation_fault linux_storage visual_features image_preprocess video_intelligence review_grouping)
     add_executable(media_${test}_tests tests/${test}_tests.cpp)
     target_link_libraries(media_${test}_tests PRIVATE media_core)
     target_compile_definitions(media_${test}_tests PRIVATE MEDIA_ENABLE_INTERNAL_MUTATION)
@@ -262,5 +262,20 @@ if(BUILD_TESTING)
   if(CMAKE_CXX_FLAGS MATCHES "fsanitize=address")
     set_tests_properties(resident_soak_smoke PROPERTIES ENVIRONMENT
       "ASAN_OPTIONS=detect_leaks=1:halt_on_error=1:quarantine_size_mb=16:thread_local_quarantine_size_kb=64")
+  endif()
+endif()
+
+# Bounded integrated library review requires both explicitly provisioned
+# CPU dependencies. The default build remains independent of them.
+if(WIN32 AND TARGET media_onnx AND TARGET media_ann)
+  add_executable(media_library_review app/cli/library_review.cpp)
+  target_link_libraries(media_library_review PRIVATE media_onnx media_ann)
+  media_warnings(media_library_review)
+  add_dependencies(media_library_review media_bmp_worker media_video_worker)
+  add_custom_command(TARGET media_library_review POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different
+    "${MEDIA_ONNX_ROOT}/lib/onnxruntime.dll" "$<TARGET_FILE_DIR:media_library_review>")
+  if(EXISTS "${MEDIA_ONNX_ROOT}/lib/onnxruntime_providers_shared.dll")
+    add_custom_command(TARGET media_library_review POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different
+      "${MEDIA_ONNX_ROOT}/lib/onnxruntime_providers_shared.dll" "$<TARGET_FILE_DIR:media_library_review>")
   endif()
 endif()
