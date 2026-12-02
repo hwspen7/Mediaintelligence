@@ -1,0 +1,149 @@
+#pragma once
+#include "media/file_reader.hpp"
+#include <algorithm>
+#include <cmath>
+#include <complex>
+#include <map>
+#include <numbers>
+#include <stdexcept>
+namespace media {
+inline constexpr unsigned audio_rate=8000,audio_window=1024,audio_hop=512,audio_bands=32;
+inline constexpr std::size_t audio_frame_limit=100000;
+struct AudioFrame {std::array<std::uint8_t,audio_bands> bands{};bool informative{};};
+struct AudioObservation {
+    FileIdentity identity;
+    unsigned source_rate{},channels{};
+    std::uint64_t input_frames{};
+    std::vector<AudioFrame> frames;
+};
+class AudioFingerprintBuilder {
+    unsigned rate_,channels_;
+    std::size_t limit_;
+    unsigned phase_{},accum_count_{};
+    double accum_{};
+    std::uint64_t input_{};
+    std::vector<double> window_;
+    std::vector<AudioFrame> frames_;
+    void emit(){
+        std::array<std::complex<double>,audio_window> spectrum{};
+        double energy{};
+        for(unsigned i=0;i<audio_window;++i){
+            const auto v=window_[i]*(.5-.5*std::cos(2*std::numbers::pi*i/(audio_window-1)));
+            spectrum[i]=v;energy+=v*v;
+        }
+        for(unsigned i=1,j=0;i<audio_window;++i){
+            unsigned bit=audio_window>>1;
+            for(;j&bit;bit>>=1)j^=bit;
+            j^=bit;if(i<j)std::swap(spectrum[i],spectrum[j]);
+        }
+        for(unsigned len=2;len<=audio_window;len*=2){
+            const auto step=std::polar(1.,-2*std::numbers::pi/len);
+            for(unsigned base=0;base<audio_window;base+=len){
+                std::complex<double> w{1,0};
+                for(unsigned j=0;j<len/2;++j){
+                    const auto u=spectrum[base+j],v=w*spectrum[base+j+len/2];
+                    spectrum[base+j]=u+v;spectrum[base+j+len/2]=u-v;w*=step;
+                }
+            }
+        }
+        AudioFrame f;
+        std::array<double,audio_bands> power{};double total{};
+        // Uniform frequency bands of 125 Hz, omitting DC and Nyquist.
+        for(unsigned i=1;i<audio_window/2;++i){
+            const auto value=std::norm(spectrum[i]);power[i/(audio_window/(2*audio_bands))]+=value;total+=value;
+        }
+        f.informative=energy>1e-7&&total>1e-7;
+        if(f.informative)for(unsigned i=0;i<audio_bands;++i)
+            f.bands[i]=static_cast<std::uint8_t>(std::lround(255*std::sqrt(power[i]/total)));
+        if(frames_.size()>=limit_)throw std::runtime_error("Audio fingerprint budget exceeded");
+        frames_.push_back(f);
+        window_.erase(window_.begin(),window_.begin()+audio_hop);
+    }
+public:
+    AudioFingerprintBuilder(unsigned rate,unsigned channels,std::size_t limit=audio_frame_limit):rate_(rate),channels_(channels),limit_(limit){
+        if(rate<audio_rate||rate>192000||!channels||channels>8||!limit||limit>audio_frame_limit)
+            throw std::invalid_argument("Unsupported PCM geometry or budget");
+        window_.reserve(audio_window);
+    }
+    // Interleaved signed 16-bit little-endian PCM. Box anti-aliasing is
+    // bounded and deterministic; not a mastering-quality resampler.
+    void append(std::span<const std::byte> pcm,std::stop_token stop={}){
+        const auto stride=2u*channels_;
+        if(pcm.size()%stride)throw std::invalid_argument("Misaligned PCM");
+        for(std::size_t i=0;i<pcm.size();i+=stride){
+            if((i&4095u)==0&&stop.stop_requested())throw Cancelled{};
+            double mono{};
+            for(unsigned c=0;c<channels_;++c){
+                const auto raw=std::to_integer<unsigned>(pcm[i+2*c])|(std::to_integer<unsigned>(pcm[i+2*c+1])<<8);
+                const auto signed_value=raw>=32768?static_cast<int>(raw)-65536:static_cast<int>(raw);
+                mono+=signed_value/32768.;
+            }
+            ++input_;accum_+=mono/channels_;++accum_count_;phase_+=audio_rate;
+            if(phase_>=rate_){
+                phase_-=rate_;window_.push_back(accum_/accum_count_);accum_=0;accum_count_=0;
+                if(window_.size()==audio_window)emit();
+            }
+        }
+    }
+    [[nodiscard]] AudioObservation finish(){
+        if(!input_||frames_.empty())throw std::runtime_error("Insufficient audio samples");
+        return {{},rate_,channels_,input_,std::move(frames_)};
+    }
+};
+inline double audio_similarity(const AudioFrame& a,const AudioFrame& b){
+    if(!a.informative||!b.informative)return 0;
+    double ab{},aa{},bb{};
+    for(unsigned i=0;i<audio_bands;++i){
+        const double x=a.bands[i],y=b.bands[i];ab+=x*y;aa+=x*x;bb+=y*y;
+    }
+    return aa>0&&bb>0?std::clamp(ab/std::sqrt(aa*bb),0.,1.):0.;
+}
+struct AudioMatch{
+    std::size_t left_first{},right_first{},matched{};
+    double mean_similarity{},left_coverage{},right_coverage{};
+    bool verified{};
+};
+inline AudioMatch compare_audio(const AudioObservation& a,const AudioObservation& b,std::stop_token stop={}){
+    if(a.frames.empty()||b.frames.empty()||a.frames.size()>audio_frame_limit||b.frames.size()>audio_frame_limit)
+        throw std::invalid_argument("Invalid audio observation");
+    const auto n=a.frames.size(),m=b.frames.size();
+    std::map<int,unsigned> votes;
+    const auto anchors=std::min<std::size_t>(64,n);
+    for(std::size_t k=0;k<anchors;++k){
+        if(stop.stop_requested())throw Cancelled{};
+        const auto i=k*n/anchors;
+        if(!a.frames[i].informative)continue;
+        for(std::size_t j=0;j<m;++j){
+            if((j&1023u)==0&&stop.stop_requested())throw Cancelled{};
+            if(audio_similarity(a.frames[i],b.frames[j])>=.97)
+                ++votes[static_cast<int>(j)-static_cast<int>(i)];
+        }
+    }
+    std::vector<std::pair<int,unsigned>> offsets(votes.begin(),votes.end());
+    std::sort(offsets.begin(),offsets.end(),[](const auto& x,const auto& y){
+        return x.second!=y.second?x.second>y.second:x.first<y.first;
+    });
+    if(offsets.size()>16)offsets.resize(16);
+    AudioMatch best;
+    for(const auto& [offset,vote]:offsets){
+        if(vote<2)continue;
+        const auto ia=static_cast<std::size_t>(std::max(0,-offset)),ib=static_cast<std::size_t>(std::max(0,offset));
+        if(ia>=n||ib>=m)continue;
+        std::size_t run{},begin{};double sum{};
+        std::array<bool,audio_bands> occupied{};
+        for(std::size_t k=0;k<std::min(n-ia,m-ib);++k){
+            if(stop.stop_requested())throw Cancelled{};
+            const auto score=audio_similarity(a.frames[ia+k],b.frames[ib+k]);
+            if(score<.95){run=0;sum=0;occupied.fill(false);continue;}
+            if(!run)begin=k;
+            ++run;sum+=score;
+            const auto& f=a.frames[ia+k].bands;
+            occupied[static_cast<std::size_t>(std::max_element(f.begin(),f.end())-f.begin())]=true;
+            if(run<16||std::count(occupied.begin(),occupied.end(),true)<3||run<=best.matched)continue;
+            best={ia+begin,ib+begin,run,sum/static_cast<double>(run),static_cast<double>(run)/static_cast<double>(n),
+                static_cast<double>(run)/static_cast<double>(m),true};
+        }
+    }
+    return best;
+}
+}
