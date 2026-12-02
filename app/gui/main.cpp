@@ -2,6 +2,8 @@
 #include <QtSql>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QJsonArray>
+#include <QElapsedTimer>
 #include <QProcess>
 #include <QRegularExpression>
 #include <QDir>
@@ -34,6 +36,9 @@ class Window final : public QMainWindow {
     QLabel* page_label_=new QLabel;
     std::function<void(const QByteArray&)> completed_;
     bool output_overflow_{};
+    QElapsedTimer task_clock_;
+    QTimer task_timer_;
+    QLabel* task_state_=new QLabel("Idle");
     static QString path(QLineEdit* e){return QDir::cleanPath(e->text().trimmed());}
     QString exe(const QString& name)const{return QDir(path(bin_)).filePath(name+".exe");}
     void append(const QString& value){log_->appendPlainText(value);}
@@ -58,6 +63,7 @@ class Window final : public QMainWindow {
         if(process_.state()!=QProcess::NotRunning)return;
         output_.clear();output_overflow_=false;completed_=std::move(done);panel_->setEnabled(false);
         append("Running "+program);
+        task_clock_.restart();task_state_->setText("Running");task_timer_.start(1000);
         process_.setProgram(program);process_.setArguments(args);process_.start();
     }
     static QJsonObject json(const QByteArray& bytes){
@@ -193,9 +199,12 @@ public:
         auto* rename=new QPushButton("Batch rename");inspect->addWidget(rename);
         auto* rename_undo=new QPushButton("Undo rename");inspect->addWidget(rename_undo);
         auto* recommend=new QPushButton("Keeper recommendations");inspect->addWidget(recommend);
+        auto* batch_archive=new QPushButton("Archive exact group");actions->addWidget(batch_archive);
         groups_->setHeaderLabels({"Category","Group","Archive candidate","Keeper"});
         groups_->setSelectionMode(QAbstractItemView::SingleSelection);
         groups_->header()->setSectionResizeMode(QHeaderView::ResizeToContents);
+        root->addWidget(task_state_);
+        connect(&task_timer_,&QTimer::timeout,this,[this]{task_state_->setText(QString("Running: %1 s").arg(task_clock_.elapsed()/1000));});
         root->addWidget(groups_,3);
         auto* pagination=new QHBoxLayout;pagination->addWidget(previous_);pagination->addWidget(page_label_);pagination->addWidget(next_);root->addLayout(pagination);
         previous_->setEnabled(false);next_->setEnabled(false);
@@ -213,10 +222,11 @@ public:
         });
         connect(&process_,&QProcess::errorOccurred,this,[this](QProcess::ProcessError error){
             append(process_.errorString());
-            if(error==QProcess::FailedToStart){completed_={};panel_->setEnabled(true);}
+            if(error==QProcess::FailedToStart){completed_={};panel_->setEnabled(true);task_timer_.stop();task_state_->setText("Failed to start");}
         });
         connect(&process_,qOverload<int,QProcess::ExitStatus>(&QProcess::finished),this,[this](int code,QProcess::ExitStatus status){
             output_+=process_.readAllStandardOutput();
+            task_timer_.stop();task_state_->setText(QString("Finished: %1 s, exit %2").arg(task_clock_.elapsed()/1000).arg(code));
             panel_->setEnabled(true);auto done=std::move(completed_);completed_={};
             if(code!=0||status!=QProcess::NormalExit||output_overflow_){
                 append("Task failed or output limit exceeded; no automatic replay. Exit "+QString::number(code));return;
@@ -278,6 +288,63 @@ public:
             if(out.isEmpty()||QFileInfo::exists(out))return;
             start(path(python_),{QDir(path(repo_)).filePath("tools/scale_audio_review.py"),"--cli",exe("media_cli"),
                 "--worker",args[2],"--worker-sha256",args[4],"--workspace",path(workspace_),"--library",path(library_),"--output",out},{});
+        });
+        connect(batch_archive,&QPushButton::clicked,this,[this]{
+            const auto* item=groups_->currentItem();
+            if(!item||item->text(0)!="exact"||database_.isEmpty()||!config()||!anchor()||
+                quarantine_->text().trimmed().isEmpty()||
+                QFileInfo(path(library_)).canonicalFilePath()!=QFileInfo(review_root_).canonicalFilePath())return;
+            const auto plan_path=QFileDialog::getSaveFileName(this,"New exact archive proposal",{},"JSON (*.json)");
+            if(plan_path.isEmpty()||QFileInfo::exists(plan_path))return;
+            const auto script=QDir(path(repo_)).filePath("tools/archive_review_plan.py");
+            const QStringList command{script,"--archive",exe("media_archive_review")};
+            start(path(python_),command+QStringList{"preview","--database",database_,"--workspace",path(workspace_),
+                "--quarantine",path(quarantine_),"--output",plan_path,"--category","exact","--group",item->text(1)},
+                [this,command,plan_path](const QByteArray& b){
+                    const auto sha=json(b).value("plan_sha256").toString();
+                    QFile plan_file(plan_path);
+                    if(sha.size()!=64||!plan_file.open(QIODevice::ReadOnly)||plan_file.size()>8*1024*1024)return;
+                    const auto raw=plan_file.readAll();plan_file.close();
+                    if(QString::fromLatin1(QCryptographicHash::hash(raw,QCryptographicHash::Sha256).toHex())!=sha)return;
+                    const auto data=json(raw);
+                    const auto entries=data.value("entries").toArray();
+                    if(data.value("category").toString()!="exact"||entries.isEmpty()||entries.size()>1000)return;
+                    QDialog dialog(this);dialog.setWindowTitle("Select exact duplicates for reversible archive");dialog.resize(950,500);
+                    auto* layout=new QVBoxLayout(&dialog);auto* tree=new QTreeWidget;
+                    tree->setHeaderLabels({"Archive candidate","Keeper"});layout->addWidget(tree);
+                    for(const auto& value:entries){
+                        const auto entry=value.toObject();
+                        auto* row=new QTreeWidgetItem(tree,QStringList{entry.value("source").toString(),entry.value("keeper").toString()});
+                        row->setData(0,Qt::UserRole,entry.value("id").toString());row->setCheckState(0,Qt::Unchecked);
+                    }
+                    auto* note=new QLabel("Select each file explicitly. No permanent deletion. Plan digest: "+sha);note->setWordWrap(true);layout->addWidget(note);
+                    auto* buttons=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel);layout->addWidget(buttons);
+                    buttons->button(QDialogButtonBox::Cancel)->setDefault(true);
+                    connect(buttons,&QDialogButtonBox::accepted,&dialog,&QDialog::accept);
+                    connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
+                    if(dialog.exec()!=QDialog::Accepted)return;
+                    QStringList selected;
+                    for(int i=0;i<tree->topLevelItemCount();++i){
+                        const auto* row=tree->topLevelItem(i);
+                        if(row->checkState(0)==Qt::Checked)selected<<"--approve-id"<<row->data(0,Qt::UserRole).toString();
+                    }
+                    if(selected.isEmpty())return;
+                    const auto progress=plan_path+".progress.jsonl";
+                    if(QFileInfo::exists(progress))return;
+                    start(path(python_),command+QStringList{"apply","--plan",plan_path,"--approve-plan-sha256",sha,
+                        "--anchor-count",count_->text(),"--anchor-tip",tip_->text(),"--progress",progress}+selected,
+                        [this,progress](const QByteArray& r){
+                            const auto response=json(r);
+                            if(response.value("complete").toBool()){
+                                count_->setText(QString::number(response.value("anchor_count").toInteger()));
+                                tip_->setText(response.value("anchor_tip").toString());
+                                append("Retain updated anchor independently; progress log: "+progress);
+                            }
+                            invalidate_review();
+                        });
+                    // Even a partial failure may have mutated a selected file.
+                    invalidate_review();
+                });
         });
         connect(recommend,&QPushButton::clicked,this,[this]{
             if(database_.isEmpty()||!config())return;
