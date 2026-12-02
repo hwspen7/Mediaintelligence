@@ -92,6 +92,9 @@ def fixture_library(root, repo, ffmpeg):
                 rgb.save(root/"photo0.png")
                 rgb.point(lambda p: round(25+.78*p)).save(root/"photo0-exposure.bmp")
                 rgb.transpose(Image.Transpose.ROTATE_90).save(root/"photo0-rotated.bmp")
+                local=rgb.resize((192,192),Image.Resampling.LANCZOS)
+                local.save(root/"photo0-local-base.bmp")
+                local.crop((12,24,156,168)).save(root/"photo0-local-crop.bmp")
     require((root/"photo2.bmp").is_file(),"Need three independent photo inputs")
     shutil.copyfile(root/"photo0.png",root/"photo0-copy.png")
     def encode(*args):
@@ -103,6 +106,24 @@ def fixture_library(root, repo, ffmpeg):
            "-pix_fmt","yuv420p",root/"video-crop.mp4")
     encode("-i",root/"video.mp4","-t","2","-an","-c:v","libx264","-pix_fmt","yuv420p",root/"short.mp4")
     encode("-f","lavfi","-i","color=black:size=320x240:rate=20:duration=12","-an","-c:v","libx264",root/"negative.mp4")
+    # Two moving sequences with identical coarse RGB averages and distinct
+    # four-pixel texture. The fine grid, not the old grid, must reject them.
+    for variant in ("stripe","checker"):
+        raw=root.parent/(variant+".rgb")
+        with raw.open("xb") as stream:
+            for t in range(12):
+                frame=bytearray()
+                for y in range(128):
+                    for x in range(128):
+                        base=105+((x//16+2*(y//16)+t)%5)*12
+                        phase=x//4+(y//4 if variant=="checker" else 0)
+                        value=base+(48 if phase%2 else -48)
+                        frame.extend((value,value,value))
+                stream.write(frame)
+        encode("-f","rawvideo","-pixel_format","rgb24","-video_size","128x128",
+               "-framerate","1","-i",raw,"-vf","fps=20","-an","-c:v","libx264",
+               "-crf","12","-pix_fmt","yuv420p",root/("fine-"+variant+".mp4"))
+        raw.unlink()
 
 
 def corpus_gate(report, root, manifest, provenance, before):
@@ -220,6 +241,20 @@ def main():
         require(first["secondary_model_sha256"]==digest(second_path) and first["video_anchor_count"]>0,
                 "New retrieval channels not active")
         require(first["registration_deferred"]==0,"Small fixture exhausted registration budget")
+        require(first["local_index_points"]>0 and first["local_attempts"]>0 and first["local_deferred"]==0,
+                "Local geometry channel not fully exercised")
+        local_pair=next((p for p in first["pairs"] if
+            {path_names[p["left"]],path_names[p["right"]]}=={"photo0-local-base.bmp","photo0-local-crop.bmp"}),None)
+        require(local_pair is not None and local_pair.get("local_geometry",{}).get("verified") is True,
+                "Off-center real photo crop local geometry absent")
+        negative_key=("fine-checker.mp4","fine-stripe.mp4")
+        fine_pair=next((p for p in first["pairs"] if
+            {path_names[p["left"]],path_names[p["right"]]}==set(negative_key)),None)
+        require(fine_pair is not None and fine_pair["kind"]=="video_detail_unconfirmed" and
+                fine_pair.get("fine_video",{}).get("verified") is False and negative_key not in full,
+                "Coarse-grid collision was not independently rejected")
+        remux=next(p for p in first["pairs"] if {path_names[p["left"]],path_names[p["right"]]}=={"video.mp4","video.mkv"})
+        require(remux.get("fine_video",{}).get("verified") is True,"Fine video positive not verified")
         require(not any("negative.mp4" in pair or "short.mp4" in pair or "video-crop.mp4" in pair for pair in full),
                 "Negative/partial clip promoted to full group")
         require(not any("photo1.bmp" in pair or "photo2.bmp" in pair for pair in full),
