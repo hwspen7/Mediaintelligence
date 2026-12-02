@@ -19,7 +19,7 @@ std::uint64_t read64(std::span<const std::byte> r,std::size_t offset){
 }
 std::size_t decode_audio_samples(std::span<const std::byte> request,std::span<std::byte> response){
     if(request.size()!=media::video_request_bytes||media::wire_read(request,24)!=media::audio_wire_version||
-       media::wire_read(request,32)!=media::audio_request_mode||media::wire_read(request,0)||media::wire_read(request,28))
+       media::wire_read(request,32)!=media::audio_request_mode||media::wire_read(request,0)||media::wire_read(request,28)>media::audio_channel_limit)
         throw std::invalid_argument("Invalid audio request");
     const auto limit=media::wire_read(request,4);
     if(!limit||limit>media::audio_frame_limit||response.size()<media::audio_wire_header+limit*media::audio_wire_frame+media::audio_quality_bytes)
@@ -59,7 +59,10 @@ std::size_t decode_audio_samples(std::span<const std::byte> request,std::span<st
     UINT32 rate{},channels{};
     check(native->GetUINT32(MF_MT_AUDIO_SAMPLES_PER_SECOND,&rate),"Audio sample rate");
     check(native->GetUINT32(MF_MT_AUDIO_NUM_CHANNELS,&channels),"Audio channels");
-    media::AudioFingerprintBuilder builder(rate,channels,limit);
+    const auto selection=media::wire_read(request,28);
+    if(selection>channels||!channels||channels>media::audio_channel_limit)throw std::invalid_argument("Audio channel unavailable");
+    const auto output_channels=selection?1u:channels;
+    media::AudioFingerprintBuilder builder(rate,output_channels,limit);
     ComPtr<IMFMediaType> requested;check(MFCreateMediaType(requested.GetAddressOf()),"PCM type");
     check(requested->SetGUID(MF_MT_MAJOR_TYPE,MFMediaType_Audio),"PCM major type");
     check(requested->SetGUID(MF_MT_SUBTYPE,MFAudioFormat_PCM),"PCM subtype");
@@ -91,14 +94,27 @@ std::size_t decode_audio_samples(std::span<const std::byte> request,std::span<st
             check(buffer->Lock(&data,&maximum,&len),"Lock PCM");
             struct Unlock{IMFMediaBuffer* b;~Unlock(){b->Unlock();}} unlock{buffer.Get()};
             if(!data||len>maximum||len>16u*1024u*1024u)throw std::runtime_error("Invalid PCM buffer");
-            builder.append({reinterpret_cast<const std::byte*>(data),len});
+            if(selection){
+                const auto stride=2u*channels;
+                if(len%stride)throw std::runtime_error("Misaligned channel PCM");
+                // One selected channel, still inside the isolated worker.
+                std::array<std::byte,8192> channel_pcm{};
+                std::size_t used{};
+                for(std::size_t at=0;at<len;at+=stride){
+                    const auto offset=at+2u*(selection-1);
+                    channel_pcm[used++]=static_cast<std::byte>(data[offset]);
+                    channel_pcm[used++]=static_cast<std::byte>(data[offset+1]);
+                    if(used==channel_pcm.size()){builder.append(channel_pcm);used=0;}
+                }
+                if(used)builder.append(std::span<const std::byte>(channel_pcm).first(used));
+            }else builder.append({reinterpret_cast<const std::byte*>(data),len});
         }
         if(flags&MF_SOURCE_READERF_ENDOFSTREAM){ended=true;break;}
     }
     if(!ended)throw std::runtime_error("Audio decode did not complete");
     const auto observation=builder.finish();
     media::wire_write(response,0,static_cast<std::uint32_t>(observation.frames.size()));
-    media::wire_write(response,4,rate);media::wire_write(response,8,channels);
+    media::wire_write(response,4,rate);media::wire_write(response,8,output_channels);
     media::wire_write(response,12,static_cast<std::uint32_t>(observation.input_frames));
     media::wire_write(response,16,static_cast<std::uint32_t>(observation.input_frames>>32));
     media::wire_write(response,20,static_cast<std::uint32_t>(observation.clipped_samples));

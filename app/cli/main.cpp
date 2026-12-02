@@ -462,16 +462,19 @@ int run(const std::vector<fs::path>& args) {
         }
         std::cout<<"]}\n";return unavailable?2:0;
     }
-    if(args.size()==6&&args[0]=="audio-fingerprint-appcontainer"){
+    if((args.size()==6&&args[0]=="audio-fingerprint-appcontainer")||
+       (args.size()==7&&args[0]=="audio-channel-fingerprint-appcontainer")){
         const auto layout=media::open_workspace_layout(args[1]);
         const media::ArtifactExpectation expected{unsigned_value(args[3]),args[4].string()};
         const media::WorkerLimits limits{256*1024*1024,120000,media::WorkerIsolation::app_container};
         const auto before=media::fingerprint(args[5]);
-        const auto observation=media::observe_audio(args[2],expected,layout.temporary,args[5],limits);
+        const auto channel=args.size()==7?unsigned_value(args[6]):0;
+        if(args.size()==7&&(!channel||channel>media::audio_channel_limit))throw std::invalid_argument("Invalid selected audio channel");
+        const auto observation=media::observe_audio(args[2],expected,layout.temporary,args[5],limits,{},static_cast<unsigned>(channel));
         if(observation.identity!=before.identity||media::FileReader(args[5]).identity()!=before.identity)
             throw std::runtime_error("Audio source identity changed");
         std::cout<<"{\"schema\":2,\"hop_ms\":"<<media::audio_hop_ms<<",\"source_sha256\":";json_string(before.sha256);
-        std::cout<<",\"frames\":[";
+        std::cout<<",\"selected_channel\":"<<channel<<",\"frames\":[";
         bool first=true;
         constexpr char hex[]="0123456789abcdef";
         for(const auto& frame:observation.frames){

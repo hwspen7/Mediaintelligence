@@ -4,7 +4,7 @@
 #include "media/binary_protocol.hpp"
 namespace media {
 inline constexpr std::size_t audio_wire_header=36,audio_wire_frame=3+audio_bands;
-inline constexpr std::uint32_t audio_request_mode=3,audio_wire_version=12;
+inline constexpr std::uint32_t audio_request_mode=3,audio_wire_version=13;
 inline constexpr std::size_t audio_quality_bytes=4*(2+8*audio_channel_limit+audio_channel_limit*audio_channel_limit);
 inline AudioObservation parse_audio_samples(std::span<const std::byte> payload){
     if(payload.size()<audio_wire_header)throw std::invalid_argument("Truncated audio response");
@@ -74,5 +74,5 @@ inline AudioObservation parse_audio_samples(std::span<const std::byte> payload){
 [[nodiscard]] AudioObservation observe_audio(const std::filesystem::path& worker,
     const ArtifactExpectation& artifact,const std::filesystem::path& workspace,
     const std::filesystem::path& source,WorkerLimits limits={256*1024*1024,120000},
-    std::stop_token stop={});
+    std::stop_token stop={},unsigned selected_channel=0);
 }

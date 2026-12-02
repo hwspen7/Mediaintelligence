@@ -542,7 +542,8 @@ VideoObservation observe_video_paged(const std::filesystem::path& worker,const A
     result.identity=summary.identity;return result;
 }
 AudioObservation observe_audio(const std::filesystem::path& worker,const ArtifactExpectation& artifact,
-    const std::filesystem::path& workspace,const std::filesystem::path& source,WorkerLimits limits,std::stop_token stop){
+    const std::filesystem::path& workspace,const std::filesystem::path& source,WorkerLimits limits,std::stop_token stop,unsigned selected_channel){
+    if(selected_channel>audio_channel_limit)throw std::invalid_argument("Invalid audio channel selection");
 #ifdef _WIN32
     FileReader reader(source);const auto before=reader.identity();
     if(before.size<12||before.size>16ull*1024*1024*1024)throw std::invalid_argument("Audio source size");
@@ -552,10 +553,11 @@ AudioObservation observe_audio(const std::filesystem::path& worker,const Artifac
     wire_write(request,4,static_cast<std::uint32_t>(audio_frame_limit));
     wire_write(request,8,static_cast<std::uint32_t>(value));wire_write(request,12,static_cast<std::uint32_t>(value>>32));
     wire_write(request,16,static_cast<std::uint32_t>(before.size));wire_write(request,20,static_cast<std::uint32_t>(before.size>>32));
-    wire_write(request,24,audio_wire_version);wire_write(request,32,audio_request_mode);
+    wire_write(request,24,audio_wire_version);wire_write(request,28,selected_channel);wire_write(request,32,audio_request_mode);
     const auto payload=exchange_worker(worker,artifact,workspace,request,audio_wire_header+audio_frame_limit*audio_wire_frame+audio_quality_bytes,
         limits,stop,video_request_kind,video_response_kind,reinterpret_cast<std::uintptr_t>(held.value));
     auto result=parse_audio_samples(payload);
+    if(selected_channel&&result.channels!=1)throw std::runtime_error("Selected audio channel response mismatch");
     if(reader.identity()!=before)throw std::runtime_error("Audio source changed during decoding");
     result.identity=before;return result;
 #else
