@@ -179,6 +179,85 @@ int stream_images(const media::WorkspaceLayout& layout,const fs::path& library,
         <<",\"inserted\":"<<update.inserted<<",\"retained\":"<<update.retained<<",\"removed\":"<<update.removed<<"}\n";
     return 0;
 }
+int stream_videos(const media::WorkspaceLayout& layout,const fs::path& library,
+    media::CpuEmbeddingModel& model,const fs::path& worker,const media::ArtifactExpectation& artifact,
+    const media::RuntimeSettings& settings){
+    auto key=model.rgb_feature_key();key.preprocessing="stream-video-rgb32-v1";
+    const auto scope=stable_digest(path_text(library)+":"+key.model_sha256+":"+key.preprocessing);
+    media::PersistentGraphIndex graph(layout.cache/("stream-video-"+scope+".sqlite"),key,settings.database_pages);
+    const media::WorkerLimits limits{256u*1024u*1024u,120000,media::WorkerIsolation::app_container};
+    std::size_t indexed{},anchors{};
+    const auto visit=[&](const auto& consumer){
+        const auto scan=media::scan_stream(library,[&](const media::MediaFile& file){
+            if(file.kind!=media::MediaKind::video)return true;
+            const auto source=media::fingerprint(file.path);
+            if(source.identity.size!=file.size)throw std::runtime_error("Video changed after discovery");
+            const auto id=stable_digest(path_text(file.path)+":"+source.sha256);
+            auto observation=media::observe_video_paged(worker,artifact,layout.temporary,file.path,1000,32768,limits);
+            if(observation.identity!=source.identity)throw std::runtime_error("Video observation identity changed");
+            if(observation.samples.size()<3){
+                observation=media::observe_video(worker,artifact,layout.temporary,file.path,250,limits);
+                if(observation.identity!=source.identity)throw std::runtime_error("Short video observation identity changed");
+            }
+            const auto selected=media::select_video_anchors(observation,8);
+            consumer(file,source,id,observation,selected);
+            if(media::FileReader(file.path).identity()!=source.identity)throw std::runtime_error("Video changed during streaming retrieval");
+            return true;
+        });
+        if(!scan.complete())throw std::runtime_error("Incomplete streaming video discovery");
+    };
+    const auto anchor_id=[&](const std::string& id,const media::VideoSample& sample){
+        if(!sample.has_detail)throw std::runtime_error("Missing actual decoded thumbnail");
+        // Include actual pixel identity and nominal time in the node key.
+        auto rgb=sample.rgb_detail;
+        return stable_digest(id+":"+std::to_string(sample.frame.milliseconds)+":"+media::sha256_bytes(rgb));
+    };
+    const auto update=graph.synchronize_stream([&](const media::PersistentGraphIndex::Emitter& emit){
+        visit([&](const auto&,const auto&,const std::string& id,const auto& observation,const auto& selected){
+            for(auto i:selected){
+                const auto& sample=observation.samples[i];
+                emit(anchor_id(id,sample),[&]{return media::normalize_feature(model.infer_rgb({32,32,sample.rgb_detail}));});
+                ++anchors;
+            }
+            ++indexed;
+        });
+    });
+    if(graph.size()!=anchors)throw std::runtime_error("Video graph membership mismatch");
+    const auto version=graph.data_version();
+    std::cout<<std::setprecision(17)<<"{\"kind\":\"header\",\"review_only\":true,\"mutation_authorized\":false,\"scope\":\"video_candidates\",\"exhaustive\":false}\n";
+    std::size_t queried{},queried_anchors{};
+    visit([&](const media::MediaFile& file,const media::Fingerprint& source,const std::string& id,
+        const auto& observation,const auto& selected){
+        std::cout<<"{\"kind\":\"video\",\"id\":";write_json_string(id);
+        std::cout<<",\"path\":";path_json(file.path);
+        std::cout<<",\"source_sha256\":";write_json_string(source.sha256);
+        std::cout<<",\"anchors\":[";
+        bool first_anchor=true;
+        for(auto i:selected){
+            const auto& sample=observation.samples[i];
+            const auto aid=anchor_id(id,sample);
+            const auto values=graph.load(aid);
+            if(!values)throw std::runtime_error("Video anchor membership changed");
+            if(!first_anchor)std::cout<<',';
+            first_anchor=false;
+            std::cout<<"{\"id\":";write_json_string(aid);
+            std::cout<<",\"candidates\":[";
+            bool first_hit=true;
+            for(const auto& hit:graph.search(*values,65,128))if(hit.content_sha256!=aid&&hit.similarity>=.90){
+                if(!first_hit)std::cout<<',';
+                first_hit=false;
+                std::cout<<"{\"id\":";write_json_string(hit.content_sha256);std::cout<<",\"cosine\":"<<hit.similarity<<'}';
+            }
+            std::cout<<"]}";++queried_anchors;
+        }
+        std::cout<<"]}\n";++queried;
+    });
+    if(indexed!=queried||anchors!=queried_anchors||graph.size()!=anchors||graph.data_version()!=version)
+        throw std::runtime_error("Incomplete or changed video graph query");
+    std::cout<<"{\"kind\":\"footer\",\"complete\":true,\"videos\":"<<queried<<",\"anchors\":"<<anchors
+        <<",\"inserted\":"<<update.inserted<<",\"retained\":"<<update.retained<<",\"removed\":"<<update.removed<<"}\n";
+    return 0;
+}
 void require_identity(const Item& item){
     if(media::FileReader(item.file.path).identity()!=item.identity)
         throw std::runtime_error("Media identity changed during review");
@@ -187,9 +266,10 @@ void require_identity(const Item& item){
 int wmain(int argc,wchar_t** argv){
     try{
         const bool streaming=argc==15&&std::wstring_view(argv[14])==L"--stream-images";
+        const bool streaming_video=argc==15&&std::wstring_view(argv[14])==L"--stream-videos";
         const bool subset=(argc==16&&std::wstring_view(argv[14])==L"--subset")||
             (argc==20&&std::wstring_view(argv[18])==L"--subset");
-        if(argc!=14&&argc!=18&&!streaming&&!subset)throw std::invalid_argument("Usage: media_library_review <workspace> <library> <model> <model-bytes> <model-sha256> <dimensions> <threads> <image-worker> <image-bytes> <image-sha256> <video-worker> <video-bytes> <video-sha256> [second-model second-bytes second-sha256 second-dimensions] [--subset manifest | --stream-images]");
+        if(argc!=14&&argc!=18&&!streaming&&!streaming_video&&!subset)throw std::invalid_argument("Usage: media_library_review <workspace> <library> <model> <model-bytes> <model-sha256> <dimensions> <threads> <image-worker> <image-bytes> <image-sha256> <video-worker> <video-bytes> <video-sha256> [second-model second-bytes second-sha256 second-dimensions] [--subset manifest | --stream-images | --stream-videos]");
         const auto layout=media::open_workspace_layout(argv[1]);
         const auto library=media::checked_absolute_path(argv[2]);
         media::require_real_directory_chain(library);
@@ -206,6 +286,7 @@ int wmain(int argc,wchar_t** argv){
             media::ArtifactExpectation{number(argv[15]),fs::path(argv[16]).string()},number(argv[17]),number(argv[7]));
         const auto settings=media::load_workspace_settings(layout.root).value;
         if(streaming)return stream_images(layout,library,model,iw,ie,settings);
+        if(streaming_video)return stream_videos(layout,library,model,vw,ve,settings);
         media::Inventory inventory;
         if(subset){
             const fs::path manifest=argv[argc-1];
