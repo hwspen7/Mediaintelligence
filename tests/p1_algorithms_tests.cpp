@@ -92,6 +92,10 @@ int main(){
         const auto q1=media::analyze_pixels({64,64,sharp}),q0=media::analyze_pixels({64,64,flat});
         require(q1.laplacian_energy>q0.laplacian_energy&&q1.block_ratio>10&&q0.clipped_fraction==0,
             "Image quality structure and block proxy");
+        require(media::normalized_block_excess(0.)==0.&&media::normalized_block_excess(1.)==0.&&
+            media::normalized_block_excess(3.)==.5&&media::normalized_block_excess(q1.block_ratio)<1.,
+            "Bounded block diagnostic");
+        reject([]{static_cast<void>(media::normalized_block_excess(-1.));});
         media::VideoObservation left;left.period_ms=1000;
         std::uint32_t rng=1009;
         for(unsigned i=0;i<100;++i){
