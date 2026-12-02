@@ -9,7 +9,7 @@
 namespace media {
 inline constexpr unsigned audio_rate=8000,audio_window=1024,audio_hop=512,audio_bands=32;
 inline constexpr std::size_t audio_frame_limit=100000;
-struct AudioFrame {std::array<std::uint8_t,audio_bands> bands{};bool informative{};};
+struct AudioFrame {std::array<std::uint8_t,audio_bands> bands{};std::uint16_t peak{};bool informative{};};
 struct AudioObservation {
     FileIdentity identity;
     unsigned source_rate{},channels{};
@@ -53,6 +53,11 @@ class AudioFingerprintBuilder {
             const auto value=std::norm(spectrum[i]);power[i/(audio_window/(2*audio_bands))]+=value;total+=value;
         }
         f.informative=energy>1e-7&&total>1e-7;
+        if(f.informative){
+            unsigned peak=1;
+            for(unsigned i=2;i<audio_window/2;++i)if(std::norm(spectrum[i])>std::norm(spectrum[peak]))peak=i;
+            f.peak=static_cast<std::uint16_t>(peak);
+        }
         if(f.informative)for(unsigned i=0;i<audio_bands;++i)
             f.bands[i]=static_cast<std::uint8_t>(std::lround(255*std::sqrt(power[i]/total)));
         if(frames_.size()>=limit_)throw std::runtime_error("Audio fingerprint budget exceeded");
@@ -91,7 +96,7 @@ public:
     }
 };
 inline double audio_similarity(const AudioFrame& a,const AudioFrame& b){
-    if(!a.informative||!b.informative)return 0;
+    if(!a.informative||!b.informative||std::abs(static_cast<int>(a.peak)-static_cast<int>(b.peak))>2)return 0;
     double ab{},aa{},bb{};
     for(unsigned i=0;i<audio_bands;++i){
         const double x=a.bands[i],y=b.bands[i];ab+=x*y;aa+=x*x;bb+=y*y;
