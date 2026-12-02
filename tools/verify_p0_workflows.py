@@ -4,6 +4,7 @@ Only generated disposable fixtures may be mutated. Optional independently
 labeled corpus is always read-only and has a separate acceptance outcome.
 """
 import argparse
+from contextlib import closing
 import hashlib
 import json
 import os
@@ -14,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import traceback
 
 import torch
 from verify_cpu_inference import load_model
@@ -80,6 +82,7 @@ def native_fixture(a,base,model,cli,review,iw,vw,archive):
     before={x.name:digest(x) for x in library.iterdir()}
     results={}
     for mode in ("reference","sparse"):
+        print("Running mixed-library mode:",mode,flush=True)
         ws=base/(mode+"-workspace")
         run(cli,["workspace-init",ws])
         out=base/(mode+".sqlite")
@@ -88,7 +91,8 @@ def native_fixture(a,base,model,cli,review,iw,vw,archive):
                  "--model",model,"--model-sha256",digest(model),"--output",out,"--block",2,"--mode",mode]
         data=json.loads(run(command[0],command[1:],3600))
         require(data["complete"] and data["files"]==len(selected),"Mixed library incomplete")
-        with sqlite3.connect(out) as db:
+        print("Checking mixed-library evidence:",out,flush=True)
+        with closing(sqlite3.connect(out.as_uri()+"?mode=ro",uri=True)) as db:
             edges={(x,y):kind for x,y,kind in db.execute(
                 "SELECT f.path,g.path,e.kind FROM edge e JOIN file f ON e.a=f.id JOIN file g ON e.b=g.id")}
             def kind(x,y):
@@ -175,10 +179,23 @@ def main():
                           opset_version=17,input_names=["image"],output_names=["embedding"])
         report["model_source_sha256"]=source_digest
         report["model_sha256"]=digest(path)
-        with tempfile.TemporaryDirectory(prefix="p0-native-",dir=a.scratch) as tmp:
-            base=Path(tmp)
-            report["archive"]=archive_gate(archive,cli,base)
-            report["mixed_library"]=native_fixture(a,base,path,cli,review,iw,vw,archive)
+        # Keep failed fixture evidence intact; never let cleanup mask the
+        # actual exception (especially a Windows sharing violation).
+        base=Path(tempfile.mkdtemp(prefix="p0-native-",dir=a.scratch))
+        report["fixture_directory"]=str(base)
+        print("P0 fixture directory:",base,flush=True)
+        print("Running archive gate",flush=True)
+        report["archive"]=archive_gate(archive,cli,base)
+        print("Running mixed-library gate",flush=True)
+        report["mixed_library"]=native_fixture(a,base,path,cli,review,iw,vw,archive)
+        try:
+            shutil.rmtree(base)
+            report["fixture_cleanup"]="complete"
+        except OSError as cleanup_error:
+            report["fixture_cleanup"]="retained"
+            report["fixture_cleanup_error"]=str(cleanup_error)
+            print("Fixture cleanup failed; evidence retained:",base,file=sys.stderr,flush=True)
+            raise
         report["fixture_passed"]=True
         if not a.skip_baseline:
             baseline=evidence/"baseline.json"
@@ -211,7 +228,7 @@ def main():
             start=time.monotonic()
             summary=json.loads(run(command[0],command[1:],86400))
             elapsed=time.monotonic()-start
-            with sqlite3.connect(database) as db:
+            with closing(sqlite3.connect(database.as_uri()+"?mode=ro",uri=True)) as db:
                 counts=dict(db.execute("SELECT media,count(*) FROM file GROUP BY media"))
             # Provisional 10k mixed-media acceptance gate, not a million-file
             # or minimum-throughput claim. Actual time is always reported.
@@ -222,6 +239,10 @@ def main():
         report["p0_release_passed"]=bool(report["fixture_passed"] and report["baseline"].get("fixture_passed") is True and
             report["corpus"].get("passed") is True and report["production_scale"].get("passed") is True)
         if a.require_release:require(report["p0_release_passed"],"P0 release gates incomplete")
+    except BaseException as error:
+        report["failure"]={"type":type(error).__name__,"message":str(error),"traceback":traceback.format_exc()}
+        print("P0 qualification failed:",str(error),file=sys.stderr,flush=True)
+        raise
     finally:
         with a.output.open("x",encoding="utf-8") as stream:
             json.dump(report,stream,indent=2,allow_nan=False)
