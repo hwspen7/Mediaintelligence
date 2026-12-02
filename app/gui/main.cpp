@@ -64,7 +64,7 @@ class Window final : public QMainWindow {
                     append("Incomplete report: no archive selections enabled");
                 else{
                     QSqlQuery query(db);
-                    if(!query.exec("SELECT g.category,g.representative,f.path,k.path FROM grouped g JOIN file f ON f.id=g.member JOIN file k ON k.id=g.representative WHERE g.member<>g.representative ORDER BY g.category,g.representative,g.member LIMIT 5001"))
+                    if(!query.exec("SELECT g.category,g.representative,f.path,k.path,f.sha,k.sha FROM grouped g JOIN file f ON f.id=g.member JOIN file k ON k.id=g.representative WHERE g.member<>g.representative ORDER BY g.category,g.representative,g.member LIMIT 5001"))
                         append(query.lastError().text());
                     else{
                         int n{};
@@ -74,6 +74,7 @@ class Window final : public QMainWindow {
                                 query.value(2).toString(),query.value(3).toString()});
                             row->setData(0,Qt::UserRole,QDir(path(library_)).filePath(query.value(2).toString()));
                             row->setData(1,Qt::UserRole,QDir(path(library_)).filePath(query.value(3).toString()));
+                            row->setData(2,Qt::UserRole,query.value(4).toString());row->setData(3,Qt::UserRole,query.value(5).toString());
                         }
                         append("Review entries loaded. Select an exact or near row; no automatic deletion.");
                     }
@@ -158,13 +159,15 @@ public:
             auto* item=groups_->currentItem();
             if(!item||!anchor()||quarantine_->text().trimmed().isEmpty())return;
             const auto src=item->data(0,Qt::UserRole).toString(),keep=item->data(1,Qt::UserRole).toString();
+            const auto source_sha=item->data(2,Qt::UserRole).toString(),keeper_sha=item->data(3,Qt::UserRole).toString();
             const auto mode=item->text(0)=="exact"?QString("exact"):QString("visual-review");
             const auto id=QUuid::createUuid().toString(QUuid::Id128).toLower();
             const QStringList common{path(workspace_),src,keep,path(quarantine_),id,mode};
             start(exe("media_archive_review"),QStringList{"preview"}+common,
-                [this,common,id,src,keep,mode](const QByteArray& b){
-                    const auto approval=json(b).value("approval_sha256").toString();
-                    if(approval.size()!=64)return;
+                [this,common,id,src,keep,mode,source_sha,keeper_sha](const QByteArray& b){
+                    const auto data=json(b);const auto approval=data.value("approval_sha256").toString();
+                    if(approval.size()!=64||data.value("source_sha256").toString()!=source_sha||
+                        data.value("keeper_sha256").toString()!=keeper_sha){append("Review evidence stale. Rescan before approval.");return;}
                     const auto message="Move to private quarantine (reversible).\nCandidate: "+src+"\nKeeper: "+keep+
                         "\nMode: "+mode+"\nApproval: "+approval+"\nRequest ID: "+id+
                         "\nConfirm only after reviewing both files. No permanent deletion.";
@@ -199,6 +202,6 @@ protected:
 };
 int main(int argc,char** argv){
     QApplication app(argc,argv);Window window;window.show();
-    if(app.arguments().contains("--smoke"))QTimer::singleShot(0,&app,&QApplication::quit);
+    if(app.arguments().contains("--smoke"))QTimer::singleShot(0,&app,[&app]{app.quit();});
     return app.exec();
 }
