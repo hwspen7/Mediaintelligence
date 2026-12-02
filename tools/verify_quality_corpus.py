@@ -34,7 +34,7 @@ def main():
     for name in ("dataset","pairs","cli","workspace","image-worker","video-worker","output"):
         p.add_argument("--"+name,type=Path,required=True)
     p.add_argument("--provenance",required=True)
-    p.add_argument("--measurements",type=Path,help="Write schema-2 labeled native feature measurements for separate development data")
+    p.add_argument("--measurements",type=Path,help="Write schema-3 labeled native feature measurements for separate development data")
     p.add_argument("--calibration",type=Path)
     p.add_argument("--calibration-sha256")
     a=p.parse_args()
@@ -106,7 +106,7 @@ def main():
     if a.calibration:require(digest(a.calibration)==a.calibration_sha256,"Calibration changed")
     if a.measurements:
         with a.measurements.open("x",encoding="utf-8") as stream:
-            json.dump({"schema":2,"provenance":a.provenance,"manifest_sha256":manifest,"rows":measured},stream,allow_nan=False)
+            json.dump({"schema":3,"provenance":a.provenance,"manifest_sha256":manifest,"rows":measured},stream,allow_nan=False)
     result={"passed":all(r["passed"] for r in results.values()),"provenance":a.provenance,
         "calibration_sha256":a.calibration_sha256,
         "manifest_sha256":manifest,"cli_sha256":cli_sha,"worker_sha256":{m:s for m,(_,s) in workers.items()},"media":results,"strata":{m+":"+s:evaluate(rows) for (m,s),rows in strata.items()},

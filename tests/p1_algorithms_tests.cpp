@@ -7,6 +7,7 @@
 #include "media/variable_speed_review.hpp"
 #include "media/edit_review.hpp"
 #include "media/temporal_diagnostics.hpp"
+#include "media/natural_statistics.hpp"
 #include <iostream>
 #include <numbers>
 namespace {
@@ -220,6 +221,13 @@ int main(){
         require(td.samples==5&&td.transitions==4&&td.flash_candidates==1&&td.near_repeats==2&&
             td.repeat_runs==1&&td.longest_repeat_run==2,"Temporal sample evidence");
         reject([&]{temporal.append(tframe);});
+        const auto ns=media::natural_statistics(tframe.detail);
+        require(ns.values[0]<1e-12&&ns.values[3]<1e-12,"Flat natural statistics");
+        const auto rich=media::natural_statistics(left.samples.front().detail);
+        require(rich.values[0]>.01&&rich.values[3]>.01&&std::all_of(rich.values.begin(),rich.values.end(),
+            [](double v){return std::isfinite(v)&&v>=0&&v<=1;}),"Multiscale natural statistics");
+        tframe.detail.luma[0]=-1;
+        reject([&]{static_cast<void>(media::natural_statistics(tframe.detail));});
         const auto fixed=media::review_video(left,many);
         require(!fixed.search_incomplete&&fixed.segments.size()==8&&std::abs(fixed.right_coverage-1)<1e-9,"Fixed multi-edit search");
         require(std::abs(fixed.left_verified_coverage-.48)<1e-9&&fixed.right_verified_coverage==1.,

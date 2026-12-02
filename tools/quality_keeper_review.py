@@ -13,7 +13,7 @@ import sqlite3
 import subprocess
 from scale_library_review import digest, require, FULL
 
-from quality_calibration import direction_allowed, preference, load_model
+from quality_calibration import direction_allowed, preference, preference_evidence, load_model
 
 def assess(report, media):
     require(report["review_only"] is True,"Invalid quality report")
@@ -25,6 +25,9 @@ def assess(report, media):
     require(all(math.isfinite(v) and v>=0 for v in values.values()),"Invalid quality measurements")
     require(values["clipped_fraction"]<=1 and values["block_excess_normalized"]<=1 and values["luma_stddev"]<=1,
             "Invalid normalized metric")
+    nss=report["natural_statistics"]
+    require(isinstance(nss,list) and len(nss)==6 and all(math.isfinite(x) and 0<=x<=1 for x in nss),"Invalid natural statistics")
+    values["natural_statistics"]=nss
     p=q["perceptual"]
     keys=("blur_reblur","blur_support","haar_noise_mad","weak_grid","grid_support","ringing_proxy")
     require(all(math.isfinite(p[k]) and 0<=p[k]<=1 for k in keys) and
@@ -103,7 +106,13 @@ def main():
                 require(digest(source)==sha,"Media changed during quality measurement")
                 rows.append({"id":ident,"path":rel,"sha256":sha,"quality":q})
             media=members[0][2]
-            results.append({"representative":rep,"suggested_keeper":choose(rows,model,media),"members":rows,
+            winner=choose(rows,model,media)
+            confidence=[]
+            if model is not None and winner is not None:
+                best=next(x for x in rows if x["id"]==winner)
+                confidence=[{"against":x["id"],**preference_evidence(best["quality"],x["quality"],model,media)}
+                            for x in rows if x is not best]
+            results.append({"representative":rep,"suggested_keeper":winner,"members":rows,"pair_margin_evidence":confidence,
                             "recommendation_scope":"visual_only_audio_and_metadata_require_review" if media=="video" else "visual_only"})
         for group in results:
             for row in group["members"]:

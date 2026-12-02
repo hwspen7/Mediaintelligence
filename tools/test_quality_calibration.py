@@ -2,12 +2,13 @@
 import copy
 import unittest
 import numpy as np
-from quality_calibration import LabelIdentity, fit, preference, comparable, direction_allowed, evaluate
+from quality_calibration import LabelIdentity, fit, preference, preference_evidence, comparable, direction_allowed, evaluate
 from quality_keeper_review import choose
 
 def quality(media,good):
     q={"width":512,"height":512,"clipped_fraction":.01 if good else .05,
        "edge_energy":.03 if good else .015,"luma_stddev":.2,
+       "natural_statistics":[.1,.1,.5,.1,.1,.5] if good else [.05,.2,.4,.05,.2,.4],
        "perceptual":{"blur_reblur":.2 if good else .8,"blur_support":.04,
                      "haar_noise_mad":.005 if good else .04,"weak_grid":.01 if good else .35,
                      "grid_support":.6,"ringing_proxy":.01 if good else .3,"noise_samples":10000}}
@@ -34,6 +35,11 @@ class CalibrationTests(unittest.TestCase):
             self.assertEqual(preference(a,b,model,m),1)
             self.assertEqual(preference(b,a,model,m),-1)
             self.assertEqual(preference(a,a,model,m),0)
+            evidence=preference_evidence(a,b,model,m)
+            self.assertEqual(evidence["decision"],1)
+            self.assertGreaterEqual(evidence["cluster_standard_error"],0)
+            outlier=copy.deepcopy(a);outlier["natural_statistics"]=[1.]*6
+            self.assertEqual(preference_evidence(outlier,b,model,m)["reason"],"outside_training_support")
             rows=[{"id":"a","quality":a},{"id":"b","quality":b}]
             self.assertEqual(choose(rows,model,m),"a")
             self.assertEqual(choose(rows,None,m),"a")
