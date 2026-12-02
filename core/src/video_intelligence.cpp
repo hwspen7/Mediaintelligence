@@ -32,6 +32,26 @@ std::vector<VideoSample> parse_video_samples(std::span<const std::byte> payload,
         }
         sample.color_profile=wire_read(item,video_color_offset);
         if(sample.color_profile>3)throw std::invalid_argument("Invalid video color profile");
+        const auto quality=wire_read(item,video_quality_offset);
+        if(quality>1)throw std::invalid_argument("Invalid video quality flag");
+        if(quality){
+            const auto field=[&](unsigned i){return wire_read(item,video_quality_offset+4+i*4);};
+            const auto unit=[&](unsigned i,double maximum){
+                const auto value=field(i)/1000000.;
+                if(value>maximum)throw std::invalid_argument("Invalid video quality metric");
+                return value;
+            };
+            PixelQuality q;
+            q.mean_luma=unit(0,1);q.luma_stddev=unit(1,1);
+            q.laplacian_energy=unit(2,16);q.edge_energy=unit(3,2);
+            q.flat_noise=unit(4,4);q.block_ratio=unit(5,4294.967295);q.clipped_fraction=unit(6,1);
+            q.noise_samples=field(7);q.block_samples=field(8);
+            q.pixels=static_cast<std::uint64_t>(w)*h;
+            if(q.noise_samples>q.pixels||q.block_samples>2*q.pixels)
+                throw std::invalid_argument("Invalid quality sample counts");
+            sample.pixel_quality=q;
+        }else for(unsigned k=1;k<10;++k)
+            if(wire_read(item,video_quality_offset+k*4))throw std::invalid_argument("Unexpected quality payload");
         sample.has_detail=true;
         result.push_back(sample);last=actual;
     }
