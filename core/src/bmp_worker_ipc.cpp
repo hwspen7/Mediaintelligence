@@ -5,6 +5,7 @@
 #include "media/path_policy.hpp"
 #include <algorithm>
 #include <iterator>
+#include <functional>
 #include <mutex>
 #include <stdexcept>
 #include <system_error>
@@ -190,7 +191,8 @@ namespace {
 std::vector<std::byte> exchange_worker(const std::filesystem::path& executable,
     const ArtifactExpectation& expected,const std::filesystem::path& workspace,
     std::span<const std::byte> input,std::size_t output_limit,WorkerLimits limits,std::stop_token stop,
-    std::uint32_t request_kind,std::uint32_t response_kind,std::uintptr_t source_handle=0){
+    std::uint32_t request_kind,std::uint32_t response_kind,std::uintptr_t source_handle=0,
+    const std::function<void(std::span<const std::byte>)>& on_page={}){
     if(input.empty()||input.size()>bmp_ipc_limit||!output_limit||output_limit>bmp_ipc_limit||
        limits.memory_bytes<64*1024*1024||!limits.timeout_ms||limits.timeout_ms>600000)
         throw std::invalid_argument("Invalid decoder worker limits");
@@ -248,7 +250,19 @@ std::vector<std::byte> exchange_worker(const std::filesystem::path& executable,
             EVENT_MODIFY_STATE,TRUE,0)||
        !DuplicateHandle(GetCurrentProcess(),ready.value,GetCurrentProcess(),&child_ready.value,
             EVENT_MODIFY_STATE,TRUE,0))fail("Create decoder startup diagnostic events");
-    HANDLE handles[]{child_input.value,child_output.value,child_entered.value,child_ready.value,reinterpret_cast<HANDLE>(source_handle)};
+    std::vector<HANDLE> handles{child_input.value,child_output.value,child_entered.value,child_ready.value};
+    if(source_handle)handles.push_back(reinterpret_cast<HANDLE>(source_handle));
+    Handle page_ready,ack,child_page_ready,child_ack;
+    if(on_page){
+        if(!source_handle||response_kind!=video_response_kind)throw std::invalid_argument("Invalid streaming worker request");
+        page_ready.value=CreateEventW(nullptr,FALSE,FALSE,nullptr);
+        ack.value=CreateEventW(nullptr,FALSE,FALSE,nullptr);
+        if(!page_ready.value||!ack.value||
+           !DuplicateHandle(GetCurrentProcess(),page_ready.value,GetCurrentProcess(),&child_page_ready.value,EVENT_MODIFY_STATE,TRUE,0)||
+           !DuplicateHandle(GetCurrentProcess(),ack.value,GetCurrentProcess(),&child_ack.value,SYNCHRONIZE,TRUE,0))
+            fail("Create video streaming events");
+        handles.push_back(child_page_ready.value);handles.push_back(child_ack.value);
+    }
     SIZE_T attribute_size{};
     InitializeProcThreadAttributeList(nullptr,isolated?3u:2u,0,&attribute_size);
     if(!attribute_size)fail("Size decoder handle list");
@@ -257,7 +271,7 @@ std::vector<std::byte> exchange_worker(const std::filesystem::path& executable,
     auto* list=reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(attributes.storage.data());
     if(!InitializeProcThreadAttributeList(list,isolated?3u:2u,0,&attribute_size))fail("Initialize decoder handle list");
     attributes.value=list;
-    if(!UpdateProcThreadAttribute(list,0,PROC_THREAD_ATTRIBUTE_HANDLE_LIST,handles,sizeof(HANDLE)*(source_handle?5u:4u),
+    if(!UpdateProcThreadAttribute(list,0,PROC_THREAD_ATTRIBUTE_HANDLE_LIST,handles.data(),sizeof(HANDLE)*handles.size(),
         nullptr,nullptr))fail("Restrict inherited handles");
     SECURITY_CAPABILITIES capabilities{};
     if(isolated){
@@ -289,6 +303,8 @@ std::vector<std::byte> exchange_worker(const std::filesystem::path& executable,
         std::to_wstring(response_size)+L" "+
         std::to_wstring(reinterpret_cast<std::uintptr_t>(child_entered.value))+L" "+
         std::to_wstring(reinterpret_cast<std::uintptr_t>(child_ready.value));
+    if(on_page)command+=L" "+std::to_wstring(reinterpret_cast<std::uintptr_t>(child_page_ready.value))+L" "+
+        std::to_wstring(reinterpret_cast<std::uintptr_t>(child_ack.value));
     STARTUPINFOEXW startup{};
     startup.StartupInfo.cb=sizeof(startup);
     startup.lpAttributeList=list;
@@ -328,8 +344,25 @@ std::vector<std::byte> exchange_worker(const std::filesystem::path& executable,
     const auto suspend_count=ResumeThread(thread.value);
     if(suspend_count==static_cast<DWORD>(-1))fail("Resume decoder worker");
     if(suspend_count!=1)throw std::runtime_error("Unexpected decoder thread suspend count");
-    const HANDLE events[]{cancelled.value,process.value};
-    const auto wait=WaitForMultipleObjects(2,events,FALSE,limits.timeout_ms);
+    const HANDLE events[]{cancelled.value,process.value,page_ready.value};
+    const auto start=GetTickCount64();
+    DWORD wait{};
+    for(;;){
+        const auto elapsed=GetTickCount64()-start;
+        if(elapsed>=limits.timeout_ms){wait=WAIT_TIMEOUT;break;}
+        wait=WaitForMultipleObjects(on_page?3u:2u,events,FALSE,static_cast<DWORD>(limits.timeout_ms-elapsed));
+        if(!on_page||wait!=WAIT_OBJECT_0+2)break;
+        if(stop.stop_requested())throw Cancelled{};
+        const std::span<const std::byte> raw(static_cast<const std::byte*>(out.value),response_size);
+        const auto page=open_frame(raw,response_kind);
+        if(page.size()<request_nonce_bytes||!std::equal(nonce.begin(),nonce.end(),page.begin())||
+           page.size()-request_nonce_bytes>output_limit)
+            throw std::runtime_error("Invalid continuous video page frame");
+        // Copy and validate before acknowledging reuse of the shared mapping.
+        const std::vector<std::byte> stable(page.begin()+request_nonce_bytes,page.end());
+        on_page(stable);
+        if(!SetEvent(ack.value))fail("Acknowledge video page");
+    }
     if(wait==WAIT_TIMEOUT||wait==WAIT_OBJECT_0){
         if(!TerminateJobObject(job.value,1)||WaitForSingleObject(process.value,5000)!=WAIT_OBJECT_0)
             throw std::runtime_error("Decoder termination not confirmed");
@@ -374,7 +407,7 @@ std::vector<std::byte> exchange_worker(const std::filesystem::path& executable,
     return result;
 #else
     static_cast<void>(executable);static_cast<void>(expected);static_cast<void>(workspace);
-    static_cast<void>(request_kind);static_cast<void>(response_kind);static_cast<void>(source_handle);
+    static_cast<void>(request_kind);static_cast<void>(response_kind);static_cast<void>(source_handle);static_cast<void>(on_page);
     throw std::runtime_error("Native decoder IPC requires Windows");
 #endif
 }
@@ -446,17 +479,42 @@ VideoObservation observe_video_paged(const std::filesystem::path& worker,const A
     const std::filesystem::path& workspace,const std::filesystem::path& source,unsigned period,
     unsigned total_budget,WorkerLimits limits,std::stop_token stop){
     if(!total_budget||total_budget>video_timeline_limit)throw std::invalid_argument("Invalid timeline budget");
-    VideoObservation result{FileReader(source).identity(),period,{}};
-    for(;;){
-        if(stop.stop_requested())throw Cancelled{};
-        const auto first=static_cast<unsigned>(result.samples.size());
-        const auto count=std::min(static_cast<unsigned>(video_sample_limit),total_budget-first);
-        auto page=observe_video_page(worker,artifact,workspace,source,period,first,count,limits,stop);
-        if(page.identity!=result.identity||(!result.samples.empty()&&page.samples.front().actual_milliseconds<=result.samples.back().actual_milliseconds))
-            throw std::runtime_error("Video page identity or timeline changed");
-        result.samples.insert(result.samples.end(),std::make_move_iterator(page.samples.begin()),std::make_move_iterator(page.samples.end()));
-        if(!page.more)return result;
-        if(result.samples.size()==total_budget)throw std::runtime_error("Timeline budget exhausted before end of stream");
-    }
+#ifdef _WIN32
+    if(!video_period_supported(period))throw std::invalid_argument("Unsupported video sample period");
+    FileReader reader(source);
+    const auto before=reader.identity();
+    if(before.size<12||before.size>16ull*1024*1024*1024)throw std::invalid_argument("Video size exceeds policy");
+    Handle held{reinterpret_cast<HANDLE>(reader.duplicate_worker_read_handle())};
+    const auto value=static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(held.value));
+    const auto count=std::min(static_cast<unsigned>(video_sample_limit),total_budget);
+    std::array<std::byte,video_request_bytes> request{};
+    wire_write(request,0,period);wire_write(request,4,count);
+    wire_write(request,8,static_cast<std::uint32_t>(value));wire_write(request,12,static_cast<std::uint32_t>(value>>32));
+    wire_write(request,16,static_cast<std::uint32_t>(before.size));wire_write(request,20,static_cast<std::uint32_t>(before.size>>32));
+    wire_write(request,24,video_wire_version);wire_write(request,28,0);wire_write(request,32,2);
+    VideoObservation result{before,period,{}};
+    const auto append=[&](std::span<const std::byte> input,bool more){
+        if(reader.identity()!=before)throw std::runtime_error("Video changed during continuous decoding");
+        const auto header=wire_read(input,0),actual=header&~video_more_flag;
+        if(((header&video_more_flag)!=0)!=more||!actual||actual>count||
+           (more&&actual!=count)||actual>total_budget-result.samples.size())
+            throw std::runtime_error("Invalid continuous page or timeline budget");
+        std::vector<std::byte> payload(input.begin(),input.end());wire_write(payload,0,actual);
+        auto page=parse_video_samples(payload,period,static_cast<unsigned>(result.samples.size()));
+        if(!result.samples.empty()&&page.front().actual_milliseconds<=result.samples.back().actual_milliseconds)
+            throw std::runtime_error("Continuous timeline not monotone");
+        result.samples.insert(result.samples.end(),std::make_move_iterator(page.begin()),std::make_move_iterator(page.end()));
+        if(more&&result.samples.size()==total_budget)throw std::runtime_error("Timeline budget exhausted before EOF");
+    };
+    const auto final=exchange_worker(worker,artifact,workspace,request,4+static_cast<std::size_t>(count)*video_sample_wire_bytes,
+        limits,stop,video_request_kind,video_response_kind,reinterpret_cast<std::uintptr_t>(held.value),
+        [&](std::span<const std::byte> page){append(page,true);});
+    append(final,false);
+    return result;
+#else
+    static_cast<void>(worker);static_cast<void>(artifact);static_cast<void>(workspace);static_cast<void>(source);
+    static_cast<void>(period);static_cast<void>(limits);static_cast<void>(stop);
+    throw std::runtime_error("Native video decoding requires Windows");
+#endif
 }
 }
