@@ -190,6 +190,9 @@ public:
         auto* quality=new QPushButton("Selected file quality");inspect->addWidget(quality);
         auto* status=new QPushButton("Recovery status");inspect->addWidget(status);
         auto* audio_scan=new QPushButton("Audio library review");inspect->addWidget(audio_scan);
+        auto* rename=new QPushButton("Batch rename");inspect->addWidget(rename);
+        auto* rename_undo=new QPushButton("Undo rename");inspect->addWidget(rename_undo);
+        auto* recommend=new QPushButton("Keeper recommendations");inspect->addWidget(recommend);
         groups_->setHeaderLabels({"Category","Group","Archive candidate","Keeper"});
         groups_->setSelectionMode(QAbstractItemView::SingleSelection);
         groups_->header()->setSectionResizeMode(QHeaderView::ResizeToContents);
@@ -275,6 +278,66 @@ public:
             if(out.isEmpty()||QFileInfo::exists(out))return;
             start(path(python_),{QDir(path(repo_)).filePath("tools/scale_audio_review.py"),"--cli",exe("media_cli"),
                 "--worker",args[2],"--worker-sha256",args[4],"--workspace",path(workspace_),"--library",path(library_),"--output",out},{});
+        });
+        connect(recommend,&QPushButton::clicked,this,[this]{
+            if(database_.isEmpty()||!config())return;
+            const auto out=QFileDialog::getSaveFileName(this,"New quality report",{},"JSON (*.json)");
+            if(out.isEmpty()||QFileInfo::exists(out))return;
+            start(path(python_),{QDir(path(repo_)).filePath("tools/quality_keeper_review.py"),"--database",database_,
+                "--workspace",path(workspace_),"--cli",exe("media_cli"),"--image-worker",exe("media_bmp_worker"),
+                "--video-worker",exe("media_video_worker"),"--output",out},[this,out](const QByteArray& b){
+                    append("Recommendation-only report: "+out+" "+QString::fromUtf8(b));
+                });
+        });
+        connect(rename,&QPushButton::clicked,this,[this]{
+            if(!anchor()||workspace_->text().trimmed().isEmpty())return;
+            auto files=QFileDialog::getOpenFileNames(this,"Select 1 to 64 files in one directory",path(library_));
+            if(files.isEmpty()||files.size()>64)return;
+            files.sort(Qt::CaseSensitive);
+            bool ok{};
+            const auto prefix=QInputDialog::getText(this,"Rename prefix","Prefix (number and original extension appended)",
+                QLineEdit::Normal,"media_",&ok);
+            if(!ok||prefix.isEmpty())return;
+            const auto id=QUuid::createUuid().toString(QUuid::Id128).toLower();
+            const auto ws=path(workspace_);
+            QStringList pairs;QString message;
+            int ordinal=0;
+            for(const auto& source:files){
+                const auto suffix=QFileInfo(source).suffix();
+                auto filename=prefix+QString("%1").arg(++ordinal,4,10,QChar('0'));
+                if(!suffix.isEmpty())filename+="."+suffix;
+                pairs<<source<<filename;message+=source+" → "+filename+"\n";
+            }
+            start(exe("media_archive_review"),QStringList{"rename-preview",ws,id}+pairs,
+                [this,ws,id,pairs,message](const QByteArray& b){
+                    const auto sha=json(b).value("approval_sha256").toString();
+                    if(sha.size()!=64)return;
+                    QDialog dialog(this);dialog.setWindowTitle("Explicit rename approval");
+                    auto* layout=new QVBoxLayout(&dialog);
+                    auto* plan=new QPlainTextEdit;plan->setReadOnly(true);plan->setPlainText(message);layout->addWidget(plan);
+                    auto* label=new QLabel("Plan SHA-256: "+sha+"\nRequest ID: "+id);label->setWordWrap(true);layout->addWidget(label);
+                    auto* buttons=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel);layout->addWidget(buttons);
+                    buttons->button(QDialogButtonBox::Ok)->setText("Approve rename");
+                    buttons->button(QDialogButtonBox::Cancel)->setDefault(true);
+                    connect(buttons,&QDialogButtonBox::accepted,&dialog,&QDialog::accept);
+                    connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
+                    if(dialog.exec()!=QDialog::Accepted)return;
+                    start(exe("media_archive_review"),QStringList{"rename-apply",ws,id,sha,count_->text(),tip_->text()}+pairs,
+                        [this,id](const QByteArray& r){update_anchor(r);append("Rename request ID: "+id);invalidate_review();});
+                });
+        });
+        connect(rename_undo,&QPushButton::clicked,this,[this]{
+            if(!anchor())return;
+            bool ok{};const auto prior=QInputDialog::getText(this,"Undo batch rename","Completed rename request ID",QLineEdit::Normal,{},&ok);
+            if(!ok||!QRegularExpression("^[0-9a-f]{32}$").match(prior).hasMatch())return;
+            const auto id=QUuid::createUuid().toString(QUuid::Id128).toLower(),ws=path(workspace_);
+            start(exe("media_archive_review"),{"rename-undo-preview",ws,prior,id},[this,ws,prior,id](const QByteArray& b){
+                const auto sha=json(b).value("journal_sha256").toString();
+                if(sha.size()!=64||QMessageBox::question(this,"Approve rename undo","Restore original filenames using verified journal?",
+                    QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes)return;
+                start(exe("media_archive_review"),{"rename-undo",ws,prior,id,sha,count_->text(),tip_->text()},
+                    [this](const QByteArray& r){update_anchor(r);invalidate_review();});
+            });
         });
         connect(archive,&QPushButton::clicked,this,[this]{
             auto* item=groups_->currentItem();
