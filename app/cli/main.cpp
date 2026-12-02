@@ -231,11 +231,11 @@ int run(const std::vector<fs::path>& args) {
         }
         std::cout<<"]}\n";return 0;
     }
-    if(args.size()==7&&(args[0]=="video-review"||args[0]=="video-review-appcontainer")){
+    if(args.size()==7&&(args[0]=="video-review"||args[0]=="video-review-appcontainer"||args[0]=="video-variable-review-appcontainer")){
         const auto layout=media::open_workspace_layout(args[1]);
         const media::ArtifactExpectation expected{unsigned_value(args[3]),args[4].string()};
         media::WorkerLimits limits{256*1024*1024,120000};
-        if(args[0]=="video-review-appcontainer")limits.isolation=media::WorkerIsolation::app_container;
+        if(args[0]!="video-review")limits.isolation=media::WorkerIsolation::app_container;
         auto a=media::observe_video_paged(args[2],expected,layout.temporary,args[5],1000,32768,limits);
         auto b=media::observe_video_paged(args[2],expected,layout.temporary,args[6],1000,32768,limits);
         if(a.samples.size()<3||b.samples.size()<3){
@@ -247,7 +247,13 @@ int run(const std::vector<fs::path>& args) {
         }
         auto result=a.samples.size()*b.samples.size()>262144?
             media::review_long_video(a,b).review:media::review_video(a,b);
-        if(result.segments.empty())result=media::review_variable_speed(a,b).review;
+        const bool variable_only=args[0]=="video-variable-review-appcontainer";
+        std::size_t previous_matches{};for(const auto& segment:result.segments)previous_matches+=segment.matched;
+        if(variable_only||previous_matches<.90*static_cast<double>(std::min(a.samples.size(),b.samples.size()))){
+            auto variable=media::review_variable_speed(a,b);
+            if(variable_only||(!variable.review.segments.empty()&&variable.review.segments.front().matched>previous_matches))
+                result=std::move(variable.review);
+        }
         std::cout<<std::setprecision(17)<<"{\"period_ms\":"<<result.period_ms
             <<",\"left_samples\":"<<a.samples.size()<<",\"right_samples\":"<<b.samples.size()
             <<",\"left_coverage\":"<<result.left_coverage<<",\"right_coverage\":"<<result.right_coverage
