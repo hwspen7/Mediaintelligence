@@ -21,21 +21,32 @@ BLOCK=32768
 
 def decode_spool(ffmpeg,source,raw,rate,channels,max_seconds,timeout):
     cap=min(MAX_BYTES,int(max_seconds*rate)*channels*4)
+    import threading
     with raw.open("xb") as out, tempfile.TemporaryFile() as err:
-        # Direct stdout to disk; enforce the cap by polling file size and
-        # terminate rather than silently truncate an over-budget input.
-        import time
         p=subprocess.Popen([str(ffmpeg),"-v","error","-nostdin","-xerror","-err_detect","explode",
             "-threads","1","-protocol_whitelist","file,pipe","-i",str(source),"-map","0:a:0",
-            "-vn","-sn","-dn","-f","f32le","-acodec","pcm_f32le","-"],stdout=out,stderr=err)
-        end=time.monotonic()+timeout
+            "-vn","-sn","-dn","-f","f32le","-acodec","pcm_f32le","-"],stdout=subprocess.PIPE,stderr=err)
+        expired=threading.Event()
+        def expire():
+            expired.set()
+            if p.poll() is None:p.kill()
+        timer=threading.Timer(timeout,expire);timer.daemon=True;timer.start()
         try:
-            while p.poll() is None:
-                require(time.monotonic()<end and raw.stat().st_size<=cap,"Decode time or disk budget")
-                time.sleep(.05)
-            require(p.returncode==0,"Trusted decoder failed")
+            total=0
+            while True:
+                block=p.stdout.read(min(1024*1024,cap-total+1))
+                if not block:break
+                total+=len(block)
+                require(total<=cap,"Decode disk budget exceeded")
+                out.write(block)
+            code=p.wait(timeout=5)
+            if code or expired.is_set():
+                err.seek(0,2);err.seek(max(0,err.tell()-4096))
+                raise ValueError(f"Trusted decoder exit {code}, timeout={expired.is_set()}: "+err.read(4096).decode(errors="replace"))
         finally:
+            timer.cancel()
             if p.poll() is None:p.kill();p.wait()
+            p.stdout.close()
     size=raw.stat().st_size
     require(0<size<=cap and size%(channels*4)==0,"Incomplete or oversized PCM spool")
     return size//(channels*4)
@@ -129,7 +140,7 @@ def encode_wav(path,x,rate,gain):
 def measure(x):
     peak=0.;energy=np.zeros(x.shape[1]);dc=np.zeros_like(energy)
     for _,y in chunks(x):
-        require(np.isfinite(y).all(),"Nonfinite streaming PCM")
+        require(np.isfinite(y).all() and np.max(np.abs(y))<=16,"Invalid streaming PCM")
         peak=max(peak,float(np.max(np.abs(y))));energy+=np.sum(y*y,axis=0);dc+=y.sum(0)
     return {"peak":peak,"rms":np.sqrt(energy/len(x)).tolist(),"dc":(dc/len(x)).tolist()}
 
@@ -151,6 +162,7 @@ def restore_file(source,output,ffmpeg,ffprobe,scratch,expected,*,max_seconds=360
         y=np.memmap(processed,dtype="<f4",mode="w+",shape=x.shape)
         try:
             before=measure(x)
+            require(before["peak"]<=8,"Decoded amplitude bound")
             if dc or hum or noise_interval is not None or repair or declick:
                 restore_spool(x,y,rate,dc=dc,hum=hum,harmonics=harmonics,noise_interval=noise_interval,
                     strength=strength,repair=repair,declick=declick)
