@@ -52,6 +52,7 @@ def main():
     p.add_argument("--provenance")
     p.add_argument("--require-corpus",action="store_true")
     a=p.parse_args()
+    a.output=a.output.resolve()
     if os.name!="nt":
         p.error("Native Windows qualification required")
     if any((a.dataset,a.pairs,a.provenance)) and not all((a.dataset,a.pairs,a.provenance)):
@@ -159,9 +160,15 @@ def main():
             corpus_json=evidence/"corpus.json"
             extra=evidence/"convnext_tiny.onnx"
             # Baseline plus dual MobileNet and alternative secondary.
-            step("independent-corpus",[*common,"--output",corpus_json,"--dataset",a.dataset,"--pairs",a.pairs,
-                "--provenance",a.provenance,"--ablation","--extra-model",extra,"--extra-sha256",digest(extra),
-                "--extra-dimensions","768"],21600)
+            report["corpus"]={"status":"running"}
+            save()
+            try:
+                step("independent-corpus",[*common,"--output",corpus_json,"--dataset",a.dataset,"--pairs",a.pairs,
+                    "--provenance",a.provenance,"--ablation","--extra-model",extra,"--extra-sha256",digest(extra),
+                    "--extra-dimensions","768"],21600)
+            except BaseException:
+                report["corpus"]=read(corpus_json)["corpus"] if corpus_json.exists() else {"status":"failed"}
+                raise
             report["corpus"]=read(corpus_json)["corpus"]
             report["ablation"]=read(corpus_json)["ablation"]
             require(report["corpus"]["passed"],"Independent corpus gate failed")
