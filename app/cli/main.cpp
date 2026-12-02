@@ -199,7 +199,7 @@ int run(const std::vector<fs::path>& args) {
     }
     if(args.size()==6&&(args[0]=="image-quality-appcontainer"||args[0]=="video-quality-appcontainer"||
         args[0]=="video-quality-with-audio-appcontainer"||args[0]=="video-quality-dense-appcontainer"||
-        args[0]=="video-quality-all-frames-appcontainer"||args[0]=="audio-quality-appcontainer")){
+        args[0]=="video-quality-all-frames-appcontainer"||args[0]=="video-quality-all-frames-stream-appcontainer"||args[0]=="audio-quality-appcontainer")){
         const auto layout=media::open_workspace_layout(args[1]);
         const media::ArtifactExpectation expected{unsigned_value(args[3]),args[4].string()};
         const media::WorkerLimits limits{256*1024*1024,120000,media::WorkerIsolation::app_container};
@@ -265,13 +265,17 @@ int run(const std::vector<fs::path>& args) {
         std::array<std::array<std::uint64_t,101>,3> quality_hist{};
         unsigned color_profile{};bool have_profile=false;
         media::TemporalAnalyzer temporal;media::NaturalStatistics nss;
-        const bool all_frames=args[0]=="video-quality-all-frames-appcontainer";
+        const bool stream_quality=args[0]=="video-quality-all-frames-stream-appcontainer";
+        const bool all_frames=stream_quality||args[0]=="video-quality-all-frames-appcontainer";
         const unsigned quality_period=all_frames?media::video_all_frames_period:args[0]=="video-quality-dense-appcontainer"?250u:1000u;
         media::FrameCadenceAnalyzer cadence;
         media::QualityPyramid pyramid{};
         std::optional<media::ImageDetail> cadence_prior;
         unsigned w{},h{};
         std::uint64_t pixels{},last_ms{};
+        std::size_t frame_index{};
+        const auto source=stream_quality?std::optional<media::Fingerprint>{media::fingerprint(args[5])}:std::nullopt;
+        if(stream_quality)std::cout<<"{\"kind\":\"header\",\"review_only\":true,\"mutation_authorized\":false,\"scope\":\"all_decoded_visible_frames\",\"source_sha256\":\""<<source->sha256<<"\"}\n";
         const auto video=media::stream_video_pages(args[2],expected,layout.temporary,args[5],quality_period,
             media::video_timeline_limit,64,[&](std::span<const media::VideoSample> page){
                 for(const auto& sample:page){
@@ -310,6 +314,13 @@ int run(const std::vector<fs::path>& args) {
                     if(p.noise_samples){diagnostics.noise_mad+=p.noise_mad;++robust_noise_frames;}
                     diagnostics.noise_samples+=p.noise_samples;
                     last_ms=sample.actual_milliseconds;
+                    if(stream_quality){
+                        std::cout<<"{\"kind\":\"frame\",\"index\":"<<frame_index++
+                            <<",\"actual_ms\":"<<sample.actual_milliseconds<<",\"quality\":";
+                        print_quality(q);std::cout<<",\"quality_pyramid\":";
+                        print_pyramid(sample.quality_pyramid.value(),w,h,1.);std::cout<<"}\n";
+                        if(!std::cout)throw std::runtime_error("Frame quality output failed");
+                    }
                 }
             },limits,{},true);
         std::optional<media::AudioObservation> audio;
@@ -318,6 +329,8 @@ int run(const std::vector<fs::path>& args) {
             if(audio->identity!=video.identity)throw std::runtime_error("Media changed between video and audio analysis");
         }
         const auto n=static_cast<double>(video.samples);
+        if(stream_quality&&(frame_index!=video.samples||source->identity!=video.identity||media::FileReader(args[5]).identity()!=source->identity))
+            throw std::runtime_error("Frame quality stream identity mismatch");
         const auto timing=cadence.finish();
         const auto duration=(static_cast<double>(last_ms)+(all_frames?timing.median_interval_ms:quality_period))/1000;
         for(auto& v:nss.values)v/=n;
@@ -330,7 +343,9 @@ int run(const std::vector<fs::path>& args) {
             for(std::size_t i=0;i<hist.size();++i){cumulative+=hist[i];if(cumulative*10>=9*total)return static_cast<double>(i)/100;}
             return 1.;
         };
-        std::cout<<"{\"review_only\":true,\"sample_count\":"<<video.samples
+        std::cout<<"{";
+        if(stream_quality)std::cout<<"\"kind\":\"footer\",\"complete\":true,\"mutation_authorized\":false,\"source_sha256\":\""<<source->sha256<<"\",";
+        std::cout<<"\"review_only\":true,\"sample_count\":"<<video.samples
             <<",\"width\":"<<w<<",\"height\":"<<h
             <<",\"quality_scope\":"<<(all_frames?"\"all_decoded_visible_frames\"":"\"sampled_full_visible_frames\"")<<",\"sampled_pixels\":"<<pixels
             <<",\"laplacian_energy\":"<<lap/n<<",\"edge_energy\":"<<edge/n<<",\"clipped_fraction\":"<<clipped/n
