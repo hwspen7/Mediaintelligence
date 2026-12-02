@@ -35,10 +35,12 @@ def intervals(row):
 
 def evaluate(db, root, manifest):
     require(db.execute("SELECT value FROM metadata WHERE key='status'").fetchone()==("complete",),"Incomplete tiled review")
+    require(db.execute("SELECT value FROM metadata WHERE key='library'").fetchone()==(str(root),),"Report root mismatch")
     seen=set()
     hashes={}
     buckets={}
     kinds={}
+    distinct={"image":set(),"video":set()}
     localized={"success":0,"total":0}
     def add(key,truth,prediction,candidate):
         bucket=buckets.setdefault(key,dict(tp=0,fp=0,tn=0,fn=0,retrieved=0,positive=0))
@@ -51,7 +53,7 @@ def evaluate(db, root, manifest):
         require(set(reader.fieldnames or [])==SCHEMA,"Invalid independent P0 manifest columns")
         for row in reader:
             require(len(seen)<1000000 and row["media"] in ("image","video") and
-                    row["relation"] in ("full","partial","unrelated") and row["stratum"].strip(),"Invalid corpus label")
+                    row["relation"] in ("full","partial","unrelated") and row["stratum"].strip() and row["stratum"]!="all","Invalid corpus label")
             label_intervals=intervals(row)
             files=[]
             for side in ("left","right"):
@@ -65,6 +67,7 @@ def evaluate(db, root, manifest):
                 record=db.execute("SELECT id,media,sha FROM file WHERE path=?",(rel,)).fetchone()
                 require(record is not None and record[1]==row["media"] and record[2]==sha,"Corpus/report membership mismatch")
                 files.append(record)
+                distinct[row["media"]].add(sha)
             require(files[0][0]!=files[1][0],"Self label")
             require(row["relation"]=="full" or files[0][2]!=files[1][2],"Identical file labeled as nonfull")
             a,b=sorted((files[0][0],files[1][0]))
@@ -104,8 +107,8 @@ def evaluate(db, root, manifest):
         # Require meaningful independent samples in every relation, not only
         # a flood of easy negatives. The per-stratum figures remain visible.
         minimums={"full":1000,"partial":200,"unrelated":1000}
-        sufficiently_labeled=all(kinds.get((media,k),0)>=v for k,v in minimums.items())
-        mr={"minimum_labels_met":sufficiently_labeled,"tasks":{}}
+        sufficiently_labeled=len(distinct[media])>=1000 and all(kinds.get((media,k),0)>=v for k,v in minimums.items())
+        mr={"minimum_labels_met":sufficiently_labeled,"distinct_content_digests":len(distinct[media]),"tasks":{}}
         passed=passed and sufficiently_labeled
         for task in ("full","copy"):
             entries={}
