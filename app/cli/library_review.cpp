@@ -390,6 +390,10 @@ void print_edit(const media::EditReview& v,unsigned source_period,unsigned targe
         <<",\"geometry_approximate\":"<<(v.geometry_approximate?"true":"false")
         <<",\"geometry_incomplete\":"<<(v.geometry_incomplete?"true":"false")
         <<",\"ambiguous\":"<<(v.ambiguous?"true":"false")
+            <<",\"source_ambiguous\":"<<(v.source_ambiguous?"true":"false")
+            <<",\"alternative_incomplete\":"<<(v.alternative_incomplete?"true":"false")
+            <<",\"alternative_matched\":"<<v.alternative_matched
+            <<",\"alternative_coverage_ratio\":"<<v.alternative_coverage_ratio
         <<",\"source_period_ms\":"<<source_period<<",\"target_period_ms\":"<<target_period
         <<",\"source_verified_coverage\":"<<v.source_verified_coverage<<",\"target_verified_coverage\":"<<v.target_verified_coverage
         <<",\"pair_checks\":"<<v.pair_checks<<",\"transition_checks\":"<<v.transition_checks

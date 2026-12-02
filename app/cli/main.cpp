@@ -484,6 +484,10 @@ int run(const std::vector<fs::path>& args) {
             <<",\"pair_checks\":"<<result.pair_checks<<",\"transition_checks\":"<<result.transition_checks
             <<",\"candidates\":"<<result.candidates<<",\"anchors\":"<<result.anchors<<",\"retrieval_work\":"<<result.retrieval_work
             <<",\"approximate_retrieval\":"<<(result.approximate_retrieval?"true":"false")<<",\"ambiguous\":"<<(result.ambiguous?"true":"false")
+            <<",\"source_ambiguous\":"<<(result.source_ambiguous?"true":"false")
+            <<",\"alternative_incomplete\":"<<(result.alternative_incomplete?"true":"false")
+            <<",\"alternative_matched\":"<<result.alternative_matched
+            <<",\"alternative_coverage_ratio\":"<<result.alternative_coverage_ratio
             <<",\"geometry_approximate\":"<<(result.geometry_approximate?"true":"false")<<",\"geometry_incomplete\":"<<(result.geometry_incomplete?"true":"false")
             <<",\"geometry_checks\":"<<result.geometry_checks<<",\"geometry_postings\":"<<result.geometry_postings
             <<",\"source_native_geometry_samples\":"<<result.source_native_geometry_samples<<",\"target_native_geometry_samples\":"<<result.target_native_geometry_samples

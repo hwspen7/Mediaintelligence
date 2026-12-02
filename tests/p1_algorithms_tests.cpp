@@ -225,18 +225,18 @@ int main(){
         // A broad, dynamic watermark can be masked by distributed tiles.
         auto overlay=left.samples[5].detail;
         for(unsigned y=0;y<8;++y)for(unsigned x=0;x<16;++x)overlay.luma[y*32+x]=.95f;
-        const auto masked=media::video_geometry::verify_warp(left.samples[5].detail,overlay,media::video_geometry::identity);
+        const auto masked=media::edit_geometry::verify_warp(left.samples[5].detail,overlay,media::edit_geometry::identity);
         require(masked.verified&&masked.support>=.70,"Distributed watermark evidence");
-        require(!media::video_geometry::verify_warp(left.samples[5].detail,left.samples[6].detail,media::video_geometry::identity).verified,
+        require(!media::edit_geometry::verify_warp(left.samples[5].detail,left.samples[6].detail,media::edit_geometry::identity).verified,
             "Unrelated warp rejection");
         auto warped_detail=left.samples[5].detail;
         for(unsigned y=0;y<32;++y)for(unsigned x=0;x<32;++x)
             warped_detail.luma[y*32+x]=left.samples[5].detail.luma[y*32+std::min(x+2,31u)];
-        const media::video_geometry::H translated{1,0,-2./32,0,1,0,0,0,1};
-        require(media::video_geometry::verify_warp(left.samples[5].detail,warped_detail,translated).verified,
+        const media::edit_geometry::H translated{1,0,-2./32,0,1,0,0,0,1};
+        require(media::edit_geometry::verify_warp(left.samples[5].detail,warped_detail,translated).verified,
             "Noncentral translation independent warp evidence");
-        const media::video_geometry::H singular{0,0,0,0,0,0,0,0,1};
-        require(!media::video_geometry::verify_warp(left.samples[5].detail,warped_detail,singular).verified,"Degenerate warp rejected");
+        const media::edit_geometry::H singular{0,0,0,0,0,0,0,0,1};
+        require(!media::edit_geometry::verify_warp(left.samples[5].detail,warped_detail,singular).verified,"Degenerate warp rejected");
         const auto rotation=media::review_edits(left,rotated);
         require(!rotation.incomplete&&rotation.target_verified_coverage==1.&&rotation.segments.size()==1&&
             rotation.segments[0].spatial==media::EditSpatial::rotate90,"Joint spatial and temporal rotation");

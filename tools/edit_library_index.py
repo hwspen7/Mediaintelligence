@@ -41,6 +41,7 @@ def schedule(db,budget,join_budget,frequency=64):
     votes=db.execute("SELECT count(*) FROM edit_votes").fetchone()[0]
     require(votes<=budget,"Complex edit vote budget exceeded")
     before=db.execute("SELECT count(*) FROM candidate").fetchone()[0]
+    require(before<=budget,"Existing candidate budget exceeded")
     db.execute("""INSERT OR IGNORE INTO candidate SELECT a,b FROM edit_votes
         WHERE NOT EXISTS (SELECT 1 FROM candidate c WHERE c.a=edit_votes.a AND c.b=edit_votes.b)
         LIMIT ?""",(budget-before+1,))

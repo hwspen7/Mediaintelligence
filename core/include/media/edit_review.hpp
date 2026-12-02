@@ -22,7 +22,9 @@ struct EditReview {
     std::size_t pair_checks{},transition_checks{},candidates{};
     double source_verified_coverage{},target_verified_coverage{},source_interval_coverage{},target_interval_coverage{};
     bool incomplete{};
-    bool approximate_retrieval{},ambiguous{};
+    bool approximate_retrieval{},ambiguous{},source_ambiguous{},alternative_incomplete{};
+    std::size_t alternative_matched{};
+    double alternative_coverage_ratio{};
     std::size_t retrieval_work{},anchors{},geometry_checks{},geometry_postings{};
     bool geometry_approximate{},geometry_incomplete{};
     std::size_t source_native_geometry_samples{},target_native_geometry_samples{};
@@ -141,19 +143,21 @@ inline std::array<std::uint32_t,8> rank_keys(const EditVector& v){
 }
 struct Anchor {std::size_t i{},j{};EditSpatial mode{};double score{};std::array<double,9> transform{};};
 inline constexpr std::size_t edit_anchor_limit=65536;
-inline constexpr std::size_t edit_max_step=256;
+inline constexpr std::size_t edit_max_step=4096;
+inline constexpr std::size_t edit_max_joint_step=16;
 inline constexpr std::size_t no_slot=std::numeric_limits<std::size_t>::max();
+struct PathObjective {std::size_t count{},segments{};std::uint64_t score{};};
 struct State {
-    Objective objective{};
+    PathObjective objective{};
     std::size_t prev=no_slot;
     bool valid{},start{},ambiguous{};
 };
-inline bool equal_objective(Objective a,Objective b){
-    return a.count==b.count&&a.segments==b.segments&&std::abs(a.score-b.score)<=1e-9;
+inline bool equal_objective(PathObjective a,PathObjective b){
+    return a.count==b.count&&a.segments==b.segments&&a.score==b.score;
 }
-inline bool prefer(Objective a,Objective b){
+inline bool prefer(PathObjective a,PathObjective b){
     if(a.count!=b.count)return a.count>b.count;
-    if(std::abs(a.score-b.score)>1e-9)return a.score>b.score;
+    if(a.score!=b.score)return a.score>b.score;
     return a.segments<b.segments;
 }
 inline void update(State& dest,const State& s){
@@ -166,8 +170,10 @@ inline void update(State& dest,const State& s){
 // optimal completed prefix, so no best-ending-chain candidate is discarded
 // solely because its interval conflicts with a different selected segment.
 inline void optimize(const VideoObservation& a,const VideoObservation& b,std::vector<Anchor>& anchors,
-    EditReview& out,std::size_t transition_budget,std::stop_token stop){
+    EditReview& out,std::size_t transition_budget,std::stop_token stop,std::vector<Anchor>* selected=nullptr){
     const auto n=a.samples.size(),m=b.samples.size();
+    for(const auto& x:anchors)if(x.i>=n||x.j>=m||!std::isfinite(x.score)||x.score<0||x.score>1)
+        throw std::invalid_argument("Invalid edit anchor");
     std::sort(anchors.begin(),anchors.end(),[](const auto& x,const auto& y){
         return std::tie(x.j,x.i,x.mode)<std::tie(y.j,y.i,y.mode);
     });
@@ -194,7 +200,7 @@ inline void optimize(const VideoObservation& a,const VideoObservation& b,std::ve
                 const auto base=k*16+direction*8;
                 State first;
                 if(before!=no_slot)first.objective=slot(before).objective;
-                ++first.objective.count;++first.objective.segments;first.objective.score+=x.score;
+                ++first.objective.count;++first.objective.segments;first.objective.score+=static_cast<std::uint64_t>(std::llround(x.score*1000000));
                 first.prev=before;first.start=true;first.valid=true;first.ambiguous=before_ambiguous;
                 update(slot(base),first);
                 const auto extend=[&](std::size_t q){
@@ -203,14 +209,14 @@ inline void optimize(const VideoObservation& a,const VideoObservation& b,std::ve
                     const auto& y=anchors[q];
                     if(x.mode!=y.mode||y.j>=x.j||(reverse?y.i<=x.i:y.i>=x.i))return;
                     const auto di=reverse?y.i-x.i:x.i-y.i,dj=x.j-y.j;
-                    if(!((di==1&&dj<=edit_max_step)||(dj==1&&di<=edit_max_step)||(di<=4&&dj<=4)))return;
+                    if(!((di==1&&dj<=edit_max_step)||(dj==1&&di<=edit_max_step)||(di<=edit_max_joint_step&&dj<=edit_max_joint_step)))return;
                     const bool motion=compare_grids(a.samples[y.i].frame.grid,a.samples[x.i].frame.grid)<.995&&
                                       compare_grids(b.samples[y.j].frame.grid,b.samples[x.j].frame.grid)<.995;
                     for(unsigned s=0;s<8;++s){
                         const auto prev=q*16+direction*8+s;
                         const auto& prior=slot(prev);
                         if(!prior.valid)continue;
-                        State next=prior;next.prev=prev;next.start=false;++next.objective.count;next.objective.score+=x.score;
+                        State next=prior;next.prev=prev;next.start=false;++next.objective.count;next.objective.score+=static_cast<std::uint64_t>(std::llround(x.score*1000000));
                         const auto length=std::min(3u,s/2+1);const bool varied=(s%2!=0)||motion;
                         update(slot(base+length*2+(varied?1u:0u)),next);
                     }
@@ -230,7 +236,7 @@ inline void optimize(const VideoObservation& a,const VideoObservation& b,std::ve
                     auto it=std::lower_bound(ids.begin(),ids.end(),lo,[&](std::size_t id,std::size_t v){return anchors[id].j<v;});
                     for(;it!=ids.end()&&anchors[*it].j<=j-2&&!exhausted;++it)extend(*it);
                 }
-                for(std::size_t dj=2;dj<=4&&dj<=j&&!exhausted;++dj)row_visit(j-dj,4);
+                for(std::size_t dj=2;dj<=edit_max_joint_step&&dj<=j&&!exhausted;++dj)row_visit(j-dj,edit_max_joint_step);
             }
             if(exhausted)break;
         }
@@ -262,6 +268,7 @@ inline void optimize(const VideoObservation& a,const VideoObservation& b,std::ve
     };
     for(auto id:path){
         const auto& x=anchors[id/16];const bool reverse=id%16>=8;
+        if(selected)selected->push_back(x);
         if(slot(id).start){
             finish();sum=0;
             out.segments.push_back({x.i,x.i,x.j,x.j,0,0,0,x.mode,reverse,x.transform,0});
@@ -281,7 +288,7 @@ inline void optimize(const VideoObservation& a,const VideoObservation& b,std::ve
 namespace edit_detail {
 inline void geometry_anchors(const VideoObservation& a,const VideoObservation& b,std::vector<Anchor>& anchors,
     EditReview& out,std::size_t pair_budget,std::stop_token stop,std::size_t geometry_budget){
-    using namespace video_geometry;
+    using namespace edit_geometry;
     out.geometry_approximate=true;
     out.source_native_geometry_samples=static_cast<std::size_t>(std::count_if(a.samples.begin(),a.samples.end(),[](const auto& s){return s.geometry.has_value();}));
     out.target_native_geometry_samples=static_cast<std::size_t>(std::count_if(b.samples.begin(),b.samples.end(),[](const auto& s){return s.geometry.has_value();}));
@@ -388,7 +395,30 @@ inline EditReview review_edits(const VideoObservation& a,const VideoObservation&
         }
     }
     geometry_anchors(a,b,anchors,out,pair_budget,stop,geometry_budget);
-    optimize(a,b,anchors,out,transition_budget,stop);
+    std::vector<Anchor> selected;
+    optimize(a,b,anchors,out,transition_budget,stop,&selected);
+    // Verify near-equivalent source alternatives against the same target positions.
+    // A different spatial label on the same source instant is not an alternative source.
+    if(!out.incomplete&&!selected.empty()){
+        std::vector<const Anchor*> by_target(m,nullptr);
+        for(const auto& x:selected)by_target[x.j]=&x;
+        std::vector<Anchor> alternatives;
+        for(const auto& x:anchors)if(const auto* y=by_target[x.j]){
+            const auto delta=x.i>y->i?x.i-y->i:y->i-x.i;
+            if(delta>2&&x.score+.015>=y->score)alternatives.push_back(x);
+        }
+        if(!alternatives.empty()){
+            EditReview alternative;
+            optimize(a,b,alternatives,alternative,transition_budget-out.transition_checks,stop);
+            out.transition_checks+=alternative.transition_checks;
+            out.alternative_incomplete=alternative.incomplete;
+            out.incomplete=out.incomplete||alternative.incomplete;
+            for(const auto& segment:alternative.segments)out.alternative_matched+=segment.matched;
+            out.alternative_coverage_ratio=static_cast<double>(out.alternative_matched)/static_cast<double>(selected.size());
+            out.source_ambiguous=out.alternative_coverage_ratio>=.8;
+            out.ambiguous=out.ambiguous||out.source_ambiguous;
+        }
+    }
     return out;
 }
 }

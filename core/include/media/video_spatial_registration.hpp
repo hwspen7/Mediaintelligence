@@ -5,7 +5,7 @@
 #include <bit>
 #include <unordered_map>
 namespace media {
-namespace video_geometry {
+namespace edit_geometry {
 using H=projective_detail::H;
 inline constexpr H identity{1,0,0,0,1,0,0,0,1};
 struct WarpEvidence {double score{},overlap{},support{};bool verified{};};
@@ -41,8 +41,9 @@ inline WarpEvidence one_way(const ImageDetail& a,const ImageDetail& b,const H& h
         }
         if(n<12)continue;
         xx-=sx*sx/n;yy-=sy*sy/n;xy-=sx*sy/n;
-        if(xx<.0004*n||yy<.0004*n)continue;
+        if(xx<.0004*n)continue;
         ++valid;
+        if(yy<.0004*n)continue;
         const auto corr=xy/std::sqrt(xx*yy),gain=xy/yy,bias=(sx-gain*sy)/n;
         if(corr<.94||gain<.5||gain>2||std::abs(bias)>.25)continue;
         double err{},ga{},gb{},gc{};
@@ -64,7 +65,7 @@ inline WarpEvidence one_way(const ImageDetail& a,const ImageDetail& b,const H& h
     result.overlap=static_cast<double>(overlap)/1024;
     result.support=valid?static_cast<double>(good)/static_cast<double>(valid):0.;
     result.score=good?score/static_cast<double>(good):0.;
-    result.verified=result.overlap>=.25&&good>=8&&std::popcount(quadrants)>=2&&result.support>=.70&&result.score>=.94;
+    result.verified=result.overlap>=.25&&good>=8&&static_cast<double>(good)>=.35*static_cast<double>(overlap)/16&&std::popcount(quadrants)>=2&&result.support>=.70&&result.score>=.94;
     return result;
 }
 inline WarpEvidence verify_warp(const ImageDetail& a,const ImageDetail& b,const H& h){
