@@ -1,8 +1,9 @@
 """Disk-backed tiled native review reference path.
 
-No source copies, links or modifications. All block pairs are scheduled;
-the native candidate filters remain active. This is quadratic in block count
-and is an accuracy/reference path, not a million-media throughput claim.
+No source copies, links or modifications. The sparse path schedules block
+pairs from persistent image and video CNN retrieval plus exact-hash hints.
+The reference path schedules every block pair with native candidate filters.
+Neither is a measured million-media throughput result.
 """
 import argparse
 import hashlib
@@ -92,9 +93,10 @@ def groups(db, category, types):
                        ((category,x,representative) for x in left+right))
     return db.execute("SELECT count(DISTINCT representative) FROM grouped WHERE category=?",(category,)).fetchone()[0]
 
-def ingest(db, report, expected, root, tile_i, tile_j, block):
+def ingest(db, report, expected, root, tile_i, tile_j, block, sparse=False):
     require(report["complete"] and report["subset_only"] and report["review_only"] and
             not report["mutation_authorized"],"Native subset is incomplete or unsafe")
+    require(report["verification_only"]==sparse,"Wrong native verification mode")
     paths=[Path(x["path"]).resolve().relative_to(root).as_posix() for x in report["files"]]
     require(len(paths)==len(expected) and set(paths)==set(expected),"Native subset membership mismatch")
     ids=[expected[p][0] for p in paths]
@@ -107,7 +109,7 @@ def ingest(db, report, expected, root, tile_i, tile_j, block):
         return (x,y) if ((x-1)//block,(y-1)//block)==(tile_i,tile_j) else None
     def edge(a,b,kind,score,evidence):
         k=key(a,b)
-        if k:
+        if k and (not sparse or db.execute("SELECT 1 FROM candidate WHERE a=? AND b=?",k).fetchone()):
             require(math.isfinite(score) and 0<=score<=1,"Invalid pair score")
             db.execute("INSERT INTO edge VALUES(?,?,?,?,?)",(*k,kind,score,json.dumps(evidence,allow_nan=False)))
     for g in report["exact_groups"]:
@@ -116,6 +118,68 @@ def ingest(db, report, expected, root, tile_i, tile_j, block):
     for p in report["pairs"]:
         evidence=dict(p,catalog_left=ids[p["left"]],catalog_right=ids[p["right"]])
         edge(p["left"],p["right"],p["kind"],p["visual"],evidence)
+
+def sparse_candidates(db, review, common, root, log, budget):
+    db.executescript("""
+      CREATE TABLE candidate(a INTEGER NOT NULL,b INTEGER NOT NULL,PRIMARY KEY(a,b),CHECK(a<b));
+      CREATE TABLE node(node_id TEXT PRIMARY KEY,file_id INTEGER NOT NULL);
+      CREATE TABLE hit(source TEXT NOT NULL,target TEXT NOT NULL,PRIMARY KEY(source,target));
+    """)
+    def node(nid,file_id,hits):
+        require(isinstance(nid,str) and len(nid)==64,"Invalid graph node")
+        db.execute("INSERT INTO node VALUES(?,?)",(nid,file_id))
+        for hit in hits:
+            require(len(hit["id"])==64 and math.isfinite(hit["cosine"]) and -1<=hit["cosine"]<=1,"Invalid graph hit")
+            db.execute("INSERT INTO hit VALUES(?,?)",(nid,hit["id"]))
+    for media in ("image","video"):
+        flag="--stream-images" if media=="image" else "--stream-videos"
+        with log.open("ab") as error, subprocess.Popen([str(review),*map(str,common[:13]),flag],
+                stdout=subprocess.PIPE,stderr=error) as proc:
+            try:
+                header=footer=False
+                count=0
+                db.execute("CREATE TEMP TABLE seen_stream(file_id INTEGER PRIMARY KEY)")
+                for raw in proc.stdout:
+                    require(not footer and len(raw)<=262144,"Invalid streaming response")
+                    row=json.loads(raw)
+                    if row["kind"]=="header":
+                        require(not header and row["scope"]==media+"_candidates" and row["review_only"] and
+                                not row["mutation_authorized"],"Wrong graph stream")
+                        header=True
+                    elif row["kind"]=="footer":
+                        require(header and row["complete"] and row[media+"s"]==count,"Incomplete graph stream")
+                        footer=True
+                    else:
+                        require(header and row["kind"]==media,"Unexpected graph record")
+                        path=Path(row["path"]).resolve().relative_to(root).as_posix()
+                        record=db.execute("SELECT id FROM file WHERE path=? AND media=? AND sha=?",
+                                          (path,media,row["source_sha256"])).fetchone()
+                        require(record is not None,"Graph stream disagrees with source catalog")
+                        db.execute("INSERT INTO seen_stream VALUES(?)",record)
+                        if media=="image":
+                            node(row["id"],record[0],row["candidates"])
+                        else:
+                            for anchor in row["anchors"]:
+                                node(anchor["id"],record[0],anchor["candidates"])
+                        count+=1
+                require(proc.wait()==0 and header and footer and count==db.execute(
+                    "SELECT count(*) FROM file WHERE media=?",(media,)).fetchone()[0],"Graph stream failed or incomplete")
+                db.execute("DROP TABLE seen_stream")
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.wait()
+    require(db.execute("SELECT 1 FROM hit h LEFT JOIN node n ON n.node_id=h.target WHERE n.node_id IS NULL LIMIT 1").fetchone() is None,
+            "Graph hit lacks catalog owner")
+    db.execute("INSERT OR IGNORE INTO candidate SELECT DISTINCT min(l.file_id,r.file_id),max(l.file_id,r.file_id) "
+               "FROM hit h JOIN node l ON l.node_id=h.source JOIN node r ON r.node_id=h.target "
+               "WHERE l.file_id<>r.file_id LIMIT ?",(budget+1,))
+    require(db.execute("SELECT count(*) FROM candidate").fetchone()[0]<=budget,"Graph candidate budget exceeded")
+    db.execute("CREATE INDEX file_sha ON file(sha)")
+    db.execute("INSERT OR IGNORE INTO candidate SELECT a.id,b.id FROM file a JOIN file b ON a.sha=b.sha AND a.id<b.id "
+               "WHERE a.media=b.media AND a.identity<>b.identity LIMIT ?",(budget+1,))
+    require(db.execute("SELECT count(*) FROM candidate").fetchone()[0]<=budget,"Exact candidate budget exceeded")
+    db.commit()
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
@@ -128,6 +192,8 @@ def main():
     p.add_argument("--secondary-dimensions",type=int)
     p.add_argument("--block",type=int,default=8,choices=range(1,17))
     p.add_argument("--max-tiles",type=int,default=100000)
+    p.add_argument("--mode",choices=("reference","sparse"),default="sparse")
+    p.add_argument("--max-candidates",type=int,default=2000000)
     a=p.parse_args()
     for name in ("cli","review","image_worker","video_worker","workspace","library","model"):
         setattr(a,name,getattr(a,name).resolve(strict=True))
@@ -135,7 +201,7 @@ def main():
     require(not a.output.exists() and not a.output.is_relative_to(a.library) and not a.workspace.is_relative_to(a.library)
             and not a.library.is_relative_to(a.workspace),"Output/workspace must be new and outside library")
     require(digest(a.model)==a.model_sha256,"Primary model identity mismatch")
-    require(1<=a.max_tiles<=1000000,"Invalid tile budget")
+    require(1<=a.max_tiles<=1000000 and 1<=a.max_candidates<=10000000,"Invalid work budget")
     common=[a.workspace,a.library,*identity(a.model),a.dimensions,1,*identity(a.image_worker),*identity(a.video_worker)]
     if any((a.secondary,a.secondary_sha256,a.secondary_dimensions)):
         require(all((a.secondary,a.secondary_sha256,a.secondary_dimensions)) and digest(a.secondary)==a.secondary_sha256,
@@ -149,30 +215,39 @@ def main():
         db.execute("PRAGMA journal_mode=DELETE")
         db.execute("PRAGMA synchronous=FULL")
         log=a.output.with_suffix(".inventory.log")
+        with log.open("xb"): pass
         build_catalog(db,inventory(a.cli,a.library,log))
         n=db.execute("SELECT count(*) FROM file").fetchone()[0]
         blocks=(n+a.block-1)//a.block
-        total=blocks*(blocks+1)//2
+        sparse=a.mode=="sparse"
+        if sparse:
+            sparse_candidates(db,a.review,common,a.library,log,a.max_candidates)
+            db.execute("CREATE TABLE schedule(i INTEGER,j INTEGER,PRIMARY KEY(i,j))")
+            db.execute("INSERT INTO schedule SELECT DISTINCT (a-1)/?,(b-1)/? FROM candidate",(a.block,a.block))
+            total=db.execute("SELECT count(*) FROM schedule").fetchone()[0]
+        else:
+            total=blocks*(blocks+1)//2
         require(total<=a.max_tiles,"Tile budget exceeded; no complete report published")
         db.execute("INSERT INTO metadata VALUES('status','incomplete')")
+        db.execute("INSERT INTO metadata VALUES('mode',?)",(a.mode,))
         db.execute("INSERT INTO metadata VALUES('library',?)",(str(a.library),))
         db.execute("INSERT INTO metadata VALUES('primary_model_sha256',?)",(a.model_sha256,))
         db.commit()
         with tempfile.TemporaryDirectory(prefix="tile-review-",dir=a.workspace/"temporary") as temp:
             manifest=Path(temp)/"subset.txt"
-            for i in range(blocks):
-                for j in range(i,blocks):
+            tasks=db.execute("SELECT i,j FROM schedule ORDER BY i,j") if sparse else ((i,j) for i in range(blocks) for j in range(i,blocks))
+            for i,j in tasks:
                     rows=db.execute("SELECT id,path,sha FROM file WHERE id BETWEEN ? AND ? OR id BETWEEN ? AND ? ORDER BY id",
                         (i*a.block+1,(i+1)*a.block,j*a.block+1,(j+1)*a.block)).fetchall()
                     expected={path:(k,sha) for k,path,sha in rows}
                     for path,(_,sha) in expected.items():
                         require(digest(a.library/path)==sha,"Source changed before native tile")
                     manifest.write_text("".join(path+"\n" for path in expected),encoding="utf-8",newline="\n")
-                    report=json.loads(run(a.review,[*common,"--subset",manifest]))
+                    report=json.loads(run(a.review,[*common,"--verify-subset" if sparse else "--subset",manifest]))
                     for path,(_,sha) in expected.items():
                         require(digest(a.library/path)==sha,"Source changed during native tile")
                     with db:
-                        ingest(db,report,expected,a.library,i,j,a.block)
+                        ingest(db,report,expected,a.library,i,j,a.block,sparse)
                         db.execute("INSERT INTO tile VALUES(?,?)",(i,j))
         # Verify the full namespace again, with the same native inventory.
         observed=0
@@ -187,7 +262,7 @@ def main():
         exact=groups(db,"exact",("exact",))
         near=groups(db,"near",tuple(sorted(FULL)))
         result={"complete":True,"review_only":True,"mutation_authorized":False,"exhaustive_near_search":False,
-                "files":n,"tiles":total,"block":a.block,"exact_groups":exact,"review_groups":near,
+                "files":n,"tiles":total,"block":a.block,"mode":a.mode,"exact_groups":exact,"review_groups":near,
                 "edges":db.execute("SELECT count(*) FROM edge").fetchone()[0]}
         db.execute("UPDATE metadata SET value='complete' WHERE key='status'")
         db.execute("INSERT INTO metadata VALUES('summary',?)",(json.dumps(result),))
