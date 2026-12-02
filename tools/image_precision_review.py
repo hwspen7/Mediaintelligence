@@ -1,0 +1,137 @@
+"""High-resolution trusted-image matching. Independent review evidence only."""
+import argparse
+import json
+from pathlib import Path
+import cv2
+import numpy as np
+from quality_reference_review import digest,require
+
+MAX_PIXELS=24_000_000
+
+def read_image(path):
+    from PIL import Image,ImageOps
+    with Image.open(path) as im:
+        require(im.width*im.height<=MAX_PIXELS and min(im.size)>=32 and getattr(im,"n_frames",1)==1,
+            "Image extent or animation policy")
+        require(im.mode in ("RGB","L"),"Explicit color conversion required for non-RGB/L source")
+        return np.asarray(ImageOps.exif_transpose(im).convert("RGB")).copy()
+
+def gray(x):
+    require(x.ndim==3 and x.shape[2]==3 and x.dtype==np.uint8 and x.shape[0]*x.shape[1]<=MAX_PIXELS
+        and min(x.shape[:2])>=32,"Image geometry")
+    return cv2.cvtColor(x,cv2.COLOR_RGB2GRAY)
+
+def features(x):
+    """Global pyramid plus overlapping native-resolution tiles; spatial quotas."""
+    g=gray(x);h,w=g.shape;detector=cv2.SIFT_create(nfeatures=240,contrastThreshold=.018)
+    points=[];vectors=[]
+    def add(v,ox,oy,scale):
+        k,d=detector.detectAndCompute(v,None)
+        if d is None:return
+        for kp,z in zip(k,d):
+            px=ox+kp.pt[0]/scale;py=oy+kp.pt[1]/scale
+            points.append((px,py,kp.size/scale,kp.response));vectors.append(z)
+    for limit in (640,1280):
+        s=min(1.,limit/max(h,w))
+        add(cv2.resize(g,None,fx=s,fy=s,interpolation=cv2.INTER_AREA) if s<1 else g,0,0,s)
+    tile=768;step=576
+    ys=sorted(set(list(range(0,max(1,h-tile+1),step))+[max(0,h-tile)]))
+    xs=sorted(set(list(range(0,max(1,w-tile+1),step))+[max(0,w-tile)]))
+    require(len(xs)*len(ys)<=128,"Tile budget")
+    for y in ys:
+        for x0 in xs:add(g[y:y+tile,x0:x0+tile],x0,y,1.)
+    if not points:return np.empty((0,2)),np.empty((0,128),np.float32)
+    # Balanced quotas, suppress duplicate locations/scales across overlapping tiles.
+    bins={};chosen=[];seen=set()
+    for i in sorted(range(len(points)),key=lambda i:-points[i][3]):
+        x0,y,scale,_=points[i];cell=(min(7,int(x0*8/w)),min(7,int(y*8/h)))
+        key=(round(x0/3),round(y/3),round(np.log2(max(scale,1))*2))
+        if key in seen or bins.get(cell,0)>=64:continue
+        seen.add(key);bins[cell]=bins.get(cell,0)+1;chosen.append(i)
+    a=np.asarray(vectors,np.float32)[chosen]
+    # RootSIFT reduces burstiness.
+    a=np.sqrt(a/np.maximum(a.sum(1,keepdims=True),1e-12))
+    return np.asarray(points)[chosen,:2],a
+
+def mutual(a,b):
+    if min(len(a),len(b))<2:return np.empty((0,2),int)
+    m=cv2.BFMatcher(cv2.NORM_L2)
+    def good(x,y):
+        return {v[0].queryIdx:v[0].trainIdx for v in m.knnMatch(x,y,k=2) if len(v)==2 and v[0].distance<.75*v[1].distance}
+    ab=good(a,b);ba=good(b,a)
+    return np.asarray([(i,j) for i,j in ab.items() if ba.get(j)==i],int).reshape(-1,2)
+
+def project(p,H):
+    v=np.column_stack([p,np.ones(len(p))])@H.T
+    require(np.min(np.abs(v[:,2]))>1e-8,"Degenerate projective map")
+    return v[:,:2]/v[:,2:]
+
+def geometry(p,q,shape_a,shape_b):
+    if len(p)<12:return None
+    H,mask=cv2.findHomography(p,q,cv2.USAC_MAGSAC,3.,maxIters=6000,confidence=.999)
+    if H is None or not np.isfinite(H).all() or abs(np.linalg.det(H))<1e-10:return None
+    try:
+        inverse=np.linalg.inv(H);a=project(q,inverse);b=project(p,H)
+    except (ValueError,np.linalg.LinAlgError):return None
+    error=np.maximum(np.linalg.norm(a-p,axis=1),np.linalg.norm(b-q,axis=1))
+    inliers=error<=4
+    if inliers.sum()<12:return None
+    def coverage(v,shape):
+        hull=cv2.convexHull(v.astype(np.float32))
+        return float(cv2.contourArea(hull)/(shape[0]*shape[1]))
+    ca,cb=coverage(p[inliers],shape_a),coverage(q[inliers],shape_b)
+    if min(ca,cb)<.0008 or max(ca,cb)<.025:return None
+    return H,inliers,{"matches":int(len(p)),"inliers":int(inliers.sum()),"source_area":ca,"target_area":cb,
+        "symmetric_rms_px":float(np.sqrt(np.mean(error[inliers]**2)))}
+
+def pixel_support(a,b,H):
+    """Independent photometric evidence on warped overlap, excluding flat areas."""
+    ga,gb=gray(a),gray(b);h,w=gb.shape
+    scale=min(1.,1024/max(h,w));size=(max(1,round(w*scale)),max(1,round(h*scale)))
+    S=np.diag([size[0]/w,size[1]/h,1.]);M=S@H
+    left=cv2.warpPerspective(ga,M,size).astype(np.float32)
+    right=cv2.resize(gb,size,interpolation=cv2.INTER_AREA).astype(np.float32)
+    valid=cv2.warpPerspective(np.ones(ga.shape,np.uint8),M,size,flags=cv2.INTER_NEAREST)>0
+    valid=cv2.erode(valid.astype(np.uint8),np.ones((9,9),np.uint8))>0
+    if valid.sum()<500:return {"supported":False,"tiles":0}
+    def grad(v):
+        return cv2.Laplacian(cv2.GaussianBlur(v,(5,5),1),cv2.CV_32F)
+    l,r=grad(left),grad(right);scores=[]
+    for y in range(0,size[1]-23,24):
+        for x in range(0,size[0]-23,24):
+            m=valid[y:y+24,x:x+24]
+            if m.mean()<.9:continue
+            u=l[y:y+24,x:x+24][m];v=r[y:y+24,x:x+24][m]
+            if min(u.std(),v.std())<.6:continue
+            scores.append(float(np.corrcoef(u,v)[0,1]))
+    good=sum(z>=.55 for z in scores)
+    return {"supported":len(scores)>=6 and good>=6 and good/len(scores)>=.55,
+        "tiles":len(scores),"good_tiles":good,"median_gradient_correlation":float(np.median(scores)) if scores else None,
+        "overlap_fraction":float(valid.mean())}
+
+def compare(a,b):
+    p,d=features(a);q,e=features(b);pairs=mutual(d,e)
+    remaining=pairs.copy();regions=[]
+    for _ in range(4):
+        if len(remaining)<12:break
+        model=geometry(p[remaining[:,0]],q[remaining[:,1]],a.shape,b.shape)
+        if model is None:break
+        H,inliers,ev=model;support=pixel_support(a,b,H)
+        ev.update(matrix=H.tolist(),pixel_support=support,verified=bool(support["supported"] and ev["inliers"]>=12))
+        regions.append(ev);remaining=remaining[~inliers]
+    verified=[v for v in regions if v["verified"]]
+    return {"source_features":len(p),"target_features":len(q),"mutual_matches":len(pairs),"regions":regions,
+        "verified_containment":bool(verified),"whole_image_equivalence_proven":False,
+        "review_only":True,"mutation_authorized":False}
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    for k in ("source","target","output"):p.add_argument("--"+k,type=Path,required=True)
+    p.add_argument("--trusted-images",action="store_true",required=True)
+    a=p.parse_args();require(not a.output.exists(),"Existing evidence")
+    ids=[digest(x) for x in (a.source,a.target)];ev=compare(read_image(a.source),read_image(a.target))
+    require(ids==[digest(x) for x in (a.source,a.target)],"Source changed")
+    ev.update(source_sha256=ids[0],target_sha256=ids[1])
+    with a.output.open("x",encoding="utf-8") as f:json.dump(ev,f,indent=2,allow_nan=False)
+    print(json.dumps(ev))
+if __name__=="__main__":main()

@@ -122,7 +122,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends ffmpeg
           python -m venv build/quality-env
-          build/quality-env/bin/python -m pip install --only-binary=:all: numpy==2.3.5 scipy==1.15.3 onnx==1.18.0 onnxruntime==1.22.1
+          build/quality-env/bin/python -m pip install --only-binary=:all: numpy==2.3.5 scipy==1.15.3 onnx==1.18.0 onnxruntime==1.22.1 opencv-python-headless==4.11.0.86 Pillow==11.2.1
           ffmpeg -version
           ffprobe -version
           build/quality-env/bin/python -m py_compile tools/quality_reference_review.py tools/quality_mos_calibration.py tools/quality_joint_recommendation.py tools/quality_keeper_review.py tools/quality_playback_trace.py tools/verify_perceptual_quality_gaps.py
@@ -136,6 +136,7 @@ jobs:
           build/quality-env/bin/python tools/test_audio_quality_recovery.py
           build/quality-env/bin/python tools/test_audio_production.py
           build/quality-env/bin/python tools/test_audio_preview.py
+          build/quality-env/bin/python tools/test_image_precision_review.py
           build/quality-env/bin/python tools/test_audio_polyphonic_review.py
           build/quality-env/bin/python tools/test_audio_semantics.py
           build/quality-env/bin/python tools/test_audio_separation.py
