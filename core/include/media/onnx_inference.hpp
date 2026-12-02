@@ -4,6 +4,7 @@
 #include "media/image_preprocess.hpp"
 #include "media/image_detail.hpp"
 #include "media/perceptual_image.hpp"
+#include "media/local_geometry.hpp"
 #include "media/worker_containment.hpp"
 namespace media {
 // Only built with an explicitly provisioned ONNX Runtime CPU SDK.
@@ -32,6 +33,7 @@ struct EmbeddingObservation {
     ImageSignature spatial;
     ImageDetail detail;
     PerceptualImage perceptual;
+    LocalFeatures local;
     FeatureKey secondary_key;
     std::vector<float> secondary_values;
     bool cache_hit{},secondary_cache_hit{};
