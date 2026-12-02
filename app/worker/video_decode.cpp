@@ -112,6 +112,7 @@ media::VideoYuvColor yuv_color(IMFMediaType* native,IMFMediaType* current,const 
 }
 void write_detail(std::span<std::byte> item,const std::array<std::byte,32*32*3>& rgb){
     if(item.size()!=media::video_sample_wire_bytes)throw std::runtime_error("Invalid video detail wire extent");
+    std::copy(rgb.begin(),rgb.end(),item.begin()+media::video_rgb_detail_offset);
     for(unsigned i=0;i<32*32;++i){
         const auto p=3*i;
         const auto value=77u*std::to_integer<unsigned>(rgb[p])+150u*std::to_integer<unsigned>(rgb[p+1])+
