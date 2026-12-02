@@ -71,9 +71,19 @@ int main(){
         require(match.verified&&match.left_coverage>.95&&match.mean_similarity>.99,"Gain invariant audio");
         const auto cropped=audio(std::span(raw).subspan(2048*2));
         const auto partial=media::compare_audio(a,cropped);
-        require(partial.verified&&partial.left_first==4&&partial.right_first==0&&partial.right_coverage>.95,
+        require(partial.verified&&partial.left_first==2048/media::audio_hop&&partial.right_first==0&&partial.right_coverage>.95,
             "Offset audio partial");
         require(!media::compare_audio(a,c).verified,"Different frequency sequence");
+        // Non-integral codec priming offset: 1024 input samples at 48 kHz
+        // corresponds to roughly 171 samples at the fingerprint rate.
+        for(const auto delay:{85u,171u,256u,341u,427u}){
+            std::vector<std::byte> delayed(delay*2,std::byte{0});
+            delayed.insert(delayed.end(),raw.begin(),raw.end());
+            const auto d=media::compare_audio(a,audio(delayed));
+            require(d.verified&&d.left_coverage>=.75&&d.mean_similarity>=.95,
+                "Sub-hop delayed audio correspondence");
+            require(!media::compare_audio(c,audio(delayed)).verified,"Delayed unrelated audio rejected");
+        }
         std::vector<std::byte> silent(raw.size());
         require(!media::compare_audio(audio(silent),audio(silent)).verified,"Reject silent fingerprint");
         std::vector<std::byte> sharp(64*64*3),flat(sharp.size(),std::byte{128});
