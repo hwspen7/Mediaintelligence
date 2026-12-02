@@ -97,8 +97,8 @@ inline VideoReview review_video(const VideoObservation& left,const VideoObservat
     if(work_budget>67108864)throw std::invalid_argument("Invalid fixed alignment budget");
     if(pass_work>work_budget){result.search_incomplete=true;return result;}
     result.search_work=pass_work;
-    const bool short_clip=left.period_ms==250;
-    const unsigned minimum=short_clip?4u:3u;
+    const bool short_clip=left.period_ms==250&&std::min(n,m)<16;
+    const unsigned minimum=left.period_ms==250?4u:3u;
     const std::array modes{VideoSpatialMode::full,VideoSpatialMode::left_center_crop,
         VideoSpatialMode::right_center_crop,VideoSpatialMode::interior};
     std::array<std::vector<float>,4> scores;
