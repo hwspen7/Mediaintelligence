@@ -129,13 +129,18 @@ def sparse_candidates(db, review, common, root, log, budget):
     """)
     def node(nid,file_id,hits):
         require(isinstance(nid,str) and len(nid)==64,"Invalid graph node")
-        db.execute("INSERT INTO node VALUES(?,?)",(nid,file_id))
+        db.execute("INSERT OR IGNORE INTO node VALUES(?,?)",(nid,file_id))
+        require(db.execute("SELECT file_id FROM node WHERE node_id=?",(nid,)).fetchone()==(file_id,),"Conflicting graph node owner")
         for hit in hits:
             require(len(hit["id"])==64 and math.isfinite(hit["cosine"]) and -1<=hit["cosine"]<=1,"Invalid graph hit")
-            db.execute("INSERT INTO hit VALUES(?,?)",(nid,hit["id"]))
-    for media in ("image","video"):
-        flag="--stream-images" if media=="image" else "--stream-videos"
-        with log.open("ab") as error, subprocess.Popen([str(review),*map(str,common[:13]),flag],
+            db.execute("INSERT OR IGNORE INTO hit VALUES(?,?)",(nid,hit["id"]))
+    channels=[("image","--stream-images",common[:13]),("image","--stream-image-grid",common[:13]),
+              ("image","--stream-image-hash",common[:13]),("video","--stream-videos",common[:13]),
+              ("video","--stream-video-grid",common[:13])]
+    if len(common)==17:
+        channels.append(("image","--stream-images",[*common[:2],*common[13:16],common[16],common[6],*common[7:13]]))
+    for media,flag,args in channels:
+        with log.open("ab") as error, subprocess.Popen([str(review),*map(str,args),flag],
                 stdout=subprocess.PIPE,stderr=error) as proc:
             try:
                 header=footer=False
@@ -184,6 +189,7 @@ def sparse_candidates(db, review, common, root, log, budget):
                "(SELECT 1 FROM candidate c WHERE c.a=a.id AND c.b=b.id) LIMIT ?",(remaining+1,))
     require(db.execute("SELECT count(*) FROM candidate").fetchone()[0]<=budget,"Exact candidate budget exceeded")
     db.commit()
+    return len(channels)
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
@@ -225,11 +231,12 @@ def main():
         blocks=(n+a.block-1)//a.block
         sparse=a.mode=="sparse"
         if sparse:
-            sparse_candidates(db,a.review,common,a.library,log,a.max_candidates)
+            channels=sparse_candidates(db,a.review,common,a.library,log,a.max_candidates)
             db.execute("CREATE TABLE schedule(i INTEGER,j INTEGER,PRIMARY KEY(i,j))")
             db.execute("INSERT INTO schedule SELECT DISTINCT (a-1)/?,(b-1)/? FROM candidate",(a.block,a.block))
             total=db.execute("SELECT count(*) FROM schedule").fetchone()[0]
         else:
+            channels=0
             total=blocks*(blocks+1)//2
         require(total<=a.max_tiles,"Tile budget exceeded; no complete report published")
         db.execute("INSERT INTO metadata VALUES('status','incomplete')")
@@ -267,7 +274,7 @@ def main():
         exact=groups(db,"exact",("exact",))
         near=groups(db,"near",tuple(sorted(FULL)))
         result={"complete":True,"review_only":True,"mutation_authorized":False,"exhaustive_near_search":False,
-                "files":n,"tiles":total,"block":a.block,"mode":a.mode,"exact_groups":exact,"review_groups":near,
+                "files":n,"tiles":total,"block":a.block,"mode":a.mode,"retrieval_channels":channels,"exact_groups":exact,"review_groups":near,
                 "edges":db.execute("SELECT count(*) FROM edge").fetchone()[0]}
         db.execute("UPDATE metadata SET value='complete' WHERE key='status'")
         db.execute("INSERT INTO metadata VALUES('summary',?)",(json.dumps(result),))
