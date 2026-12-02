@@ -14,6 +14,8 @@ import subprocess
 from scale_library_review import digest, require, FULL
 
 from quality_calibration import direction_allowed, preference, preference_evidence, load_model
+from quality_mos_calibration import load_model as load_mos_model, predict as predict_mos
+from quality_joint_recommendation import load_metadata, load_references, joint_choose, audio_count
 
 def assess(report, media):
     require(report["review_only"] is True,"Invalid quality report")
@@ -34,7 +36,7 @@ def assess(report, media):
             type(p["noise_samples"]) is int and 0<=p["noise_samples"]<=q["sampled_pixels"],"Invalid perceptual evidence")
     values["perceptual"]={k:p[k] for k in (*keys,"noise_samples")}
     if media=="video":
-        require(report["quality_scope"]=="sampled_full_visible_frames" and report["sample_count"]>0,"Invalid video scope")
+        require(report["quality_scope"] in ("sampled_full_visible_frames","all_decoded_visible_frames") and report["sample_count"]>0,"Invalid video scope")
         require(type(q["color_profile"]) is int and 0<=q["color_profile"]<=3 and
                 math.isfinite(q["duration_estimate_seconds"]) and q["duration_estimate_seconds"]>0,"Invalid video metadata")
         t=q["temporal_quality"]
@@ -67,15 +69,25 @@ def main():
     p.add_argument("--max-files",type=int,default=1000)
     p.add_argument("--calibration",type=Path)
     p.add_argument("--calibration-sha256")
+    for name in ("mos-model","joint-metadata","reference-evidence"):
+        p.add_argument("--"+name,type=Path);p.add_argument("--"+name+"-sha256")
     a=p.parse_args()
     require(1<=a.max_files<=10000,"Invalid quality work budget")
     require(bool(a.calibration)==bool(a.calibration_sha256),"Supply both calibration artifact and digest")
     model=load_model(a.calibration,a.calibration_sha256) if a.calibration else None
+    for key in ("mos_model","joint_metadata","reference_evidence"):
+        require(bool(getattr(a,key))==bool(getattr(a,key+"_sha256")),"Evidence requires path and digest")
+    require(not (a.joint_metadata or a.reference_evidence) or a.mos_model,"Joint evidence requires qualified MOS")
+    mos=load_mos_model(a.mos_model,a.mos_model_sha256) if a.mos_model else None
+    metadata=load_metadata(a.joint_metadata,a.joint_metadata_sha256) if a.joint_metadata else {}
+    references=load_references(a.reference_evidence,a.reference_evidence_sha256) if a.reference_evidence else {}
     dbpath=a.database.resolve(strict=True)
     ws=a.workspace.resolve(strict=True)
     out=a.output.resolve()
     require(not out.exists(),"Evidence exists")
     before=digest(dbpath)
+    if a.joint_metadata:
+        require(json.loads(a.joint_metadata.read_text(encoding="utf-8"))["review_sha256"]==before,"Metadata belongs to another review")
     workers={m:(x.resolve(strict=True),digest(x)) for m,x in
              (("image",a.image_worker),("video",a.video_worker))}
     with closing(sqlite3.connect(dbpath.as_uri()+"?mode=ro",uri=True)) as db:
@@ -99,28 +111,68 @@ def main():
                 source=(root/rel).resolve(strict=True)
                 require(source.is_relative_to(root) and digest(source)==sha,"Stale media evidence")
                 worker,worker_sha=workers[media]
-                proc=subprocess.run([str(a.cli),media+"-quality-appcontainer",str(ws),str(worker),
+                command="video-quality-all-frames-appcontainer" if mos and media=="video" else media+"-quality-appcontainer"
+                proc=subprocess.run([str(a.cli),command,str(ws),str(worker),
                     str(worker.stat().st_size),worker_sha,str(source)],capture_output=True,timeout=600)
                 require(proc.returncode==0,proc.stderr.decode("utf-8",errors="replace")[-4000:])
-                q=assess(json.loads(proc.stdout),media)
+                raw=json.loads(proc.stdout)
+                q=assess(raw,media)
+                row={"id":ident,"path":rel,"sha256":sha,"quality":q}
+                if mos:
+                    row.update(native_quality=raw,mos=predict_mos(raw,media,mos))
+                    if media=="video" and audio_count(metadata.get(sha))==1:
+                        try:
+                            audio=subprocess.run([str(a.cli),"audio-quality-appcontainer",str(ws),str(worker),
+                                str(worker.stat().st_size),worker_sha,str(source)],capture_output=True,timeout=600)
+                            require(audio.returncode==0,audio.stderr.decode(errors="replace")[-4000:])
+                            ar=json.loads(audio.stdout);require(ar["review_only"] is True,"Invalid audio report")
+                            row["audio_quality"]=ar["audio"]
+                        except (ValueError,KeyError,subprocess.SubprocessError) as exc:row["audio_evidence_error"]=str(exc)
                 require(digest(source)==sha,"Media changed during quality measurement")
-                rows.append({"id":ident,"path":rel,"sha256":sha,"quality":q})
+                rows.append(row)
             media=members[0][2]
-            winner=choose(rows,model,media)
+            joint=[]
+            scope="visual_only_audio_and_metadata_require_review" if media=="video" else "visual_only"
+            if mos and media=="video":
+                worker,worker_sha=workers["video"]
+                def compare_audio(left,right):
+                    x,y=(root/left["path"]).resolve(strict=True),(root/right["path"]).resolve(strict=True)
+                    require(digest(x)==left["sha256"] and digest(y)==right["sha256"],"Audio source mismatch")
+                    try:
+                        proc=subprocess.run([str(a.cli),"audio-compare-appcontainer",str(ws),str(worker),
+                            str(worker.stat().st_size),worker_sha,str(x),str(y)],capture_output=True,timeout=600)
+                        require(proc.returncode==0,proc.stderr.decode(errors="replace")[-4000:])
+                        result=json.loads(proc.stdout)
+                    except (ValueError,subprocess.SubprocessError) as exc:result={"verified":False,"error":str(exc)}
+                    require(digest(x)==left["sha256"] and digest(y)==right["sha256"],"Audio source changed")
+                    return result
+                winner,joint=joint_choose(rows,metadata,references,compare_audio)
+                scope="calibrated_visual_audio_metadata_conservative"
+            elif mos:
+                eligible=[x for x in rows if x["mos"].get("score") is not None and all(x is y or
+                    (y["mos"].get("score") is not None and x["mos"]["lower"]>y["mos"]["upper"]) for y in rows)]
+                winner=eligible[0]["id"] if len(eligible)==1 else None
+                scope="calibrated_visual_image_metadata_unverified"
+            else:winner=choose(rows,model,media)
             confidence=[]
-            if model is not None and winner is not None:
+            if not mos and model is not None and winner is not None:
                 best=next(x for x in rows if x["id"]==winner)
                 confidence=[{"against":x["id"],**preference_evidence(best["quality"],x["quality"],model,media)}
                             for x in rows if x is not best]
             results.append({"representative":rep,"suggested_keeper":winner,"members":rows,"pair_margin_evidence":confidence,
-                            "recommendation_scope":"visual_only_audio_and_metadata_require_review" if media=="video" else "visual_only"})
+                            "recommendation_scope":scope,"joint_pair_evidence":joint})
         for group in results:
             for row in group["members"]:
                 require(digest(root/row["path"])==row["sha256"],"Media changed before publication")
     require(digest(dbpath)==before and all(digest(w)==s for w,s in workers.values()),"Evidence or worker changed")
     if a.calibration:require(digest(a.calibration)==a.calibration_sha256,"Calibration changed")
+    for key in ("mos_model","joint_metadata","reference_evidence"):
+        path=getattr(a,key)
+        if path:require(digest(path)==getattr(a,key+"_sha256"),"Joint evidence changed")
     result={"complete":True,"review_only":True,"mutation_authorized":False,
-            "calibrated_perceptual_score":False,"calibrated_preference":model is not None,
+            "calibrated_perceptual_score":mos is not None,"calibrated_preference":model is not None,
+            "mos_model_sha256":a.mos_model_sha256,"joint_metadata_sha256":a.joint_metadata_sha256,
+            "reference_evidence_sha256":a.reference_evidence_sha256,
             "calibration_sha256":a.calibration_sha256,"review_sha256":before,"groups":results}
     with out.open("x",encoding="utf-8") as stream:
         json.dump(result,stream,indent=2,allow_nan=False)
