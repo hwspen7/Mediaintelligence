@@ -225,7 +225,11 @@ def main():
                 quality=media("video-quality-appcontainer",source)
                 require(quality["width"]==1920 and quality["height"]==1080 and quality["sampled_pixels"]==3*1920*1080,
                         "HD HDR visible geometry mismatch")
-                report["hdr_hd"][name]={"passed":True,"quality":quality,"sha256":digest(source)}
+                from verify_hdr_reference import compare
+                reference=compare(a.ffmpeg,source,decoded["samples"],name)
+                report["hdr_hd"][name]={"passed":reference["passed"],"quality":quality,"reference":reference,"sha256":digest(source)}
+                save()
+                require(reference["passed"],f"{name}: HD HDR analytic reference mismatch: {reference}")
                 save()
         print("Running audio and quality fixtures",flush=True)
         original=base/"audio.wav";gain=base/"gain.wav";negative=base/"negative.wav"
