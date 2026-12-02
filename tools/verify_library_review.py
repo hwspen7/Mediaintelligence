@@ -128,6 +128,7 @@ def corpus_gate(report, root, manifest, provenance, before):
 def read_manifest(root, csv_path):
     before={}
     pairs=[]
+    seen=set()
     with csv_path.open(encoding="utf-8-sig",newline="") as stream:
         reader=csv.DictReader(stream)
         require(set(reader.fieldnames or ())=={"left","right","positive","stratum","left_sha256","right_sha256"},
@@ -144,7 +145,10 @@ def read_manifest(root, csv_path):
                 paths.append(p)
             require(paths[0]!=paths[1],"Self label")
             require(row["positive"]=="1" or before[paths[0]]!=before[paths[1]],"Identical negative")
-            pairs.append((*[p.relative_to(root).as_posix() for p in paths],row["positive"]=="1",row["stratum"]))
+            key=tuple(sorted(p.relative_to(root).as_posix() for p in paths))
+            require(key not in seen,"Repeated labeled pair")
+            seen.add(key)
+            pairs.append((*key,row["positive"]=="1",row["stratum"]))
     positives=sum(p[2] for p in pairs)
     require(positives>=1000 and len(pairs)-positives>=1000 and len(set(before.values()))>=1000,
             "Independent gate requires >=1000 positives, >=1000 negatives, >=1000 unique byte digests")
@@ -164,6 +168,10 @@ def main():
     if any((args.dataset,args.pairs,args.provenance)) and not all((args.dataset,args.pairs,args.provenance)):
         p.error("All corpus options are required together")
     require(not args.output.exists(),"Evidence already exists")
+    if args.dataset:
+        corpus_root=args.dataset.resolve(strict=True)
+        require(not args.scratch.resolve().is_relative_to(corpus_root) and not args.output.resolve().is_relative_to(corpus_root),
+                "Scratch/evidence must remain outside the dataset")
     torch.manual_seed(0)
     torch.set_num_threads(1)
     torch.use_deterministic_algorithms(True)
