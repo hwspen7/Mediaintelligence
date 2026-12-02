@@ -3,6 +3,7 @@ import unittest
 import numpy as np
 from quality_mos_calibration import FEATURES,fit_domain,labels,scores,feature_vector
 from quality_joint_recommendation import joint_choose
+from quality_playback_trace import analyze
 
 class MosTests(unittest.TestCase):
     def test_content_split_and_regression_mechanism(self):
@@ -81,4 +82,23 @@ class JointTests(unittest.TestCase):
         rows[0]["mos"]["lower"]=75;rows[0]["native_quality"]["frame_cadence"]["missing_nominal_slots"]=1
         self.assertIsNone(joint_choose(rows,meta,refs,lambda a,b:match)[0])
 
+class PlaybackTests(unittest.TestCase):
+    def test_stall_and_drop(self):
+        rows=[{"kind":"header","schema":1,"session_id":"fixture","source_sha256":"0"*64,
+               "playback_rate":1,"expected_frames":4,"start_ns":0},
+              {"kind":"presented","wall_ns":0,"frame_index":0,"pts_ns":0},
+              {"kind":"presented","wall_ns":40000000,"frame_index":1,"pts_ns":40000000},
+              {"kind":"stall_begin","wall_ns":50000000},
+              {"kind":"stall_end","wall_ns":150000000},
+              {"kind":"dropped","wall_ns":180000000,"frame_index":2,"pts_ns":80000000},
+              {"kind":"presented","wall_ns":220000000,"frame_index":3,"pts_ns":120000000},
+              {"kind":"footer","session_id":"fixture","complete":True,"end_ns":260000000,
+               "presented_frames":3,"dropped_frames":1}]
+        r=analyze(rows)
+        self.assertEqual(r["stall_count"],1);self.assertAlmostEqual(r["stall_seconds"],.1)
+        self.assertEqual(r["drop_fraction"],.25);self.assertEqual(r["presentation_jitter_p95_ms"],0)
+        with self.assertRaises(ValueError):analyze(rows[:4]+rows[5:])
+        with self.assertRaises(ValueError):analyze(rows[:5]+rows[6:])
+
 if __name__=="__main__":unittest.main()
+

@@ -103,7 +103,7 @@ jobs:
           build/quality-env/bin/python -m pip install numpy==2.3.5
           ffmpeg -version
           ffprobe -version
-          build/quality-env/bin/python -m py_compile tools/quality_reference_review.py tools/quality_mos_calibration.py tools/quality_joint_recommendation.py tools/quality_keeper_review.py
+          build/quality-env/bin/python -m py_compile tools/quality_reference_review.py tools/quality_mos_calibration.py tools/quality_joint_recommendation.py tools/quality_keeper_review.py tools/quality_playback_trace.py tools/verify_perceptual_quality_gaps.py
           build/quality-env/bin/python tools/test_quality_reference.py
           build/quality-env/bin/python tools/test_quality_perception.py
   sanitizers:

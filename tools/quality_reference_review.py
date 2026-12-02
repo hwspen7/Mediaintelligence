@@ -194,7 +194,7 @@ def decoded(ffmpeg,path,meta,count,timeout):
         proc=subprocess.Popen([str(ffmpeg),"-v","error","-nostdin","-xerror","-err_detect","explode",
             "-threads","1","-filter_threads","1","-protocol_whitelist","file,pipe","-noautorotate",
             "-i",str(path),"-map","0:v:0","-an","-sn","-dn","-vsync","0","-frames:v",str(count+1),
-            "-pix_fmt","rgb48le","-f","rawvideo","-"],stdout=subprocess.PIPE,stderr=err)
+            "-pix_fmt","rgb48le","-threads:v","1","-f","rawvideo","-"],stdout=subprocess.PIPE,stderr=err)
         timer=threading.Timer(timeout,proc.kill);timer.daemon=True;timer.start()
         try:
             def frames():
