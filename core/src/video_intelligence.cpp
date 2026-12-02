@@ -3,18 +3,18 @@
 #include <stdexcept>
 #include <algorithm>
 namespace media {
-std::vector<VideoSample> parse_video_samples(std::span<const std::byte> payload,unsigned period){
+std::vector<VideoSample> parse_video_samples(std::span<const std::byte> payload,unsigned period,unsigned first){
     if(!video_period_supported(period))throw std::invalid_argument("Unsupported video sample period");
     if(payload.size()<4)throw std::invalid_argument("Missing video sample count");
     const auto count=wire_read(payload,0);
-    if(!count||count>video_sample_limit||payload.size()!=4+static_cast<std::size_t>(count)*video_sample_wire_bytes)
+    if(first>=video_timeline_limit||!count||count>video_sample_limit||count>video_timeline_limit-first||payload.size()!=4+static_cast<std::size_t>(count)*video_sample_wire_bytes)
         throw std::invalid_argument("Invalid video sample extent");
     std::vector<VideoSample> result;result.reserve(count);
     std::uint32_t last{};
     for(std::uint32_t i=0;i<count;++i){
         const auto item=payload.subspan(4+static_cast<std::size_t>(i)*video_sample_wire_bytes,video_sample_wire_bytes);
         const auto nominal=wire_read(item,0),actual=wire_read(item,4),w=wire_read(item,8),h=wire_read(item,12);
-        if(nominal!=i*period||actual<nominal||actual-nominal>period/2||(i&&actual<=last)||
+        if(nominal!=(first+i)*period||actual<nominal||actual-nominal>period/2||(i&&actual<=last)||
             !w||!h||w>8192||h>8192)
             throw std::invalid_argument("Invalid video sample timestamp or geometry");
         VideoSample sample{{nominal,{w,h,{}}},actual};
