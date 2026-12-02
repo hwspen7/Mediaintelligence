@@ -1,6 +1,7 @@
 #pragma once
 #include "media/visual_features.hpp"
 #include "media/image_detail.hpp"
+#include <functional>
 namespace media {
 inline constexpr std::size_t video_sample_limit=2048; // per worker response
 inline constexpr unsigned video_timeline_limit=65536;
@@ -46,7 +47,16 @@ struct VideoPage {FileIdentity identity;std::vector<VideoSample> samples;bool mo
     const ArtifactExpectation& artifact,const std::filesystem::path& workspace,
     const std::filesystem::path& source,unsigned period_ms,unsigned first,unsigned count,
     WorkerLimits limits={256*1024*1024,120000},std::stop_token stop={});
-// One continuous isolated worker session; the controller collects bounded pages.
+// The visitor receives provisional validated pages, synchronously, before reuse.
+// Publish durable results only after the returned summary confirms EOF.
+struct VideoStreamSummary {FileIdentity identity;std::size_t samples{},pages{};unsigned period_ms{};};
+using VideoPageVisitor=std::function<void(std::span<const VideoSample>)>;
+[[nodiscard]] VideoStreamSummary stream_video_pages(const std::filesystem::path& worker,
+    const ArtifactExpectation& artifact,const std::filesystem::path& workspace,
+    const std::filesystem::path& source,unsigned period_ms,unsigned total_budget,
+    unsigned page_capacity,const VideoPageVisitor& visitor,
+    WorkerLimits limits={256*1024*1024,120000},std::stop_token stop={});
+// Compatibility collector with explicit total memory budget.
 [[nodiscard]] VideoObservation observe_video_paged(const std::filesystem::path& worker,
     const ArtifactExpectation& artifact,const std::filesystem::path& workspace,
     const std::filesystem::path& source,unsigned period_ms,unsigned total_budget,
