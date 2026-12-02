@@ -797,11 +797,13 @@ int wmain(int argc,wchar_t** argv){
                     review=media::review_video(*left,*right);
                 }
                 bool variable_only=false;
-                if(review.segments.empty()&&variable_work<4000000){
+                std::size_t previous_matches{};
+                for(const auto& segment:review.segments)previous_matches+=segment.matched;
+                if(previous_matches<.90*static_cast<double>(std::min(left->samples.size(),right->samples.size()))&&variable_work<4000000){
                     const auto budget=std::min<std::size_t>(262144,4000000-variable_work);
                     auto variable=media::review_variable_speed(*left,*right,budget);
                     variable_work+=variable.checked_cells;
-                    if(!variable.review.segments.empty()){
+                    if(!variable.review.segments.empty()&&variable.review.segments.front().matched>previous_matches){
                         review=std::move(variable.review);variable_only=true;
                     }
                 }
