@@ -1,6 +1,9 @@
 #include "media/bmp_decode.hpp"
 #ifdef MEDIA_VIDEO_WORKER
 #include "video_decode.hpp"
+#include "audio_decode.hpp"
+#include "media/audio_intelligence.hpp"
+#include "media/video_intelligence.hpp"
 #else
 #include "image_decode.hpp"
 #endif
@@ -128,8 +131,11 @@ int main(int argc,char** argv){
                     throw std::runtime_error("Continuous video page acknowledgement failed");
             };
         }
-        const auto bytes=decode_video_samples(request.subspan(media::request_nonce_bytes),
-            target.subspan(media::frame_header_bytes+media::request_nonce_bytes),publish);
+        const auto payload=request.subspan(media::request_nonce_bytes);
+        const auto output=target.subspan(media::frame_header_bytes+media::request_nonce_bytes);
+        const bool audio=payload.size()==media::video_request_bytes&&media::wire_read(payload,32)==media::audio_request_mode;
+        if(audio&&publish)throw std::invalid_argument("Audio request does not use video page events");
+        const auto bytes=audio?decode_audio_samples(payload,output):decode_video_samples(payload,output,publish);
         std::copy_n(request.begin(),media::request_nonce_bytes,target.begin()+media::frame_header_bytes);
         media::seal_frame(target,media::video_response_kind,bytes+media::request_nonce_bytes);
         }catch(const std::exception& error){
