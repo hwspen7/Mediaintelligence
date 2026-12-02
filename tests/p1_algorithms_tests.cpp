@@ -197,7 +197,8 @@ int main(){
             const auto rgb=sample.frame.grid;
             const auto detail=sample.detail;
             for(unsigned y=0;y<8;++y)for(unsigned x=0;x<8;++x)
-                for(unsigned c=0;c<3;++c)sample.frame.grid.values[(y*8+x)*3+c]=rgb.values[(x*8+7-y)*3+c];
+                for(unsigned channel=0;channel<3;++channel)
+                    sample.frame.grid.values[(y*8+x)*3+channel]=rgb.values[(x*8+7-y)*3+channel];
             for(unsigned y=0;y<32;++y)for(unsigned x=0;x<32;++x)
                 sample.detail.luma[y*32+x]=detail.luma[x*32+31-y];
         }
