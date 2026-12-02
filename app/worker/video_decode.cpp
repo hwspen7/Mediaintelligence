@@ -316,12 +316,13 @@ std::size_t decode_video_samples(std::span<const std::byte> request,std::span<st
             if(!geometry)geometry=output_geometry(current.Get(),declared,output_format);
             geometry_guard.observe(*geometry);
             if(const auto point=clock.observe(timestamp)){
-                if(clock.count()-1<first)continue;
+                if(clock.count()-1>=first){
                 if(stored==limit){more=true;break;}
                 auto item=response.subspan(4+static_cast<std::size_t>(stored++)*media::video_sample_wire_bytes,media::video_sample_wire_bytes);
                 media::wire_write(item,0,point->nominal_ms);media::wire_write(item,4,point->actual_ms);
                 if(explicit_yuv)samples_from_nv12(sample.Get(),native.Get(),current.Get(),*geometry,*vp9_color,item);
                 else samples_from_rgb(sample.Get(),current.Get(),*geometry,item);
+                }
             }
         }
         if(flags&MF_SOURCE_READERF_ENDOFSTREAM){ended=true;break;}
