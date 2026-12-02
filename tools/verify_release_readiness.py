@@ -26,6 +26,15 @@ def main():
         p.add_argument("--"+name,type=Path)
     for name in ("provenance","audio-provenance","quality-provenance","edit-provenance"):
         p.add_argument("--"+name)
+    p.add_argument("--production-quality-manifest",type=Path)
+    for k in ("complex-audio-dataset","complex-audio-manifest","audio-mos-dataset","audio-mos-labels",
+              "real-large-manifest","package-stage","package-manifest"):
+        p.add_argument("--"+k,type=Path)
+    for k in ("complex-audio-provenance","audio-mos-provenance","audio-mos-rating-protocol",
+              "package-manifest-sha256","package-signer-thumbprint"):
+        p.add_argument("--"+k)
+    p.add_argument("--system-gates",action="store_true")
+    p.add_argument("--system-soak-hours",type=float,default=0)
     p.add_argument("--quality-calibration",type=Path)
     p.add_argument("--quality-calibration-sha256")
     p.add_argument("--scale-min-files",type=int,default=100000)
@@ -38,12 +47,18 @@ def main():
     for trio in ((a.dataset,a.pairs,a.provenance),(a.audio_dataset,a.audio_pairs,a.audio_provenance),
                  (a.quality_dataset,a.quality_pairs,a.quality_provenance),(a.edit_dataset,a.edit_manifest,a.edit_provenance)):
         require(not any(trio) or all(trio),"Each independent dataset requires its labels and provenance")
+    for bundle in ((a.complex_audio_dataset,a.complex_audio_manifest,a.complex_audio_provenance),
+                   (a.audio_mos_dataset,a.audio_mos_labels,a.audio_mos_provenance,a.audio_mos_rating_protocol),
+                   (a.package_stage,a.package_manifest,a.package_manifest_sha256,a.package_signer_thumbprint)):
+        require(not any(bundle) or all(bundle),"Each real acceptance stage requires all inputs")
+    require(0<=a.system_soak_hours<=168 and math.isfinite(a.system_soak_hours) and
+        (a.system_gates or not any((a.system_soak_hours,a.real_large_manifest,a.package_stage))),"Invalid system acceptance options")
     require(bool(a.quality_calibration)==bool(a.quality_calibration_sha256),"Quality calibration needs artifact and digest")
     require(not a.quality_calibration or a.quality_dataset,"Calibration needs independent quality acceptance data")
     require(10000<=a.scale_min_files<=1000000 and 0<=a.soak_hours<=168 and math.isfinite(a.soak_hours),"Invalid gate limits")
     out=a.output.resolve()
     require(not out.exists(),"Evidence already exists")
-    for root in (a.dataset,a.audio_dataset,a.quality_dataset,a.edit_dataset,a.scale_dataset):
+    for root in (a.dataset,a.audio_dataset,a.quality_dataset,a.edit_dataset,a.scale_dataset,a.complex_audio_dataset,a.audio_mos_dataset):
         if root:
             root=root.resolve(strict=True)
             require(not out.is_relative_to(root) and not a.scratch.is_relative_to(root) and not root.is_relative_to(a.scratch),"Scratch/output overlaps source library")
@@ -51,7 +66,7 @@ def main():
     evidence.mkdir()
     exe=a.build/"Release"
     cli,iw,vw=(exe/x for x in ("media_cli.exe","media_bmp_worker.exe","media_video_worker.exe"))
-    names=("p0_baseline","p1_native","image_video_accuracy","mixed_scale","audio_accuracy","quality_preferences","complex_edit_accuracy","resident_soak")
+    names=("p0_baseline","p1_native","image_video_accuracy","mixed_scale","audio_accuracy","quality_preferences","complex_edit_accuracy","resident_soak","production_quality","complex_audio_accuracy","audio_subjective_mos","system_safety")
     report={"schema":1,"stages":{n:{"status":"not_run"} for n in names},"release_passed":False,
             "remaining_design_limits":["full isolated continuous playback","complete Qt interaction and recovery UX",
                 "arbitrary multi-edit and extreme-rate recall beyond bounded segment model",
@@ -126,6 +141,43 @@ def main():
                 "--provenance",a.edit_provenance,"--output",result],result,lambda r:r.get("passed"),172800)
         except Exception as error:
             report["stages"]["complex_edit_accuracy"]={"status":"failed","error":str(error)};save()
+    if a.production_quality_manifest:
+        scratch=evidence/"production-quality-scratch";scratch.mkdir()
+        result=evidence/"production-quality.json"
+        stage("production_quality",[sys.executable,a.repo/"tools/verify_production_quality.py","--repo",a.repo,
+            "--build",a.build,"--scratch",scratch,"--ffmpeg",a.ffmpeg,"--manifest",a.production_quality_manifest,
+            "--trusted-corpus","--output",result],result,lambda r:r.get("production_quality_passed") is True,604800)
+    if a.complex_audio_dataset:
+        try:
+            ws=init_workspace("complex-audio-workspace");db=evidence/"complex-audio.sqlite"
+            with (evidence/"complex-audio-build.log").open("xb") as log:
+                subprocess.run(list(map(str,[sys.executable,a.repo/"tools/scale_audio_review.py","--cli",cli,
+                    "--worker",vw,"--worker-sha256",digest(vw),"--workspace",ws,"--library",a.complex_audio_dataset,
+                    "--output",db,"--complex-edits"])),stdout=log,stderr=subprocess.STDOUT,check=True,timeout=172800)
+            result=evidence/"complex-audio-accuracy.json"
+            stage("complex_audio_accuracy",[sys.executable,a.repo/"tools/verify_audio_edit_corpus.py","--database",db,
+                "--dataset",a.complex_audio_dataset,"--manifest",a.complex_audio_manifest,"--provenance",a.complex_audio_provenance,
+                "--output",result],result,lambda r:r.get("passed") is True,86400)
+        except Exception as error:
+            report["stages"]["complex_audio_accuracy"]={"status":"failed","error":str(error)};save()
+    if a.audio_mos_dataset:
+        try:
+            ws=init_workspace("audio-mos-workspace");result=evidence/"audio-mos-model.json"
+            stage("audio_subjective_mos",[sys.executable,a.repo/"tools/audio_mos_calibration.py","train",
+                "--dataset",a.audio_mos_dataset,"--labels",a.audio_mos_labels,"--cli",cli,"--worker",vw,
+                "--workspace",ws,"--provenance",a.audio_mos_provenance,"--rating-protocol",a.audio_mos_rating_protocol,
+                "--output",result],result,lambda r:r.get("qualified") is True and
+                set(r.get("domains",{}))=={"audio_speech","audio_music","audio_general"},604800)
+        except Exception as error:
+            report["stages"]["audio_subjective_mos"]={"status":"failed","error":str(error)};save()
+    if a.system_gates:
+        extra=["--soak-hours",a.system_soak_hours]
+        for key in ("second_volume","real_large_manifest","scale_dataset","package_stage","package_manifest",
+                    "package_manifest_sha256","package_signer_thumbprint"):
+            value=getattr(a,key)
+            if value:extra.extend(["--"+key.replace("_","-"),value])
+        workflow("system_safety","verify_system_safety.py",extra,lambda r:r.get("passed") is True and
+            all(x.get("status")=="passed" for x in r.get("real_gates",{}).values()) and len(r.get("real_gates",{}))==5,604800)
     if a.soak_hours:
         # This existing core resident soak exercises streaming inventory,
         # scheduler, exact grouping and SQLite; not the entire desktop.
