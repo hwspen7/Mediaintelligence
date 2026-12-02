@@ -115,7 +115,7 @@ std::vector<float> CpuEmbeddingModel::infer_rgb(RgbView image,std::stop_token st
 }
 EmbeddingObservation observe_embedding(CpuEmbeddingModel& model,
     const std::filesystem::path& workspace,const std::filesystem::path& source,
-    const std::filesystem::path& worker,const ArtifactExpectation& artifact,std::stop_token stop){
+    const std::filesystem::path& worker,const ArtifactExpectation& artifact,std::stop_token stop,WorkerLimits limits){
     const auto layout=open_workspace_layout(workspace);
     const auto settings=load_workspace_settings(workspace).value;
     EmbeddingObservation result;
@@ -139,7 +139,7 @@ EmbeddingObservation observe_embedding(CpuEmbeddingModel& model,
             const std::array records{FeatureRecord{pixel_digest,result.values}};
             cache.store_features(result.key,records,64ull*1024*1024,stop);
         }
-    },stop);
+    },stop,limits);
     // Geometry is a cache namespace, not an incompatibility between
     // embeddings. All returned normalized vectors share the same profile.
     result.key=model.rgb_feature_key();
