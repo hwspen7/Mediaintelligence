@@ -134,6 +134,11 @@ void write_quality(std::span<std::byte> item,const media::VideoGeometry& geometr
         static_cast<std::uint32_t>(std::llround(values[i]*1000000)));
     media::wire_write(item,offset+32,static_cast<std::uint32_t>(q.noise_samples));
     media::wire_write(item,offset+36,static_cast<std::uint32_t>(q.block_samples));
+    const auto& p=q.perceptual;
+    const std::array<double,6> diagnostics{p.blur,p.blur_support,p.noise_mad,p.weak_grid,p.grid_support,p.ringing};
+    for(unsigned i=0;i<diagnostics.size();++i)media::wire_write(item,offset+40+i*4,
+        static_cast<std::uint32_t>(std::llround(diagnostics[i]*1000000)));
+    media::wire_write(item,offset+64,static_cast<std::uint32_t>(p.noise_samples));
 }
 void samples_from_nv12(IMFSample* sample,IMFMediaType* native,IMFMediaType* current,
     const media::VideoGeometry& geometry,const media::Vp9ColorHeader& header,std::span<std::byte> item,bool quality){
