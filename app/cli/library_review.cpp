@@ -802,9 +802,11 @@ int wmain(int argc,wchar_t** argv){
                 if(static_cast<double>(previous_matches)<.90*static_cast<double>(std::min(left->samples.size(),right->samples.size()))&&std::min(left->samples.size(),right->samples.size())>=4){
                     const auto budget=std::min<std::size_t>(262144,4000000-variable_cells);
                     auto variable=media::review_variable_speed(*left,*right,budget);
+                    std::size_t variable_matches{};
+                    for(const auto& segment:variable.review.segments)variable_matches+=segment.matched;
                     variable_cells+=variable.checked_cells;
                     if(!variable.attempted||variable.band_limited)++variable_deferred;
-                    if(!variable.review.segments.empty()&&variable.review.segments.front().matched>previous_matches){
+                    if(!variable.review.segments.empty()&&variable_matches>previous_matches){
                         review=std::move(variable.review);variable_only=true;
                     }
                 }
