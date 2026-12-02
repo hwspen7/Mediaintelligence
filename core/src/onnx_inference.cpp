@@ -122,6 +122,8 @@ EmbeddingObservation observe_embedding(CpuEmbeddingModel& model,
     result.key=model.rgb_feature_key();
     visit_image_pixels(workspace,source,worker,artifact,[&](RgbView view,const std::string& source_digest,const std::string& pixel_digest){
         result.source_sha256=source_digest;result.pixel_sha256=pixel_digest;
+        result.spatial=describe_image(view,stop);
+        result.detail=describe_detail(view,stop);
         // Include geometry in the cache identity: identical flattened pixels
         // with different dimensions must not collide.
         result.key.preprocessing+="-"+std::to_string(view.width)+"x"+std::to_string(view.height);
