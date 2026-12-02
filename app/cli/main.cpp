@@ -257,7 +257,7 @@ int run(const std::vector<fs::path>& args) {
                 if(audio)throw;
                 ++unavailable;print_path(std::cerr,file.path);std::cerr<<": "<<error.what()<<'\n';return true;
             }
-            if(observation->identity.size!=file.size||observation->frames.size()>200000-frames)
+            if(observation->identity.size!=file.size||observation->frames.size()>400000-frames)
                 throw std::runtime_error("Audio library identity or frame budget");
             frames+=observation->frames.size();entries.push_back({file.path,std::move(*observation)});
             return true;
@@ -302,7 +302,7 @@ int run(const std::vector<fs::path>& args) {
         const auto observation=media::observe_audio(args[2],expected,layout.temporary,args[5],limits);
         if(observation.identity!=before.identity||media::FileReader(args[5]).identity()!=before.identity)
             throw std::runtime_error("Audio source identity changed");
-        std::cout<<"{\"schema\":1,\"source_sha256\":";json_string(before.sha256);
+        std::cout<<"{\"schema\":2,\"hop_ms\":"<<media::audio_hop_ms<<",\"source_sha256\":";json_string(before.sha256);
         std::cout<<",\"frames\":[";
         bool first=true;
         constexpr char hex[]="0123456789abcdef";
@@ -323,8 +323,8 @@ int run(const std::vector<fs::path>& args) {
         const auto b=media::observe_audio(args[2],expected,layout.temporary,args[6],limits);
         const auto result=media::compare_audio(a,b);
         std::cout<<std::setprecision(17)<<"{\"review_only\":true,\"verified\":"<<(result.verified?"true":"false")
-            <<",\"matched\":"<<result.matched<<",\"left_start_ms\":"<<result.left_first*64
-            <<",\"right_start_ms\":"<<result.right_first*64<<",\"mean_similarity\":"<<result.mean_similarity
+            <<",\"matched\":"<<result.matched<<",\"left_start_ms\":"<<result.left_first*media::audio_hop_ms
+            <<",\"right_start_ms\":"<<result.right_first*media::audio_hop_ms<<",\"mean_similarity\":"<<result.mean_similarity
             <<",\"left_coverage\":"<<result.left_coverage<<",\"right_coverage\":"<<result.right_coverage
             <<",\"left_rate\":"<<a.source_rate<<",\"right_rate\":"<<b.source_rate
             <<",\"left_channels\":"<<a.channels<<",\"right_channels\":"<<b.channels<<"}\n";return 0;
