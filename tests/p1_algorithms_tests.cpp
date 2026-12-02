@@ -1,0 +1,89 @@
+#include "media/audio_intelligence.hpp"
+#include "media/video_p010.hpp"
+#include "media/quality_analysis.hpp"
+#include "media/variable_speed_review.hpp"
+#include <iostream>
+#include <numbers>
+namespace {
+void require(bool value,const char* message){if(!value)throw std::runtime_error(message);}
+template<class F>void reject(F f){try{f();}catch(const std::exception&){return;}throw std::runtime_error("Invalid operation accepted");}
+std::vector<std::byte> pcm(double gain,bool other){
+    std::vector<std::byte> out;
+    for(unsigned i=0;i<65536;++i){
+        const auto section=i/2048;
+        const double hz=200+static_cast<double>((section*137u)%2200u)+(other?67:0);
+        const auto v=static_cast<int>(std::lround(gain*std::sin(2*std::numbers::pi*hz*i/8000)*32767));
+        const auto bits=static_cast<unsigned>(v)&65535u;
+        out.push_back(static_cast<std::byte>(bits&255));out.push_back(static_cast<std::byte>(bits>>8));
+    }
+    return out;
+}
+media::AudioObservation audio(std::span<const std::byte> data){
+    media::AudioFingerprintBuilder builder(8000,1);
+    builder.append(data.first(4096));builder.append(data.subspan(4096));return builder.finish();
+}
+}
+int main(){
+    try{
+        using media::VideoYuvMatrix;using media::VideoYuvRange;using media::VideoTransfer;
+        const media::VideoYuvColor color{VideoYuvMatrix::bt709,VideoYuvRange::limited};
+        constexpr unsigned w=64,h=64,pitch=w*2;
+        const auto geometry=media::video_geometry(w,h,{0,0,w,h});
+        std::vector<std::byte> p010(pitch*h*3/2);
+        const auto word=[&](std::size_t i,unsigned value){
+            p010[i]=static_cast<std::byte>((value<<6)&255);
+            p010[i+1]=static_cast<std::byte>(value>>2);
+        };
+        for(unsigned y=0;y<h;++y)for(unsigned x=0;x<w;++x)word(y*pitch+2*x,x<w/2?64:940);
+        for(std::size_t i=pitch*h;i<p010.size();i+=2)word(i,512);
+        const auto grid=media::video_p010_grid(p010,pitch,geometry,color,VideoTransfer::sdr);
+        require(grid[0]==std::byte{0}&&grid[7*3]==std::byte{255},"P010 limited black and white");
+        auto damaged=p010;damaged[0]=std::byte{1};
+        reject([&]{static_cast<void>(media::video_p010_grid(damaged,pitch,geometry,color,VideoTransfer::sdr));});
+        require(std::abs(media::hdr_linear(1,VideoTransfer::pq)-10000)<.01&&
+            std::abs(media::hdr_linear(1,VideoTransfer::hlg)-1000)<.01,"HDR transfer endpoints");
+        const auto hdr=media::p010_proxy({.5,.5,.5},VideoYuvMatrix::bt2020,VideoTransfer::pq);
+        require(hdr[0]==hdr[1]&&hdr[1]==hdr[2]&&hdr[0]>0&&hdr[0]<255,"HDR gray proxy");
+        const auto raw=pcm(.6,false),gain=pcm(.25,false),different=pcm(.6,true);
+        const auto a=audio(raw),b=audio(gain),c=audio(different);
+        const auto match=media::compare_audio(a,b);
+        require(match.verified&&match.left_coverage>.95&&match.mean_similarity>.99,"Gain invariant audio");
+        const auto cropped=audio(std::span(raw).subspan(2048*2));
+        const auto partial=media::compare_audio(a,cropped);
+        require(partial.verified&&partial.left_first==4&&partial.right_first==0&&partial.right_coverage>.95,
+            "Offset audio partial");
+        require(!media::compare_audio(a,c).verified,"Different frequency sequence");
+        std::vector<std::byte> silent(raw.size());
+        require(!media::compare_audio(audio(silent),audio(silent)).verified,"Reject silent fingerprint");
+        std::vector<std::byte> sharp(64*64*3),flat(sharp.size(),std::byte{128});
+        for(unsigned y=0;y<64;++y)for(unsigned x=0;x<64;++x)for(unsigned k=0;k<3;++k)
+            sharp[(y*64+x)*3+k]=static_cast<std::byte>((x/8)%2?220:30);
+        const auto q1=media::analyze_pixels({64,64,sharp}),q0=media::analyze_pixels({64,64,flat});
+        require(q1.laplacian_energy>q0.laplacian_energy&&q1.block_ratio>10&&q0.clipped_fraction==0,
+            "Image quality structure and block proxy");
+        media::VideoObservation left;left.period_ms=1000;
+        std::uint32_t rng=1009;
+        for(unsigned i=0;i<100;++i){
+            media::VideoSample frame;frame.frame.milliseconds=i*1000ull;frame.actual_milliseconds=i*1000;
+            frame.frame.grid.width=64;frame.frame.grid.height=64;
+            for(auto& v:frame.frame.grid.values){rng=rng*1664525u+1013904223u;v=static_cast<float>(rng%1000)/1000.f;}
+            for(auto& v:frame.detail.luma){rng=rng*1664525u+1013904223u;v=static_cast<float>(rng%1000)/1000.f;}
+            frame.has_detail=true;left.samples.push_back(frame);
+        }
+        media::VideoObservation right;right.period_ms=1000;
+        for(unsigned i=0;i<100;){
+            auto sample=left.samples[i];
+            const auto t=static_cast<unsigned>(right.samples.size())*1000;
+            sample.frame.milliseconds=t;sample.actual_milliseconds=t;right.samples.push_back(sample);
+            i+=1+(i/15)%4;
+        }
+        const auto warp=media::review_variable_speed(left,right);
+        require(warp.attempted&&!warp.review.segments.empty()&&
+            warp.review.segments.front().matched==right.samples.size()&&warp.review.right_coverage==1.,
+            "Variable speed alignment");
+        for(auto& frame:right.samples)for(auto& v:frame.detail.luma)v=1-v;
+        require(media::review_variable_speed(left,right).review.segments.empty(),"Variable detail rejection");
+        std::cout<<"P1 P010, HDR transfer, spectral audio, image quality and variable speed regressions passed.\n";
+        return 0;
+    }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
+}
