@@ -49,8 +49,14 @@ std::vector<VideoSample> parse_video_samples(std::span<const std::byte> payload,
             q.pixels=static_cast<std::uint64_t>(w)*h;
             if(q.noise_samples>q.pixels||q.block_samples>2*q.pixels)
                 throw std::invalid_argument("Invalid quality sample counts");
+            auto& p=q.perceptual;
+            p.blur=unit(9,1);p.blur_support=unit(10,1);p.noise_mad=unit(11,1);
+            p.weak_grid=unit(12,1);p.grid_support=unit(13,1);p.ringing=unit(14,1);
+            p.noise_samples=field(15);
+            if(p.noise_samples>q.pixels||(p.blur_support==0&&p.blur>0)||
+                (p.grid_support==0&&p.weak_grid>0))throw std::invalid_argument("Invalid perceptual quality support");
             sample.pixel_quality=q;
-        }else for(unsigned k=1;k<10;++k)
+        }else for(unsigned k=1;k<17;++k)
             if(wire_read(item,video_quality_offset+k*4))throw std::invalid_argument("Unexpected quality payload");
         sample.has_detail=true;
         result.push_back(sample);last=actual;
