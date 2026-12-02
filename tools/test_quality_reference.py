@@ -1,6 +1,11 @@
 import unittest
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
 import numpy as np
-from quality_reference_review import resize,spatial,detail_evidence,pq_nits,hdr_luminance,display_profile,display_luma
+from quality_reference_review import resize,spatial,detail_evidence,pq_nits,hdr_luminance,display_profile,display_luma,compare_media
 
 class QualityReferenceTests(unittest.TestCase):
     def test_identity_and_degraded(self):
@@ -39,5 +44,34 @@ class QualityReferenceTests(unittest.TestCase):
         np.testing.assert_allclose(display_luma(np.array([0,1000,10000]),p),[0,1,1])
         data["validation"]=[[5,5],[50,50],[750,100]]
         with self.assertRaises(ValueError):display_profile(data)
+
+    def test_encoded_reference_and_missing_pts(self):
+        ffmpeg=shutil.which("ffmpeg");ffprobe=shutil.which("ffprobe")
+        if not ffmpeg or not ffprobe:
+            if os.environ.get("MEDIA_QUALITY_REQUIRE_FFMPEG")=="1":self.fail("Independent decoder required")
+            self.skipTest("Independent FFmpeg unavailable")
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp);original=root/"original.mkv";drop=root/"drop.mkv";compressed=root/"compressed.mp4"
+            rng=np.random.default_rng(37)
+            raw=rng.integers(0,256,(12,192,192,3),dtype=np.uint8).tobytes()
+            common=[ffmpeg,"-v","error","-nostdin","-threads","1","-filter_threads","1"]
+            tags=["-colorspace","bt709","-color_primaries","bt709","-color_trc","bt709","-color_range","tv"]
+            subprocess.run(common+["-f","rawvideo","-pix_fmt","rgb24","-s","192x192","-r","25","-i","-",
+                "-pix_fmt","yuv420p","-c:v","ffv1",*tags,str(original)],input=raw,check=True,timeout=60)
+            subprocess.run(common+["-i",str(original),"-vf","select=not(between(n\\,5\\,6))","-vsync","0",
+                "-c:v","ffv1","-pix_fmt","yuv420p",*tags,str(drop)],check=True,timeout=60)
+            subprocess.run(common+["-i",str(original),"-c:v","libx264","-crf","38","-pix_fmt","yuv420p",
+                *tags,str(compressed)],check=True,timeout=60)
+            exact=compare_media(ffmpeg,ffprobe,original,original,32,120)
+            missing=compare_media(ffmpeg,ffprobe,original,drop,32,120)
+            degraded=compare_media(ffmpeg,ffprobe,original,compressed,32,120)
+            self.assertEqual(exact["matched_frames"],12);self.assertEqual(exact["metrics"]["mse"]["mean"],0)
+            self.assertEqual(exact["temporal_pairs"],11);self.assertEqual(exact["metrics"]["motion_mse"]["mean"],0)
+            self.assertEqual(missing["missing_reference_frames"],2)
+            self.assertEqual(missing["matched_frames"],10)
+            self.assertEqual(missing["metrics"]["mse"]["mean"],0)
+            self.assertEqual(degraded["candidate_codec"],"h264")
+            self.assertGreater(degraded["metrics"]["mse"]["mean"],0)
+            self.assertLess(degraded["metrics"]["ssim"]["mean"],.99)
 
 if __name__=="__main__":unittest.main()

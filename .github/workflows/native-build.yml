@@ -88,6 +88,24 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python tools/test_edit_library_index.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+  quality-math:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Independent perceptual math and encoded reference fixtures
+        env:
+          MEDIA_QUALITY_REQUIRE_FFMPEG: "1"
+        run: |
+          python3 -m venv build/quality-env
+          build/quality-env/bin/python -m pip install numpy==2.3.5
+          ffmpeg -version
+          ffprobe -version
+          build/quality-env/bin/python -m py_compile tools/quality_reference_review.py tools/quality_mos_calibration.py tools/quality_joint_recommendation.py tools/quality_keeper_review.py
+          build/quality-env/bin/python tools/test_quality_reference.py
+          build/quality-env/bin/python tools/test_quality_perception.py
   sanitizers:
     runs-on: ubuntu-latest
     steps:
