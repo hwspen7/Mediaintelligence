@@ -1,4 +1,4 @@
-name: Functional architecture qualification
+name: Functional naming qualification
 on:
   push:
     branches: [automation/functional-architecture]
@@ -25,12 +25,12 @@ jobs:
         shell: bash
         run: |
           cp .github/workflows/reorganize_functional.py "$RUNNER_TEMP/reorganize_functional.py"
-          git checkout --detach 79b7b862e1a36f9b7af088326591fde9a3f94a82
+          git checkout --detach 70669d55cc673bab2bed700cdd2c6997d882bf6c
           python "$RUNNER_TEMP/reorganize_functional.py"
           git diff --cached --check
-          python qualification/system/verify_repository_conventions.py
+          python validation/system_reliability/verify_repository_conventions.py
       - name: Install pinned Python dependencies
-        run: python -m pip install -r tooling/dependencies/requirements-image-engineering.txt -r tooling/dependencies/requirements-audio-engineering.txt
+        run: python -m pip install -r infrastructure/dependencies/requirements-image-engineering.txt -r infrastructure/dependencies/requirements-audio-engineering.txt
       - name: Install FFmpeg (Linux)
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
@@ -60,12 +60,12 @@ jobs:
       - name: Retain checked migration
         if: runner.os == 'Linux'
         shell: bash
-        run: git diff --cached --binary --full-index > "$RUNNER_TEMP/functional-architecture.patch"
+        run: git diff --cached --binary --full-index > "$RUNNER_TEMP/functional-naming.patch"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: runner.os == 'Linux'
         with:
-          name: functional-architecture-patch
-          path: ${{ runner.temp }}/functional-architecture.patch
+          name: functional-naming-patch
+          path: ${{ runner.temp }}/functional-naming.patch
           if-no-files-found: error
 
   manifest:
@@ -89,7 +89,7 @@ jobs:
           MANIFEST_SHARD: ${{ matrix.shard }}
         run: |
           cp .github/workflows/reorganize_functional.py "$RUNNER_TEMP/reorganize_functional.py"
-          git checkout --detach 79b7b862e1a36f9b7af088326591fde9a3f94a82
+          git checkout --detach 70669d55cc673bab2bed700cdd2c6997d882bf6c
           python "$RUNNER_TEMP/reorganize_functional.py"
           git diff --cached --check
           python - <<'PY'
