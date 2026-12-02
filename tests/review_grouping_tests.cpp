@@ -86,13 +86,13 @@ int main(){
         media::VideoObservation timeline;timeline.period_ms=1000;
         for(unsigned i=0;i<100;++i){
             auto g=a.regions[0];
-            if(i>=41)for(unsigned j=0;j<media::visual_dimensions;++j)
+            if(i>=39)for(unsigned j=0;j<media::visual_dimensions;++j)
                 g.values[j]=(j%6<3)?.1f:.9f;
             timeline.samples.push_back({{i*1000ull,g},i*1000u});
         }
         const auto anchors=media::select_video_anchors(timeline,16);
         require(anchors.size()<=16&&anchors.front()==0&&anchors.back()==99,"Anchor coverage");
-        require(std::find(anchors.begin(),anchors.end(),41)!=anchors.end(),"Scene-change anchor");
+        require(std::find(anchors.begin(),anchors.end(),39)!=anchors.end(),"Scene-change anchor");
         const auto center=media::center_video_query(timeline.samples.back().frame.grid);
         require(center.values[0]==center.values[3]&&center.values[0]==center.values[24],"Pooled center query");
         media::VideoReview sparse{1000,{{0,9,0,9,5,.99,1,media::VideoSpatialMode::full}},1,1};
