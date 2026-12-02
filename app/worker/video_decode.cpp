@@ -5,6 +5,7 @@
 #include "media/video_geometry.hpp"
 #include "media/video_rgb_surface.hpp"
 #include "media/video_yuv_surface.hpp"
+#include "media/video_p010.hpp"
 #include "media/vp9_color_header.hpp"
 #include <mferror.h>
 #include <string>
@@ -160,6 +161,53 @@ void samples_from_nv12(IMFSample* sample,IMFMediaType* native,IMFMediaType* curr
     if(stride<=0)throw std::runtime_error("Invalid NV12 pitch");
     emit({reinterpret_cast<const std::byte*>(data),length},static_cast<std::size_t>(stride));
 }
+void samples_from_p010(IMFSample* sample,IMFMediaType* native,IMFMediaType* current,
+    const media::VideoGeometry& geometry,std::span<std::byte> item){
+    using media::VideoYuvMatrix;using media::VideoYuvRange;using media::VideoTransfer;
+    const auto matrix=color_attribute(native,current,MF_MT_YUV_MATRIX);
+    const auto range=color_attribute(native,current,MF_MT_VIDEO_NOMINAL_RANGE);
+    const auto tf=color_attribute(native,current,MF_MT_TRANSFER_FUNCTION);
+    auto m=geometry.visible.height<=576?VideoYuvMatrix::bt601:VideoYuvMatrix::bt709;
+    switch(matrix){
+        case MFVideoTransferMatrix_Unknown:break;
+        case MFVideoTransferMatrix_BT601:m=VideoYuvMatrix::bt601;break;
+        case MFVideoTransferMatrix_BT709:m=VideoYuvMatrix::bt709;break;
+        case MFVideoTransferMatrix_BT2020_10:case MFVideoTransferMatrix_BT2020_12:m=VideoYuvMatrix::bt2020;break;
+        default:throw std::runtime_error("Unsupported P010 matrix");
+    }
+    if(range!=0&&range!=MFNominalRange_0_255&&range!=MFNominalRange_16_235)
+        throw std::runtime_error("Unsupported P010 range");
+    const auto transfer=tf==MFVideoTransFunc_2084?VideoTransfer::pq:tf==MFVideoTransFunc_HLG?VideoTransfer::hlg:VideoTransfer::sdr;
+    if(transfer!=VideoTransfer::sdr&&m!=VideoYuvMatrix::bt2020)throw std::runtime_error("Unsupported HDR color metadata");
+    const media::VideoYuvColor color{m,range==MFNominalRange_0_255?VideoYuvRange::full:VideoYuvRange::limited};
+    const auto w=geometry.width,h=geometry.height;
+    ComPtr<IMFMediaBuffer> buffer;check(sample->ConvertToContiguousBuffer(buffer.GetAddressOf()),"P010 buffer");
+    const auto emit=[&](std::span<const std::byte> bytes,std::size_t pitch){
+        const auto grid=media::video_p010_grid(bytes,pitch,geometry,color,transfer);
+        const auto detail=media::video_p010_grid<32>(bytes,pitch,geometry,color,transfer);
+        media::wire_write(item,8,geometry.visible.width);media::wire_write(item,12,geometry.visible.height);
+        write_detail(item,detail);std::copy(grid.begin(),grid.end(),item.begin()+16);
+    };
+    ComPtr<IMF2DBuffer> two_d;const auto query=buffer.As(&two_d);
+    if(SUCCEEDED(query)){
+        DWORD length{};check(two_d->GetContiguousLength(&length),"P010 contiguous extent");
+        if((w&1u)||(h&1u)||length!=static_cast<std::uint64_t>(w)*h*3||length>64u*1024u*1024u)
+            throw std::runtime_error("Unexpected P010 packed extent");
+        std::vector<std::byte> bytes(length);
+        check(two_d->ContiguousCopyTo(reinterpret_cast<BYTE*>(bytes.data()),length),"Copy P010 planes");
+        emit(bytes,2u*w);return;
+    }
+    if(query!=E_NOINTERFACE)check(query,"Query P010 2D buffer");
+    BYTE* data{};DWORD maximum{},length{};
+    check(buffer->Lock(&data,&maximum,&length),"Lock P010 buffer");
+    struct Unlock{IMFMediaBuffer* buffer;~Unlock(){buffer->Unlock();}} unlock{buffer.Get()};
+    UINT32 stride_bits{};
+    if(!data||length>maximum||FAILED(current->GetUINT32(MF_MT_DEFAULT_STRIDE,&stride_bits)))
+        throw std::runtime_error("P010 packed buffer lacks explicit stride");
+    const auto stride=std::bit_cast<LONG>(stride_bits);
+    if(stride<=0)throw std::runtime_error("Invalid P010 stride");
+    emit({reinterpret_cast<const std::byte*>(data),length},static_cast<std::size_t>(stride));
+}
 void samples_from_rgb(IMFSample* sample,IMFMediaType* type,const media::VideoGeometry& geometry,std::span<std::byte> item){
     const auto w=geometry.width,h=geometry.height;
     const auto& visible=geometry.visible;
@@ -272,7 +320,15 @@ std::size_t decode_video_samples(std::span<const std::byte> request,std::span<st
         GUID again{};check(native->GetGUID(MF_MT_SUBTYPE,&again),"Read VP9 decode codec");
         if(again!=subtype)throw std::runtime_error("VP9 codec changed after color probe");
     }
-    const auto& output_format=explicit_yuv?MFVideoFormat_NV12:MFVideoFormat_RGB32;
+    UINT32 profile{},transfer{};
+    static_cast<void>(native->GetUINT32(MF_MT_MPEG2_PROFILE,&profile));
+    static_cast<void>(native->GetUINT32(MF_MT_TRANSFER_FUNCTION,&transfer));
+    const bool hdr=transfer==MFVideoTransFunc_2084||transfer==MFVideoTransFunc_HLG;
+    // HEVC Main10 profile ID 2. Do not infer high bit depth from an
+    // arbitrary codec profile; unsupported VP9 profiles remain rejected.
+    const bool high=hdr||((subtype==MFVideoFormat_HEVC||subtype==MFVideoFormat_HEVC_ES)&&profile==2);
+    if(high&&explicit_yuv)throw std::runtime_error("High-bit-depth VP9 not qualified");
+    const auto& output_format=high?MFVideoFormat_P010:explicit_yuv?MFVideoFormat_NV12:MFVideoFormat_RGB32;
     const auto declared=native_geometry(native.Get());
     media::VideoGeometryGuard geometry_guard;
     std::optional<media::VideoGeometry> geometry;
@@ -325,7 +381,8 @@ std::size_t decode_video_samples(std::span<const std::byte> request,std::span<st
                 }
                 auto item=response.subspan(4+static_cast<std::size_t>(stored++)*media::video_sample_wire_bytes,media::video_sample_wire_bytes);
                 media::wire_write(item,0,point->nominal_ms);media::wire_write(item,4,point->actual_ms);
-                if(explicit_yuv)samples_from_nv12(sample.Get(),native.Get(),current.Get(),*geometry,*vp9_color,item);
+                if(high)samples_from_p010(sample.Get(),native.Get(),current.Get(),*geometry,item);
+                else if(explicit_yuv)samples_from_nv12(sample.Get(),native.Get(),current.Get(),*geometry,*vp9_color,item);
                 else samples_from_rgb(sample.Get(),current.Get(),*geometry,item);
                 }
             }
