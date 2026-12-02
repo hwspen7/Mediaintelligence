@@ -86,10 +86,15 @@ def main():
     p.add_argument("--package-stage",type=Path)
     p.add_argument("--package-manifest",type=Path)
     p.add_argument("--package-manifest-sha256")
+    p.add_argument("--package-signer-thumbprint")
+    p.add_argument("--scratch-limit-gib",type=int,default=64)
     a=p.parse_args()
     require(os.name=="nt" and 0<=a.soak_hours<=168 and math.isfinite(a.soak_hours),"Windows native policy")
     for k in ("repo","build","scratch","ffmpeg"):setattr(a,k,getattr(a,k).resolve(strict=True))
     require(not a.output.exists(),"Evidence output exists")
+    require(1<=a.scratch_limit_gib<=1024,"Invalid scratch policy")
+    package=(a.package_stage,a.package_manifest,a.package_manifest_sha256,a.package_signer_thumbprint)
+    require(not any(package) or all(package),"Signed package gate requires stage, manifest, digest and independently trusted signer")
     a.output=a.output.resolve()
     if a.scale_dataset:
         root=a.scale_dataset.resolve(strict=True)
@@ -187,6 +192,30 @@ def main():
             cold["decoded_features"]==6 and snapshot(x)==snapshot(y),"Incremental/cold parity or immutable generation")
         return {"reused":reused,"cold":cold,"prior_sha256":before,"scope":"audio_incremental_features_full_retrieval_revalidation"}
     check("03_incremental_index",incremental)
+    def channel_reverse():
+        require(audio is not None,"Audio fixture prerequisite")
+        directory=Path(audio["fixture_directory"])
+        source=directory/"source.wav";negative=directory/"negative.wav"
+        with wave.open(str(source),"rb") as stream:
+            params=stream.getparams();raw=stream.readframes(stream.getnframes())
+        with wave.open(str(negative),"rb") as stream:
+            require(stream.getparams()==params,"Independent channel geometry")
+            other=stream.readframes(stream.getnframes())
+        require(params.nchannels==1 and params.sampwidth==2,"Expected mono PCM16")
+        import numpy as np
+        x=np.frombuffer(raw,dtype="<i2");y=np.frombuffer(other,dtype="<i2")
+        target=base/"independent-reversed-stereo.wav"
+        with wave.open(str(target),"wb") as stream:
+            stream.setnchannels(2);stream.setsampwidth(2);stream.setframerate(params.framerate)
+            stream.writeframes(np.column_stack([y,x[::-1]]).astype("<i2").tobytes())
+        a0=observe_channel(cli,ws,vw,source,1)
+        wrong=compare_channels(a0,observe_channel(cli,ws,vw,target,1))
+        right=compare_channels(a0,observe_channel(cli,ws,vw,target,2))
+        require(not wrong["forward"]["verified"] and not wrong["reverse"]["verified"] and
+            right["reverse"]["verified"] and not right["orientation_ambiguous"] and
+            right["reverse"]["target_interval_coverage"]>=.85,"Independent channel and reverse oracle")
+        return {"unrelated_channel":wrong,"correct_reversed_channel":right}
+    check("advanced_native_audio",channel_reverse)
     def archive():
         result,job=workflow("cross-local","verify_p1_workflows.py",expected="fixture_passed")
         require(result.get("copy_and_restore",{}).get("passed") is True,"Archive and restoration evidence missing")
@@ -202,7 +231,7 @@ def main():
             result[name]=command("fault-"+name,[cli,mode,*common,path],180,False)
             require(digest(path)==before,"Corrupt media mutated")
         result["native_faults"]=command("native-faults",["ctest","--test-dir",a.build,"-C","Release","--output-on-failure",
-            "-R","^(transaction|transfer|recovery_catalog|database_crash|allocation_fault|decoder_isolation|sqlite_allocation)$"],900)
+            "--no-tests=error","-R","^(transaction|transfer|recovery_catalog|database_crash|allocation_fault|decoder_isolation|sqlite_allocation)$"],900)
         return result
     check("05_fault_injection",faults)
     def soak():
@@ -211,6 +240,9 @@ def main():
         begin=time.monotonic();cycles=0;measurements=[]
         required=max(0,a.soak_hours*3600)
         while cycles<2 or time.monotonic()-begin<required:
+            used=sum(x.stat().st_size for x in base.rglob("*") if x.is_file())
+            require(used<a.scratch_limit_gib*1024**3 and shutil.disk_usage(base).free>=2*1024**3,
+                "Soak scratch quota or free space gate")
             for name,script in (("video","verify_complex_video_gaps.py"),("quality","verify_perceptual_quality_gaps.py"),
                     ("audio","verify_audio_intelligence_gaps.py")):
                 _,job=workflow(f"soak-{cycles}-{name}",script)
@@ -273,6 +305,34 @@ def main():
             ["--skip-baseline","--scale-dataset",a.scale_dataset,"--scale-min-files",100000],172800,"fixture_passed")[0]["production_scale"],True)
         if not report["real_gates"]["mixed_scale"].get("evidence",{}).get("passed"):
             report["real_gates"]["mixed_scale"]["passed"]=False;report["real_gates"]["mixed_scale"]["status"]="failed"
+    if all(package):
+        def signed_desktop():
+            import re
+            thumb=a.package_signer_thumbprint.upper()
+            require(re.fullmatch("[0-9A-F]{40}",thumb),"Invalid trusted signer thumbprint")
+            stage=a.package_stage.resolve(strict=True)
+            from release_package import load_manifest,verify_tree
+            manifest=a.package_manifest.resolve(strict=True)
+            m=load_manifest(manifest,a.package_manifest_sha256)
+            verify_tree(stage,m)
+            require((stage/"media_desktop.exe").is_file(),"Desktop executable missing")
+            signatures={}
+            for name in sorted(REQUIRED|{"media_desktop.exe"}):
+                env=os.environ.copy();env["MEDIA_SIGNATURE_PATH"]=str(stage/name)
+                script="$s=Get-AuthenticodeSignature -LiteralPath $env:MEDIA_SIGNATURE_PATH; if($s.Status -ne 'Valid' -or $null -eq $s.SignerCertificate){exit 1}; $s.SignerCertificate.Thumbprint"
+                proc=subprocess.run(["powershell.exe","-NoProfile","-NonInteractive","-Command",script],
+                    env=env,capture_output=True,timeout=120,text=True)
+                require(proc.returncode==0 and proc.stdout.strip().upper()==thumb,"Invalid runtime signer: "+name)
+                signatures[name]=thumb
+            root=base/"signed-install"
+            install(root,stage,manifest,a.package_manifest_sha256)
+            desktop=root/"versions"/m["version"]/"media_desktop.exe"
+            helper="import os,sys,subprocess; os.environ['QT_QPA_PLATFORM']='offscreen'; sys.exit(subprocess.call(sys.argv[1:]))"
+            jobs=[command("signed-desktop-"+mode,[sys.executable,"-I","-c",helper,desktop,"--"+mode],120)
+                for mode in ("smoke","self-test")]
+            return {"scope":"signed_portable_desktop_not_msi_or_live_user_migration","version":m["version"],
+                "signatures":signatures,"resources":jobs}
+        check("signed_desktop_release",signed_desktop,True)
     report["seven_gap_passed"]=sum(k[:2].isdigit() for k in report["cases"])==7 and all(v["passed"] for k,v in report["cases"].items() if k[:2].isdigit())
     report["passed"]=report["seven_gap_passed"] and all(v["passed"] for v in report["cases"].values()) and not any(v.get("status")=="failed" for v in report["real_gates"].values())
     save();print(json.dumps({"passed":report["passed"],"seven_gap_passed":report["seven_gap_passed"],

@@ -1,0 +1,23 @@
+import os
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from system_job import run_job
+
+@unittest.skipUnless(os.name=="nt","Windows Job Objects")
+class JobTests(unittest.TestCase):
+    def test_tree_success_and_timeout(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            a=run_job([sys.executable,"-c","print('ok')"],root/"success.log",30,512*1024**2,8)
+            self.assertEqual(a["returncode"],0)
+            self.assertFalse(a["timed_out"])
+            self.assertEqual(a["orphaned_processes"],0)
+            self.assertGreater(a["peak_job_commit_bytes"],0)
+            self.assertLessEqual(a["peak_job_commit_bytes"],512*1024**2)
+            # Both the bootstrap and sleeping descendant must die.
+            b=run_job([sys.executable,"-c","import time;time.sleep(60)"],root/"timeout.log",2,512*1024**2,8)
+            self.assertTrue(b["timed_out"])
+            self.assertNotEqual(b["returncode"],0)
+if __name__=="__main__":unittest.main()

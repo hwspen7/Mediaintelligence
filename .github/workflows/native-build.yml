@@ -88,6 +88,17 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python tools/test_edit_library_index.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+  system-boundaries:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Native process tree and package publication contracts
+        run: |
+          python tools/test_system_job.py
+          python tools/test_release_package.py
   quality-math:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -110,6 +121,8 @@ jobs:
           build/quality-env/bin/python tools/test_quality_perception.py
           build/quality-env/bin/python -m py_compile tools/audio_edit_review.py tools/audio_edit_index.py tools/audio_reference_quality.py tools/audio_visual_fusion.py tools/verify_audio_intelligence_gaps.py tools/verify_audio_edit_corpus.py tools/hdr_display_color.py tools/verify_production_quality.py
           build/quality-env/bin/python tools/test_audio_intelligence.py
+          build/quality-env/bin/python -m py_compile tools/audio_channel_review.py tools/audio_mos_calibration.py tools/audio_source_separation.py tools/system_job.py tools/verify_system_safety.py tools/release_package.py
+          build/quality-env/bin/python tools/test_release_package.py
   sanitizers:
     runs-on: ubuntu-latest
     steps:
