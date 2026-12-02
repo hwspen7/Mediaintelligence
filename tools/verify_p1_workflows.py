@@ -156,7 +156,19 @@ def main():
         Image.frombytes("RGB",(64,64),bytes((220 if (x//8)%2 else 30) for y in range(64) for x in range(64) for c in range(3))).save(image)
         iq=invoke(cli,["image-quality-appcontainer",ws,iw,iw.stat().st_size,digest(iw),image])
         require(iq["quality"]["block_ratio_proxy"]>10 and iq["quality"]["laplacian_energy"]>0,"Pixel quality oracle")
-        report["audio"]={"gain":positive,"negative":unrelated,"video_track":same_track,"mp3":compressed}
+        audio_library=base/"audio-library";audio_library.mkdir()
+        for source in (original,gain,negative,mp3,movie):
+            shutil.copyfile(source,audio_library/source.name)
+        batch=media("audio-library-with-video-appcontainer",audio_library)
+        names=[Path(path).name for path in batch["files"]]
+        edges={frozenset((names[e["left"]],names[e["right"]])) for e in batch["pairs"]}
+        require(batch["complete"] and frozenset(("audio.wav","gain.wav")) in edges and
+                frozenset(("audio.wav","audio-video.mp4")) in edges and
+                not any("negative.wav" in pair for pair in edges),"Audio library candidate gate")
+        assisted=media("video-review-with-audio-appcontainer",movie,movie)
+        require(assisted["audio_status"]=="observed" and assisted["audio_support"]["verified"],"Audio assisted visual review")
+        report["audio"]={"gain":positive,"negative":unrelated,"video_track":same_track,"mp3":compressed,
+                         "library":batch,"assisted":assisted}
         report["quality"]={"image":iq,"video":quality};save()
         print("Running verified copy and rollback",flush=True)
         report["copy_and_restore"]=cross_gate(cli,archive,base,second or base)
