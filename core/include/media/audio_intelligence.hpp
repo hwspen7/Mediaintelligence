@@ -3,7 +3,7 @@
 #include "media/worker_containment.hpp"
 #include "media/binary_protocol.hpp"
 namespace media {
-inline constexpr std::size_t audio_wire_header=20,audio_wire_frame=1+audio_bands;
+inline constexpr std::size_t audio_wire_header=20,audio_wire_frame=3+audio_bands;
 inline constexpr std::uint32_t audio_request_mode=3;
 inline AudioObservation parse_audio_samples(std::span<const std::byte> payload){
     if(payload.size()<audio_wire_header)throw std::invalid_argument("Truncated audio response");
@@ -22,9 +22,12 @@ inline AudioObservation parse_audio_samples(std::span<const std::byte> payload){
         const auto flag=std::to_integer<unsigned>(data[0]);
         if(flag>1)throw std::invalid_argument("Invalid audio frame flag");
         AudioFrame frame;frame.informative=flag==1;
+        frame.peak=static_cast<std::uint16_t>(std::to_integer<unsigned>(data[1])|(std::to_integer<unsigned>(data[2])<<8));
+        if((frame.informative&&(!frame.peak||frame.peak>=audio_window/2))||(!frame.informative&&frame.peak))
+            throw std::invalid_argument("Invalid spectral peak");
         unsigned energy{};
         for(unsigned j=0;j<audio_bands;++j){
-            frame.bands[j]=std::to_integer<std::uint8_t>(data[j+1]);
+            frame.bands[j]=std::to_integer<std::uint8_t>(data[j+3]);
             energy+=static_cast<unsigned>(frame.bands[j])*frame.bands[j];
         }
         if((!frame.informative&&energy)||(frame.informative&&(energy<62000||energy>68000)))
