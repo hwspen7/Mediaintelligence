@@ -663,7 +663,7 @@ int wmain(int argc,wchar_t** argv){
             }
         }
         const auto image_pairs=pairs.size();pairs.clear();
-        std::size_t video_anchor_count{},video_anchor_added_pairs{},video_cnn_count{},video_cnn_added_pairs{},video_cnn_cache_hits{},video_cnn_deferred{};
+        std::size_t video_anchor_count{},video_anchor_added_pairs{},video_cnn_count{},video_cnn_added_pairs{},video_cnn_cache_hits{},video_cnn_deferred{},variable_deferred{},variable_cells{};
         if(frames){
             media::FeatureKey frame_key{std::string(64,'0'),"video-grid-candidate-v1",1+media::visual_dimensions};
             {
@@ -770,7 +770,7 @@ int wmain(int argc,wchar_t** argv){
             video_cnn_added_pairs=pairs.size()-before_cnn;
             if(force_subset)for(std::size_t i=0;i<items.size();++i)if(items[i].video)
                 for(std::size_t j=i+1;j<items.size();++j)if(items[j].video&&eligible(i,j))add_pair(pairs,i,j);
-            std::size_t cells{},long_work{},variable_work{};
+            std::size_t cells{},long_work{};
             for(const auto& p:pairs){
                 auto& a=items[p.first];auto& b=items[p.second];
                 std::optional<media::VideoObservation> short_a,short_b;
@@ -799,10 +799,11 @@ int wmain(int argc,wchar_t** argv){
                 bool variable_only=false;
                 std::size_t previous_matches{};
                 for(const auto& segment:review.segments)previous_matches+=segment.matched;
-                if(static_cast<double>(previous_matches)<.90*static_cast<double>(std::min(left->samples.size(),right->samples.size()))&&variable_work<4000000){
-                    const auto budget=std::min<std::size_t>(262144,4000000-variable_work);
+                if(static_cast<double>(previous_matches)<.90*static_cast<double>(std::min(left->samples.size(),right->samples.size()))&&std::min(left->samples.size(),right->samples.size())>=4){
+                    const auto budget=std::min<std::size_t>(262144,4000000-variable_cells);
                     auto variable=media::review_variable_speed(*left,*right,budget);
-                    variable_work+=variable.checked_cells;
+                    variable_cells+=variable.checked_cells;
+                    if(!variable.attempted||variable.band_limited)++variable_deferred;
                     if(!variable.review.segments.empty()&&variable.review.segments.front().matched>previous_matches){
                         review=std::move(variable.review);variable_only=true;
                     }
@@ -891,6 +892,7 @@ int wmain(int argc,wchar_t** argv){
             <<",\"video_anchor_count\":"<<video_anchor_count<<",\"video_anchor_added_pairs\":"<<video_anchor_added_pairs
             <<",\"video_cnn_count\":"<<video_cnn_count<<",\"video_cnn_added_pairs\":"<<video_cnn_added_pairs
             <<",\"video_cnn_cache_hits\":"<<video_cnn_cache_hits<<",\"video_cnn_deferred\":"<<video_cnn_deferred
+            <<",\"variable_deferred\":"<<variable_deferred<<",\"variable_cells\":"<<variable_cells
             <<",\"issues\":"<<issues<<",\"files\":[";
         bool first=true;
         for(const auto& item:items){
