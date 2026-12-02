@@ -179,9 +179,20 @@ int main(){
             long_b.samples[i].actual_milliseconds=static_cast<std::uint32_t>(i*1000);
         }
         const auto long_match=media::review_long_video(long_a,long_b);
+        // Bidirectional anchor retrieval compares each textured left anchor
+        // to all right frames, then each textured right anchor to the left
+        // frames not already queried. Verify the exact work accounting.
+        std::size_t textured_left_anchors{},textured_right_anchors{};
+        for(auto index:media::select_video_anchors(long_a,media::long_anchor_limit))
+            if(media::review_detail::textured(long_a.samples[index].frame.grid))++textured_left_anchors;
+        for(auto index:media::select_video_anchors(long_b,media::long_anchor_limit))
+            if(media::review_detail::textured(long_b.samples[index].frame.grid))++textured_right_anchors;
+        const auto expected_anchor_checks=textured_left_anchors*long_b.samples.size()+
+            textured_right_anchors*(long_a.samples.size()-textured_left_anchors);
         require(long_match.review.segments.size()==1&&long_match.review.segments.front().left_first==100&&
             long_match.review.segments.front().matched==700&&long_match.fine.verified&&
-            long_match.anchor_checks<=media::long_anchor_limit*700&&long_match.frame_checks<=media::long_hypothesis_limit*700,"Long shifted timeline");
+            long_match.anchor_checks==expected_anchor_checks&&textured_left_anchors>0&&textured_right_anchors>0&&
+            long_match.frame_checks<=media::long_hypothesis_limit*700,"Long shifted timeline");
         media::VideoObservation faster;faster.period_ms=1000;
         for(std::size_t i=0;i<long_a.samples.size();i+=2)faster.samples.push_back(long_a.samples[i]);
         const auto reset_time=[](media::VideoObservation& v){
