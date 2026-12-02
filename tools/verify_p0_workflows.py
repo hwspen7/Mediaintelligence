@@ -91,15 +91,16 @@ def native_fixture(a,base,model,cli,review,iw,vw,archive):
                  "--model",model,"--model-sha256",digest(model),"--output",out,"--block",2,"--mode",mode]
         data=json.loads(run(command[0],command[1:],3600))
         require(data["complete"] and data["files"]==len(selected),"Mixed library incomplete")
+        (base/(mode+"-summary.json")).write_text(json.dumps(data,indent=2,allow_nan=False),encoding="utf-8")
         print("Checking mixed-library evidence:",out,flush=True)
         with closing(sqlite3.connect(out.as_uri()+"?mode=ro",uri=True)) as db:
             edges={(x,y):kind for x,y,kind in db.execute(
                 "SELECT f.path,g.path,e.kind FROM edge e JOIN file f ON e.a=f.id JOIN file g ON e.b=g.id")}
             def kind(x,y):
                 return edges.get((x,y),edges.get((y,x)))
-            require(kind("e-copy.png","f-exact.png")=="exact","Cross-block exact duplicate absent")
-            require(kind("a-original.bmp","e-copy.png")=="image_full_candidate","Cross-block image copy absent")
-            require(kind("c-video.mp4","g-remux.mkv")=="video_full_candidate","Cross-block video copy absent")
+            require(kind("e-copy.png","f-exact.png")=="exact",f"Cross-block exact duplicate: observed {kind('e-copy.png','f-exact.png')!r}")
+            require(kind("a-original.bmp","e-copy.png")=="image_full_candidate",f"Cross-block image copy: observed {kind('a-original.bmp','e-copy.png')!r}")
+            require(kind("c-video.mp4","g-remux.mkv")=="video_full_candidate",f"Cross-block video copy: observed {kind('c-video.mp4','g-remux.mkv')!r}")
             require(kind("c-video.mp4","h-short.mp4") not in FULL,"Partial video promoted to full duplicate")
             require(all(k not in FULL and k!="exact" for pair,k in edges.items()
                         if "b-negative.bmp" in pair or "d-negative.mp4" in pair),"Unrelated media grouped")
