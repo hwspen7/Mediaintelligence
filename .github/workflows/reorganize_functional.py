@@ -90,7 +90,7 @@ def transform(s,p,v):
     for key,value in protected.items():s=s.replace(key,value)
     if p=="CMakeLists.txt":
         s,n=re.subn(r"(?m)(target_include_directories\([^\n]*?\s)(include)(?=\s*\))",r"\1interfaces",s)
-        assert n==5,("native include roots",n)
+        assert n==6,("native include roots",n)
     # Path components stored separately in expressions.
     if p.endswith(".py"):
         for old,new in dirpairs.items():
