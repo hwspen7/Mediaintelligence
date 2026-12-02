@@ -20,17 +20,17 @@ class ProcessedImage:
 class ProcessedVideo:
     video_name: str = None
     dir_name: str = None
-    # 视频时长（秒），读取失败时为 0，取舍时回退到文件大小比较
+    # Video duration in seconds; fall back to file size when unavailable.
     duration: float = 0.0
-    # 文件字节大小
+    # File size in bytes.
     file_size: int = 0
-    # 文件 MD5，用于完全一致的快速判定
+    # MD5 digest for fast exact-content screening.
     md5: str = None
-    # 指纹：形状 (帧数 * 变体数, 特征维度) 的 float32 矩阵，提取失败时为 None，按“不同视频”处理
+    # Float32 fingerprint matrix (frames * variants, features); None indicates extraction failure.
     fingerprint = None
-    # 粗筛帧数（用于在指纹中切分帧边界）
+    # Initial sample count used to locate frame boundaries.
     frame_count: int = 0
-    # 归档后的新文件名
+    # Archive file name.
     new_file_name: str = None
 
     def __init__(self, video_name, dir_name, duration, file_size, md5, fingerprint, frame_count):

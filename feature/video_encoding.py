@@ -1,4 +1,4 @@
-"""视频指纹提取：MD5、均匀抽帧、翻转/裁剪变体生成、批量 CNN 特征。"""
+"""Video fingerprints: MD5, uniform sampling, spatial variants and batched CNN features."""
 import hashlib
 import traceback
 
@@ -9,16 +9,16 @@ from PIL import Image
 import common.constant as constant
 from feature.img_encoding import cnn_encoding_batch
 
-# 每帧生成的变体数量：4 翻转（原图/水平翻/垂直翻/180°）x 2 裁剪（全幅/中心裁剪）
+# Eight variants per frame: four orientations, each with a full-frame and center crop.
 VARIANT_COUNT = 8
 
 
 def calc_md5(file_path, chunk_size=1024 * 1024):
     """
-    分块计算文件 MD5，用于完全一致的快速判定
-    :param file_path: 文件路径
-    :param chunk_size: 分块大小
-    :return: md5 十六进制字符串，读取失败时返回 None
+    Compute MD5 in chunks for fast exact-content screening.
+    :param file_path: Input file path.
+    :param chunk_size: Read size in bytes.
+    :return: Hexadecimal MD5 digest, or None on read failure.
     """
     md5 = hashlib.md5()
     try:
@@ -33,8 +33,8 @@ def calc_md5(file_path, chunk_size=1024 * 1024):
 
 def get_video_duration(video_path):
     """
-    读取视频时长（秒）
-    :return: 时长，读取失败时返回 0.0
+    Read the video duration in seconds.
+    :return: Duration, or 0.0 on failure.
     """
     cap = cv2.VideoCapture(video_path)
     if not cap.isOpened():
@@ -50,7 +50,7 @@ def get_video_duration(video_path):
 
 
 def _calc_sample_count(duration, interval, min_frames, max_frames):
-    # 按时长与抽帧间隔估算帧数，并限制在上下限之内
+    # Estimate frame count from duration and sampling interval, then clamp it.
     if duration <= 0:
         return min_frames
     count = int(duration // interval) + 1
@@ -59,8 +59,8 @@ def _calc_sample_count(duration, interval, min_frames, max_frames):
 
 def sample_frames(video_path, sample_count):
     """
-    从视频中均匀抽取 sample_count 帧并转为灰度图
-    :return: 灰度帧列表（numpy, H x W），打开失败或无有效帧时返回空列表
+    Sample evenly spaced video frames and convert them to grayscale.
+    :return: Grayscale NumPy frames (H x W), or an empty list on failure.
     """
     cap = cv2.VideoCapture(video_path)
     if not cap.isOpened():
@@ -69,7 +69,7 @@ def sample_frames(video_path, sample_count):
         total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
         if total <= 0:
             return []
-        # 帧数不足时按实际帧数抽样
+        # Clamp the sample count to the actual frame count.
         sample_count = min(sample_count, total)
         positions = np.linspace(0, total - 1, sample_count).astype(int)
         frames = []
@@ -89,10 +89,10 @@ def sample_frames(video_path, sample_count):
 
 def build_variants(gray_frame):
     """
-    生成单帧的 8 个变体：4 翻转 x 2 裁剪，顺序固定为
-    [原图全幅, 原图中心裁剪, 水平翻全幅, 水平翻中心裁剪, 垂直翻全幅, 垂直翻中心裁剪, 180°全幅, 180°中心裁剪]
-    :param gray_frame: 灰度帧（numpy, H x W）
-    :return: PIL RGB 图片列表，可直接送入 cnn_encoding_batch
+    Generate eight frame variants in a fixed order: four orientations with two crops.
+    Full frame and center crop for original, horizontal flip, vertical flip and 180-degree rotation.
+    :param gray_frame: Grayscale NumPy frame (H x W).
+    :return: PIL RGB images suitable for cnn_encoding_batch.
     """
     h, w = gray_frame.shape[:2]
     ch, cw = int(h * constant.VIDEO_CROP_RATIO), int(w * constant.VIDEO_CROP_RATIO)
@@ -114,12 +114,12 @@ def extract_video_fingerprint(video_path, interval=constant.VIDEO_SAMPLE_INTERVA
                               min_frames=constant.VIDEO_SAMPLE_MIN,
                               max_frames=constant.VIDEO_SAMPLE_MAX):
     """
-    提取视频指纹：均匀抽帧 -> 生成变体 -> 批量 CNN 特征
-    :param video_path: 视频文件路径
-    :param interval: 抽帧间隔（秒）
-    :param min_frames: 抽帧数量下限
-    :param max_frames: 抽帧数量上限
-    :return: (时长, 指纹矩阵(帧数*变体数, 特征维度) 或 None, 抽帧帧数)
+    Extract video fingerprints using uniform sampling, spatial variants and batched CNN inference.
+    :param video_path: Video file path.
+    :param interval: Sampling interval in seconds.
+    :param min_frames: Minimum sampled frame count.
+    :param max_frames: Maximum sampled frame count.
+    :return: Duration, fingerprint matrix (frames * variants, features) or None, and sampled frame count.
     """
     duration = get_video_duration(video_path)
     sample_count = _calc_sample_count(duration, interval, min_frames, max_frames)

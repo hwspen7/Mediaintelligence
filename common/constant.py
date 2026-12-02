@@ -7,7 +7,7 @@ collection_name_redis = 'image_search_collection'
 video_search_capture_collection = 'video_search_capture_collection'
 video_search_abstract_es_index = 'video_search_abstract_index'
 
-# 向量数据点类型。 FLOAT32， FLOAT64
+# Vector element type: FLOAT32 or FLOAT64.
 redis_vector_data_type = 'FLOAT32'
 
 CONVNEXT_BASE_MODEL = 'convnext_base'
@@ -22,63 +22,63 @@ MOBILE_SMALL_INDEX = 'image_search_mobile_small'
 MOBILE_LARGE_INDEX = 'image_search_mobile_large'
 SQUEEZENET_INDEX = 'image_search_squeezenet'
 
-# CNN 特征提取的批量推理大小，CPU 上 8 是吞吐与内存的平衡值
+# CNN batch size; eight balances CPU throughput and memory usage.
 CNN_BATCH_SIZE = 8
-# 特征提取的工作线程数（默认值，可在 UI / 命令行中覆盖）：
-# 图片预处理（读取/压缩/灰度化）与视频指纹提取（解码/MD5/变体）并行执行，
-# CNN 推理始终全局串行（批量执行），线程只用于重叠 IO 与预处理开销
+# Default feature extraction worker count (overridable by UI or CLI).
+# Image preprocessing and video fingerprint decoding run in parallel.
+# CNN inference is globally serialized in batches; workers overlap I/O and preprocessing.
 WORKERS = 5
-# 文件归档的工作线程数（默认值，可在 UI / 命令行中覆盖）：
-# 归档只做文件移动/复制，是纯 IO 开销且每条操作相互独立，可比特征提取线程数更高；
-# 机械硬盘上过高的并行度可能因随机寻道反而降速，可按存储介质调整
+# Default archive worker count (overridable by UI or CLI).
+# Independent file copies and moves are I/O-bound and can use more workers.
+# Reduce concurrency on spinning disks to avoid excessive random seeks.
 ARCHIVE_WORKERS = 8
 
-# ---------------- 输出目录布局 ----------------
-# 图片与视频分别归档到输出目录下的两个独立介质目录，两类文件互不混放，便于分别打包或分盘存放；
-# 每个介质目录下再按处理结果分为 processed / remove / other。
-# 布局与输入内容无关：即使本次只有图片，图片也照样落在 images 下，
-# 避免同一输出目录多次运行后出现两种并存的结构
+# Output directory layout
+# Images and videos are archived into separate media directories.
+# Each media directory contains processed, remove and other subdirectories.
+# Keep the layout consistent even when only one media type is present.
+
 IMAGE_MEDIA_DIR = 'images'
 VIDEO_MEDIA_DIR = 'videos'
-# 处理结果子目录：保留 / 去重剔除 / 无法判定
+# Result directories: retained, duplicate and undetermined.
 RESULT_PROCESSED = 'processed'
 RESULT_REMOVE = 'remove'
 RESULT_OTHER = 'other'
 
-# ---------------- 图片判重阈值默认值 ----------------
-# 余弦相似度大于 REPEAT_THRESHOLD 判定为重复图片（取舍后只保留一张），
-# 大于 SIMILAR_THRESHOLD 判定为高度相似（两张都保留，命名上关联）。
-# SIMILAR_THRESHOLD 大于 REPEAT_THRESHOLD 时相似分支永远不可达，因此 UI / 命令行会校验两者大小关系
+# Default image matching thresholds
+# Cosine similarity above REPEAT_THRESHOLD indicates a duplicate.
+# Similarity above SIMILAR_THRESHOLD retains both images with related names.
+# UI and CLI must enforce the ordering of the two thresholds.
 REPEAT_THRESHOLD = 0.9
 SIMILAR_THRESHOLD = 0.75
 
-# ---------------- 视频重复检测相关常量 ----------------
-# 粗筛阶段抽帧间隔（秒）
+# Video duplicate detection constants
+# Initial frame sampling interval in seconds.
 VIDEO_SAMPLE_INTERVAL = 5.0
-# 粗筛阶段抽帧数量上下限
+# Initial frame count bounds.
 VIDEO_SAMPLE_MIN = 8
 VIDEO_SAMPLE_MAX = 24
-# 疑点复核阶段抽帧间隔（秒）与帧数上限
+# Dense review sampling interval and frame limit.
 VIDEO_RECHECK_INTERVAL = 1.0
 VIDEO_RECHECK_MAX_FRAMES = 60
-# 时序包含性判重阈值：containment >= 该值判定为重复
+# Minimum temporal containment score for a duplicate.
 VIDEO_CONTAIN_THRESHOLD = 0.85
-# 疑点区下限：[该值, VIDEO_CONTAIN_THRESHOLD) 之间的结果需要密集抽帧复核
+# Scores between this limit and the containment threshold require dense review.
 VIDEO_SUSPECT_THRESHOLD = 0.70
-# 中心裁剪比例（画面裁剪变体）
+# Center crop ratio for frame variants.
 VIDEO_CROP_RATIO = 0.75
-# 单调性校验通过比例：帧最佳匹配位置单调不减（允许 1 帧回退抖动）的比例不低于该值才视为包含
+# Minimum fraction of nondecreasing best-match frame positions; allow one-frame jitter.
 VIDEO_MONOTONIC_RATIO = 0.9
 
 VIDEO_SEARCH_TEMP_DIR = r'D:\temp\video_search'
 
 
 class DetectThreshold(NamedTuple):
-    """一次检测使用的判重阈值。
+    """Threshold overrides for a single detection run.
 
-    字段为 None 表示沿用本模块中定义的默认值。
-    各服务函数仍然接收平铺的 float 入参，本类只用于在编排层（main_process）聚合传递，
-    避免参数列表过长。
+    None selects the corresponding module default.
+    Services accept individual float arguments; main_process uses this object
+    to pass related settings together.
     """
     image_repeat: float = None
     image_similar: float = None
@@ -87,9 +87,9 @@ class DetectThreshold(NamedTuple):
 
 
 def get_model_path():
-    # 获取当前脚本所在的目录
+
     current_directory = os.path.dirname(os.path.abspath(__file__))
-    # 获取工程根目录
+
     project_root = os.path.abspath(os.path.join(current_directory, '..'))
 
     return os.path.join(project_root, 'model')
@@ -110,85 +110,85 @@ class VectorNameEnums:
 
 
 class ImageSearchInfo:
-    # 文件名称
+    # File name
     file_name: str
-    # 图片高度
+    # Image height
     height: int
-    # 图片宽度
+    # Image width
     width: int
-    # 文档中心专属字段，用于标记图片所属文档的权限
-    # 文档库id
+    # Document repository permission fields
+    # Repository ID
     bookId: str = None
-    # 文档id
+    # Document ID
     docId: str = None
-    # 文档权限：
+    # Document permissions
     visibility: str = None
-    # 文档开放
+    # Public document
     open_scope: str = None
 
     def __init__(self, ocr_content: str, source: str, abstract: str, context: str, img_type: str, img_url: str,
                  tags: List):
-        # ocr 内容
+        # OCR content
         self.ocr_content = ocr_content
-        # 图片来源
+        # Image source
         self.source = source
-        # 图片上下文描述
+        # Image context
         self.context = context
-        # 图片摘要
+        # Image summary
         self.abstract = abstract
-        # 图片类型
+        # Image type
         self.img_type = img_type
-        # 图片url
+        # Image URL
         self.img_url = img_url
-        # 图片标签（关键字）
+        # Image tags
         self.tags = tags
 
 
 class ImageInfo:
-    # 图片高度
+    # Image height
     height: int
-    # 图片宽度
+    # Image width
     width: int
-    # 图片类型
+    # Image type
     type: str
-    # ocr 内容
+    # OCR content
     ocr_content: str = ''
-    # 图片上下文
+    # Image context
     desc: str = ''
-    # 图片摘要
+    # Image summary
     abstract: str = ''
-    # 图片标签/关键字
+    # Image tags
     tags: List = []
 
 
 class VideoContext:
     def __init__(self, url: str, local_path: str, video_type: str, video_name: str, doc_id: str = None):
-        # 视频url
+        # Video URL
         self.url = url
-        # 视频本地地址
+        # Local video path
         self.local_path = local_path
-        # 视频类型
+        # Video type
         self.video_type = video_type
-        # 视频名称
+        # Video name
         self.video_name = video_name
-        # 视频所在的文档id
+        # Associated document ID
         self.doc_id = doc_id
 
 
 class VideoAbstractDoc:
     def __init__(self, url: str, video_type: str, video_name: str, text_content: str, time_stamp: float,
                  doc_id: str = None):
-        # 视频url
+        # Video URL
         self.url = url
-        # 视频类型
+        # Video type
         self.video_type = video_type
-        # 视频名称
+        # Video name
         self.video_name = video_name
-        # 视频所在的文档id
+        # Associated document ID
         self.doc_id = doc_id
-        # 时间戳
+        # Timestamp
         self.time_stamp = time_stamp
-        # 文本内容
+        # Text content
         self.text_content = text_content
 
 
