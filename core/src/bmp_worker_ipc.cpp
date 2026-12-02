@@ -408,6 +408,7 @@ VideoObservation observe_video(const std::filesystem::path& worker,const Artifac
     wire_write(request,12,static_cast<std::uint32_t>(value>>32));
     wire_write(request,16,static_cast<std::uint32_t>(before.size));
     wire_write(request,20,static_cast<std::uint32_t>(before.size>>32));
+    wire_write(request,24,video_wire_version);
     const auto payload=exchange_worker(worker,artifact,workspace,request,4+video_sample_limit*video_sample_wire_bytes,
         limits,stop,video_request_kind,video_response_kind,reinterpret_cast<std::uintptr_t>(held.value));
     if(reader.identity()!=before)throw std::runtime_error("Video changed during decoding");
