@@ -190,6 +190,7 @@ class Window final : public QMainWindow {
         for(qsizetype i=0;i<regions.size();++i)add(QString("Region %1 / ").arg(i+1),regions[i].toObject());
         add("Forensics / ",e.value("forensics").toObject());
         add("Binary model / ",e.value("binary_forensics").toObject().value("maps").toObject());
+        add("Dense localization / ",e.value("localization").toObject());
         if(records.isEmpty()){append("No verified heatmap overlays");return;}
         QDialog dialog(this);dialog.setWindowTitle("Image evidence heatmaps");dialog.resize(1050,800);
         auto* layout=new QVBoxLayout(&dialog);
@@ -467,7 +468,12 @@ public:
 #endif
         connect(maps,&QPushButton::clicked,this,[this]{
             if(python_->text().trimmed().isEmpty()||repo_->text().trimmed().isEmpty())return;
-            if(QMessageBox::question(this,"Trusted image analysis","Select explicitly trusted images only. This generates read-only evidence; no source will be changed.",
+            const auto cli=exe("media_cli"),worker=exe("media_bmp_worker");
+            const auto cli_sha=evidence_hash(cli),worker_sha=evidence_hash(worker);
+            if(cli_sha.isEmpty()||worker_sha.isEmpty()||!QFileInfo(path(workspace_)).isDir()){
+                append("Image heatmaps require a trusted native build and initialized workspace");return;
+            }
+            if(QMessageBox::question(this,"Native image analysis","Use the configured native AppContainer decoder and export read-only RGB8 evidence? This does not certify HDR or ICC color fidelity.",
                 QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes)return;
             const auto source=QFileDialog::getOpenFileName(this,"Image to analyze",path(library_),"Images (*.png *.jpg *.jpeg *.bmp *.tif *.tiff *.webp)");
             if(source.isEmpty())return;
@@ -476,7 +482,8 @@ public:
             if(outbase.isEmpty())return;
             const auto out=QDir(outbase).filePath("image-evidence-"+QUuid::createUuid().toString(QUuid::WithoutBraces));
             QStringList args{QDir(path(repo_)).filePath("tools/image_evidence_maps.py"),"--source",source,
-                "--source-sha256",sha,"--output",out,"--trusted-images"};
+                "--source-sha256",sha,"--output",out,"--native-cli",cli,"--native-cli-sha256",cli_sha,
+                "--native-worker",worker,"--native-worker-sha256",worker_sha,"--native-workspace",path(workspace_)};
             if(QMessageBox::question(this,"Registered comparison","Compare against another trusted image?",
                 QMessageBox::Yes|QMessageBox::No,QMessageBox::No)==QMessageBox::Yes){
                 const auto other=QFileDialog::getOpenFileName(this,"Reference image",path(library_),"Images (*.png *.jpg *.jpeg *.bmp *.tif *.tiff *.webp)");
@@ -489,6 +496,17 @@ public:
                 const auto model=QFileDialog::getOpenFileName(this,"Select model",{},"ONNX (*.onnx)");
                 if(model.isEmpty())return;
                 args<<"--binary-model"<<model;
+            }
+            if(QMessageBox::question(this,"Optional localization model","Use a separately approved dense manipulation score model and its manifest?",
+                QMessageBox::Yes|QMessageBox::No,QMessageBox::No)==QMessageBox::Yes){
+                const auto model=QFileDialog::getOpenFileName(this,"Localization model",{},"ONNX (*.onnx)");
+                if(model.isEmpty())return;
+                const auto manifest=QFileDialog::getOpenFileName(this,"Localization manifest",{},"JSON (*.json)");
+                if(manifest.isEmpty())return;
+                const auto msha=evidence_hash(model),sha_manifest=evidence_hash(manifest);
+                if(msha.isEmpty()||sha_manifest.isEmpty()){append("Localization asset hash unavailable");return;}
+                args<<"--localization-model"<<model<<"--localization-model-sha256"<<msha
+                    <<"--localization-manifest"<<manifest<<"--localization-manifest-sha256"<<sha_manifest;
             }
             start(path(python_),args,[this,out,sha](const QByteArray&){show_image_maps(out,sha);});
         });

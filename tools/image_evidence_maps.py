@@ -144,6 +144,8 @@ def main():
     for k in ("model","manifest"):p.add_argument("--"+k,type=Path)
     for k in ("model-sha256","manifest-sha256"):p.add_argument("--"+k)
     p.add_argument("--binary-model",type=Path,help="Explicit Detectra upstream model, separately digest-verified")
+    for k in ("localization-model","localization-manifest"):p.add_argument("--"+k,type=Path)
+    for k in ("localization-model-sha256","localization-manifest-sha256"):p.add_argument("--"+k)
     for k in ("native-cli","native-worker","native-workspace"):p.add_argument("--"+k,type=Path)
     for k in ("native-cli-sha256","native-worker-sha256"):p.add_argument("--"+k)
     p.add_argument("--trusted-images",action="store_true")
@@ -197,6 +199,17 @@ def main():
         e["binary_forensics"]={"whole_image_score":score(x,session),"model_sha256":DETECTRA_SHA,
             "localization_qualified":False,"maps":export_group(a.output,"binary",x,yy,xx,{"ai_generated":z})}
         require(digest(a.binary_model)==DETECTRA_SHA,"Binary model changed")
+    loc=(a.localization_model,a.localization_manifest,a.localization_model_sha256,a.localization_manifest_sha256)
+    require(all(loc) or not any(loc),"Complete localization assets required")
+    if all(loc):
+        from image_localization import infer,export
+        require(a.localization_manifest.stat().st_size<=65536 and digest(a.localization_manifest)==a.localization_manifest_sha256,"Localization manifest identity")
+        model=session_for(a.localization_model,a.localization_model_sha256)
+        manifest=json.loads(a.localization_manifest.read_text(encoding="utf-8"))
+        e["localization"]={"manipulation":export(x,infer(x,model,manifest),a.output,existing_group=True)}
+        require(digest(a.localization_model)==a.localization_model_sha256 and digest(a.localization_manifest)==a.localization_manifest_sha256,"Localization assets changed")
+        e["localization_model_sha256"]=a.localization_model_sha256
+        e["localization_manifest_sha256"]=a.localization_manifest_sha256
     require(digest(a.source)==a.source_sha256 and (not a.reference or digest(a.reference)==a.reference_sha256),"Source changed")
     e["complete"]=True
     with (a.output/"evidence.json").open("x",encoding="utf-8") as f:json.dump(e,f,indent=2,allow_nan=False)

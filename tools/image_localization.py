@@ -54,9 +54,9 @@ def mask_metrics(score,truth,threshold):
         "dice":2*tp/(2*tp+fp+fn) if 2*tp+fp+fn else None,
         "false_positive_fraction":fp/(fp+tn) if fp+tn else None}
 
-def export(x,score,root):
-    require(score.shape==x.shape[:2] and not root.exists(),"New localization output")
-    root.mkdir()
+def export(x,score,root,existing_group=False):
+    require(score.shape==x.shape[:2] and (root.is_dir() if existing_group else not root.exists()),"Localization output")
+    if not existing_group:root.mkdir()
     raw=root/"localization.npz";overlay=root/"localization.png"
     with raw.open("xb") as f:np.savez_compressed(f,scores=score)
     h,w=score.shape;ratio=min(1.,1280/max(h,w));size=(max(1,round(w*ratio)),max(1,round(h*ratio)))
@@ -66,7 +66,8 @@ def export(x,score,root):
     with overlay.open("xb") as f:Image.fromarray(out).save(f,format="PNG")
     return {"numeric":raw.name,"numeric_sha256":digest(raw),"overlay":overlay.name,"overlay_sha256":digest(overlay),
         "source_shape":list(x.shape),"units":"uncalibrated_manipulation_model_score",
-        "display_limits":[0,1],"localization_qualified":False,"ai_origin_proven":False}
+        "display_limits":[0,1],"meaning":"Dense model score; not calibrated probability or proof of AI modification",
+        "valid_cells":int(score.size),"total_cells":int(score.size),"localization_qualified":False,"ai_origin_proven":False}
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
