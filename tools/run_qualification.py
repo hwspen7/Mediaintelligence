@@ -156,6 +156,37 @@ def quick(session, with_ai):
         session.save()
 
 
+def library_review(session, ffmpeg, image_corpus=None):
+    session.run("ctest", ["ctest", "--test-dir", session.build, "-C", "Release", "--output-on-failure"], 1800)
+    environment = session.path / "python-env"
+    session.run("venv", [sys.executable, "-m", "venv", environment], 180)
+    python = environment / "Scripts/python.exe"
+    session.run("cpu-reference-dependencies", [python, "-m", "pip", "install",
+                "torch==2.7.1", "torchvision==0.22.1", "--index-url",
+                "https://download.pytorch.org/whl/cpu"], 1800)
+    session.run("visual-reference-dependencies", [python, "-m", "pip", "install",
+                "Pillow==11.2.1", "onnx==1.18.0"], 900)
+    evidence = session.path / "library-review.json"
+    command = [python, "tools/verify_library_review.py", "--cli", session.record_executable("media_cli"),
+               "--review", session.record_executable("media_library_review"),
+               "--image-worker", session.record_executable("media_bmp_worker"),
+               "--video-worker", session.record_executable("media_video_worker"),
+               "--ffmpeg", ffmpeg, "--repo", session.root, "--scratch", session.temp, "--output", evidence]
+    if image_corpus:
+        dataset, pairs, provenance = image_corpus
+        command += ["--dataset", dataset, "--pairs", pairs, "--provenance", provenance]
+    else:
+        session.report.setdefault("not_run", []).append("independent labeled unified full-duplicate corpus")
+        session.save()
+    session.run("library-review", command, 21600)
+    def validate():
+        data = json.loads(evidence.read_text(encoding="utf-8"))
+        if data.get("fixture_passed") is not True or (image_corpus and data["corpus"].get("passed") is not True):
+            raise ValueError("Unified library review evidence incomplete")
+        return data
+    session.validate("library-review-oracle", validate)
+
+
 def media_runtime(session, native_ffmpeg=None, require_codecs=False, image_corpus=None):
     if os.name != "nt":
         raise RuntimeError("Native media runtime profile requires Windows")
@@ -311,12 +342,12 @@ def soak(session, hours, files, workers):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--profile", choices=("quick", "scale", "soak", "media"), default="quick")
+    parser.add_argument("--profile", choices=("quick", "scale", "soak", "media", "library"), default="quick")
     parser.add_argument("--scratch", required=True, type=Path,
                         help="Existing dedicated scratch directory; creates a unique child")
     parser.add_argument("--with-ai", action="store_true", help="Provision signed ONNX SDK, pinned HNSW and isolated CPU Python dependencies")
     parser.add_argument("--native-media-ffmpeg", type=Path,
-                        help="Explicit trusted FFmpeg fixture encoder for the Windows media profile")
+                        help="Explicit trusted FFmpeg fixture encoder for Windows media or library profiles")
     parser.add_argument("--require-video-codecs", action="store_true",
                         help="Require all HEVC, VP9, AV1, MKV and WebM codec/container cases in both isolation modes")
     parser.add_argument("--image-corpus", type=Path, help="Read-only independently labeled image dataset root")
@@ -330,18 +361,22 @@ def main():
     parser.add_argument("--workers", type=int, default=8)
     args = parser.parse_args()
     if args.native_media_ffmpeg is not None:
-        if os.name != "nt" or args.profile != "media":
-            parser.error("--native-media-ffmpeg requires the Windows media profile")
+        if os.name != "nt" or args.profile not in ("media", "library"):
+            parser.error("--native-media-ffmpeg requires the Windows media or library profile")
         args.native_media_ffmpeg = args.native_media_ffmpeg.resolve(strict=True)
         if not args.native_media_ffmpeg.is_file():
             parser.error("An explicit FFmpeg executable is required")
+    if args.profile == "library" and (os.name != "nt" or not args.with_ai or args.native_media_ffmpeg is None):
+        parser.error("Library profile requires Windows, --with-ai and --native-media-ffmpeg")
+    if args.require_video_codecs and args.profile != "media":
+        parser.error("--require-video-codecs applies to the media profile")
     if args.require_video_codecs and args.native_media_ffmpeg is None:
         parser.error("--require-video-codecs requires --native-media-ffmpeg")
     image_corpus = None
     image_args = (args.image_corpus, args.image_pairs, args.image_provenance)
     if any(x is not None for x in image_args):
-        if args.profile != "media" or os.name != "nt" or not all(image_args):
-            parser.error("All image corpus arguments are required with the Windows media profile")
+        if args.profile not in ("media", "library") or os.name != "nt" or not all(image_args):
+            parser.error("All corpus arguments are required with Windows media or library profiles")
         image_corpus = (args.image_corpus.resolve(strict=True), args.image_pairs.resolve(strict=True),
                         args.image_provenance)
     if not 1 <= args.jobs <= 16 or not 1 <= args.workers <= 8 or not 60 <= args.scale_timeout <= 172800:
@@ -371,6 +406,8 @@ def main():
             quick(session, args.with_ai)
         elif args.profile == "media":
             media_runtime(session, args.native_media_ffmpeg, args.require_video_codecs, image_corpus)
+        elif args.profile == "library":
+            library_review(session, args.native_media_ffmpeg, image_corpus)
         elif args.profile == "scale":
             scale(session, args.scale_files, args.scale_timeout)
         else:
