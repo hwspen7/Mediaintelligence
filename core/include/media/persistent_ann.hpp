@@ -25,6 +25,7 @@ public:
     [[nodiscard]] std::vector<FeatureMatch> search(std::span<const float> query,
         std::size_t k=32,std::size_t exploration=256,std::stop_token stop={}) const;
     [[nodiscard]] std::uint64_t size() const;
+    [[nodiscard]] std::uint64_t data_version() const;
 private:
     struct State;
     std::unique_ptr<State> state_;
