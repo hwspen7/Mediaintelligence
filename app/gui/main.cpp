@@ -110,6 +110,7 @@ public:
         form_->addRow("History anchor count",count_);form_->addRow("History anchor tip",tip_);
         auto* actions=new QHBoxLayout;root->addLayout(actions);
         auto* init=new QPushButton("Initialize workspace");actions->addWidget(init);
+        auto* init_quarantine=new QPushButton("Initialize quarantine");actions->addWidget(init_quarantine);
         auto* scan=new QPushButton("Scan and review");actions->addWidget(scan);
         auto* archive=new QPushButton("Review selected archive");actions->addWidget(archive);
         auto* undo=new QPushButton("Undo recorded archive");actions->addWidget(undo);
@@ -142,6 +143,10 @@ public:
         connect(init,&QPushButton::clicked,this,[this]{
             if(workspace_->text().trimmed().isEmpty()||bin_->text().trimmed().isEmpty())return;
             start(exe("media_cli"),{"workspace-init",path(workspace_)},{});
+        });
+        connect(init_quarantine,&QPushButton::clicked,this,[this]{
+            if(quarantine_->text().trimmed().isEmpty()||bin_->text().trimmed().isEmpty())return;
+            start(exe("media_archive_review"),{"init",path(quarantine_)},{});
         });
         connect(scan,&QPushButton::clicked,this,[this]{
             if(!config()){QMessageBox::warning(this,"Configuration","Set paths and trusted model digest.");return;}
