@@ -297,8 +297,8 @@ int wmain(int argc,wchar_t** argv){
                             for(auto other:seen)++votes[other];
                         }
                         for(const auto& [other,count]:votes)if(count>=3){
-                            const Pair key{std::min(i,other),std::max(i,other)};
-                            local_votes[key]=std::max(local_votes[key],count);
+                            const Pair pair_key{std::min(i,other),std::max(i,other)};
+                            local_votes[pair_key]=std::max(local_votes[pair_key],count);
                             add_pair(pairs,i,other);
                         }
                     }
