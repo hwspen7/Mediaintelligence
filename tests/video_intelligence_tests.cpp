@@ -172,6 +172,12 @@ int main(){
         auto flat=short_a;
         for(auto& sample:flat.samples)sample.frame.grid.values.fill(.3f);
         require(media::review_video(flat,flat).segments.empty(),"Flat short clip rejected");
+        media::VideoSamplingClock long_clock(1000,media::video_timeline_limit,30000000000ull);
+        for(unsigned i=0;i<3000;++i){
+            const auto point=long_clock.observe(static_cast<std::int64_t>(i)*10000000);
+            require(point&&point->nominal_ms==i*1000,"Long sample timestamp");
+        }
+        require(long_clock.count()==3000,"Extended clock exceeds old page limit");
         media::VideoSamplingClock fine_clock(250,2048,20000000);
         for(int i=0;i<40;++i)static_cast<void>(fine_clock.observe(i*500000ll));
         require(fine_clock.count()==8,"250ms sampling count");
@@ -188,6 +194,15 @@ int main(){
                 item[media::video_rgb_detail_offset+c]=static_cast<std::byte>((c/3+i)%256);
         }
         auto samples=media::parse_video_samples(bytes,1000);
+        auto shifted=bytes;
+        for(unsigned i=0;i<3;++i){
+            auto item=std::span(shifted).subspan(4+i*media::video_sample_wire_bytes,media::video_sample_wire_bytes);
+            media::wire_write(item,0,(2048+i)*1000);
+            media::wire_write(item,4,(2048+i)*1000);
+        }
+        const auto page=media::parse_video_samples(shifted,1000,2048);
+        require(page.front().frame.milliseconds==2048000&&page.size()==3,"Nonzero page ordinal");
+        reject([&]{static_cast<void>(media::parse_video_samples(shifted,1000,2047));});
         require(samples.size()==3&&samples[2].actual_milliseconds==2020,"Sample parse");
         require(samples[2].has_detail&&samples[2].detail.luma[253]==1.f&&samples[2].detail.luma[254]==0.f,
             "Fine structure wire sample");
