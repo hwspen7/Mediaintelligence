@@ -10,7 +10,7 @@ import unittest
 import numpy as np
 from audio_edit_review import review,load_native,shifted_spectrum
 from audio_edit_index import build,verify
-from scale_audio_review import schema,store_feature
+from scale_audio_review import schema,store_feature,reuse_feature
 from audio_reference_quality import channel_metrics
 from audio_visual_fusion import fuse
 from hdr_display_color import XYZ_RGB,delta_itp,qualify_profile,interpolate
@@ -65,6 +65,20 @@ class EditTests(unittest.TestCase):
         with self.assertRaises(ValueError):review(a,fixture(sequence(),name="copy"),max_work=1)
         bad=fixture(sequence(),name="bad");bad["frames"][0][1]="00"*32
         with self.assertRaises(ValueError):load_native(bad)
+    def test_incremental_feature_integrity(self):
+        a,b=sqlite3.connect(":memory:"),sqlite3.connect(":memory:")
+        schema(a);schema(b)
+        row=fixture(sequence(),name="incremental")
+        sha=row["source_sha256"]
+        count=store_feature(a,sha,row["frames"])
+        self.assertEqual(reuse_feature(b,a,sha),count)
+        self.assertEqual(a.execute("SELECT * FROM feature").fetchall(),b.execute("SELECT * FROM feature").fetchall())
+        self.assertEqual(a.execute("SELECT * FROM posting").fetchall(),b.execute("SELECT * FROM posting").fetchall())
+        self.assertIsNone(reuse_feature(b,a,"0"*64))
+        a.execute("UPDATE feature SET payload=zeroblob(length(payload))")
+        with self.assertRaises(ValueError):reuse_feature(b,a,sha)
+        a.close();b.close()
+
     def test_index(self):
         db=sqlite3.connect(":memory:");schema(db)
         rows=[fixture(sequence(),name="source"),fixture(sequence(),1.2,1.12,name="variant"),fixture(sequence(99),name="negative")]
