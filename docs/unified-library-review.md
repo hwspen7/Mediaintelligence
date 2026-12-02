@@ -4,7 +4,7 @@
 
 The optional Windows `media_library_review` executable combines verified
 primary-stream exact groups, CPU MobileNet embeddings, HNSW candidate search,
-full/region RGB comparison, fine luminance and signed gradient verification,
+independent rotated/region RGB candidate retrieval, fine luminance and signed gradient verification,
 and HNSW frame retrieval followed by the native video alignment engine.
 
 Image embedding and spatial evidence share the same safe decoded pixel view.
@@ -18,7 +18,7 @@ digest-pinned and must originate from trusted offline export.
 - Exact groups are independent byte-equality evidence, not deletion permission.
 - Full image review candidates require CNN cosine >= .90, full RGB score >=
   .97, informative 32x32 luminance structure, luma similarity >= .94 and
-  signed gradient cosine >= .90. CNN retrieval uses >= .80 cosine.
+  signed gradient cosine >= .90. CNN retrieval uses >= .80 cosine; a separate full-grid HNSW index receives rotated full/region queries and reranks candidates with the exact RGB/aspect-ratio oracle.
 - A crop hypothesis and a merely semantic candidate never become a full
   review edge. Flat images require separate review.
 - Video candidates are retrieved from 1-second frame features; short candidates
