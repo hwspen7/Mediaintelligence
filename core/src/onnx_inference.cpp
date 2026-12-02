@@ -58,7 +58,7 @@ struct CpuEmbeddingModel::State {
     State(const std::filesystem::path& path,const ArtifactExpectation& expected,std::size_t dim,unsigned threads):
         key{expected.sha256,"rgb224-nchw-reference-pool",dim}{
         validate_feature_key(key);
-        if(dim!=576&&dim!=960)throw std::invalid_argument("Unsupported embedding dimensions");
+        if(dim!=576&&dim!=960&&dim!=512&&dim!=768)throw std::invalid_argument("Unsupported embedding dimensions");
         auto config=options(threads);
         if(!expected.bytes||expected.bytes>128ull*1024*1024)throw std::invalid_argument("Invalid model extent");
         reservation=model_buffer_budget().acquire_now(static_cast<std::size_t>(expected.bytes));
