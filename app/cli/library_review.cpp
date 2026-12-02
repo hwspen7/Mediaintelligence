@@ -266,7 +266,7 @@ int wmain(int argc,wchar_t** argv){
                    detail.luma_similarity>=.94&&detail.gradient_cosine>=.90){
                     kind="image_full_candidate";edges.push_back({p.first,p.second,full.similarity});
                 }else if(any.similarity>=visual_review&&(any.left_region||any.right_region))kind="image_region_candidate";
-                if(kind!="image_full_candidate"&&(std::max(cnn,cnn2)>=.85||(h.informative&&h.p_distance<=10&&h.d_distance<=14))){
+                if(kind!="image_full_candidate"&&(kind=="image_region_candidate"||std::max(cnn,cnn2)>=.85||(h.informative&&h.p_distance<=10&&h.d_distance<=14))){
                     if(registration_attempts<256){
                         ++registration_attempts;
                         const auto& ag=a.embedding->spatial.regions[0];const auto& bg=b.embedding->spatial.regions[0];
