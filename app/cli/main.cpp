@@ -8,6 +8,8 @@
 #include "media/video_review.hpp"
 #include "media/long_video_review.hpp"
 #include "media/variable_speed_review.hpp"
+#include "media/edit_review.hpp"
+#include "media/temporal_diagnostics.hpp"
 #include "media/audio_intelligence.hpp"
 #include "media/quality_analysis.hpp"
 #include "media/perceptual_reference.hpp"
@@ -237,8 +239,7 @@ int run(const std::vector<fs::path>& args) {
         media::PerceptualDiagnostics diagnostics;
         std::array<std::array<std::uint64_t,101>,3> quality_hist{};
         unsigned color_profile{};bool have_profile=false;
-        std::size_t identical_transitions{},transitions{};
-        std::optional<media::ImageDetail> prior_detail;
+        media::TemporalAnalyzer temporal;
         unsigned w{},h{};
         std::uint64_t pixels{},last_ms{};
         const auto video=media::stream_video_pages(args[2],expected,layout.temporary,args[5],1000,
@@ -253,8 +254,7 @@ int run(const std::vector<fs::path>& args) {
                     if(q.block_samples){block+=q.block_ratio;block_excess+=media::normalized_block_excess(q.block_ratio);++block_frames;}
                     if(!have_profile){color_profile=sample.color_profile;have_profile=true;}
                     if(color_profile!=sample.color_profile)throw std::runtime_error("Video color pipeline changed");
-                    if(prior_detail){++transitions;if(media::compare_detail(*prior_detail,sample.detail,0).luma_similarity>=.9995)++identical_transitions;}
-                    prior_detail=sample.detail;
+                    temporal.append(sample);
                     const auto& p=q.perceptual;
                     const auto bin=[](double v){return static_cast<std::size_t>(std::lround(std::clamp(v,0.,1.)*100));};
                     if(p.blur_support>0)++quality_hist[0][bin(p.blur)];
@@ -295,9 +295,14 @@ int run(const std::vector<fs::path>& args) {
             <<",\"container_bitrate_estimate_bps\":"<<8.*static_cast<double>(video.identity.size)/duration
             <<",\"duration_estimate_seconds\":"<<duration<<",\"perceptual\":";
         print_perceptual(diagnostics);
+        const auto td=temporal.finish();
         std::cout<<",\"color_profile\":"<<color_profile<<",\"temporal_quality\":{\"p90_blur\":"<<p90(quality_hist[0],blur_frames)
             <<",\"p90_noise\":"<<p90(quality_hist[1],robust_noise_frames)<<",\"p90_weak_grid\":"<<p90(quality_hist[2],video.samples)
-            <<",\"near_identical_sample_transitions\":"<<identical_transitions<<",\"sample_transitions\":"<<transitions<<"},\"audio\":";
+            <<",\"near_identical_sample_transitions\":"<<td.near_repeats<<",\"sample_transitions\":"<<td.transitions
+            <<",\"repeat_runs\":"<<td.repeat_runs<<",\"longest_repeat_run_transitions\":"<<td.longest_repeat_run
+            <<",\"flash_candidates\":"<<td.flash_candidates<<",\"scene_cut_candidates\":"<<td.scene_cut_candidates
+            <<",\"mean_luma_delta\":"<<td.mean_luma_delta<<",\"mean_detail_delta\":"<<td.mean_detail_delta
+            <<",\"sample_period_ms\":1000,\"scope\":\"sample_domain_not_frame_cadence\"},\"audio\":";
         if(audio)print_audio(media::analyze_audio(*audio));else std::cout<<"null";
         std::cout<<"}\n";return 0;
     }
@@ -447,6 +452,36 @@ int run(const std::vector<fs::path>& args) {
                 std::cout<<std::lround(sample.detail.luma[k]*255.0f);
             }
             std::cout<<"]}";
+        }
+        std::cout<<"]}\n";return 0;
+    }
+    if(args.size()==9&&args[0]=="video-edit-review-appcontainer"){
+        const auto layout=media::open_workspace_layout(args[1]);
+        const media::ArtifactExpectation expected{unsigned_value(args[3]),args[4].string()};
+        const media::WorkerLimits limits{256*1024*1024,120000,media::WorkerIsolation::app_container};
+        const auto period=[&](std::size_t index){
+            const auto value=unsigned_value(args[index]);
+            if(value>5000||!media::video_period_supported(static_cast<unsigned>(value)))throw std::invalid_argument("Edit sampling period");
+            return static_cast<unsigned>(value);
+        };
+        const auto a=media::observe_video_paged(args[2],expected,layout.temporary,args[5],period(7),32768,limits);
+        const auto b=media::observe_video_paged(args[2],expected,layout.temporary,args[6],period(8),32768,limits);
+        const auto result=media::review_edits(a,b,1048576,33554432);
+        std::cout<<std::setprecision(17)<<"{\"review_only\":true,\"mutation_authorized\":false,\"search_incomplete\":"<<(result.incomplete?"true":"false")
+            <<",\"source_period_ms\":"<<a.period_ms<<",\"target_period_ms\":"<<b.period_ms
+            <<",\"source_samples\":"<<a.samples.size()<<",\"target_samples\":"<<b.samples.size()
+            <<",\"pair_checks\":"<<result.pair_checks<<",\"transition_checks\":"<<result.transition_checks
+            <<",\"candidates\":"<<result.candidates<<",\"source_verified_coverage\":"<<result.source_verified_coverage
+            <<",\"target_verified_coverage\":"<<result.target_verified_coverage<<",\"source_interval_coverage\":"<<result.source_interval_coverage
+            <<",\"target_interval_coverage\":"<<result.target_interval_coverage<<",\"segments\":[";
+        bool first=true;
+        for(const auto& s:result.segments){
+            if(!first)std::cout<<',';
+            first=false;
+            std::cout<<"{\"source_first\":"<<s.source_first<<",\"source_last\":"<<s.source_last
+                <<",\"target_first\":"<<s.target_first<<",\"target_last\":"<<s.target_last<<",\"matched\":"<<s.matched
+                <<",\"mean_similarity\":"<<s.mean_similarity<<",\"speed_ratio\":"<<s.speed_ratio
+                <<",\"spatial_mode\":"<<static_cast<unsigned>(s.spatial)<<",\"reverse\":"<<(s.reverse?"true":"false")<<'}';
         }
         std::cout<<"]}\n";return 0;
     }

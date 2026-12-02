@@ -255,3 +255,10 @@ digest counts. The CLI and both decoder binaries are digest-bound to the
 acceptance report. Content IDs and independent labels still require trustworthy
 external provenance. Native fixtures and independent corpus qualification are
 separate gates; this change does not claim that either was executed.
+
+
+## Extended edit and temporal diagnostics
+
+The review-only command `video-edit-review-appcontainer <workspace> <worker> <bytes> <sha256> <source> <target> <source-period-ms> <target-period-ms>` evaluates forward and reverse chains with 7 fixed spatial hypotheses (full, three rotations, two center crops, central interior). All accepted anchors require independent informative fine detail. Source reuse is allowed; target intervals are selected by exact weighted interval scheduling over enumerated best-ending chains. Coverage is the union of verified anchors or interval positions, not summed source reuse. The search is bounded by explicit pair/transition budgets, 16-step one-axis and 4-step two-axis transitions; it is not exhaustive over all possible chain starts or arbitrary geometric transformations. Large pair matrices fail incomplete and the scalable legacy command remains available. This path does not change full-copy authority or library grouping.
+
+Sample-domain temporal diagnostics aggregate repeat runs, alternating brightness flash candidates, cut candidates and luminance/detail changes across decoder pages. A 1-second sampling clock does not establish actual frame cadence, freeze, judder, or subjective flicker; static scenes and creative flashes may trigger diagnostics. No automatic keeper decision follows from these values.

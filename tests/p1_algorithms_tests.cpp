@@ -5,6 +5,8 @@
 #include "media/perceptual_reference.hpp"
 #include "media/long_video_review.hpp"
 #include "media/variable_speed_review.hpp"
+#include "media/edit_review.hpp"
+#include "media/temporal_diagnostics.hpp"
 #include <iostream>
 #include <numbers>
 namespace {
@@ -174,6 +176,50 @@ int main(){
         const auto multi=media::review_variable_speed(left,many);
         require(!multi.band_limited&&multi.review.segments.size()==8&&multi.review.right_verified_coverage==1.&&
             multi.review.right_coverage==1.,"More than four disjoint edits");
+        media::VideoObservation reuse;reuse.period_ms=1000;
+        for(const auto index:{5u,6u,7u,8u,8u,7u,6u,5u,5u,6u,7u,8u}){
+            auto sample=left.samples[index];const auto t=static_cast<unsigned>(reuse.samples.size())*1000;
+            sample.frame.milliseconds=t;sample.actual_milliseconds=t;reuse.samples.push_back(sample);
+        }
+        const auto edit=media::review_edits(left,reuse);
+        require(!edit.incomplete&&edit.segments.size()==3&&edit.segments[1].reverse&&
+            edit.target_verified_coverage==1.&&std::abs(edit.source_verified_coverage-.04)<1e-12,
+            "Reverse edit and repeated source reuse");
+        require(media::review_edits(left,reuse,1).incomplete,"Edit pair budget");
+        require(media::review_edits(left,reuse,262144,1).incomplete,"Edit transition budget");
+        auto rotated=reuse;
+        rotated.samples.resize(4);
+        for(auto& sample:rotated.samples){
+            const auto rgb=sample.frame.grid;
+            const auto detail=sample.detail;
+            for(unsigned y=0;y<8;++y)for(unsigned x=0;x<8;++x)
+                for(unsigned c=0;c<3;++c)sample.frame.grid.values[(y*8+x)*3+c]=rgb.values[(x*8+7-y)*3+c];
+            for(unsigned y=0;y<32;++y)for(unsigned x=0;x<32;++x)
+                sample.detail.luma[y*32+x]=detail.luma[x*32+31-y];
+        }
+        const auto rotation=media::review_edits(left,rotated);
+        require(!rotation.incomplete&&rotation.target_verified_coverage==1.&&rotation.segments.size()==1&&
+            rotation.segments[0].spatial==media::EditSpatial::rotate90,"Joint spatial and temporal rotation");
+        // Weighted interval optimum beats longest-first greedy selection.
+        std::vector<media::edit_detail::Candidate> candidates{
+            {{0,5,3,8,6,1.,1.,media::EditSpatial::full,false},0},
+            {{0,4,0,4,5,1.,1.,media::EditSpatial::full,false},1},
+            {{0,4,5,9,5,1.,1.,media::EditSpatial::full,false},2}};
+        require(media::edit_detail::select(candidates).size()==2,"Exact candidate interval optimum");
+        media::TemporalAnalyzer temporal;
+        auto tframe=left.samples.front();
+        tframe.pixel_quality=media::PixelQuality{};
+        for(unsigned i=0;i<5;++i){
+            tframe.actual_milliseconds=i*1000;
+            const auto level=i==1?.6:.3;
+            tframe.detail.luma.fill(static_cast<float>(level));
+            tframe.pixel_quality->mean_luma=level;
+            temporal.append(tframe);
+        }
+        const auto td=temporal.finish();
+        require(td.samples==5&&td.transitions==4&&td.flash_candidates==1&&td.near_repeats==2&&
+            td.repeat_runs==1&&td.longest_repeat_run==2,"Temporal sample evidence");
+        reject([&]{temporal.append(tframe);});
         const auto fixed=media::review_video(left,many);
         require(!fixed.search_incomplete&&fixed.segments.size()==8&&std::abs(fixed.right_coverage-1)<1e-9,"Fixed multi-edit search");
         require(std::abs(fixed.left_verified_coverage-.48)<1e-9&&fixed.right_verified_coverage==1.,
