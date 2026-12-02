@@ -92,16 +92,17 @@ def evaluate(db, root, manifest):
                 localized["total"]+=1
                 if evidence and copy:
                     ev=json.loads(evidence[1])
-                    period=ev.get("period_ms",0)
-                    if type(period) is int and period>0:
+                    left_period=ev.get("left_period_ms",ev.get("period_ms",0))
+                    right_period=ev.get("right_period_ms",ev.get("period_ms",0))
+                    if type(left_period) is int and type(right_period) is int and left_period>0 and right_period>0:
                         expected=label_intervals if files[0][0]==a else label_intervals[::-1]
                         # Native tile orders file paths lexically, not catalog
                         # ordinals. Stored orientation is explicit.
                         if ev.get("catalog_left")!=a:
                             expected=expected[::-1]
                         for seg in ev.get("segments",[]):
-                            left=(seg["left_first"]*period,(seg["left_last"]+1)*period)
-                            right=(seg["right_first"]*period,(seg["right_last"]+1)*period)
+                            left=(seg["left_first"]*left_period,(seg["left_last"]+1)*left_period)
+                            right=(seg["right_first"]*right_period,(seg["right_last"]+1)*right_period)
                             if iou(left,expected[0])>=.5 and iou(right,expected[1])>=.5:
                                 localized["success"]+=1
                                 break
