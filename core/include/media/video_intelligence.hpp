@@ -12,7 +12,7 @@ inline constexpr std::size_t video_detail_offset=16+visual_dimensions;
 inline constexpr std::size_t video_rgb_detail_offset=video_detail_offset+detail_side*detail_side;
 inline constexpr std::size_t video_sample_wire_bytes=video_rgb_detail_offset+detail_side*detail_side*3;
 // Versioned worker request: stale workers cannot silently produce the old wire shape.
-inline constexpr std::uint32_t video_wire_version=4;
+inline constexpr std::uint32_t video_wire_version=5;
 inline constexpr std::size_t video_request_bytes=36;
 struct VideoSample {
     FrameSignature frame; // nominal uniform sample grid
@@ -44,6 +44,7 @@ struct VideoPage {FileIdentity identity;std::vector<VideoSample> samples;bool mo
     const ArtifactExpectation& artifact,const std::filesystem::path& workspace,
     const std::filesystem::path& source,unsigned period_ms,unsigned first,unsigned count,
     WorkerLimits limits={256*1024*1024,120000},std::stop_token stop={});
+// One continuous isolated worker session; the controller collects bounded pages.
 [[nodiscard]] VideoObservation observe_video_paged(const std::filesystem::path& worker,
     const ArtifactExpectation& artifact,const std::filesystem::path& workspace,
     const std::filesystem::path& source,unsigned period_ms,unsigned total_budget,
