@@ -54,6 +54,14 @@ int wmain(int argc,wchar_t** argv){
                 sample.rgb_detail==dense.samples[ordinal].rgb_detail,"Page parity");++ordinal;
         }
         require(ordinal==6,"Complete page coverage");
+        const auto continuous=media::observe_video_paged(worker,artifact,workspace.path,source,1000,6,limits);
+        require(continuous.samples.size()==6,"Continuous complete timeline");
+        for(std::size_t i=0;i<6;++i)require(continuous.samples[i].rgb_detail==dense.samples[i].rgb_detail&&
+            continuous.samples[i].actual_milliseconds==dense.samples[i].actual_milliseconds,"Continuous parity");
+        bool truncated=false;
+        try{static_cast<void>(media::observe_video_paged(worker,artifact,workspace.path,source,1000,2,limits));}
+        catch(const std::exception&){truncated=true;}
+        require(truncated,"Continuous budget fails closed");
         const auto repeat=media::observe_video(worker,artifact,workspace.path,source,1000,limits);
         require(media::compare_video(dense,repeat,.99,6).alignment.frames==6,"Repeated video mismatch");
         const auto bad=workspace.path/"malformed.mp4";
