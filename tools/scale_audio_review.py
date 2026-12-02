@@ -62,7 +62,7 @@ def schema(db):
     """)
 
 def validate_frames(frames):
-    require(isinstance(frames,list) and 0<len(frames)<=200000,"Invalid audio fingerprint length")
+    require(isinstance(frames,list) and 0<len(frames)<=400000,"Invalid audio fingerprint length")
     packed=bytearray()
     peaks=[]
     for row in frames:
@@ -80,10 +80,10 @@ def validate_frames(frames):
 def store_feature(db, digest, frames):
     packed,peaks=validate_frames(frames)
     db.execute("INSERT INTO feature VALUES(?,?,?)",(digest,len(peaks),packed))
-    # Index all informative peak pairs separated by 16 fingerprint hops.
+    # Index all informative peak pairs separated by 32 fingerprint hops.
     # Do not sample the database on a fixed modulo phase: offsets may be arbitrary.
     db.executemany("INSERT INTO posting VALUES(?,?,?,?)",
-                   ((digest,i,peaks[i],peaks[i+16]) for i in range(len(peaks)-16) if peaks[i] and peaks[i+16]))
+                   ((digest,i,peaks[i],peaks[i+32]) for i in range(len(peaks)-32) if peaks[i] and peaks[i+32]))
     return len(peaks)
 
 def retrieve(db, max_postings, max_pairs):
@@ -160,7 +160,7 @@ def main():
             db.execute("INSERT INTO file(path,sha,identity) VALUES(?,?,?)",(row["path"],row["sha256"],row["identity"]))
             if db.execute("SELECT 1 FROM feature WHERE sha=?",(row["sha256"],)).fetchone() is None:
                 obs=native(a.cli,["audio-fingerprint-appcontainer",*common,source])
-                require(obs["schema"]==2 and obs["hop_ms"]==32 and obs["source_sha256"]==row["sha256"],"Audio fingerprint identity mismatch")
+                require(obs["schema"]==2 and obs["hop_ms"]==16 and obs["source_sha256"]==row["sha256"],"Audio fingerprint identity mismatch")
                 frames+=store_feature(db,row["sha256"],obs["frames"])
                 require(frames<=a.max_frames,"Audio frame budget exceeded")
             db.commit()
