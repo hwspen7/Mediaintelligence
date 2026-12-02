@@ -5,6 +5,7 @@
 #include "media/video_geometry.hpp"
 #include "media/video_rgb_surface.hpp"
 #include "media/video_yuv_surface.hpp"
+#include "media/vp9_color_header.hpp"
 #include <mferror.h>
 #include <string>
 #include "media/binary_protocol.hpp"
@@ -63,12 +64,43 @@ UINT32 color_attribute(IMFMediaType* native,IMFMediaType* current,REFGUID key){
     if(SUCCEEDED(current->GetUINT32(key,&value)))return value;
     return 0;
 }
-media::VideoYuvColor yuv_color(IMFMediaType* native,IMFMediaType* current,const media::VideoGeometry& geometry){
-    using media::VideoYuvMatrix;using media::VideoYuvRange;
+media::Vp9ColorHeader read_vp9_color(IMFSourceReader* reader,IMFMediaType* native){
+    check(reader->SetCurrentMediaType(video_stream,nullptr,native),"Select compressed VP9 for color probe");
+    ComPtr<IMFMediaType> selected;
+    check(reader->GetCurrentMediaType(video_stream,selected.GetAddressOf()),"Check compressed VP9 type");
+    GUID subtype{};
+    check(selected->GetGUID(MF_MT_SUBTYPE,&subtype),"Check VP9 probe subtype");
+    if(subtype!=MFVideoFormat_VP90)throw std::runtime_error("VP9 color probe is not compressed");
+    for(unsigned i=0;i<32;++i){
+        DWORD flags{};ComPtr<IMFSample> sample;
+        check(reader->ReadSample(video_stream,0,nullptr,&flags,nullptr,sample.GetAddressOf()),"Read compressed VP9 color header");
+        if(flags&(MF_SOURCE_READERF_ERROR|MF_SOURCE_READERF_NATIVEMEDIATYPECHANGED))
+            throw std::runtime_error("VP9 color probe stream error");
+        if(sample){
+            DWORD total{};
+            check(sample->GetTotalLength(&total),"Read VP9 packet extent");
+            if(total<5||total>32u*1024u*1024u)throw std::runtime_error("Invalid VP9 packet extent");
+            ComPtr<IMFMediaBuffer> buffer;
+            check(sample->ConvertToContiguousBuffer(buffer.GetAddressOf()),"Read VP9 packet");
+            BYTE* data{};DWORD maximum{},length{};
+            check(buffer->Lock(&data,&maximum,&length),"Lock VP9 packet");
+            struct Unlock{IMFMediaBuffer* buffer;~Unlock(){buffer->Unlock();}} unlock{buffer.Get()};
+            if(!data||length!=total||length>maximum)throw std::runtime_error("Invalid VP9 packet buffer");
+            return media::parse_vp9_color_header({reinterpret_cast<const std::byte*>(data),length});
+        }
+        if(flags&MF_SOURCE_READERF_ENDOFSTREAM)break;
+    }
+    throw std::runtime_error("No initial VP9 key frame for color probe");
+}
+media::VideoYuvColor yuv_color(IMFMediaType* native,IMFMediaType* current,const media::VideoGeometry& geometry,
+    const media::Vp9ColorHeader& header){
+    using media::VideoYuvMatrix;
     const auto matrix=color_attribute(native,current,MF_MT_YUV_MATRIX);
-    const auto range=color_attribute(native,current,MF_MT_VIDEO_NOMINAL_RANGE);
     auto m=geometry.visible.height<=576?VideoYuvMatrix::bt601:VideoYuvMatrix::bt709;
-    switch(matrix){
+    // A declared elementary-stream matrix takes precedence over synthesized
+    // decoder/container attributes. Unknown bitstream matrix uses metadata.
+    if(header.matrix)m=*header.matrix;
+    else switch(matrix){
         case MFVideoTransferMatrix_Unknown:break;
         case MFVideoTransferMatrix_BT601:m=VideoYuvMatrix::bt601;break;
         case MFVideoTransferMatrix_BT709:m=VideoYuvMatrix::bt709;break;
@@ -76,18 +108,12 @@ media::VideoYuvColor yuv_color(IMFMediaType* native,IMFMediaType* current,const 
         case MFVideoTransferMatrix_BT2020_12:m=VideoYuvMatrix::bt2020;break;
         default:throw std::runtime_error("Unsupported VP9 YUV matrix "+std::to_string(matrix));
     }
-    auto r=VideoYuvRange::limited;
-    switch(range){
-        case MFNominalRange_Unknown:case MFNominalRange_16_235:break;
-        case MFNominalRange_0_255:r=VideoYuvRange::full;break;
-        default:throw std::runtime_error("Unsupported VP9 nominal range "+std::to_string(range));
-    }
-    return {m,r};
+    return {m,header.range};
 }
 void samples_from_nv12(IMFSample* sample,IMFMediaType* native,IMFMediaType* current,
-    const media::VideoGeometry& geometry,std::span<std::byte> item){
+    const media::VideoGeometry& geometry,const media::Vp9ColorHeader& header,std::span<std::byte> item){
     const auto w=geometry.width,h=geometry.height;
-    const auto color=yuv_color(native,current,geometry);
+    const auto color=yuv_color(native,current,geometry,header);
     ComPtr<IMFMediaBuffer> buffer;
     check(sample->ConvertToContiguousBuffer(buffer.GetAddressOf()),"NV12 frame buffer");
     const auto emit=[&](std::span<const std::byte> bytes,std::size_t pitch){
@@ -190,18 +216,23 @@ std::size_t decode_video_samples(std::span<const std::byte> request,std::span<st
         static_cast<unsigned char>(header[1])==0x45&&static_cast<unsigned char>(header[2])==0xdf&&
         static_cast<unsigned char>(header[3])==0xa3;
     if(!iso&&!ebml)throw std::invalid_argument("Only ISO BMFF and EBML video containers are allowed");
-    LARGE_INTEGER zero{};check(stream->Seek(zero,STREAM_SEEK_SET,nullptr),"Rewind video");
-    ComPtr<IMFByteStream> bytes;check(MFCreateMFByteStreamOnStream(stream.Get(),bytes.GetAddressOf()),"Wrap inherited stream");
-    ComPtr<IMFAttributes> byte_attributes;check(bytes.As(&byte_attributes),"Video stream attributes");
-    check(byte_attributes->SetString(MF_BYTESTREAM_CONTENT_TYPE,iso?L"video/mp4":L"video/x-matroska"),"Set video MIME");
+    stream.Reset();
     ComPtr<IMFAttributes> attributes;check(MFCreateAttributes(attributes.GetAddressOf(),4),"Video reader attributes");
     check(attributes->SetUINT32(MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING,TRUE),"CPU color conversion");
     check(attributes->SetUINT32(MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS,FALSE),"Disable hardware transforms");
     check(attributes->SetUINT32(MF_SOURCE_READER_DISABLE_DXVA,TRUE),"Disable GPU decode");
-    ComPtr<IMFSourceReader> reader;
-    check(MFCreateSourceReaderFromByteStream(bytes.Get(),attributes.Get(),reader.GetAddressOf()),"Open video reader");
-    check(reader->SetStreamSelection(static_cast<DWORD>(MF_SOURCE_READER_ALL_STREAMS),FALSE),"Disable all streams");
-    check(reader->SetStreamSelection(video_stream,TRUE),"Select video stream");
+    const auto open_reader=[&]{
+        ComPtr<IStream> fresh;fresh.Attach(new media_worker::VideoStream(source));
+        ComPtr<IMFByteStream> bytes;check(MFCreateMFByteStreamOnStream(fresh.Get(),bytes.GetAddressOf()),"Wrap inherited stream");
+        ComPtr<IMFAttributes> byte_attributes;check(bytes.As(&byte_attributes),"Video stream attributes");
+        check(byte_attributes->SetString(MF_BYTESTREAM_CONTENT_TYPE,iso?L"video/mp4":L"video/x-matroska"),"Set video MIME");
+        ComPtr<IMFSourceReader> result;
+        check(MFCreateSourceReaderFromByteStream(bytes.Get(),attributes.Get(),result.GetAddressOf()),"Open video reader");
+        check(result->SetStreamSelection(static_cast<DWORD>(MF_SOURCE_READER_ALL_STREAMS),FALSE),"Disable all streams");
+        check(result->SetStreamSelection(video_stream,TRUE),"Select video stream");
+        return result;
+    };
+    auto reader=open_reader();
     ComPtr<IMFMediaType> native;
     check(reader->GetNativeMediaType(video_stream,0,native.GetAddressOf()),"Read native video type");
     GUID subtype{};check(native->GetGUID(MF_MT_SUBTYPE,&subtype),"Read video codec");
@@ -211,6 +242,18 @@ std::size_t decode_video_samples(std::span<const std::byte> request,std::span<st
        subtype!=MFVideoFormat_HEVC_ES&&subtype!=MFVideoFormat_VP90&&subtype!=MFVideoFormat_AV1)
         throw std::runtime_error("Unsupported native video codec");
     const bool explicit_yuv=subtype==MFVideoFormat_VP90;
+    std::optional<media::Vp9ColorHeader> vp9_color;
+    if(explicit_yuv){
+        vp9_color=read_vp9_color(reader.Get(),native.Get());
+        // Open a fresh logical stream on the same read-only inherited handle.
+        // No seek approximation, consumed sample, new file authority or fallback.
+        reader.Reset();
+        native.Reset();
+        reader=open_reader();
+        check(reader->GetNativeMediaType(video_stream,0,native.GetAddressOf()),"Read VP9 decode type");
+        GUID again{};check(native->GetGUID(MF_MT_SUBTYPE,&again),"Read VP9 decode codec");
+        if(again!=subtype)throw std::runtime_error("VP9 codec changed after color probe");
+    }
     const auto& output_format=explicit_yuv?MFVideoFormat_NV12:MFVideoFormat_RGB32;
     const auto declared=native_geometry(native.Get());
     media::VideoGeometryGuard geometry_guard;
@@ -256,7 +299,7 @@ std::size_t decode_video_samples(std::span<const std::byte> request,std::span<st
             if(const auto point=clock.observe(timestamp)){
                 auto item=response.subspan(4+static_cast<std::size_t>(clock.count()-1)*media::video_sample_wire_bytes,media::video_sample_wire_bytes);
                 media::wire_write(item,0,point->nominal_ms);media::wire_write(item,4,point->actual_ms);
-                if(explicit_yuv)samples_from_nv12(sample.Get(),native.Get(),current.Get(),*geometry,item);
+                if(explicit_yuv)samples_from_nv12(sample.Get(),native.Get(),current.Get(),*geometry,*vp9_color,item);
                 else samples_from_rgb(sample.Get(),current.Get(),*geometry,item);
             }
         }
