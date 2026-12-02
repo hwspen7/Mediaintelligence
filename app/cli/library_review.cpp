@@ -1,6 +1,7 @@
 #include "media/ann_index.hpp"
 #include "media/duplicates.hpp"
 #include "media/image_intelligence.hpp"
+#include "media/image_registration.hpp"
 #include "media/onnx_inference.hpp"
 #include "media/path_policy.hpp"
 #include "media/private_workspace.hpp"
@@ -65,6 +66,9 @@ struct Evidence {
     double cnn{},visual{},detail_luma{},detail_gradient{};
     unsigned left_region{},right_region{},rotation{};
     std::optional<media::VideoReview> video;
+    double secondary_cnn{};
+    media::HashEvidence hash;
+    std::optional<media::ImageRegistration> registration;
 };
 std::vector<float> frame_vector(const media::VisualGrid& g,unsigned turn=0){
     std::vector<float> result;result.reserve(1+media::visual_dimensions);
@@ -101,7 +105,7 @@ void require_identity(const Item& item){
 }
 int wmain(int argc,wchar_t** argv){
     try{
-        if(argc!=14)throw std::invalid_argument("Usage: media_library_review <workspace> <library> <model> <model-bytes> <model-sha256> <dimensions> <threads> <image-worker> <image-bytes> <image-sha256> <video-worker> <video-bytes> <video-sha256>");
+        if(argc!=14&&argc!=18)throw std::invalid_argument("Usage: media_library_review <workspace> <library> <model> <model-bytes> <model-sha256> <dimensions> <threads> <image-worker> <image-bytes> <image-sha256> <video-worker> <video-bytes> <video-sha256> [second-model second-bytes second-sha256 second-dimensions]");
         const auto layout=media::open_workspace_layout(argv[1]);
         const auto library=media::checked_absolute_path(argv[2]);
         media::require_real_directory_chain(library);
@@ -113,6 +117,9 @@ int wmain(int argc,wchar_t** argv){
         static_cast<void>(media::verify_artifact(iw,ie));static_cast<void>(media::verify_artifact(vw,ve));
         media::CpuEmbeddingModel model(argv[3],{number(argv[4]),fs::path(argv[5]).string()},number(argv[6]),number(argv[7]));
         const auto model_key=model.rgb_feature_key();
+        std::unique_ptr<media::CpuEmbeddingModel> secondary;
+        if(argc==18)secondary=std::make_unique<media::CpuEmbeddingModel>(argv[14],
+            media::ArtifactExpectation{number(argv[15]),fs::path(argv[16]).string()},number(argv[17]),number(argv[7]));
         const auto settings=media::load_workspace_settings(layout.root).value;
         media::Inventory inventory;
         const auto scanned=media::scan_stream(library,[&](const media::MediaFile& f){
@@ -146,15 +153,16 @@ int wmain(int argc,wchar_t** argv){
         }
         media::WorkerLimits image_limits{256u*1024u*1024u,30000,media::WorkerIsolation::app_container};
         media::WorkerLimits video_limits{256u*1024u*1024u,120000,media::WorkerIsolation::app_container};
-        std::size_t images{},frames{},videos{},issues{},cache_hits{};
+        std::size_t images{},frames{},videos{},issues{},cache_hits{},secondary_hits{};
         for(auto& item:items){
             require_identity(item);
             try{
                 if(item.file.kind==media::MediaKind::image){
-                    item.embedding=media::observe_embedding(model,layout.root,item.file.path,iw,ie,{},image_limits);
+                    item.embedding=media::observe_embedding(model,layout.root,item.file.path,iw,ie,{},image_limits,secondary.get());
                     if(item.embedding->key!=model_key)
                         throw std::runtime_error("Image/embedding evidence mismatch");
                     ++images;if(item.embedding->cache_hit)++cache_hits;
+                    if(item.embedding->secondary_cache_hit)++secondary_hits;
                 }else{
                     item.video=media::observe_video(vw,ve,layout.temporary,item.file.path,1000,video_limits);
                     if(item.video->identity!=item.identity)throw std::runtime_error("Video identity mismatch");
@@ -172,7 +180,7 @@ int wmain(int argc,wchar_t** argv){
             return a!=b&&!items[a].identity.same_object(items[b].identity)&&
                 !(exact_id[a]!=items.size()&&exact_id[a]==exact_id[b]);
         };
-        std::size_t cnn_pairs{},visual_added_pairs{};
+        std::size_t cnn_pairs{},visual_added_pairs{},secondary_added_pairs{},hash_added_pairs{},registration_attempts{},registration_deferred{};
         if(images){
             {
             media::ApproximateFeatureIndex index(model_key,images,ann_budget);
@@ -187,6 +195,19 @@ int wmain(int argc,wchar_t** argv){
                 }
             }
             cnn_pairs=pairs.size();
+            if(secondary){
+                media::ApproximateFeatureIndex index(secondary->rgb_feature_key(),images,ann_budget);
+                std::map<std::string,std::size_t> lookup;
+                for(std::size_t i=0;i<items.size();++i)if(items[i].embedding){
+                    auto key=label(i);index.add({key,items[i].embedding->secondary_values});lookup.emplace(std::move(key),i);
+                }
+                for(std::size_t i=0;i<items.size();++i)if(items[i].embedding)
+                    for(const auto& hit:index.search(items[i].embedding->secondary_values,32,64,128)){
+                        const auto j=lookup.at(hit.content_sha256);
+                        if(hit.similarity>=cnn_candidate&&eligible(i,j))add_pair(pairs,i,j);
+                    }
+            }
+            secondary_added_pairs=pairs.size()-cnn_pairs;
             {
                 // Independent candidate channel: full grids are indexed once;
                 // rotated full/region queries are checked with spatial geometry.
@@ -208,20 +229,52 @@ int wmain(int argc,wchar_t** argv){
                                     add_pair(pairs,i,j);
                             }
             }
-            visual_added_pairs=pairs.size()-cnn_pairs;
+            visual_added_pairs=pairs.size()-cnn_pairs-secondary_added_pairs;
+            {
+                std::size_t informative{};
+                for(const auto& item:items)if(item.embedding&&item.embedding->perceptual.informative)++informative;
+                if(informative){
+                    media::FeatureKey key{std::string(64,'0'),"phash-dhash-v1",127};
+                    media::ApproximateFeatureIndex index(key,informative,ann_budget);
+                    std::map<std::string,std::size_t> lookup;
+                    for(std::size_t i=0;i<items.size();++i)if(items[i].embedding&&items[i].embedding->perceptual.informative){
+                        auto id=label(i);index.add({id,media::hash_vector(items[i].embedding->perceptual,0)});lookup.emplace(std::move(id),i);
+                    }
+                    for(std::size_t i=0;i<items.size();++i)if(items[i].embedding&&items[i].embedding->perceptual.informative)
+                        for(unsigned turn=0;turn<4;++turn)
+                            for(const auto& hit:index.search(media::hash_vector(items[i].embedding->perceptual,turn),32,64,128)){
+                                const auto j=lookup.at(hit.content_sha256);
+                                if(!eligible(i,j))continue;
+                                const auto h=media::compare_perceptual(items[j].embedding->perceptual,items[i].embedding->perceptual);
+                                if(h.p_distance<=10&&h.d_distance<=14)add_pair(pairs,i,j);
+                            }
+                }
+            }
+            hash_added_pairs=pairs.size()-cnn_pairs-secondary_added_pairs-visual_added_pairs;
             for(const auto& p:pairs){
                 const auto& a=items[p.first];const auto& b=items[p.second];
                 const auto cnn=media::cosine_similarity(a.embedding->values,b.embedding->values);
                 const auto full=media::compare_images(a.embedding->spatial,b.embedding->spatial,false);
                 const auto any=media::compare_images(a.embedding->spatial,b.embedding->spatial,true);
                 const auto detail=media::compare_detail(a.embedding->detail,b.embedding->detail,full.quarter_turns);
-                std::string kind=cnn>=cnn_candidate?"semantic_candidate":"visual_candidate";
+                const auto cnn2=secondary?media::cosine_similarity(a.embedding->secondary_values,b.embedding->secondary_values):cnn;
+                const auto h=media::compare_perceptual(a.embedding->perceptual,b.embedding->perceptual);
+                std::string kind=std::max(cnn,cnn2)>=cnn_candidate?"semantic_candidate":"visual_candidate";
+                std::optional<media::ImageRegistration> registration;
                 if(cnn>=cnn_review&&full.similarity>=visual_review&&detail.informative&&
                    detail.luma_similarity>=.94&&detail.gradient_cosine>=.90){
                     kind="image_full_candidate";edges.push_back({p.first,p.second,full.similarity});
                 }else if(any.similarity>=visual_review&&(any.left_region||any.right_region))kind="image_region_candidate";
+                if(kind!="image_full_candidate"&&(std::max(cnn,cnn2)>=.85||(h.informative&&h.p_distance<=10&&h.d_distance<=14))){
+                    if(registration_attempts<256){
+                        ++registration_attempts;
+                        const auto& ag=a.embedding->spatial.regions[0];const auto& bg=b.embedding->spatial.regions[0];
+                        registration=media::register_image(a.embedding->detail,b.embedding->detail,ag.width,ag.height,bg.width,bg.height);
+                        if(registration->verified)kind=registration->area==1?"image_photometric_candidate":"image_registered_region_candidate";
+                    }else ++registration_deferred;
+                }
                 const auto match=kind=="image_full_candidate"?full:any;
-                evidence.push_back({p,std::move(kind),cnn,match.similarity,detail.luma_similarity,detail.gradient_cosine,match.left_region,match.right_region,match.quarter_turns,{}});
+                evidence.push_back({p,std::move(kind),cnn,match.similarity,detail.luma_similarity,detail.gradient_cosine,match.left_region,match.right_region,match.quarter_turns,{},cnn2,h,std::move(registration)});
             }
         }
         const auto image_pairs=pairs.size();pairs.clear();
@@ -271,7 +324,7 @@ int wmain(int argc,wchar_t** argv){
                 const bool full=review.segments.size()==1&&review.left_coverage>=.95&&review.right_coverage>=.95&&
                     review.segments.front().mode==media::VideoSpatialMode::full&&informative(*left)&&informative(*right);
                 if(full)edges.push_back({p.first,p.second,best});
-                evidence.push_back({p,full?"video_full_candidate":"video_segment_candidate",0,best,0,0,0,0,0,std::move(review)});
+                evidence.push_back({p,full?"video_full_candidate":"video_segment_candidate",0,best,0,0,0,0,0,std::move(review),0,{},{} });
             }
         }
         if(evidence.size()>max_pairs)throw std::runtime_error("Combined evidence budget exceeded");
@@ -290,7 +343,12 @@ int wmain(int argc,wchar_t** argv){
         std::cout<<std::setprecision(17)<<"{\"review_only\":true,\"mutation_authorized\":false,\"exhaustive_near_search\":false,\"complete\":"
             <<(issues?"false":"true")<<",\"model_sha256\":";
         write_json_string(model_key.model_sha256);
+        std::cout<<",\"secondary_model_sha256\":";
+        if(secondary)write_json_string(secondary->rgb_feature_key().model_sha256);else std::cout<<"null";
         std::cout<<",\"images\":"<<images<<",\"videos\":"<<videos<<",\"embedding_cache_hits\":"<<cache_hits
+            <<",\"secondary_cache_hits\":"<<secondary_hits<<",\"secondary_added_pairs\":"<<secondary_added_pairs
+            <<",\"hash_added_pairs\":"<<hash_added_pairs<<",\"registration_attempts\":"<<registration_attempts
+            <<",\"registration_deferred\":"<<registration_deferred
             <<",\"image_pairs\":"<<image_pairs<<",\"cnn_pairs\":"<<cnn_pairs
             <<",\"visual_added_pairs\":"<<visual_added_pairs<<",\"video_pairs\":"<<pairs.size()<<",\"issues\":"<<issues<<",\"files\":[";
         bool first=true;
@@ -315,6 +373,19 @@ int wmain(int argc,wchar_t** argv){
             std::cout<<"{\"left\":"<<e.pair.first<<",\"right\":"<<e.pair.second<<",\"kind\":";write_json_string(e.kind);
             std::cout<<",\"cnn\":"<<e.cnn<<",\"visual\":"<<e.visual<<",\"detail_luma\":"<<e.detail_luma<<",\"detail_gradient\":"<<e.detail_gradient<<",\"left_region\":"<<e.left_region
                 <<",\"right_region\":"<<e.right_region<<",\"quarter_turns\":"<<e.rotation;
+            if(!e.video){
+                std::cout<<",\"secondary_cnn\":"<<e.secondary_cnn<<",\"phash_distance\":"<<e.hash.p_distance
+                    <<",\"dhash_distance\":"<<e.hash.d_distance<<",\"hash_turn\":"<<e.hash.turn
+                    <<",\"hash_informative\":"<<(e.hash.informative?"true":"false");
+                if(e.registration){
+                    const auto& r=*e.registration;
+                    std::cout<<",\"registration\":{\"verified\":"<<(r.verified?"true":"false")
+                        <<",\"correlation\":"<<r.correlation<<",\"gradient\":"<<r.gradient_cosine
+                        <<",\"residual\":"<<r.residual<<",\"tile_coverage\":"<<r.tile_coverage<<",\"area\":"<<r.area
+                        <<",\"x\":"<<r.x<<",\"y\":"<<r.y<<",\"width\":"<<r.width<<",\"height\":"<<r.height
+                        <<",\"turn\":"<<r.turn<<",\"left_is_container\":"<<(r.left_is_container?"true":"false")<<"}";
+                }
+            }
             if(e.video){
                 const auto& v=*e.video;
                 std::cout<<",\"left_coverage\":"<<v.left_coverage<<",\"right_coverage\":"<<v.right_coverage
