@@ -188,6 +188,8 @@ def main():
     p.add_argument("--harmonics",type=int,default=3);p.add_argument("--noise-interval",type=float,nargs=2)
     p.add_argument("--strength",type=float,default=1.);p.add_argument("--repair-short-clips",action="store_true")
     p.add_argument("--declick",action="store_true")
+    p.add_argument("--estimate-clipping",type=float,help="Explicit clipped sample threshold")
+    p.add_argument("--dereverb",action="store_true")
     p.add_argument("--peak-db",type=float)
     p.add_argument("--target-lufs",type=float);p.add_argument("--ceiling-dbtp",type=float,default=-1.)
     p.add_argument("--ffmpeg",type=Path)
@@ -200,13 +202,23 @@ def main():
     x,rate=read_pcm(source)
     require(a.target_lufs is None or (a.peak_db is None and a.ffmpeg is not None and a.ffmpeg_sha256 and
         digest(a.ffmpeg)==a.ffmpeg_sha256),"Loudness requires a digest-bound trusted FFmpeg and no competing peak target")
+    original=x.copy();advanced={}
+    if a.estimate_clipping is not None or a.dereverb:
+        from audio_quality_recovery import declip,dereverb
+        if a.estimate_clipping is not None:x,advanced["declip"]=declip(x,rate,a.estimate_clipping)
+        if a.dereverb:x,advanced["dereverb"]=dereverb(x,rate)
+        # Fit subsequent restoration to a bounded estimate; preserve global gain.
+        safe=min(1.,1.99/max(float(np.max(np.abs(x))),1e-12));x*=safe
+        advanced["intermediate_gain"]=safe
     if any((a.dc,a.hum,a.noise_interval,a.repair_short_clips,a.declick)) or a.peak_db is not None:
         y,e=enhance(x,rate,dc=a.dc,hum=a.hum,harmonics=a.harmonics,noise_interval=a.noise_interval,
             strength=a.strength,repair=a.repair_short_clips,declick=a.declick,peak_db=a.peak_db)
     else:
-        require(a.target_lufs is not None,"Select explicit restoration operations")
+        require(a.target_lufs is not None or advanced,"Select explicit restoration operations")
         y,e=enhance(x,rate,peak_db=-1.)
         e["operations"]=["safe_staging_peak"]
+    if advanced:
+        e["advanced_estimates"]=advanced;e["before"]=diagnostics(original)
     if a.target_lufs is not None:
         y,l=normalize_loudness(y,rate,a.ffmpeg,a.target_lufs,a.ceiling_dbtp)
         require(digest(a.ffmpeg)==a.ffmpeg_sha256,"Loudness decoder changed")
