@@ -6,6 +6,7 @@
 #include "media/video_rgb_surface.hpp"
 #include "media/video_yuv_surface.hpp"
 #include "media/video_p010.hpp"
+#include "media/hevc_mp4_color.hpp"
 #include "media/vp9_color_header.hpp"
 #include <mferror.h>
 #include <string>
@@ -179,11 +180,34 @@ void samples_from_nv12(IMFSample* sample,IMFMediaType* native,IMFMediaType* curr
     emit({reinterpret_cast<const std::byte*>(data),length},static_cast<std::size_t>(stride));
 }
 void samples_from_p010(IMFSample* sample,IMFMediaType* native,IMFMediaType* current,
-    const media::VideoGeometry& geometry,std::span<std::byte> item,bool quality){
+    const media::VideoGeometry& geometry,std::span<std::byte> item,bool quality,
+    const std::optional<media::HevcMp4Color>& declared_color){
     using media::VideoYuvMatrix;using media::VideoYuvRange;using media::VideoTransfer;
-    const auto matrix=color_attribute(native,current,MF_MT_YUV_MATRIX);
-    const auto range=color_attribute(native,current,MF_MT_VIDEO_NOMINAL_RANGE);
-    const auto tf=color_attribute(native,current,MF_MT_TRANSFER_FUNCTION);
+    auto matrix=color_attribute(native,current,MF_MT_YUV_MATRIX);
+    auto range=color_attribute(native,current,MF_MT_VIDEO_NOMINAL_RANGE);
+    auto tf=color_attribute(native,current,MF_MT_TRANSFER_FUNCTION);
+    // nclx/nclc describes the encoded sample entry, whereas MF may expose
+    // synthesized SDR output attributes even for a PQ/HLG P010 surface.
+    if(declared_color){
+        const auto& c=*declared_color;
+        switch(c.matrix){
+            case 0:case 2:break;
+            case 1:matrix=MFVideoTransferMatrix_BT709;break;
+            case 5:case 6:matrix=MFVideoTransferMatrix_BT601;break;
+            case 9:matrix=MFVideoTransferMatrix_BT2020_10;break;
+            default:throw std::runtime_error("Unsupported HEVC MP4 matrix");
+        }
+        if(c.full_range.has_value())range=*c.full_range?MFNominalRange_0_255:MFNominalRange_16_235;
+        switch(c.transfer){
+            case 0:case 2:break;
+            case 16:tf=MFVideoTransFunc_2084;break;
+            case 18:tf=MFVideoTransFunc_HLG;break;
+            case 1:case 6:case 13:case 14:case 15:tf=MFVideoTransFunc_709;break;
+            default:throw std::runtime_error("Unsupported HEVC MP4 transfer function");
+        }
+        if((tf==MFVideoTransFunc_2084||tf==MFVideoTransFunc_HLG)&&c.primaries!=9)
+            throw std::runtime_error("HDR HEVC MP4 requires declared BT.2020 primaries");
+    }
     auto m=geometry.visible.height<=576?VideoYuvMatrix::bt601:VideoYuvMatrix::bt709;
     switch(matrix){
         case MFVideoTransferMatrix_Unknown:break;
@@ -349,13 +373,27 @@ std::size_t decode_video_samples(std::span<const std::byte> request,std::span<st
         GUID again{};check(native->GetGUID(MF_MT_SUBTYPE,&again),"Read VP9 decode codec");
         if(again!=subtype)throw std::runtime_error("VP9 codec changed after color probe");
     }
+    const bool hevc=subtype==MFVideoFormat_HEVC||subtype==MFVideoFormat_HEVC_ES;
+    std::optional<media::HevcMp4Color> declared_color;
+    if(iso&&hevc){
+        ComPtr<IStream> metadata;metadata.Attach(new media_worker::VideoStream(source));
+        declared_color=media::read_hevc_mp4_color(length,[&](std::uint64_t offset,std::span<std::byte> bytes){
+            LARGE_INTEGER pos{};pos.QuadPart=static_cast<LONGLONG>(offset);
+            check(metadata->Seek(pos,STREAM_SEEK_SET,nullptr),"Seek HEVC MP4 metadata");
+            ULONG read_bytes{};
+            check(metadata->Read(bytes.data(),static_cast<ULONG>(bytes.size()),&read_bytes),"Read HEVC MP4 metadata");
+            if(read_bytes!=bytes.size())throw std::runtime_error("Truncated HEVC MP4 metadata");
+        });
+    }
     UINT32 profile{},transfer{};
     static_cast<void>(native->GetUINT32(MF_MT_MPEG2_PROFILE,&profile));
     static_cast<void>(native->GetUINT32(MF_MT_TRANSFER_FUNCTION,&transfer));
-    const bool hdr=transfer==MFVideoTransFunc_2084||transfer==MFVideoTransFunc_HLG;
-    // HEVC Main10 profile ID 2. Do not infer high bit depth from an
-    // arbitrary codec profile; unsupported VP9 profiles remain rejected.
-    const bool high=hdr||((subtype==MFVideoFormat_HEVC||subtype==MFVideoFormat_HEVC_ES)&&profile==2);
+    const auto declared_transfer=declared_color?declared_color->transfer:0u;
+    const bool hdr=declared_transfer!=0&&declared_transfer!=2?
+        (declared_transfer==16||declared_transfer==18):
+        (transfer==MFVideoTransFunc_2084||transfer==MFVideoTransFunc_HLG);
+    if(hdr&&declared_color&&declared_color->depth!=10)throw std::runtime_error("Unsupported HDR HEVC bit depth");
+    const bool high=hdr||(declared_color?declared_color->depth==10:(hevc&&profile==2));
     if(high&&explicit_yuv)throw std::runtime_error("High-bit-depth VP9 not qualified");
     const auto& output_format=high?MFVideoFormat_P010:explicit_yuv?MFVideoFormat_NV12:MFVideoFormat_RGB32;
     const auto declared=native_geometry(native.Get());
@@ -412,7 +450,7 @@ std::size_t decode_video_samples(std::span<const std::byte> request,std::span<st
                 media::wire_write(item,0,point->nominal_ms);media::wire_write(item,4,point->actual_ms);
                 media::wire_write(item,media::video_color_offset,0);
                 std::fill(item.begin()+media::video_quality_offset,item.end(),std::byte{0});
-                if(high)samples_from_p010(sample.Get(),native.Get(),current.Get(),*geometry,item,quality);
+                if(high)samples_from_p010(sample.Get(),native.Get(),current.Get(),*geometry,item,quality,declared_color);
                 else if(explicit_yuv)samples_from_nv12(sample.Get(),native.Get(),current.Get(),*geometry,*vp9_color,item,quality);
                 else samples_from_rgb(sample.Get(),current.Get(),*geometry,item,quality);
                 }
