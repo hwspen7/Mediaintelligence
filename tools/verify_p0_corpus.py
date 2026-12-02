@@ -36,6 +36,8 @@ def intervals(row):
 def evaluate(db, root, manifest):
     require(db.execute("SELECT value FROM metadata WHERE key='status'").fetchone()==("complete",),"Incomplete tiled review")
     require(db.execute("SELECT value FROM metadata WHERE key='library'").fetchone()==(str(root),),"Report root mismatch")
+    mode=db.execute("SELECT value FROM metadata WHERE key='mode'").fetchone()
+    require(mode in (("sparse",),("reference",)),"Unknown retrieval mode")
     seen=set()
     hashes={}
     buckets={}
@@ -75,7 +77,8 @@ def evaluate(db, root, manifest):
             seen.add((a,b))
             evidence=db.execute("SELECT kind,evidence FROM edge WHERE a=? AND b=?",(a,b)).fetchone()
             kind=evidence[0] if evidence else "not_retrieved"
-            candidate=evidence is not None
+            candidate=(db.execute("SELECT 1 FROM candidate WHERE a=? AND b=?",(a,b)).fetchone() is not None
+                       if mode==("sparse",) else evidence is not None)
             full=kind in FULL or kind=="exact"
             copy=kind in (IMAGE_COPY if row["media"]=="image" else VIDEO_COPY)
             media=row["media"]
