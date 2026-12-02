@@ -7,7 +7,7 @@ not automatically enabled on arbitrary untrusted media.
 
 ## Restoration and enhancement
 
-tools/audio_enhancement.py --source <PCM WAV> --source-sha256 <hash>
+tools/audio/audio_enhancement.py --source <PCM WAV> --source-sha256 <hash>
 --trusted-pcm --output <new WAV> --report <new JSON> [--dc] [--hum 50|60]
 [--harmonics 3] [--noise-interval START END] [--strength 1]
 [--repair-short-clips] [--declick] [--peak-db -3]
@@ -30,7 +30,7 @@ report says target_reached=false. No dynamic limiter is silently applied.
 
 ## Multi-peak matching and audio library
 
-tools/audio_polyphonic_review.py --source <WAV> --target <WAV>
+tools/audio/audio_polyphonic_review.py --source <WAV> --target <WAV>
 --trusted-pcm --output <JSON>. Anti-aliased 8 kHz resampling, multi-peak
 constellation keys, temporal offsets, independent per-frame containment
 verification, frequent-key suppression, ambiguity and bounded work. Fixed
@@ -47,7 +47,7 @@ Large real recall, precision and resource budgets require real qualification.
 
 ## Separation
 
-Existing tools/audio_source_separation.py accepts --method ica (default),
+Existing tools/audio/audio_source_separation.py accepts --method ica (default),
 hpss, onnx or hdemucs. HPSS uses complementary median-based time-frequency masks,
 joint across channels. It separates harmonic/percussive components, not
 named instruments or vocals. ONNX requires a trusted single waveform
@@ -62,7 +62,7 @@ The hdemucs method uses torchaudio 2.7-compatible hdemucs_high with a locally ap
 
 ## Semantic recognition and search
 
-tools/audio_semantics.py infer --model <local model directory>
+tools/audio/audio_semantics.py infer --model <local model directory>
 --manifest <JSON outside model directory> --manifest-sha256 <digest>
 --source <trusted PCM WAV> --trusted-pcm --output <JSON>.
 
@@ -76,7 +76,7 @@ weights. Window-level transcription or ranked labels, not word-aligned
 timestamps, not a qualified classifier. Musical genres/events require
 appropriate separately trained label sets. Source duration is bounded.
 
-tools/audio_semantics.py index --library <root> --manifest <JSON array>
+tools/audio/audio_semantics.py index --library <root> --manifest <JSON array>
 --output <new SQLite>. Each row: path (relative to library), report
 (absolute inference JSON outside library), report_sha256. Only completed
 digest-matching records. Search: audio_semantics.py search --database
@@ -93,7 +93,7 @@ No full audio player or automated archival approval is added.
 
 ## Qualification
 
-Run tools/verify_audio_expansion.py --repo ... --build ... --scratch ...
+Run tools/qualification/verify_audio_expansion.py --repo ... --build ... --scratch ...
 --ffmpeg ... --output ... . Seven engineering checks plus optional Qt
 self-test. Existing prior audio and system qualifications remain separate.
 The actual human MOS, real-world polyphonic retrieval, ASR WER,
@@ -104,7 +104,7 @@ are separate unqualified release gates. No synthetic score replaces them.
 
 ## Extended processing and independent production acceptance
 
-The engineering requirements are tools/requirements-audio-engineering.txt
+The engineering requirements are tools/dependencies/requirements-audio-engineering.txt
 (Python 3.12). No model downloads during engineering CI.
 
 - audio_stream_restore.py: trusted FFmpeg/ffprobe digest-bound decoding of

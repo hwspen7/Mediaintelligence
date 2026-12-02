@@ -21,8 +21,8 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
 # Import lightweight defaults here; defer heavy service imports to the worker.
-from common import constant
-from common.constant import DetectThreshold
+from legacy.common import constant
+from legacy.common.constant import DetectThreshold
 
 try:
     # Enable Windows high-DPI rendering.

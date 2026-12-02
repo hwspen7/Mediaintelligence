@@ -1,6 +1,6 @@
 #include "media/file_reader.hpp"
 #ifdef MEDIA_ENABLE_FAULT_FIXTURES
-#include "media/testing/io_faults.hpp"
+#include "media/io_faults.hpp"
 #endif
 #include "media/path_policy.hpp"
 #include "media/resource_budget.hpp"

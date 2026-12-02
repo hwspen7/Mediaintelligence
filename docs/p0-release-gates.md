@@ -2,7 +2,7 @@
 
 ## Mixed-library execution
 
-`tools/scale_library_review.py` stages a native read-only inventory, including
+`tools/library/scale_library_review.py` stages a native read-only inventory, including
 primary-stream SHA-256 and file identity, into a new SQLite database. Sparse
 mode unions independent image CNN, rotated/region RGB, perceptual-hash,
 video CNN anchor and video spatial/crop anchor retrieval channels. An
@@ -67,7 +67,7 @@ anchor remain authoritative. Source/keeper validation is point-in-time,
 not a lock against all other code running as the same user. Quarantine
 is same-volume NTFS only; no permanent deletion or overwrite.
 
-`tools/archive_review_plan.py` turns a completed database's exact or
+`tools/library/archive_review_plan.py` turns a completed database's exact or
 near group into a read-only proposal, requires the complete proposal SHA
 and explicit request IDs before executing, and requires a second visual
 review acknowledgement for near groups. The batch is sequential, not an
@@ -79,7 +79,7 @@ and independently retained anchor before retry; never replay blindly.
 ## Combined qualification
 
 Build Release using the existing ONNX/HNSW configuration. Run
-`tools/verify_p0_workflows.py --build <build> --repo <repo> --scratch <scratch>
+`tools/qualification/verify_p0_workflows.py --build <build> --repo <repo> --scratch <scratch>
 --ffmpeg <ffmpeg> --output <new-json>`.
 
 It checks disposable exact archive/undo, invalid and stale approval,

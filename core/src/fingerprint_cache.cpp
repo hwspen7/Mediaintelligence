@@ -1,7 +1,7 @@
 #include "media/fingerprint_cache.hpp"
 #include "media/persistent_ann.hpp"
 #ifdef MEDIA_ENABLE_FAULT_FIXTURES
-#include "media/testing/io_faults.hpp"
+#include "media/io_faults.hpp"
 #include <cstdlib>
 #endif
 #include "media/path_policy.hpp"

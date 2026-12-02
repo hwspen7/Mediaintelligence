@@ -389,7 +389,7 @@ public:
             const auto out=QFileDialog::getSaveFileName(this,"New review database",{},"SQLite (*.sqlite)");
             if(out.isEmpty()||QFileInfo::exists(out))return;
             groups_->clear();database_=out;review_root_=path(library_);page_offset_=0;previous_->setEnabled(false);next_->setEnabled(false);
-            const auto script=QDir(path(repo_)).filePath("tools/scale_library_review.py");
+            const auto script=QDir(path(repo_)).filePath("tools/library/scale_library_review.py");
             start(path(python_),{script,"--cli",exe("media_cli"),"--review",exe("media_library_review"),
                 "--image-worker",exe("media_bmp_worker"),"--video-worker",exe("media_video_worker"),
                 "--workspace",path(workspace_),"--library",path(library_),"--model",path(model_),
@@ -428,7 +428,7 @@ public:
             if(args.isEmpty()||library_->text().trimmed().isEmpty()||repo_->text().trimmed().isEmpty()||python_->text().trimmed().isEmpty())return;
             const auto out=QFileDialog::getSaveFileName(this,"New audio review database",{},"SQLite (*.sqlite)");
             if(out.isEmpty()||QFileInfo::exists(out))return;
-            start(path(python_),{QDir(path(repo_)).filePath("tools/scale_audio_review.py"),"--cli",exe("media_cli"),
+            start(path(python_),{QDir(path(repo_)).filePath("tools/audio/scale_audio_review.py"),"--cli",exe("media_cli"),
                 "--worker",args[2],"--worker-sha256",args[4],"--workspace",path(workspace_),"--library",path(library_),"--output",out,"--complex-edits"},
                 [this,out](const QByteArray&){show_audio_database(out);});
         });
@@ -453,7 +453,7 @@ public:
             };
             const auto sa=hash(a),sb=hash(b);if(sa.isEmpty()||sb.isEmpty())return;
             auto temp=std::make_shared<QTemporaryDir>();if(!temp->isValid())return;
-            const auto script=QDir(path(repo_)).filePath("tools/audio_preview.py");
+            const auto script=QDir(path(repo_)).filePath("tools/audio/audio_preview.py");
             const auto pa=temp->filePath("a"),pb=temp->filePath("b");
             start(path(python_),{script,"--source",a,"--source-sha256",sa,"--output",pa,"--trusted-pcm"},
                 [this,temp,script,b,sb,sa,pa,pb](const QByteArray&){
@@ -481,7 +481,7 @@ public:
             auto outbase=QFileDialog::getExistingDirectory(this,"Select evidence export folder",path(workspace_));
             if(outbase.isEmpty())return;
             const auto out=QDir(outbase).filePath("image-evidence-"+QUuid::createUuid().toString(QUuid::WithoutBraces));
-            QStringList args{QDir(path(repo_)).filePath("tools/image_evidence_maps.py"),"--source",source,
+            QStringList args{QDir(path(repo_)).filePath("tools/image/image_evidence_maps.py"),"--source",source,
                 "--source-sha256",sha,"--output",out,"--native-cli",cli,"--native-cli-sha256",cli_sha,
                 "--native-worker",worker,"--native-worker-sha256",worker_sha,"--native-workspace",path(workspace_)};
             if(QMessageBox::question(this,"Registered comparison","Compare against another trusted image?",
@@ -530,7 +530,7 @@ public:
             if(dest.isEmpty()||QFileInfo::exists(dest))return;
             const auto proposal=QFileDialog::getSaveFileName(this,"New cross-volume plan",{},"JSON (*.json)");
             if(proposal.isEmpty()||QFileInfo::exists(proposal))return;
-            start(path(python_),{QDir(path(repo_)).filePath("tools/cross_volume_archive.py"),"--archive",exe("media_archive_review"),
+            start(path(python_),{QDir(path(repo_)).filePath("tools/system/cross_volume_archive.py"),"--archive",exe("media_archive_review"),
                 "plan","--workspace",path(workspace_),"--source",src,"--destination",dest,"--quarantine",path(quarantine_),
                 "--output",proposal},[this,proposal](const QByteArray& b){append("Cross-volume plan: "+proposal+" "+QString::fromUtf8(b));});
         });
@@ -549,7 +549,7 @@ public:
             const auto stage=QInputDialog::getItem(this,"Cross-volume operation","Choose separate step",
                 {"status","copy","relocate"},0,false,&ok);
             if(!ok)return;
-            const QStringList prefix{QDir(path(repo_)).filePath("tools/cross_volume_archive.py"),"--archive",exe("media_archive_review")};
+            const QStringList prefix{QDir(path(repo_)).filePath("tools/system/cross_volume_archive.py"),"--archive",exe("media_archive_review")};
             const QStringList common{"--plan",proposal,"--plan-sha256",sha};
             const QStringList anchors{"--anchor-count",count_->text(),"--anchor-tip",tip_->text()};
             if(stage=="status"){start(path(python_),prefix+QStringList{"status"}+common+anchors,{});return;}
@@ -583,7 +583,7 @@ public:
                 QFileInfo(path(library_)).canonicalFilePath()!=QFileInfo(review_root_).canonicalFilePath())return;
             const auto plan_path=QFileDialog::getSaveFileName(this,"New exact archive proposal",{},"JSON (*.json)");
             if(plan_path.isEmpty()||QFileInfo::exists(plan_path))return;
-            const auto script=QDir(path(repo_)).filePath("tools/archive_review_plan.py");
+            const auto script=QDir(path(repo_)).filePath("tools/library/archive_review_plan.py");
             const QStringList command{script,"--archive",exe("media_archive_review")};
             start(path(python_),command+QStringList{"preview","--database",database_,"--workspace",path(workspace_),
                 "--quarantine",path(quarantine_),"--output",plan_path,"--category","exact","--group",item->text(1)},
@@ -637,7 +637,7 @@ public:
             if(database_.isEmpty()||!config())return;
             const auto out=QFileDialog::getSaveFileName(this,"New quality report",{},"JSON (*.json)");
             if(out.isEmpty()||QFileInfo::exists(out))return;
-            start(path(python_),{QDir(path(repo_)).filePath("tools/quality_keeper_review.py"),"--database",database_,
+            start(path(python_),{QDir(path(repo_)).filePath("tools/quality/quality_keeper_review.py"),"--database",database_,
                 "--workspace",path(workspace_),"--cli",exe("media_cli"),"--image-worker",exe("media_bmp_worker"),
                 "--video-worker",exe("media_video_worker"),"--output",out},[this,out](const QByteArray& b){
                     append("Recommendation-only report: "+out+" "+QString::fromUtf8(b));

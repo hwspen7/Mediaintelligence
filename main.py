@@ -1,13 +1,13 @@
 import os.path
 import argparse
 
-from common import constant
-from common.constant import DetectThreshold
-from service.image_detect import detect_image
-from service.image_process import process_image
-from service.operation_executor import (apply_oper_mode, execute_operations, load_operation_plan,
+from legacy.common import constant
+from legacy.common.constant import DetectThreshold
+from legacy.service.image_detect import detect_image
+from legacy.service.image_process import process_image
+from legacy.service.operation_executor import (apply_oper_mode, execute_operations, load_operation_plan,
                                         write_operation_plan)
-from service.video_detect import detect_video
+from legacy.service.video_detect import detect_video
 
 
 def _print_result_summary(output_path):

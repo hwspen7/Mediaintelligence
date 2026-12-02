@@ -54,7 +54,7 @@ remux, short-clip containment, unrelated media, source hashes, clique integrity
 and cold/warm result parity.
 
 ```powershell
-& $python tools/run_qualification.py --profile library --with-ai `
+& $python tools/qualification/run_qualification.py --profile library --with-ai `
   --native-media-ffmpeg $ffmpeg --scratch $scratch --jobs 8
 ```
 
@@ -254,7 +254,7 @@ one million image records subject to the configured database page budget,
 not a measured one-million-file result. It does not perform the complete
 multi-feature image/video grouping pipeline at that scale.
 
-`tools/qualify_remaining_algorithms.py` combines CTest, unified fixtures,
+`tools/qualification/qualify_remaining_algorithms.py` combines CTest, unified fixtures,
 both isolation/advanced codec gates, a real 2052-sample native H.264
 paging/self-review fixture, actual TorchVision SqueezeNet and ConvNeXt
 weight export/native inference parity, and an optional independent corpus

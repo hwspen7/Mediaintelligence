@@ -4,7 +4,7 @@ on:
     branches: [develop]
     paths:
       - .github/workflows/natural-video-verification.yml
-      - tools/verify_video_media.py
+      - tools/qualification/verify_video_media.py
       - tests/fixtures/natural-video.json
   workflow_dispatch:
 permissions:
@@ -32,7 +32,7 @@ jobs:
           else
             cli=build/native/media_cli
           fi
-          python tools/verify_video_media.py "$cli" tests/fixtures/natural-video.json build/natural-video.json
+          python tools/qualification/verify_video_media.py "$cli" tests/fixtures/natural-video.json build/natural-video.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: natural-video-${{ matrix.os }}

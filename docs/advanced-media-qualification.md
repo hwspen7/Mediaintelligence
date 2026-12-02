@@ -48,7 +48,7 @@ Use the existing Python environment and a trusted explicit FFmpeg executable.
 From a committed checkout:
 
 ```powershell
-& $python tools/run_qualification.py --profile media --scratch $scratch `
+& $python tools/qualification/run_qualification.py --profile media --scratch $scratch `
   --native-media-ffmpeg $ffmpeg --require-video-codecs --jobs 8
 ```
 
@@ -66,9 +66,9 @@ builder uses official query_id/reference_id labels and deterministic nonmatching
 references. This is pair classification, not full-corpus retrieval AP.
 
 ```powershell
-& $python tools/build_disc21_pairs.py --dataset $dataset --queries $queries `
+& $python tools/library/build_disc21_pairs.py --dataset $dataset --queries $queries `
   --references $references --ground-truth $groundTruth --output $pairs
-& $python tools/run_qualification.py --profile media --scratch $scratch `
+& $python tools/qualification/run_qualification.py --profile media --scratch $scratch `
   --native-media-ffmpeg $ffmpeg --require-video-codecs --jobs 8 `
   --image-corpus $dataset --image-pairs $pairs --image-provenance "DISC21 official annotations; held-out subset"
 ```

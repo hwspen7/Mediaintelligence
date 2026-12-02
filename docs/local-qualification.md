@@ -13,10 +13,10 @@ py -3.12 --version
 Use the actual Python launcher syntax on Windows:
 
 ```powershell
-py -3.12 tools/run_qualification.py --profile quick --scratch E:\MediaIntelligence-Test --with-ai
-py -3.12 tools/run_qualification.py --profile scale --scratch E:\MediaIntelligence-Test --scale-files 1000000
-py -3.12 tools/run_qualification.py --profile scale --scratch E:\MediaIntelligence-Test --scale-files 10000000
-py -3.12 tools/run_qualification.py --profile soak --scratch E:\MediaIntelligence-Test --soak-hours 72 --soak-files 10000
+py -3.12 tools/qualification/run_qualification.py --profile quick --scratch E:\MediaIntelligence-Test --with-ai
+py -3.12 tools/qualification/run_qualification.py --profile scale --scratch E:\MediaIntelligence-Test --scale-files 1000000
+py -3.12 tools/qualification/run_qualification.py --profile scale --scratch E:\MediaIntelligence-Test --scale-files 10000000
+py -3.12 tools/qualification/run_qualification.py --profile soak --scratch E:\MediaIntelligence-Test --soak-hours 72 --soak-files 10000
 ```
 
 Create the scratch directory explicitly before use. Change the drive to your actual disposable test storage. Do not run the ten-million-file and soak profiles simultaneously: shared storage pressure would invalidate comparisons. The 72-hour profile exercises one resident native external-scan process, not a complete desktop application. A quick profile without --with-ai explicitly reports omitted model and ANN tests. Passing a profile never automatically qualifies other profiles.
@@ -35,7 +35,7 @@ The resident soak Release thresholds are unchanged. The instrumented CTest smoke
 
 ## Archived database qualification
 
-`python tools/verify_archived_database.py <media_cli> <closed-offline-archive.sqlite> <scratch>` checks an explicitly archived, sidecar-free database using a unique private workspace copy. It validates source bytes before and after, checks the copied database integrity, records canonical typed row counts and digests, invokes the real native migration twice, and compares every original table. Only the copy is opened by the native migration code. The actual original must already be closed; do not point at an active cache or remove SQLite sidecars. The retained workspace contains user data and must remain private. The CI fixture is generated from historical schema, not an actual user's database or a physical power-loss test.
+`python tools/qualification/verify_archived_database.py <media_cli> <closed-offline-archive.sqlite> <scratch>` checks an explicitly archived, sidecar-free database using a unique private workspace copy. It validates source bytes before and after, checks the copied database integrity, records canonical typed row counts and digests, invokes the real native migration twice, and compares every original table. Only the copy is opened by the native migration code. The actual original must already be closed; do not point at an active cache or remove SQLite sidecars. The retained workspace contains user data and must remain private. The CI fixture is generated from historical schema, not an actual user's database or a physical power-loss test.
 
 ## Targeted native media upgrade (Windows)
 
@@ -55,7 +55,7 @@ The Windows `media` profile can additionally exercise image and video CLI decodi
 
 ```powershell
 $ffmpeg = (Get-Command ffmpeg -ErrorAction Stop).Source
-py -3.12 tools/run_qualification.py --profile media --scratch E:\Personal_Project\MediaIntelligence-Test --native-media-ffmpeg $ffmpeg --jobs 8
+py -3.12 tools/qualification/run_qualification.py --profile media --scratch E:\Personal_Project\MediaIntelligence-Test --native-media-ffmpeg $ffmpeg --jobs 8
 ```
 
 Without FFmpeg the generated transform checks are explicitly reported as not run; the existing pinned H.264 pixel, isolation and strict video gates remain mandatory. Generated evidence includes positive, negative, short-clip and malformed-input checks, source/executable digests and repeat-after-failure checks. No broad codec accuracy, general network denial or parent-crash profile cleanup is implied.

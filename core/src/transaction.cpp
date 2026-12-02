@@ -1,6 +1,6 @@
 #include "media/transaction.hpp"
 #ifdef MEDIA_ENABLE_FAULT_FIXTURES
-#include "media/testing/io_faults.hpp"
+#include "media/io_faults.hpp"
 #endif
 #include "media/recovery_request.hpp"
 #include "media/private_workspace.hpp"

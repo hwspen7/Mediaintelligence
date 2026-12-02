@@ -56,7 +56,7 @@ single forensic score cannot decide a winner. No automatic deletion.
 ## Engineering qualification
 
 Python 3.12 with requirements-image-engineering.txt.
-Run tools/verify_image_precision.py --repo ... --scratch ... --output ...
+Run tools/qualification/verify_image_precision.py --repo ... --scratch ... --output ...
 Sixteen focused engineering cases. Previously added restoration tests remain in CI for
 regression but are excluded from the focused product qualification.
 New Python paths require an explicitly trusted corpus. Original native
@@ -136,7 +136,7 @@ No release authorization follows from engineering fixture success.
 ## Focused precision closure iteration
 
 Engineering suite now has twenty required checks on Windows:
-python tools/verify_image_precision.py --repo REPO --build BUILD --scratch SCRATCH --output NEW_JSON
+python tools/qualification/verify_image_precision.py --repo REPO --build BUILD --scratch SCRATCH --output NEW_JSON
 
 Rebuild the native Release binaries first. image-rgb-appcontainer exports a
 bounded binary RGB8 frame from the existing no-capability AppContainer image
