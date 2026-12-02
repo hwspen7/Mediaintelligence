@@ -3,6 +3,7 @@
 #include "media/video_geometry.hpp"
 #include "media/video_rgb_surface.hpp"
 #include "media/video_yuv_surface.hpp"
+#include "media/vp9_color_header.hpp"
 #include "media/video_review.hpp"
 #include "media/binary_protocol.hpp"
 #include <iostream>
@@ -38,6 +39,30 @@ int main(){
             media::video_geometry(8,8,media::VideoRect{2,2,4,4}));
         require(crop_grid[0]==std::byte{42},"Visible aperture excludes padding");
         using media::VideoYuvMatrix;using media::VideoYuvRange;
+        // Real profile-0 VP9 key-frame prefix; the fifth byte encodes
+        // the matrix and range before frame dimensions.
+        std::array vp9_prefix{std::byte{0x82},std::byte{0x49},std::byte{0x83},std::byte{0x42},std::byte{0x40}};
+        auto declared=media::parse_vp9_color_header(vp9_prefix);
+        require(declared.matrix==VideoYuvMatrix::bt709&&declared.range==VideoYuvRange::limited,
+            "VP9 BT.709 limited header");
+        vp9_prefix[4]=std::byte{0x50};
+        declared=media::parse_vp9_color_header(vp9_prefix);
+        require(declared.matrix==VideoYuvMatrix::bt709&&declared.range==VideoYuvRange::full,
+            "VP9 BT.709 full header");
+        vp9_prefix[4]=std::byte{0x20};
+        require(media::parse_vp9_color_header(vp9_prefix).matrix==VideoYuvMatrix::bt601,"VP9 BT.601 header");
+        vp9_prefix[4]=std::byte{0};
+        require(!media::parse_vp9_color_header(vp9_prefix).matrix,"VP9 unspecified matrix fallback");
+        reject([&]{static_cast<void>(media::parse_vp9_color_header(std::span(vp9_prefix).first(4)));});
+        vp9_prefix[4]=std::byte{0xe0};
+        reject([&]{static_cast<void>(media::parse_vp9_color_header(vp9_prefix));});
+        vp9_prefix[4]=std::byte{0x40};
+        vp9_prefix[0]=std::byte{0x86};
+        reject([&]{static_cast<void>(media::parse_vp9_color_header(vp9_prefix));});
+        vp9_prefix[0]=std::byte{0xa2};
+        reject([&]{static_cast<void>(media::parse_vp9_color_header(vp9_prefix));});
+        vp9_prefix[0]=std::byte{0x82};vp9_prefix[3]=std::byte{0};
+        reject([&]{static_cast<void>(media::parse_vp9_color_header(vp9_prefix));});
         constexpr media::VideoYuvColor limited601{VideoYuvMatrix::bt601,VideoYuvRange::limited};
         constexpr media::VideoYuvColor limited709{VideoYuvMatrix::bt709,VideoYuvRange::limited};
         constexpr media::VideoYuvColor full601{VideoYuvMatrix::bt601,VideoYuvRange::full};
