@@ -135,7 +135,8 @@ int run(const std::vector<fs::path>& args) {
         };
         const auto print_audio=[](const media::AudioQuality& q){
             std::cout<<"{\"decoded_seconds\":"<<q.seconds<<",\"informative_fraction\":"<<q.informative_fraction
-                <<",\"rate\":"<<q.rate<<",\"channels\":"<<q.channels<<'}';
+                <<",\"rate\":"<<q.rate<<",\"channels\":"<<q.channels<<",\"pcm_rms\":"<<q.rms
+                <<",\"pcm_peak\":"<<q.peak<<",\"pcm_clipped_fraction\":"<<q.clipped_fraction<<'}';
         };
         if(args[0]=="image-quality-appcontainer"){
             media::PixelQuality quality;unsigned w{},h{};
@@ -211,7 +212,7 @@ int run(const std::vector<fs::path>& args) {
         std::size_t work{};
         for(std::size_t i=0;i<entries.size();++i)for(std::size_t j=i+1;j<entries.size();++j){
             const auto n=entries[i].observation.frames.size(),m=entries[j].observation.frames.size();
-            const auto charge=std::min<std::size_t>(64,n)*m+16*std::min(n,m);
+            const auto charge=std::min<std::size_t>(64,n)*m+std::min<std::size_t>(64,m)*n+16*std::min(n,m);
             if(charge>20000000-work)throw std::runtime_error("Audio library matching work budget exceeded");
             work+=charge;
             const auto match=media::compare_audio(entries[i].observation,entries[j].observation);
