@@ -489,7 +489,10 @@ int run(const std::vector<fs::path>& args) {
             <<",\"alternative_matched\":"<<result.alternative_matched
             <<",\"alternative_coverage_ratio\":"<<result.alternative_coverage_ratio
             <<",\"geometry_approximate\":"<<(result.geometry_approximate?"true":"false")<<",\"geometry_incomplete\":"<<(result.geometry_incomplete?"true":"false")
-            <<",\"geometry_checks\":"<<result.geometry_checks<<",\"geometry_postings\":"<<result.geometry_postings
+            <<",\"geometry_checks\":"<<result.geometry_checks
+            <<",\"geometry_seed_checks\":"<<result.geometry_seed_checks
+            <<",\"geometry_shortlist_pruned\":"<<result.geometry_shortlist_pruned
+            <<",\"geometry_skipped_full_coverage\":"<<(result.geometry_skipped_full_coverage?"true":"false")<<",\"geometry_postings\":"<<result.geometry_postings
             <<",\"source_native_geometry_samples\":"<<result.source_native_geometry_samples<<",\"target_native_geometry_samples\":"<<result.target_native_geometry_samples
             <<",\"source_verified_coverage\":"<<result.source_verified_coverage
             <<",\"target_verified_coverage\":"<<result.target_verified_coverage<<",\"source_interval_coverage\":"<<result.source_interval_coverage

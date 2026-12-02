@@ -167,6 +167,7 @@ def main():
         # Save raw results before assertions, including incorrect positive matches.
         dest=base/(left.stem+"--"+right.stem+".json")
         dest.write_text(json.dumps(result,indent=2,allow_nan=False),encoding="utf-8")
+        report.setdefault("raw_edit_results",{})[left.stem+"--"+right.stem]=result
         require(old==(digest(left),digest(right)),"Source media modified")
         return result
     targets={}

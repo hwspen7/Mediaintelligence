@@ -238,6 +238,15 @@ int main(){
             "Noncentral translation independent warp evidence");
         const media::edit_geometry::H singular{0,0,0,0,0,0,0,0,1};
         require(!media::edit_geometry::verify_warp(left.samples[5].detail,warped_detail,singular).verified,"Degenerate warp rejected");
+        // Unit-rate evidence on both sides forbids an artificial hard-cut warp.
+        media::EditReview cut_oracle;
+        std::vector<media::edit_detail::Anchor> cut_anchors;
+        for(unsigned j=0;j<4;++j)cut_anchors.push_back({j,j,media::EditSpatial::full,1.});
+        for(unsigned j=4;j<8;++j)cut_anchors.push_back({40+j,j,media::EditSpatial::full,1.});
+        media::edit_detail::optimize(left,left,cut_anchors,cut_oracle,100000,{});
+        require(cut_oracle.segments.size()==2,"Hard cut versus sustained rate");
+        require(edit.geometry_skipped_full_coverage&&std::all_of(edit.segments.begin(),edit.segments.end(),
+            [](const auto& segment){return segment.spatial==media::EditSpatial::full;}),"Whole-frame evidence precedence");
         const auto rotation=media::review_edits(left,rotated);
         require(!rotation.incomplete&&rotation.target_verified_coverage==1.&&rotation.segments.size()==1&&
             rotation.segments[0].spatial==media::EditSpatial::rotate90,"Joint spatial and temporal rotation");

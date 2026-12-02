@@ -292,3 +292,8 @@ The native preview schedules candidates from independent rank, local descriptor 
 ### Isolated geometric feature packet v11
 
 A separate streaming mode extracts up to 48 multi-scale local descriptors from a 96x96 visible-area RGB grid. The controller validates packet stride, count, normalized coordinates, descriptor energy, padding, timestamps and identity. Complex review and edit-key streaming request this mode; library verification lazily enriches non-full candidates and validates RGB/timestamp parity. Ordinary quality and video packets keep the original stride. This improves localization beyond 32x32, but is not full native-resolution keypoint analysis or an independent recall result. Worker and controller must be rebuilt together.
+
+
+### Direct registration and bounded spatial selection
+
+Whole-frame coverage is prioritized over restricted-region evidence. Geometry bypass is explicitly reported, not exhaustive geometric search. For unresolved clips the engine evaluates bounded direct similarity seeds, ranks the top twelve source proposals per target, then refines similarity, affine and projective maps with common-footprint bidirectional validation. Geometry seed work and shortlist pruning are reported separately from expensive checks. Unit-cadence flanks prevent a hard edit being absorbed into an artificial speed jump. Failed encoded tests now preserve raw pair results inside the qualification JSON. Independent accuracy remains required.

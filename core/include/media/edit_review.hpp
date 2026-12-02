@@ -3,6 +3,7 @@
 #include "media/video_spatial_registration.hpp"
 #include <tuple>
 #include <map>
+#include <set>
 #include <numeric>
 #include <unordered_map>
 namespace media {
@@ -26,7 +27,8 @@ struct EditReview {
     std::size_t alternative_matched{};
     double alternative_coverage_ratio{};
     std::size_t retrieval_work{},anchors{},geometry_checks{},geometry_postings{};
-    bool geometry_approximate{},geometry_incomplete{};
+    bool geometry_approximate{},geometry_incomplete{},geometry_skipped_full_coverage{};
+    std::size_t geometry_seed_checks{},geometry_shortlist_pruned{};
     std::size_t source_native_geometry_samples{},target_native_geometry_samples{};
 };
 namespace edit_detail {
@@ -50,6 +52,21 @@ inline double rgb_score(const VisualGrid& a,const VisualGrid& b,EditSpatial mode
 }
 inline DetailEvidence fine(const ImageDetail& a,const ImageDetail& b,EditSpatial mode){
     if(mode<=EditSpatial::rotate270)return compare_detail(a,b,static_cast<unsigned>(mode));
+    if(mode==EditSpatial::interior){
+        double error{},aa{},bb{},ab{};
+        for(unsigned y=4;y<28;++y)for(unsigned x=4;x<28;++x){
+            const auto k=y*32+x;const auto delta=static_cast<double>(a.luma[k])-b.luma[k];error+=delta*delta;
+            const auto add=[&](unsigned q){
+                const auto da=static_cast<double>(a.luma[q])-a.luma[k],db=static_cast<double>(b.luma[q])-b.luma[k];
+                aa+=da*da;bb+=db*db;ab+=da*db;
+            };
+            if(x<27)add(k+1);
+            if(y<27)add(k+32);
+        }
+        const bool informative=aa>=.1&&bb>=.1;
+        return {std::clamp(1-std::sqrt(error/576),0.,1.),
+            informative?std::clamp(ab/std::sqrt(aa*bb),-1.,1.):0.,informative};
+    }
     // Compare at the smaller observable spatial scale. No fabricated detail.
     const auto normalize=[](const ImageDetail& src,bool crop){
         ImageDetail out;
@@ -183,6 +200,26 @@ inline void optimize(const VideoObservation& a,const VideoObservation& b,std::ve
     out.anchors=anchors.size();
     std::vector<std::vector<std::size_t>> rows(m),cols(n);
     for(std::size_t k=0;k<anchors.size();++k){rows[anchors[k].j].push_back(k);cols[anchors[k].i].push_back(k);}
+    // Independently verified unit-cadence flanks distinguish a hard edit
+    // from a sustained rate change. Edges are defined before optimization.
+    const auto has_anchor=[&](std::size_t i,std::size_t j,EditSpatial mode){
+        if(i>=n||j>=m)return false;
+        const auto key=std::pair{i,mode};
+        const auto& ids=rows[j];
+        const auto it=std::lower_bound(ids.begin(),ids.end(),key,[&](std::size_t id,const auto& value){
+            return std::pair{anchors[id].i,anchors[id].mode}<value;
+        });
+        return it!=ids.end()&&anchors[*it].i==i&&anchors[*it].mode==mode;
+    };
+    const auto unit_flank=[&](const Anchor& x,bool before,bool reverse){
+        for(std::size_t k=1;k<=2;++k){
+            const bool subtract_source=before!=reverse;
+            if((before&&x.j<k)||(subtract_source&&x.i<k))return false;
+            const auto i=subtract_source?x.i-k:x.i+k,j=before?x.j-k:x.j+k;
+            if(!has_anchor(i,j,x.mode))return false;
+        }
+        return true;
+    };
     std::vector<std::array<State,16>> states(anchors.size());
     const auto slot=[&](std::size_t k)->State&{return states[k/16][k%16];};
     const auto charge=[&](){if(out.transition_checks>=transition_budget){out.incomplete=true;return false;}++out.transition_checks;return true;};
@@ -210,6 +247,7 @@ inline void optimize(const VideoObservation& a,const VideoObservation& b,std::ve
                     if(x.mode!=y.mode||y.j>=x.j||(reverse?y.i<=x.i:y.i>=x.i))return;
                     const auto di=reverse?y.i-x.i:x.i-y.i,dj=x.j-y.j;
                     if(!((di==1&&dj<=edit_max_step)||(dj==1&&di<=edit_max_step)||(di<=edit_max_joint_step&&dj<=edit_max_joint_step)))return;
+                    if((di>4*dj||dj>4*di)&&unit_flank(y,true,reverse)&&unit_flank(x,false,reverse))return;
                     const bool motion=compare_grids(a.samples[y.i].frame.grid,a.samples[x.i].frame.grid)<.995&&
                                       compare_grids(b.samples[y.j].frame.grid,b.samples[x.j].frame.grid)<.995;
                     for(unsigned s=0;s<8;++s){
@@ -295,49 +333,87 @@ inline void geometry_anchors(const VideoObservation& a,const VideoObservation& b
     // Protect memory and CPU independently from the ordinary anchor budget.
     const auto fail=[&](){out.geometry_incomplete=true;out.incomplete=true;};
     if(out.incomplete){out.geometry_incomplete=true;return;}
+    if(!geometry_budget){fail();return;}
     const auto posting_limit=std::min<std::size_t>(2097152,pair_budget*16);
+    const bool dense=a.samples.size()<=16384/b.samples.size();
     GeoIndex index;
-    if(!index_source(a,index,posting_limit,stop)){fail();return;}
-    out.geometry_postings=index.posting_count;
-    std::map<std::pair<std::size_t,std::size_t>,bool> known;
-    for(const auto& x:anchors)known[{x.i,x.j}]=true;
+    if(!dense){
+        if(!index_source(a,index,posting_limit,stop)){fail();return;}
+        out.geometry_postings=index.posting_count;
+    }
+    std::set<std::pair<std::size_t,std::size_t>> known;
+    for(const auto& x:anchors)known.emplace(x.i,x.j);
     const auto limit=std::min(geometry_budget,pair_budget/8);
+    const auto seed_limit=std::min<std::size_t>(16384,pair_budget/8);
     std::size_t work{};
+    struct Hypothesis {
+        std::size_t i{};
+        std::vector<DirectFit> seeds;
+    };
     for(std::size_t j=0;j<b.samples.size();++j){
         if(stop.stop_requested())throw Cancelled{};
         if(!b.samples[j].has_detail)continue;
-        auto fb=features(b.samples[j],stop);
-        std::map<std::size_t,GeoVote> votes;
-        const auto visit=[&](std::uint32_t key,unsigned id,bool tile){
-            const auto it=index.postings.find(key);if(it==index.postings.end())return true;
-            for(auto i:it->second){
-                if(++work>pair_budget*32)return false;
-                if(known.contains({i,j}))continue;
-                auto& v=votes[i];
-                if(tile)v.tiles|=1u<<id;
-                else v.points|=std::uint64_t{1}<<(id%64);
+        const auto fb=features(b.samples[j],stop);
+        std::vector<std::pair<std::size_t,unsigned>> proposed;
+        if(dense){
+            for(std::size_t i=0;i<a.samples.size();++i)
+                if(a.samples[i].has_detail&&!known.contains({i,j}))proposed.emplace_back(i,0);
+        }else{
+            std::map<std::size_t,GeoVote> votes;
+            const auto visit=[&](std::uint32_t key,unsigned id,bool tile){
+                const auto it=index.postings.find(key);if(it==index.postings.end())return true;
+                for(auto i:it->second){
+                    if(++work>pair_budget*32)return false;
+                    if(known.contains({i,j}))continue;
+                    auto& v=votes[i];
+                    if(tile)v.tiles|=1u<<id;
+                    else v.points|=std::uint64_t{1}<<(id%64);
+                }
+                return true;
+            };
+            for(unsigned t=0;t<16;++t)if(auto key=tile_key(b.samples[j].detail,t))
+                if(!visit(*key,t,true)){fail();return;}
+            for(std::size_t k=0;k<fb.points.size();++k)for(auto key:local_keys(fb.points[k]))
+                if(!visit(key,static_cast<unsigned>(k),false)){fail();return;}
+            for(const auto& [i,v]:votes)
+                if(std::popcount(v.tiles)>=3||std::popcount(v.points)>=2)
+                    proposed.emplace_back(i,static_cast<unsigned>(std::popcount(v.tiles)+2*std::popcount(v.points)));
+            std::sort(proposed.begin(),proposed.end(),[](const auto& x,const auto& y){
+                return x.second!=y.second?x.second>y.second:x.first<y.first;
+            });
+            // Declared approximate retrieval width, not budget exhaustion.
+            if(proposed.size()>128){out.geometry_shortlist_pruned+=proposed.size()-128;proposed.resize(128);}
+        }
+        std::vector<Hypothesis> ranked;
+        for(const auto& proposal:proposed){
+            const auto i=proposal.first;
+            if(out.geometry_seed_checks>=seed_limit){fail();return;}
+            ++out.geometry_seed_checks;
+            const auto& x=a.samples[i];const auto& y=b.samples[j];
+            // Identity/overlay uses the original unsmoothed validator.
+            const auto overlay=verify_warp(x.detail,y.detail,identity);
+            if(overlay.verified){
+                if(anchors.size()>=edit_anchor_limit){fail();return;}
+                anchors.push_back({i,j,EditSpatial::robust_overlay,overlay.score,identity});continue;
             }
-            return true;
-        };
-        for(unsigned t=0;t<16;++t)if(auto key=tile_key(b.samples[j].detail,t))
-            if(!visit(*key,t,true)){fail();return;}
-        for(std::size_t k=0;k<fb.points.size();++k)for(auto key:local_keys(fb.points[k]))
-            if(!visit(key,static_cast<unsigned>(k),false)){fail();return;}
-        // Check promising hypotheses first without silently discarding a
-        // lower-ranked candidate when the explicit verification cap is hit.
-        std::vector<std::pair<std::size_t,GeoVote>> ordered(votes.begin(),votes.end());
-        std::sort(ordered.begin(),ordered.end(),[](const auto& x,const auto& y){
-            const auto strength=[](const auto& v){return std::popcount(v.tiles)+2*std::popcount(v.points);};
-            const auto l=strength(x.second),r=strength(y.second);
-            return l!=r?l>r:x.first<y.first;
+            auto seeds=direct_seeds(x.detail,y.detail,stop);
+            if(!seeds.empty())ranked.push_back({i,std::move(seeds)});
+        }
+        std::sort(ranked.begin(),ranked.end(),[](const auto& x,const auto& y){
+            const auto a_loss=x.seeds.front().loss,b_loss=y.seeds.front().loss;
+            return a_loss!=b_loss?a_loss<b_loss:x.i<y.i;
         });
-        for(const auto& [i,v]:ordered){
-            const bool overlay=std::popcount(v.tiles)>=3,geometry=std::popcount(v.points)>=2;
-            if(!overlay&&!geometry)continue;
+        if(ranked.size()>12){out.geometry_shortlist_pruned+=ranked.size()-12;ranked.resize(12);}
+        for(const auto& candidate:ranked){
             if(out.geometry_checks>=limit||anchors.size()>=edit_anchor_limit){fail();return;}
             ++out.geometry_checks;
-            const auto match=verify_pair(a.samples[i],b.samples[j],index.local[i],fb,overlay,geometry,stop);
-            if(match)anchors.push_back({i,j,static_cast<EditSpatial>(match->mode),match->score,match->transform});
+            const auto& x=a.samples[candidate.i];const auto& y=b.samples[j];
+            auto match=direct_register(x.detail,y.detail,candidate.seeds,stop);
+            if(!match){
+                const auto fa=dense?features(x,stop):index.local[candidate.i];
+                match=verify_pair(x,y,fa,fb,false,true,stop);
+            }
+            if(match)anchors.push_back({candidate.i,j,static_cast<EditSpatial>(match->mode),match->score,match->transform});
         }
     }
 }
@@ -353,6 +429,7 @@ inline EditReview review_edits(const VideoObservation& a,const VideoObservation&
     const bool dense=n<=16384/m&&n*m<=pair_budget/7;
     out.approximate_retrieval=!dense;
     std::vector<Anchor> anchors;
+    std::set<std::pair<std::size_t,std::size_t>> full_matches;
     for(unsigned mode_index=0;mode_index<7&&!out.incomplete;++mode_index){
         const auto mode=static_cast<EditSpatial>(mode_index);
         const auto check=[&](std::size_t i,std::size_t j){
@@ -361,15 +438,17 @@ inline EditReview review_edits(const VideoObservation& a,const VideoObservation&
             ++out.pair_checks;
             const auto& x=a.samples[i];const auto& y=b.samples[j];
             if(!x.has_detail||!y.has_detail)return;
+            if(mode!=EditSpatial::full&&full_matches.contains({i,j}))return;
             const auto coarse=rgb_score(x.frame.grid,y.frame.grid,mode);
             if(coarse<.97)return;
             const auto d=fine(x.detail,y.detail,mode);
             if(d.informative&&d.luma_similarity>=.94&&d.gradient_cosine>=.85){
                 if(anchors.size()>=edit_anchor_limit){out.incomplete=true;return;}
                 anchors.push_back({i,j,mode,(coarse+d.luma_similarity)*.5});
+                if(mode==EditSpatial::full)full_matches.emplace(i,j);
             }
         };
-        if(dense){
+        if(dense||(mode==EditSpatial::full&&n<=pair_budget/7/m)){
             for(std::size_t j=0;j<m&&!out.incomplete;++j)for(std::size_t i=0;i<n&&!out.incomplete;++i)check(i,j);
             continue;
         }
@@ -394,9 +473,46 @@ inline EditReview review_edits(const VideoObservation& a,const VideoObservation&
             }
         }
     }
-    geometry_anchors(a,b,anchors,out,pair_budget,stop,geometry_budget);
     std::vector<Anchor> selected;
-    optimize(a,b,anchors,out,transition_budget,stop,&selected);
+    // Prefer independently verified whole-frame evidence to masked or warped
+    // subregions when it already covers every target anchor. Explicitly
+    // record that geometric alternatives were not exhaustively searched.
+    std::vector<Anchor> whole;
+    for(const auto& x:anchors)if(x.mode<=EditSpatial::rotate270)whole.push_back(x);
+    bool solved=false;
+    if(!out.incomplete&&whole.size()>=m){
+        EditReview preliminary;
+        optimize(a,b,whole,preliminary,transition_budget/3,stop,&selected);
+        out.transition_checks=preliminary.transition_checks;
+        if(!preliminary.incomplete&&preliminary.target_verified_coverage==1.){
+            anchors=std::move(whole);
+            out.segments=std::move(preliminary.segments);
+            out.anchors=preliminary.anchors;out.candidates=preliminary.candidates;
+            out.source_verified_coverage=preliminary.source_verified_coverage;
+            out.target_verified_coverage=preliminary.target_verified_coverage;
+            out.source_interval_coverage=preliminary.source_interval_coverage;
+            out.target_interval_coverage=preliminary.target_interval_coverage;
+            out.ambiguous=preliminary.ambiguous;
+            out.geometry_skipped_full_coverage=true;out.geometry_approximate=true;
+            out.source_native_geometry_samples=static_cast<std::size_t>(std::count_if(a.samples.begin(),a.samples.end(),[](const auto& s){return s.geometry.has_value();}));
+            out.target_native_geometry_samples=static_cast<std::size_t>(std::count_if(b.samples.begin(),b.samples.end(),[](const auto& s){return s.geometry.has_value();}));
+            solved=true;
+        }else selected.clear();
+    }
+    if(!solved){
+        geometry_anchors(a,b,anchors,out,pair_budget,stop,geometry_budget);
+        EditReview optimized;
+        optimize(a,b,anchors,optimized,transition_budget-out.transition_checks,stop,&selected);
+        out.transition_checks+=optimized.transition_checks;
+        out.incomplete=out.incomplete||optimized.incomplete;
+        out.segments=std::move(optimized.segments);
+        out.anchors=optimized.anchors;out.candidates=optimized.candidates;
+        out.source_verified_coverage=optimized.source_verified_coverage;
+        out.target_verified_coverage=optimized.target_verified_coverage;
+        out.source_interval_coverage=optimized.source_interval_coverage;
+        out.target_interval_coverage=optimized.target_interval_coverage;
+        out.ambiguous=optimized.ambiguous;
+    }
     // Verify near-equivalent source alternatives against the same target positions.
     // A different spatial label on the same source instant is not an alternative source.
     if(!out.incomplete&&!selected.empty()){

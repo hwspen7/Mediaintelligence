@@ -397,7 +397,10 @@ void print_edit(const media::EditReview& v,unsigned source_period,unsigned targe
         <<",\"source_period_ms\":"<<source_period<<",\"target_period_ms\":"<<target_period
         <<",\"source_verified_coverage\":"<<v.source_verified_coverage<<",\"target_verified_coverage\":"<<v.target_verified_coverage
         <<",\"pair_checks\":"<<v.pair_checks<<",\"transition_checks\":"<<v.transition_checks
-        <<",\"geometry_checks\":"<<v.geometry_checks<<",\"source_native_geometry_samples\":"<<v.source_native_geometry_samples
+        <<",\"geometry_checks\":"<<v.geometry_checks
+            <<",\"geometry_seed_checks\":"<<v.geometry_seed_checks
+            <<",\"geometry_shortlist_pruned\":"<<v.geometry_shortlist_pruned
+            <<",\"geometry_skipped_full_coverage\":"<<(v.geometry_skipped_full_coverage?"true":"false")<<",\"source_native_geometry_samples\":"<<v.source_native_geometry_samples
         <<",\"target_native_geometry_samples\":"<<v.target_native_geometry_samples<<",\"segments\":[";
     bool first=true;
     for(const auto& s:v.segments){
@@ -942,7 +945,7 @@ int wmain(int argc,wchar_t** argv){
                         variable_cells+=refined.checked_cells;variable_alignment_work+=refined.alignment_work;
                         if(refined.band_limited)++variable_deferred;
                         const auto new_coverage=left_short?refined.review.left_coverage:refined.review.right_coverage;
-                        if(!refined.review.segments.empty()&&new_coverage>prior_coverage+.02){
+                        if((!refined.review.segments.empty()&&new_coverage>prior_coverage+.02)||short_count<4){
                             if(left_short){short_a=std::move(dense);left=&*short_a;}
                             else{short_b=std::move(dense);right=&*short_b;}
                             review=std::move(refined.review);variable_only=true;++adaptive_cross_rate_count;
