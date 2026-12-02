@@ -173,6 +173,59 @@ def compare(a,b):
         "verified_containment":bool(verified),"whole_image_equivalence_proven":False,
         "review_only":True,"mutation_authorized":False}
 
+def feature_keys(d):
+    # Deterministic independent descriptor projections. Only candidate
+    # generation; quantization collisions never create a verified edge.
+    rng=np.random.default_rng(6401)
+    projection=rng.normal(size=(128,48)).astype(np.float32)
+    bits=(d@projection)>0
+    result=set()
+    for band in range(4):
+        values=bits[:,band*12:(band+1)*12]@(1<<np.arange(12))
+        result.update((band*4096+int(v)) for v in values)
+    return result
+
+def build_precision_index(db,root,max_postings=2_000_000,max_pairs=10000):
+    require(1<=max_postings<=10_000_000 and 1<=max_pairs<=100000,"Precision index policy")
+    db.executescript("""
+    CREATE TABLE image_precision_posting(key INTEGER,id INTEGER,PRIMARY KEY(key,id));
+    CREATE TABLE image_precision_candidate(a INTEGER,b INTEGER,PRIMARY KEY(a,b),CHECK(a<b));
+    CREATE TABLE image_precision_edge(a INTEGER,b INTEGER,evidence TEXT NOT NULL,PRIMARY KEY(a,b),CHECK(a<b));
+    """)
+    count=0;postings=0;skipped=0
+    for i,path,sha in db.execute("SELECT id,path,sha FROM file WHERE media='image' ORDER BY id"):
+        source=(root/path).resolve(strict=True)
+        require(source.is_relative_to(root) and digest(source)==sha,"Precision image identity")
+        # Explicit format scope; unsupported images remain in native index.
+        if source.suffix.lower() not in (".png",".jpg",".jpeg",".bmp",".tif",".tiff",".webp"):
+            skipped+=1;continue
+        x=read_image(source);_,d=features(x);keys=feature_keys(d)
+        require(digest(source)==sha,"Precision image changed")
+        postings+=len(keys);require(postings<=max_postings,"Regional posting budget")
+        db.executemany("INSERT INTO image_precision_posting VALUES(?,?)",((k,i) for k in sorted(keys)))
+        count+=1
+    db.execute("CREATE TEMP TABLE ip_key AS SELECT key,count(*) n FROM image_precision_posting GROUP BY key HAVING count(*)<=32")
+    work=db.execute("SELECT coalesce(sum(n*(n-1)/2),0) FROM ip_key").fetchone()[0]
+    require(work<=max_postings*16,"Regional join budget")
+    db.execute("""INSERT INTO image_precision_candidate
+        SELECT a.id,b.id FROM ip_key k JOIN image_precision_posting a ON a.key=k.key
+        JOIN image_precision_posting b ON b.key=k.key AND a.id<b.id
+        GROUP BY a.id,b.id HAVING count(*)>=12 LIMIT ?""",(max_pairs+1,))
+    candidates=db.execute("SELECT count(*) FROM image_precision_candidate").fetchone()[0]
+    require(candidates<=max_pairs,"Regional candidate budget")
+    verified=0
+    for a,b,lp,ls,rp,rs in db.execute("""SELECT c.a,c.b,l.path,l.sha,r.path,r.sha
+        FROM image_precision_candidate c JOIN file l ON l.id=c.a JOIN file r ON r.id=c.b ORDER BY c.a,c.b"""):
+        left=(root/lp).resolve(strict=True);right=(root/rp).resolve(strict=True)
+        require(left.is_relative_to(root) and right.is_relative_to(root) and digest(left)==ls and digest(right)==rs,"Precision pair identity")
+        ev=compare(read_image(left),read_image(right))
+        require(digest(left)==ls and digest(right)==rs,"Precision pair changed")
+        if ev["verified_containment"]:
+            db.execute("INSERT INTO image_precision_edge VALUES(?,?,?)",(a,b,json.dumps(ev,allow_nan=False)));verified+=1
+    db.commit()
+    return {"files":count,"skipped_formats":skipped,"postings":postings,"join_work":work,
+        "candidates":candidates,"verified_containment_pairs":verified,"approximate_retrieval":True,"group_authority":False}
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     for k in ("source","target","output"):p.add_argument("--"+k,type=Path,required=True)

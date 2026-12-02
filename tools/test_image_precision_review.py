@@ -1,7 +1,12 @@
 import unittest
+import sqlite3
+import tempfile
+from pathlib import Path
+from PIL import Image
+from quality_reference_review import digest
 import cv2
 import numpy as np
-from image_precision_review import compare,features,dense_registration
+from image_precision_review import compare,features,dense_registration,build_precision_index
 
 def texture(seed):
     rng=np.random.default_rng(seed)
@@ -29,6 +34,20 @@ class PrecisionTests(unittest.TestCase):
         e=dense_registration(a,b,np.eye(3))
         self.assertTrue(e["supported"],e)
         self.assertLess(e["after_mae"],e["before_mae"])
+    def test_regional_disk_candidates(self):
+        a=texture(9);b=a[190:490,290:650].copy()
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);db=sqlite3.connect(":memory:")
+            try:
+                db.execute("CREATE TABLE file(id INTEGER PRIMARY KEY,path TEXT,sha TEXT,media TEXT)")
+                for i,x in enumerate((a,b,texture(42)),1):
+                    path=root/f"{i}.png";Image.fromarray(x).save(path)
+                    db.execute("INSERT INTO file VALUES(?,?,?,'image')",(i,path.name,digest(path)))
+                result=build_precision_index(db,root)
+                self.assertEqual(result["files"],3)
+                self.assertIsNotNone(db.execute("SELECT 1 FROM image_precision_edge WHERE a=1 AND b=2").fetchone())
+                self.assertIsNone(db.execute("SELECT 1 FROM image_precision_edge WHERE a=1 AND b=3").fetchone())
+            finally:db.close()
     def test_blank_and_repeat(self):
         a=np.zeros((128,128,3),np.uint8);self.assertEqual(len(features(a)[0]),0)
         self.assertFalse(compare(a,a)["verified_containment"])

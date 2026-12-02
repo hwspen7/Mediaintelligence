@@ -220,6 +220,7 @@ def main():
     p.add_argument("--max-candidates",type=int,default=2000000)
     p.add_argument("--max-edit-postings",type=int,default=20000000)
     p.add_argument("--max-edit-join-work",type=int,default=100000000)
+    p.add_argument("--trusted-image-precision",action="store_true",help="Opt-in trusted RGB image corpus; regional containment evidence only")
     a=p.parse_args()
     for name in ("cli","review","image_worker","video_worker","workspace","library","model"):
         setattr(a,name,getattr(a,name).resolve(strict=True))
@@ -285,6 +286,10 @@ def main():
                     with db:
                         ingest(db,report,expected,a.library,i,j,a.block,sparse)
                         db.execute("INSERT INTO tile VALUES(?,?)",(i,j))
+        precision=None
+        if a.trusted_image_precision:
+            from image_precision_review import build_precision_index
+            precision=build_precision_index(db,a.library,max_pairs=min(a.max_candidates,10000))
         # Verify the full namespace again, with the same native inventory.
         observed=0
         db.execute("CREATE TEMP TABLE observed(path TEXT PRIMARY KEY)")
@@ -302,6 +307,7 @@ def main():
                 "edges":db.execute("SELECT count(*) FROM edge").fetchone()[0],
                 "adaptive_cadence_unavailable":adaptive_cadence_unavailable,
                 "adaptive_cross_rate_count":adaptive_cross_rate_count}
+        result["image_precision"]=precision
         edit=db.execute("SELECT value FROM metadata WHERE key='edit_retrieval'").fetchone()
         result["edit_retrieval"]=json.loads(edit[0]) if edit else None
         db.execute("UPDATE metadata SET value='complete' WHERE key='status'")
