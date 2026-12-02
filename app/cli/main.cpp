@@ -7,6 +7,7 @@
 #include "media/video_intelligence.hpp"
 #include "media/video_review.hpp"
 #include "media/long_video_review.hpp"
+#include "media/variable_speed_review.hpp"
 #include <iomanip>
 #include <charconv>
 #include <iostream>
@@ -175,8 +176,9 @@ int run(const std::vector<fs::path>& args) {
                 throw std::runtime_error("Video identity changed during short review");
             a=dense_a;b=dense_b;
         }
-        const auto result=a.samples.size()*b.samples.size()>262144?
+        auto result=a.samples.size()*b.samples.size()>262144?
             media::review_long_video(a,b).review:media::review_video(a,b);
+        if(result.segments.empty())result=media::review_variable_speed(a,b).review;
         std::cout<<std::setprecision(17)<<"{\"period_ms\":"<<result.period_ms
             <<",\"left_samples\":"<<a.samples.size()<<",\"right_samples\":"<<b.samples.size()
             <<",\"left_coverage\":"<<result.left_coverage<<",\"right_coverage\":"<<result.right_coverage
