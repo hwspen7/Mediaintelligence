@@ -2,7 +2,7 @@ import tempfile
 from pathlib import Path
 import unittest
 import numpy as np
-from audio_enhancement import enhance,read_pcm,write_pcm24,digest
+from audio_enhancement import enhance,read_pcm,write_pcm24,digest,loudness_gain
 
 class EnhancementTests(unittest.TestCase):
     def test_denoise_and_hum(self):
@@ -33,4 +33,11 @@ class EnhancementTests(unittest.TestCase):
         with self.assertRaises(ValueError):enhance(x,rate,noise_interval=(0,.01))
         with self.assertRaises(ValueError):enhance(x,rate)
         with self.assertRaises(ValueError):enhance(x*float("nan"),rate,dc=True)
+    def test_loudness_gain_bound(self):
+        g,db=loudness_gain({"integrated_lufs":-28.,"true_peak_dbtp":-12.},-20.,-1.)
+        self.assertAlmostEqual(db,8.)
+        self.assertAlmostEqual(g,10**(.4))
+        _,db=loudness_gain({"integrated_lufs":-28.,"true_peak_dbtp":-3.},-20.,-1.)
+        self.assertAlmostEqual(db,1.9)
+        with self.assertRaises(ValueError):loudness_gain({"integrated_lufs":None,"true_peak_dbtp":None},-20.,-1.)
 if __name__=="__main__":unittest.main()

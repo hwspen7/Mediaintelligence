@@ -118,6 +118,41 @@ def write_pcm24(path,x,rate):
         with wave.open(stream,"wb") as f:
             f.setnchannels(x.shape[1]);f.setsampwidth(3);f.setframerate(rate);f.writeframes(b.tobytes())
 
+def loudness_gain(measured,target_lufs,ceiling_dbtp):
+    require(math.isfinite(target_lufs) and -36<=target_lufs<=-12 and
+        math.isfinite(ceiling_dbtp) and -6<=ceiling_dbtp<=-1,"Loudness target policy")
+    lu=measured["integrated_lufs"];tp=measured["true_peak_dbtp"]
+    require(lu is not None and tp is not None and math.isfinite(lu) and math.isfinite(tp),"Silent or unmeasurable audio")
+    requested=target_lufs-lu
+    # Leave margin for quantization and independent meter rounding.
+    gain_db=min(requested,ceiling_dbtp-tp-.1,12.)
+    require(gain_db>=-60,"Excessive attenuation")
+    return 10**(gain_db/20),gain_db
+
+def normalize_loudness(x,rate,ffmpeg,target_lufs,ceiling_dbtp):
+    from tempfile import TemporaryDirectory
+    from audio_reference_quality import loudness
+    x=geometry(x,rate);ffmpeg=ffmpeg.resolve(strict=True);identity=digest(ffmpeg)
+    require(np.max(np.abs(x))<=.99900001,"PCM staging peak")
+    with TemporaryDirectory() as tmp:
+        root=Path(tmp);before=root/"before.wav";after=root/"after.wav"
+        write_pcm24(before,x,rate)
+        measured=loudness(ffmpeg,before,120)
+        gain,gain_db=loudness_gain(measured,target_lufs,ceiling_dbtp)
+        # Conservative sample-domain ceiling in addition to measured true peak.
+        peak=float(np.max(np.abs(x)))
+        if peak*gain>.999:gain=.999/peak;gain_db=20*math.log10(gain)
+        y=x*gain
+        write_pcm24(after,y,rate)
+        result=loudness(ffmpeg,after,120)
+        require(result["true_peak_dbtp"] is not None and result["true_peak_dbtp"]<=ceiling_dbtp+.02,
+            "Independent true peak ceiling not satisfied")
+        require(digest(ffmpeg)==identity,"Loudness decoder changed")
+        reached=result["integrated_lufs"] is not None and abs(result["integrated_lufs"]-target_lufs)<=.5
+    return y,{"measurement_before":measured,"measurement_after":result,"target_lufs":target_lufs,
+        "ceiling_dbtp":ceiling_dbtp,"gain_db":gain_db,"target_reached":reached,
+        "ffmpeg_sha256":identity,"method":"measured_linear_gain_no_dynamic_limiter"}
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     for k in ("source","output","report"):p.add_argument("--"+k,type=Path,required=True)
@@ -127,14 +162,29 @@ def main():
     p.add_argument("--harmonics",type=int,default=3);p.add_argument("--noise-interval",type=float,nargs=2)
     p.add_argument("--strength",type=float,default=1.);p.add_argument("--repair-short-clips",action="store_true")
     p.add_argument("--peak-db",type=float)
+    p.add_argument("--target-lufs",type=float);p.add_argument("--ceiling-dbtp",type=float,default=-1.)
+    p.add_argument("--ffmpeg",type=Path)
+    p.add_argument("--ffmpeg-sha256")
     a=p.parse_args()
     source=a.source.resolve(strict=True);output=a.output.absolute();report=a.report.absolute()
     require(output.suffix.lower()==".wav" and not output.exists() and not report.exists() and
         len({source,output.resolve(),report.resolve()})==3,"Output must be a distinct new WAV and report")
     before=digest(source);require(before==a.source_sha256,"Source digest mismatch")
     x,rate=read_pcm(source)
-    y,e=enhance(x,rate,dc=a.dc,hum=a.hum,harmonics=a.harmonics,noise_interval=a.noise_interval,
-        strength=a.strength,repair=a.repair_short_clips,peak_db=a.peak_db)
+    require(a.target_lufs is None or (a.peak_db is None and a.ffmpeg is not None and a.ffmpeg_sha256 and
+        digest(a.ffmpeg)==a.ffmpeg_sha256),"Loudness requires a digest-bound trusted FFmpeg and no competing peak target")
+    if any((a.dc,a.hum,a.noise_interval,a.repair_short_clips)) or a.peak_db is not None:
+        y,e=enhance(x,rate,dc=a.dc,hum=a.hum,harmonics=a.harmonics,noise_interval=a.noise_interval,
+            strength=a.strength,repair=a.repair_short_clips,peak_db=a.peak_db)
+    else:
+        require(a.target_lufs is not None,"Select explicit restoration operations")
+        y,e=enhance(x,rate,peak_db=-1.)
+        e["operations"]=["safe_staging_peak"]
+    if a.target_lufs is not None:
+        y,l=normalize_loudness(y,rate,a.ffmpeg,a.target_lufs,a.ceiling_dbtp)
+        require(digest(a.ffmpeg)==a.ffmpeg_sha256,"Loudness decoder changed")
+        e["loudness"]=l;e["operations"].append("measured_loudness_normalization")
+        e["after"]=diagnostics(y);e["true_peak_limited"]=True
     require(digest(source)==before,"Source changed")
     write_pcm24(output,y,rate)
     decoded,r=read_pcm(output);require(r==rate and decoded.shape==y.shape and np.max(np.abs(decoded-y))<=1/8388608,"PCM24 output parity")
