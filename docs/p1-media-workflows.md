@@ -2,7 +2,7 @@
 
 ## Continuous video decode
 
-Protocol v6 extends the existing isolated worker response with per-frame
+Protocol v8 extends the existing isolated worker response with per-frame
 color-path evidence. `observe_video_paged` now holds one decoder session,
 one inherited read-only file handle and one shared response mapping.
 Continuation pages are CRC/nonce checked by the controller, parsed against
@@ -10,29 +10,32 @@ the absolute sample ordinal and source identity, then acknowledged using
 two restricted auto-reset events. The worker cannot reuse the buffer until
 the controller acknowledges it. The existing single-response and explicit
 replay-page API remain for comparison. Rebuild both executables. A global
-deadline and Job Object apply to the entire session. The controller still
-collects a bounded timeline; this is not unlimited constant-memory video
-analysis. The standalone timeline cap remains 32768 samples.
+deadline and Job Object apply to the entire session. The page visitor can process one page at a time, and the summary and
+full-resolution quality commands use it. Compatibility review collectors
+still materialize a bounded timeline. The stream sample limit is 65536;
+review callers can request a smaller limit. The deadline and total read
+budget still bound supported duration.
 
 ## Variable-rate matching
 
-The new local alignment uses (1,k) and (k,1) transitions for k=1..4.
-It checks actual independent luminance/gradient evidence as well as RGB,
-and retains only five dynamic programming rows. Long timelines use a
-bounded duration-ratio corridor, which can miss off-corridor offsets.
-The fixed-rate path remains authoritative for existing full-copy edges;
-the variable-rate path can improve partial review when it recovers more
-samples. Explicit command: `video-variable-review-appcontainer`.
-No arbitrary-rate, continuous speed ramp, or exhaustive recall guarantee.
+The sparse local alignment eliminates impossible RGB pairs with a
+16-component Jensen lower bound. It uses sorted projection postings,
+independent luminance/gradient checks, and monotone steps (1,k)/(k,1)
+for k=1..16 plus short simultaneous omissions. No global-duration
+corridor is required. Seventeen sparse DP rows are retained. Work
+exhaustion is explicit in CLI and tiled evidence; it is not a negative
+classification. The existing full-copy oracle remains authoritative.
+The new path returns one best partial segment, not an arbitrary-rate
+or multi-edit completeness guarantee.
 
 ## P010 / HDR
 
 The worker requests P010 for declared HEVC Main10 or PQ/HLG metadata. It
 validates little-endian 10-bit plane layout, range, pitch, aperture and
 matrix. SDR features are reduced to RGB8 only after bin aggregation.
-For declared BT.2020 HDR, the PQ or fixed-reference HLG transfer is
-followed by a deterministic linear BT.2020 to BT.709 and luminance
-compression proxy. The RGB8 feature is for similarity, not mastering
+For declared BT.2020 HDR, the PQ LUT or HLG common luminance-gain
+OOTF is applied per pixel before linear-light bin aggregation, followed
+by deterministic BT.2020 to BT.709 and luminance compression proxy. The RGB8 feature is for similarity, not mastering
 or HDR rendering. The `video-inspect[-appcontainer]` sample records
 `color_profile`: 0 legacy SDR8 path, 1 P010 SDR, 2 P010 PQ, 3 P010 HLG.
 Undeclared high bit depth, VP9 profile 2, Dolby Vision, HDR10+ metadata,
@@ -46,12 +49,17 @@ The existing isolated native worker accepts a separate audio request
 for RIFF WAV, MPEG audio and ISO BMFF (PCM, MP3 and AAC allowlist).
 Actual PCM16 is downmixed and resampled to 8 kHz with bounded box
 aggregation; 1024-point FFT with 512-hop, 32 band energies plus dominant
-spectral peak, followed by offset votes and temporally supported matches.
+spectral peak, followed by bidirectional peak postings, offset votes and temporally
+supported matches. Actual PCM RMS, peak and clipping are measured.
 No full audio samples are returned to the controller. Malformed payloads
 and duration mismatches fail closed. This is a custom fingerprint, not
 Chromaprint, and gain/offset fixtures do not establish general music
-identification accuracy. Audio-only review is bounded to 128 files,
-200000 fingerprint frames and a work budget. Video track failures are
+identification accuracy. The in-memory audio-only review is bounded to 128 files, 200000
+fingerprint frames and a work budget. The separate
+`tools/scale_audio_review.py` builds a disk-backed fingerprint and
+temporal two-peak postings store with native re-verification. It has
+explicit file/frame/posting/pair budgets; no large-corpus recall or
+incremental-resume performance is certified. Video track failures are
 reported unavailable/incomplete, not silently treated as absent tracks.
 Audio evidence never independently creates a full video duplicate edge.
 
@@ -66,12 +74,12 @@ worker SHA-256):
 
 The full decoded image quality command computes normalized luminance
 mean, variance, Laplacian and gradient energy, clipping, low-gradient
-high-pass noise and 8-pixel block-boundary ratio. The video quality command
-uses 32x32 sampled luminance, estimated whole-container bitrate and
-estimated sample duration; it is not per-stream bitrate or a full-resolution
-video quality assessment. The optional audio version also reports decoded
-duration, rate, channels and informative-frame ratio, not audio integrity
-against an independent expected track. All are review proxies rather than
+high-pass noise and 8-pixel block-boundary ratio. The video quality command requests full visible-frame luminance in the
+isolated worker at its sampling period and consumes 64-sample pages.
+The wire record validates ranges and sample counts. Bitrate and duration
+remain container-level estimates. Audio adds measured PCM RMS, peak,
+clipping, decoded duration, rate, channels and informative-frame ratio.
+This is not complete every-frame analysis or integrity against a known track. All are review proxies rather than
 calibrated perceptual quality ratings.
 Commands: `image-quality-appcontainer`, `video-quality-appcontainer`,
 `video-quality-with-audio-appcontainer`, `audio-quality-appcontainer`.
@@ -83,12 +91,14 @@ a trusted Qt 6.5+ MSVC SDK via CMAKE_PREFIX_PATH or Qt6_DIR. Build
 `media_desktop`. Provision Qt runtime DLLs/platform and SQLite plugins
 using the matching SDK. The Qt Widgets shell runs native commands without
 shell expansion, launches the sparse mixed-media workflow asynchronously,
-shows up to 5000 grouped review entries and binds each selected archive
-approval to current and reviewed file digests. It supports workspace/
-quarantine creation and individually approved undo. Retain the receipt
+pages grouped review entries and binds each selected archive approval to
+current and reviewed file digests. It supports workspace/quarantine creation,
+individually approved undo, isolated RGB pair thumbnails, quality queries,
+audio database review, and receipt status. Reopened reports must match the
+original library root. Retain the receipt
 history anchor independently. This is an initial working shell, not a
-fully polished desktop suite: paging the full GUI, previews, bulk rename,
-audio/quality tools, cross-volume GUI, recovery dashboard, accessibility
+fully polished desktop suite: full-resolution playback, bulk rename, interactive audio result browsing,
+cross-volume GUI, comprehensive recovery dashboard, accessibility
 and UI automation remain future work. `--smoke` checks startup only.
 
 ## Cross-volume archival
@@ -100,9 +110,12 @@ plan digest and explicit separate approvals. Sequence: plan, copy,
 relocate-preview, relocate. Copy is flushed and byte-verified first; the
 source then moves to a same-volume private quarantine using exact
 duplicate approval with the destination as keeper. Undo restores source
-and retains target. No automatic source deletion or blind replay. Native
-receipts and independently retained anchors are authoritative; an
-ambiguous completion must be reconciled before proceeding. The existing
+and retains target. No automatic source deletion or blind replay. Native receipts and independently retained anchors are authoritative.
+`operation-status` and `cross_volume_archive.py status` inspect state;
+`enroll-preview/enroll-pending` record an authenticated completed but
+unenrolled operation after explicit approval; `reconcile-tail` recovers
+an already-written history tail. None replays media mutations. Partial
+staging or claimed-only ambiguous receipts still require manual review. The existing
 plain-file NTFS metadata and ACL equality restrictions apply: special
 attributes, named streams, differing security descriptors and non-fixed
 volumes fail closed. No fully atomic cross-volume move or unrestricted
