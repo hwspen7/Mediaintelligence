@@ -122,6 +122,16 @@ int main(){
         const auto sparse=media::review_variable_speed(left,offset);
         require(!sparse.band_limited&&!sparse.review.segments.empty()&&sparse.review.segments.front().matched==offset.samples.size()&&
             sparse.review.segments.front().left_first==21,"Off-origin high-rate partial match");
+        media::VideoObservation reordered;reordered.period_ms=1000;
+        for(const auto start:{70u,10u})for(unsigned j=start;j<start+10;++j){
+            auto sample=left.samples[j];const auto t=static_cast<unsigned>(reordered.samples.size())*1000;
+            sample.frame.milliseconds=t;sample.actual_milliseconds=t;reordered.samples.push_back(sample);
+        }
+        const auto edits=media::review_variable_speed(left,reordered);
+        require(!edits.band_limited&&edits.review.segments.size()==2&&edits.review.right_coverage==1.&&
+            edits.review.segments[0].left_first==10&&edits.review.segments[0].right_first==10&&
+            edits.review.segments[1].left_first==70&&edits.review.segments[1].right_first==0,
+            "Reordered variable segments without double counting");
         for(auto& frame:right.samples)for(auto& v:frame.detail.luma)v=1-v;
         require(media::review_variable_speed(left,right).review.segments.empty(),"Variable detail rejection");
         std::cout<<"P1 P010, HDR transfer, spectral audio, image quality and variable speed regressions passed.\n";
