@@ -129,6 +129,7 @@ EmbeddingObservation observe_embedding(CpuEmbeddingModel& model,
         result.spatial=describe_image(view,stop);
         result.detail=describe_detail(view,stop);
         result.perceptual=perceptual_image(result.detail);
+        result.local=describe_local(view,stop);
         FingerprintCache cache(layout.cache/"embedding.sqlite",DatabaseOpenPolicy::trusted_shared);
         static_cast<void>(cache.set_database_page_limit(settings.database_pages));
         const auto observe=[&](CpuEmbeddingModel& selected,FeatureKey key,std::vector<float>& values,bool& hit){
