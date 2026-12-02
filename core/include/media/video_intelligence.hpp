@@ -1,7 +1,9 @@
 #pragma once
 #include "media/visual_features.hpp"
 #include "media/image_detail.hpp"
+#include "media/quality_analysis.hpp"
 #include <functional>
+#include <optional>
 namespace media {
 inline constexpr std::size_t video_sample_limit=2048; // per worker response
 inline constexpr unsigned video_timeline_limit=65536;
@@ -12,9 +14,10 @@ inline constexpr bool video_period_supported(unsigned period) noexcept {
 inline constexpr std::size_t video_detail_offset=16+visual_dimensions;
 inline constexpr std::size_t video_rgb_detail_offset=video_detail_offset+detail_side*detail_side;
 inline constexpr std::size_t video_color_offset=video_rgb_detail_offset+detail_side*detail_side*3;
-inline constexpr std::size_t video_sample_wire_bytes=video_color_offset+4;
+inline constexpr std::size_t video_quality_offset=video_color_offset+4;
+inline constexpr std::size_t video_sample_wire_bytes=video_quality_offset+40;
 // Versioned worker request: stale workers cannot silently produce the old wire shape.
-inline constexpr std::uint32_t video_wire_version=7;
+inline constexpr std::uint32_t video_wire_version=8;
 inline constexpr std::size_t video_request_bytes=36;
 struct VideoSample {
     FrameSignature frame; // nominal uniform sample grid
@@ -23,6 +26,7 @@ struct VideoSample {
     bool has_detail{};
     std::array<std::byte,detail_side*detail_side*3> rgb_detail{};
     unsigned color_profile{}; // 0 SDR8, 1 P010 SDR, 2 P010 PQ, 3 P010 HLG
+    std::optional<PixelQuality> pixel_quality;
 };
 struct VideoObservation {
     FileIdentity identity;
@@ -55,7 +59,7 @@ using VideoPageVisitor=std::function<void(std::span<const VideoSample>)>;
     const ArtifactExpectation& artifact,const std::filesystem::path& workspace,
     const std::filesystem::path& source,unsigned period_ms,unsigned total_budget,
     unsigned page_capacity,const VideoPageVisitor& visitor,
-    WorkerLimits limits={256*1024*1024,120000},std::stop_token stop={});
+    WorkerLimits limits={256*1024*1024,120000},std::stop_token stop={},bool full_quality=false);
 // Compatibility collector with explicit total memory budget.
 [[nodiscard]] VideoObservation observe_video_paged(const std::filesystem::path& worker,
     const ArtifactExpectation& artifact,const std::filesystem::path& workspace,
