@@ -6,6 +6,7 @@
 #include "media/video_detail_review.hpp"
 #include "media/long_video_review.hpp"
 #include "media/representative_quality.hpp"
+#include "media/projective_geometry.hpp"
 #include <iostream>
 #include <array>
 namespace {
@@ -138,9 +139,18 @@ int main(){
         require(affine_match.verified&&affine_match.affine&&affine_match.inliers==16&&
             std::abs(affine_match.transform[0]-.85)<.001&&std::abs(affine_match.transform[1]-.25)<.001,
             "Affine consensus");
+        auto perspective=local_a;
+        for(auto& p:perspective.points){
+            const auto x=p.x,y=p.y,z=1.f+.55f*x-.22f*y;
+            p.x=(.9f*x+.06f*y+.03f)/z;p.y=(.05f*x+.8f*y+.06f)/z;
+        }
+        const auto homography=media::verify_projective(local_a,perspective);
+        require(homography.verified&&homography.inliers==16&&std::abs(homography.homography[6]-.55)<.001,
+            "Projective correspondence consensus");
         auto reflection=local_a;
         for(auto& p:reflection.points)p.x=1-p.x;
         require(!media::verify_local(local_a,reflection).verified,"Reject reflected geometry");
+        require(!media::verify_projective(local_a,reflection).verified,"Reject reflected projective geometry");
         require(media::describe_local({32,32,flat}).points.empty(),"Reject flat local features");
         auto malformed=local_a;malformed.points.front().x=2;
         reject([&]{static_cast<void>(media::verify_local(malformed,local_b));});
@@ -171,7 +181,26 @@ int main(){
         const auto long_match=media::review_long_video(long_a,long_b);
         require(long_match.review.segments.size()==1&&long_match.review.segments.front().left_first==100&&
             long_match.review.segments.front().matched==700&&long_match.fine.verified&&
-            long_match.anchor_checks<=16*700&&long_match.frame_checks<=8*700,"Long shifted timeline");
+            long_match.anchor_checks<=media::long_anchor_limit*700&&long_match.frame_checks<=media::long_hypothesis_limit*700,"Long shifted timeline");
+        media::VideoObservation faster;faster.period_ms=1000;
+        for(std::size_t i=0;i<long_a.samples.size();i+=2)faster.samples.push_back(long_a.samples[i]);
+        const auto reset_time=[](media::VideoObservation& v){
+            for(std::size_t i=0;i<v.samples.size();++i){
+                v.samples[i].frame.milliseconds=i*1000ull;
+                v.samples[i].actual_milliseconds=static_cast<std::uint32_t>(i*1000);
+            }
+        };
+        reset_time(faster);
+        const auto speed=media::review_long_video(long_a,faster);
+        require(speed.review.segments.size()==1&&speed.review.segments.front().matched==400&&
+            speed.review.segments.front().speed_ratio==2.,"Long 2x timeline");
+        media::VideoObservation edited;edited.period_ms=1000;
+        edited.samples.insert(edited.samples.end(),long_a.samples.begin()+500,long_a.samples.end());
+        edited.samples.insert(edited.samples.end(),long_a.samples.begin(),long_a.samples.begin()+300);
+        reset_time(edited);
+        const auto pieces=media::review_long_video(long_a,edited);
+        require(pieces.review.segments.size()==2&&pieces.fine.matched==600&&
+            pieces.review.left_coverage==.75&&pieces.review.right_coverage==1.,"Long reordered segments");
         for(auto& sample:long_b.samples)sample.detail=db;
         require(media::review_long_video(long_a,long_b).review.segments.empty(),"Long timeline fine negative");
         const std::array quality{media::image_quality(da,32,32,1000),media::image_quality(da,64,64,900)};
