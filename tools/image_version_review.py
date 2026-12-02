@@ -45,6 +45,36 @@ def registered_pair(a,b):
             "corner_error_fraction":float(err),"full_overlap":float(mask.mean()),"lowband_correlation":corr}
     return {"full_field_supported":False,"containment_supported":ev["verified_containment"]}
 
+def resampling_hypotheses(a,b,field):
+    """Test both transform directions; never infer chronology from a fit."""
+    if not field.get("full_field_supported") or field.get("identical_pixels"):return []
+    h,w=a.shape[:2];u,v=b.shape[:2]
+    if a.shape==b.shape or min(h,w,u,v)<64 or abs(w/h-v/u)>.005:return []
+    H=np.asarray(field["matrix"],float)
+    if abs(H[2,2])<1e-10:return []
+    H=H/H[2,2]
+    # Resizing model applies only to axis-aligned same-framing fields.
+    expected=np.diag([v/w,u/h,1.])
+    corners=np.array([[0,0],[w-1,0],[w-1,h-1],[0,h-1]],float)
+    try:err=np.max(np.linalg.norm(project(corners,H)-project(corners,expected),axis=1))
+    except ValueError:return []
+    if err>max(2.,.005*np.hypot(u,v)):return []
+    result=[]
+    for source,target,which in ((a,b,"source_to_target"),(b,a,"target_to_source")):
+        th,tw=target.shape[:2]
+        methods={"area":cv2.INTER_AREA,"linear":cv2.INTER_LINEAR,"cubic":cv2.INTER_CUBIC,
+            "lanczos4":cv2.INTER_LANCZOS4}
+        # Report tested compatibility, never invent a generation direction.
+        rows=[]
+        for name,k in methods.items():
+            pred=cv2.resize(source,(tw,th),interpolation=k)
+            rmse=float(np.sqrt(np.mean((pred.astype(np.float32)-target)**2,dtype=np.float64)))
+            rows.append({"operator":name,"rmse_code_values":rmse,"exact_decoded_pixel_fit":bool(np.array_equal(pred,target))})
+        best=min(rows,key=lambda r:r["rmse_code_values"])
+        result.append({"direction":which,"best":best,"tested":rows,
+            "chronological_derivation_proven":False,"source_history_proven":False})
+    return result
+
 def compare_versions(a,b):
     field=registered_pair(a,b)
     out={"same_content":field,"source_order":"undetermined","preferred":None,"reason":"insufficient_full_field_evidence"}
@@ -59,6 +89,7 @@ def compare_versions(a,b):
     # but cannot establish whether the larger asset was upscaled or the
     # smaller one downsampled. Never rank solely by dimensions.
     if a.shape!=b.shape:
+        out["transform_hypotheses"]=resampling_hypotheses(a,b,field)
         big,small=(a,b) if a.size>b.size else (b,a)
         if abs(big.shape[1]/big.shape[0]-small.shape[1]/small.shape[0])<.01:
             down=cv2.resize(big,(small.shape[1],small.shape[0]),interpolation=cv2.INTER_AREA)
@@ -87,15 +118,20 @@ def compare_versions(a,b):
 def select_group(images):
     require(2<=len(images)<=16,"Version group budget")
     require(sum(x.size for x in images)<=100_000_000,"Group pixel memory budget")
-    pairs=[];wins=[0]*len(images);full=True
+    pairs=[];wins=[0]*len(images);full=True;edges=[]
     for i,j in combinations(range(len(images)),2):
         e=compare_versions(images[i],images[j]);pairs.append({"a":i,"b":j,"evidence":e})
         full &= e["same_content"]["full_field_supported"]
+        for h in e.get("transform_hypotheses",[]):
+            if h["best"]["exact_decoded_pixel_fit"]:
+                a,b=(i,j) if h["direction"]=="source_to_target" else (j,i)
+                edges.append({"from":a,"to":b,"operator":h["best"]["operator"],"relation":"exact_tested_transform_compatibility","chronology_proven":False})
         if e["preferred"]=="source":wins[i]+=1
         elif e["preferred"]=="target":wins[j]+=1
     winners=[i for i,n in enumerate(wins) if n==len(images)-1]
     return {"all_pairs_full_field_supported":bool(full),"preferred_index":winners[0] if full and len(winners)==1 else None,
-        "pairs":pairs,"original_version_proven":False,"review_only":True,"mutation_authorized":False}
+        "pairs":pairs,"transform_compatibility_graph":{"nodes":list(range(len(images))),"edges":edges,"chronology_proven":False},
+        "original_version_proven":False,"review_only":True,"mutation_authorized":False}
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)

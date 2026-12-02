@@ -2,7 +2,7 @@ import unittest
 import cv2
 import numpy as np
 from test_image_precision_review import texture
-from image_version_review import compare_versions,select_group
+from image_version_review import compare_versions,select_group,resampling_hypotheses
 
 class VersionTests(unittest.TestCase):
     def test_equal_and_crop(self):
@@ -19,6 +19,13 @@ class VersionTests(unittest.TestCase):
         e=compare_versions(a,b)
         self.assertIsNone(e["preferred"])
         self.assertEqual(e["source_order"],"undetermined")
+    def test_transform_compatibility_not_chronology(self):
+        a=texture(9);b=cv2.resize(a,(512,384),interpolation=cv2.INTER_AREA)
+        f={"full_field_supported":True,"identical_pixels":False,"matrix":np.diag([.5,.5,1]).tolist()}
+        h=resampling_hypotheses(a,b,f)
+        self.assertTrue(h[0]["best"]["exact_decoded_pixel_fit"])
+        self.assertFalse(h[0]["chronological_derivation_proven"])
+        self.assertFalse(h[1]["best"]["exact_decoded_pixel_fit"])
     def test_non_clique_abstains(self):
         a=texture(9);b=texture(42)
         r=select_group([a,a,b])
