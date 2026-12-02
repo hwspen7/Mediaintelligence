@@ -15,6 +15,9 @@ struct VideoReview {
     unsigned period_ms{};
     std::vector<VideoReviewSegment> segments;
     double left_coverage{},right_coverage{};
+    unsigned right_period_ms{}; // zero means the common legacy sampling period
+    double left_verified_coverage{},right_verified_coverage{};
+    [[nodiscard]] unsigned right_period()const noexcept{return right_period_ms?right_period_ms:period_ms;}
 };
 namespace review_detail {
 inline double spatial_score(const VisualGrid& a,const VisualGrid& b,VideoSpatialMode mode){
