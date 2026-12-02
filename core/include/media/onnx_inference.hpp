@@ -2,6 +2,7 @@
 #include "media/integrity.hpp"
 #include "media/feature_vector.hpp"
 #include "media/image_preprocess.hpp"
+#include "media/worker_containment.hpp"
 namespace media {
 // Only built with an explicitly provisioned ONNX Runtime CPU SDK.
 // Models must originate in the trusted offline export/signing workflow.
@@ -32,5 +33,5 @@ struct EmbeddingObservation {
 // normalized feature cache. Never authorizes media mutation.
 [[nodiscard]] EmbeddingObservation observe_embedding(CpuEmbeddingModel& model,
     const std::filesystem::path& workspace,const std::filesystem::path& source,
-    const std::filesystem::path& worker={},const ArtifactExpectation& artifact={},std::stop_token stop={});
+    const std::filesystem::path& worker={},const ArtifactExpectation& artifact={},std::stop_token stop={},WorkerLimits limits={});
 }
