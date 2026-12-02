@@ -131,6 +131,28 @@ int main(){
         media::VideoSamplingClock bounded_clock(1000,1);
         static_cast<void>(bounded_clock.observe(0));
         reject([&]{static_cast<void>(bounded_clock.observe(10000000));});
+        // A valid low-rate timeline cannot be oversampled into independent
+        // decoded frames. Distinguish that from an exhausted sampling budget.
+        media::VideoSamplingClock low_rate(1000,32);
+        media::VideoSamplingClock over_sampled(250,32);
+        bool cadence_unavailable=false;
+        for(unsigned i=0;i<8;++i){
+            const auto timestamp=static_cast<std::int64_t>(i)*10000000;
+            const auto point=low_rate.observe(timestamp);
+            require(point&&point->actual_ms==i*1000,"Low-rate primary sampling");
+            if(!cadence_unavailable){
+                try{static_cast<void>(over_sampled.observe(timestamp));}
+                catch(const media::VideoSamplingCadenceUnavailable&){cadence_unavailable=true;}
+            }
+        }
+        require(cadence_unavailable&&low_rate.count()==8,"Independent low-rate frames and explicit cadence rejection");
+        media::VideoSamplingClock exhausted_clock(250,1);
+        static_cast<void>(exhausted_clock.observe(0));
+        bool budget_rejected=false;
+        try{static_cast<void>(exhausted_clock.observe(2500000));}
+        catch(const media::VideoSamplingCadenceUnavailable&){throw std::runtime_error("Budget error misclassified as cadence");}
+        catch(const std::runtime_error&){budget_rejected=true;}
+        require(budget_rejected,"Sampling budget fails closed");
         const auto make_video=[](std::initializer_list<unsigned> ids,unsigned period=1000){
             media::VideoObservation v{{},period,{}};
             for(auto id:ids){

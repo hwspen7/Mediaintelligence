@@ -267,7 +267,10 @@ def main():
             "--library",library,"--model",model,"--model-sha256",digest(model),
             "--output",db,"--block",2,"--mode","sparse"],timeout=7200))
         require(summary["complete"] and summary["review_only"] and not summary["mutation_authorized"],"Unsafe library result")
+        report["library_summary"]=summary
         require(summary["edit_retrieval"]["videos"]==len(chosen),"Edit index not exercised")
+        require(summary["adaptive_cadence_unavailable"]>0,"Low-FPS optional dense rejection was not exercised")
+        require(summary["adaptive_cross_rate_count"]>0,"Cross-rate refinement was not exercised")
         with sqlite3.connect(db.as_uri()+"?mode=ro",uri=True) as conn:
             edges={(x,y):(kind,json.loads(ev)) for x,y,kind,ev in conn.execute(
                 "SELECT f.path,g.path,e.kind,e.evidence FROM edge e JOIN file f ON e.a=f.id JOIN file g ON e.b=g.id")}

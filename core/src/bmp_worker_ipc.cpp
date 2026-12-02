@@ -1,5 +1,6 @@
 #include "media/bmp_decode.hpp"
 #include "media/video_intelligence.hpp"
+#include "media/video_sampling_clock.hpp"
 #include "media/audio_intelligence.hpp"
 #include "media/binary_protocol.hpp"
 #include "media/private_workspace.hpp"
@@ -392,6 +393,8 @@ std::vector<std::byte> exchange_worker(const std::filesystem::path& executable,
                 }
             }catch(const std::exception&){}
         }
+        if(response_kind==video_response_kind&&code==3&&detail==VideoSamplingCadenceUnavailable::message)
+            throw VideoSamplingCadenceUnavailable{};
         throw std::runtime_error("Decoder exited with code "+std::to_string(code)+(detail.empty()?"":": "+detail));
     }
     if(stop.stop_requested())throw Cancelled{};

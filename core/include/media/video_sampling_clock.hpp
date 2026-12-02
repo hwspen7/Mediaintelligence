@@ -4,6 +4,13 @@
 #include <limits>
 #include <stdexcept>
 namespace media {
+// A requested sampling cadence cannot be realized by distinct decoded
+// frames. This is separate from invalid timestamps and resource limits.
+class VideoSamplingCadenceUnavailable : public std::runtime_error {
+public:
+    static constexpr const char* message="Requested video sampling cadence unavailable";
+    VideoSamplingCadenceUnavailable():std::runtime_error(message){}
+};
 // Content-relative time, not container-global A/V synchronization time.
 // Duration, when available, bounds the half-open presentation interval.
 class VideoSamplingClock {
@@ -23,8 +30,9 @@ public:
         previous_=timestamp;
         const auto elapsed=static_cast<std::uint64_t>(timestamp-origin_);
         if(elapsed<nominal_||(duration_&&(nominal_>=duration_||elapsed>=duration_)))return {};
-        if(count_>=limit_||elapsed-nominal_>period_/2||elapsed/10000>std::numeric_limits<std::uint32_t>::max())
-            throw std::runtime_error("Incomplete or excessive video sampling");
+        if(count_>=limit_||elapsed/10000>std::numeric_limits<std::uint32_t>::max())
+            throw std::runtime_error("Excessive video sampling");
+        if(elapsed-nominal_>period_/2)throw VideoSamplingCadenceUnavailable{};
         const Point result{static_cast<std::uint32_t>(nominal_/10000),
                            static_cast<std::uint32_t>(elapsed/10000)};
         nominal_+=period_;++count_;

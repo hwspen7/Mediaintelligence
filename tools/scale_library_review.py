@@ -254,6 +254,8 @@ def main():
         db.execute("INSERT INTO metadata VALUES('primary_model_sha256',?)",(a.model_sha256,))
         db.execute("INSERT INTO metadata VALUES('secondary_model_sha256',?)",(a.secondary_sha256 or "",))
         db.commit()
+        adaptive_cadence_unavailable=0
+        adaptive_cross_rate_count=0
         with tempfile.TemporaryDirectory(prefix="tile-review-",dir=a.workspace/"temporary") as temp:
             manifest=Path(temp)/"subset.txt"
             tasks=db.execute("SELECT i,j FROM schedule ORDER BY i,j") if sparse else ((i,j) for i in range(blocks) for j in range(i,blocks))
@@ -264,7 +266,12 @@ def main():
                     for path,(_,sha) in expected.items():
                         require(digest(a.library/path)==sha,"Source changed before native tile")
                     manifest.write_text("".join(path+"\n" for path in expected),encoding="utf-8",newline="\n")
-                    report=json.loads(run(a.review,[*common,"--verify-subset" if sparse else "--subset",manifest]))
+                    try:
+                        report=json.loads(run(a.review,[*common,"--verify-subset" if sparse else "--subset",manifest]))
+                    except Exception as exc:
+                        raise RuntimeError(f"Native tile ({i},{j}), files={list(expected)}: {exc}") from exc
+                    adaptive_cadence_unavailable+=report.get("adaptive_cadence_unavailable",0)
+                    adaptive_cross_rate_count+=report.get("adaptive_cross_rate_count",0)
                     for path,(_,sha) in expected.items():
                         require(digest(a.library/path)==sha,"Source changed during native tile")
                     with db:
@@ -284,7 +291,9 @@ def main():
         near=groups(db,"near",tuple(sorted(FULL)))
         result={"complete":True,"review_only":True,"mutation_authorized":False,"exhaustive_near_search":False,
                 "files":n,"tiles":total,"block":a.block,"mode":a.mode,"retrieval_channels":channels,"exact_groups":exact,"review_groups":near,
-                "edges":db.execute("SELECT count(*) FROM edge").fetchone()[0]}
+                "edges":db.execute("SELECT count(*) FROM edge").fetchone()[0],
+                "adaptive_cadence_unavailable":adaptive_cadence_unavailable,
+                "adaptive_cross_rate_count":adaptive_cross_rate_count}
         edit=db.execute("SELECT value FROM metadata WHERE key='edit_retrieval'").fetchone()
         result["edit_retrieval"]=json.loads(edit[0]) if edit else None
         db.execute("UPDATE metadata SET value='complete' WHERE key='status'")
