@@ -151,26 +151,39 @@ int run(const std::vector<fs::path>& args) {
             const auto audio=media::observe_audio(args[2],expected,layout.temporary,args[5],limits);
             std::cout<<"{\"review_only\":true,\"audio\":";print_audio(media::analyze_audio(audio));std::cout<<"}\n";return 0;
         }
-        const auto video=media::observe_video_paged(args[2],expected,layout.temporary,args[5],1000,32768,limits);
+        double lap{},clipped{},noise{},edge{},block{},luma{},contrast{};
+        std::size_t noise_frames{},block_frames{};
+        unsigned w{},h{};
+        std::uint64_t pixels{},last_ms{};
+        const auto video=media::stream_video_pages(args[2],expected,layout.temporary,args[5],1000,
+            media::video_timeline_limit,64,[&](std::span<const media::VideoSample> page){
+                for(const auto& sample:page){
+                    const auto& q=sample.pixel_quality.value();
+                    if(!w){w=sample.frame.grid.width;h=sample.frame.grid.height;}
+                    if(w!=sample.frame.grid.width||h!=sample.frame.grid.height)throw std::runtime_error("Video geometry changed");
+                    lap+=q.laplacian_energy;clipped+=q.clipped_fraction;edge+=q.edge_energy;
+                    luma+=q.mean_luma;contrast+=q.luma_stddev;pixels+=q.pixels;
+                    if(q.noise_samples){noise+=q.flat_noise;++noise_frames;}
+                    if(q.block_samples){block+=q.block_ratio;++block_frames;}
+                    last_ms=sample.actual_milliseconds;
+                }
+            },limits,{},true);
         std::optional<media::AudioObservation> audio;
         if(args[0]=="video-quality-with-audio-appcontainer"){
             audio=media::observe_audio(args[2],expected,layout.temporary,args[5],limits);
             if(audio->identity!=video.identity)throw std::runtime_error("Media changed between video and audio analysis");
         }
-        double lap{},clipped{},noise{};
-        std::size_t noise_frames{};
-        for(const auto& sample:video.samples){
-            const auto q=media::analyze_thumbnail(sample.detail);
-            lap+=q.laplacian_energy;clipped+=q.clipped_fraction;
-            if(q.noise_samples){noise+=q.flat_noise;++noise_frames;}
-        }
-        const auto n=static_cast<double>(video.samples.size());
-        std::cout<<"{\"review_only\":true,\"sample_count\":"<<video.samples.size()
-            <<",\"width\":"<<video.samples.front().frame.grid.width<<",\"height\":"<<video.samples.front().frame.grid.height
-            <<",\"thumbnail_laplacian_energy\":"<<lap/n<<",\"thumbnail_clipped_fraction\":"<<clipped/n
-            <<",\"thumbnail_flat_noise_proxy\":"<<(noise_frames?noise/static_cast<double>(noise_frames):0.)
-            <<",\"container_bitrate_estimate_bps\":"<<8.*static_cast<double>(video.identity.size)/n
-            <<",\"duration_estimate_seconds\":"<<n<<",\"audio\":";
+        const auto n=static_cast<double>(video.samples);
+        const auto duration=(static_cast<double>(last_ms)+1000)/1000;
+        std::cout<<"{\"review_only\":true,\"sample_count\":"<<video.samples
+            <<",\"width\":"<<w<<",\"height\":"<<h
+            <<",\"quality_scope\":\"sampled_full_visible_frames\",\"sampled_pixels\":"<<pixels
+            <<",\"laplacian_energy\":"<<lap/n<<",\"edge_energy\":"<<edge/n<<",\"clipped_fraction\":"<<clipped/n
+            <<",\"mean_luma\":"<<luma/n<<",\"mean_luma_stddev\":"<<contrast/n
+            <<",\"flat_noise_proxy\":"<<(noise_frames?noise/static_cast<double>(noise_frames):0.)
+            <<",\"block_ratio_proxy\":"<<(block_frames?block/static_cast<double>(block_frames):0.)
+            <<",\"container_bitrate_estimate_bps\":"<<8.*static_cast<double>(video.identity.size)/duration
+            <<",\"duration_estimate_seconds\":"<<duration<<",\"audio\":";
         if(audio)print_audio(media::analyze_audio(*audio));else std::cout<<"null";
         std::cout<<"}\n";return 0;
     }
