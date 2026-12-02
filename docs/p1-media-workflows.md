@@ -2,7 +2,7 @@
 
 ## Continuous video decode
 
-Protocol v9 extends the existing isolated worker response with per-frame
+Protocol v10 extends the existing isolated worker response with per-frame
 color-path evidence. `observe_video_paged` now holds one decoder session,
 one inherited read-only file handle and one shared response mapping.
 Continuation pages are CRC/nonce checked by the controller, parsed against
@@ -193,3 +193,45 @@ A report does not authorize release while design limitations remain. The
 full isolated continuous playback, comprehensive UI recovery/interaction,
 arbitrary edit recall, full mixed-media soak and independent display HDR
 calibration still require work.
+
+
+## Perceptual quality and extended edit review
+
+The v10 protocol carries full-resolution perceptual diagnostics in image and sampled-video
+quality reports: reblur, Haar MAD, weak 8/16-grid phase evidence and ringing. Video
+reports additionally expose sampled temporal p90 statistics. These are diagnostic
+features, not MOS, BRISQUE, NIQE or VMAF scores. Weak natural periodic structures
+can still produce grid responses. Full-reference aligned luminance comparison uses
+`image-reference-quality-appcontainer <workspace> <image-worker> <bytes> <sha256> <reference> <candidate>`;
+SSIM uses an 11x11 Gaussian window, MS-SSIM five scales when dimensions permit,
+and GMSD uses the documented valid-interior variant. These are not registered-video
+full-reference metrics or HDR display fidelity measures.
+
+Without calibration, keeper review is conservative, requires multiple improvements
+and abstains on ambiguity. Resolution alone is insufficient. Video recommendations
+are visual-only; audio, metadata and provenance require separate review.
+For an optional data-driven model, export native measurements with
+`verify_quality_corpus.py --measurements <path>` using the normal dataset arguments
+and a CSV with a content_id column. Prepare disjoint training and calibration splits,
+then run `quality_calibration.py --train <json> --calibration <json> --output <json>`.
+Supply the artifact and its SHA-256 to keeper review and an independent acceptance
+corpus via `--calibration --calibration-sha256`; the unified release runner accepts
+`--quality-calibration --quality-calibration-sha256`. The artifact is a preference
+model, not a universal perceptual score. No real-world calibration is implied by
+the deterministic mechanism tests.
+
+Fixed and variable review no longer stop after four segments. Variable review
+extracts residual nonoverlapping intervals, has explicit candidate and alignment
+work budgets and supports single-axis steps up to 256 sampling intervals.
+`video-cross-rate-review-appcontainer <workspace> <worker> <bytes> <sha256> <left> <right> <left-period-ms> <right-period-ms>`
+accepts separate 250, 1000 or 5000 ms clocks. Segment time coverage is distinct
+from verified frame coverage; variable matches are not full-copy authorization.
+Normal pair and library review can refine a short timeline at 250 ms while retaining
+a long timeline at 1000 ms. This remains a bounded, greedy, monotonic segment
+search, not exhaustive arbitrary-edit matching: reverse playback, repeated
+reuse of identical source intervals, spatial transformations and extreme sampling
+aliasing remain limitations. Long-video candidate retrieval remains approximate.
+The P1 fixture runner adds eight reordered encoded segments, a 100x encoded
+cross-clock fixture, real-photo reference and degradation comparisons, and
+calibration mechanism tests. Independent held-out quality and edit accuracy
+remain separate release gates.
