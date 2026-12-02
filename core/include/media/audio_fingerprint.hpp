@@ -15,13 +15,16 @@ struct AudioObservation {
     unsigned source_rate{},channels{};
     std::uint64_t input_frames{};
     std::vector<AudioFrame> frames;
+    std::uint64_t clipped_samples{},total_samples{};
+    double rms{},peak_amplitude{};
 };
 class AudioFingerprintBuilder {
     unsigned rate_,channels_;
     std::size_t limit_;
     unsigned phase_{},accum_count_{};
     double accum_{};
-    std::uint64_t input_{};
+    std::uint64_t input_{},clipped_{};
+    double square_sum_{},peak_amplitude_{};
     std::vector<double> window_;
     std::vector<AudioFrame> frames_;
     void emit(){
@@ -81,7 +84,10 @@ public:
             for(unsigned c=0;c<channels_;++c){
                 const auto raw=std::to_integer<unsigned>(pcm[i+2*c])|(std::to_integer<unsigned>(pcm[i+2*c+1])<<8);
                 const auto signed_value=raw>=32768?static_cast<int>(raw)-65536:static_cast<int>(raw);
-                mono+=signed_value/32768.;
+                const auto value=signed_value/32768.;
+                mono+=value;square_sum_+=value*value;
+                peak_amplitude_=std::max(peak_amplitude_,std::abs(value));
+                if(std::abs(signed_value)>=32760)++clipped_;
             }
             ++input_;accum_+=mono/channels_;++accum_count_;phase_+=audio_rate;
             if(phase_>=rate_){
@@ -92,7 +98,9 @@ public:
     }
     [[nodiscard]] AudioObservation finish(){
         if(!input_||frames_.empty())throw std::runtime_error("Insufficient audio samples");
-        return {{},rate_,channels_,input_,std::move(frames_)};
+        const auto total=input_*channels_;
+        return {{},rate_,channels_,input_,std::move(frames_),clipped_,total,
+            std::sqrt(square_sum_/static_cast<double>(total)),peak_amplitude_};
     }
 };
 inline double audio_similarity(const AudioFrame& a,const AudioFrame& b){
@@ -113,17 +121,33 @@ inline AudioMatch compare_audio(const AudioObservation& a,const AudioObservation
         throw std::invalid_argument("Invalid audio observation");
     const auto n=a.frames.size(),m=b.frames.size();
     std::map<int,unsigned> votes;
-    const auto anchors=std::min<std::size_t>(64,n);
-    for(std::size_t k=0;k<anchors;++k){
-        if(stop.stop_requested())throw Cancelled{};
-        const auto i=k*n/anchors;
-        if(!a.frames[i].informative)continue;
-        for(std::size_t j=0;j<m;++j){
-            if((j&1023u)==0&&stop.stop_requested())throw Cancelled{};
-            if(audio_similarity(a.frames[i],b.frames[j])>=.97)
-                ++votes[static_cast<int>(j)-static_cast<int>(i)];
+    // Query both directions so a short excerpt of a long recording can
+    // supply anchors rather than relying on sparse anchors in the long file.
+    const auto retrieve=[&](const AudioObservation& query,const AudioObservation& corpus,bool reverse){
+        std::array<std::vector<std::size_t>,audio_window/2> postings;
+        for(std::size_t j=0;j<corpus.frames.size();++j){
+            const auto& frame=corpus.frames[j];
+            if(frame.informative){if(!frame.peak||frame.peak>=postings.size())throw std::invalid_argument("Invalid audio peak");postings[frame.peak].push_back(j);}
         }
-    }
+        const auto anchors=std::min<std::size_t>(64,query.frames.size());
+        for(std::size_t k=0;k<anchors;++k){
+            if(stop.stop_requested())throw Cancelled{};
+            const auto i=k*query.frames.size()/anchors;
+            const auto& frame=query.frames[i];
+            if(!frame.informative)continue;
+            if(!frame.peak||frame.peak>=postings.size())throw std::invalid_argument("Invalid audio peak");
+            const auto begin=std::max(1,static_cast<int>(frame.peak)-2);
+            const auto end=std::min(static_cast<int>(postings.size())-1,static_cast<int>(frame.peak)+2);
+            for(int peak=begin;peak<=end;++peak)for(const auto j:postings[static_cast<std::size_t>(peak)]){
+                if(stop.stop_requested())throw Cancelled{};
+                if(audio_similarity(frame,corpus.frames[j])>=.97){
+                    const auto offset=static_cast<int>(j)-static_cast<int>(i);
+                    ++votes[reverse?-offset:offset];
+                }
+            }
+        }
+    };
+    retrieve(a,b,false);retrieve(b,a,true);
     std::vector<std::pair<int,unsigned>> offsets(votes.begin(),votes.end());
     std::sort(offsets.begin(),offsets.end(),[](const auto& x,const auto& y){
         return x.second!=y.second?x.second>y.second:x.first<y.first;
