@@ -58,7 +58,7 @@ for p,v in moves.items():
     if p.endswith(".py") and p!=v:
         a=p[:-3].replace("/",".");b=v[:-3].replace("/",".")
         if not a.endswith(".__init__"):pairs[a]=b
-        else:pairs[a.removesuffix(".__init__")]=b.removesuffix(".__init__")
+        elif "." in a.removesuffix(".__init__"):pairs[a.removesuffix(".__init__")]=b.removesuffix(".__init__")
 # Dotted package references and path prefixes; never change generic words in prose.
 for a,b in dirpairs.items():
     if a.split("/")[0] in {"analysis","qualification","tooling","compatibility","tests"}:
