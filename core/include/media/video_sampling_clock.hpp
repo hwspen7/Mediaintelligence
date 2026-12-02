@@ -1,6 +1,7 @@
 #pragma once
 #include <cstdint>
 #include <optional>
+#include <limits>
 #include <stdexcept>
 namespace media {
 // Content-relative time, not container-global A/V synchronization time.
@@ -13,7 +14,7 @@ public:
     struct Point {std::uint32_t nominal_ms,actual_ms;};
     VideoSamplingClock(unsigned period,unsigned limit,std::uint64_t duration=0):
         period_(static_cast<std::uint64_t>(period)*10000),duration_(duration),limit_(limit){
-        if((period!=250&&period!=1000&&period!=5000)||!limit||limit>2048)
+        if((period!=250&&period!=1000&&period!=5000)||!limit||limit>65536)
             throw std::invalid_argument("Invalid video sampling clock policy");
     }
     std::optional<Point> observe(std::int64_t timestamp){
@@ -22,7 +23,7 @@ public:
         previous_=timestamp;
         const auto elapsed=static_cast<std::uint64_t>(timestamp-origin_);
         if(elapsed<nominal_||(duration_&&(nominal_>=duration_||elapsed>=duration_)))return {};
-        if(count_>=limit_||elapsed-nominal_>period_/2)
+        if(count_>=limit_||elapsed-nominal_>period_/2||elapsed/10000>std::numeric_limits<std::uint32_t>::max())
             throw std::runtime_error("Incomplete or excessive video sampling");
         const Point result{static_cast<std::uint32_t>(nominal_/10000),
                            static_cast<std::uint32_t>(elapsed/10000)};
