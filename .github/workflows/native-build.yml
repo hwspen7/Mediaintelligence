@@ -41,6 +41,41 @@ jobs:
           name: dependency-evidence-${{ matrix.os }}
           path: build/dependency-evidence
           if-no-files-found: error
+  native-ai:
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Provision pinned CPU dependencies
+        shell: pwsh
+        run: |
+          $sdk = Join-Path $env:RUNNER_TEMP "media-onnx-sdk"
+          $hnsw = Join-Path $env:RUNNER_TEMP "media-hnsw"
+          python tools/provision_onnx_sdk.py $sdk
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git init $hnsw
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -C $hnsw fetch --depth=1 https://github.com/nmslib/hnswlib.git 3f3429661187e4c24a490a0f148fc6bc89042b3d
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -C $hnsw checkout --detach FETCH_HEAD
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ((git -C $hnsw rev-parse HEAD) -ne "3f3429661187e4c24a490a0f148fc6bc89042b3d") { throw "HNSW revision mismatch" }
+          cmake -S . -B build/ai -DBUILD_TESTING=ON -DCMAKE_BUILD_TYPE=Release "-DMEDIA_ONNX_ROOT=$sdk/sdk" "-DMEDIA_HNSW_ROOT=$hnsw"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Build native AI and integrated library review
+        run: |
+          cmake --build build/ai --config Release --target media_library_review media_onnx_probe media_ann_tests media_review_grouping_tests --parallel 4
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify sharded ANN and algorithm regressions
+        run: |
+          & build/ai/Release/media_ann_tests.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & build/ai/Release/media_review_grouping_tests.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m py_compile tools/verify_library_review.py tools/export_extra_embedding.py tools/verify_advanced_media.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
   sanitizers:
     runs-on: ubuntu-latest
     steps:
