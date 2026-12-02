@@ -78,7 +78,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & build/ai/Release/media_p1_algorithms_tests.exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -m py_compile tools/verify_library_review.py tools/export_extra_embedding.py tools/verify_advanced_media.py tools/qualify_remaining_algorithms.py tools/scale_library_review.py tools/verify_p0_corpus.py tools/archive_review_plan.py tools/verify_p0_workflows.py tools/verify_p1_workflows.py tools/cross_volume_archive.py tools/scale_audio_review.py
+          python -m py_compile tools/verify_library_review.py tools/export_extra_embedding.py tools/verify_advanced_media.py tools/qualify_remaining_algorithms.py tools/scale_library_review.py tools/verify_p0_corpus.py tools/archive_review_plan.py tools/verify_p0_workflows.py tools/verify_p1_workflows.py tools/cross_volume_archive.py tools/scale_audio_review.py tools/quality_keeper_review.py tools/verify_audio_corpus.py tools/verify_quality_corpus.py tools/verify_hdr_reference.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python tools/test_p0_logic.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
