@@ -105,7 +105,8 @@ std::size_t decode_audio_samples(std::span<const std::byte> request,std::span<st
         const auto& frame=observation.frames[i];
         auto out=response.subspan(media::audio_wire_header+i*media::audio_wire_frame,media::audio_wire_frame);
         out[0]=static_cast<std::byte>(frame.informative?1:0);
-        for(unsigned j=0;j<media::audio_bands;++j)out[j+1]=static_cast<std::byte>(frame.bands[j]);
+        out[1]=static_cast<std::byte>(frame.peak&255u);out[2]=static_cast<std::byte>(frame.peak>>8);
+        for(unsigned j=0;j<media::audio_bands;++j)out[j+3]=static_cast<std::byte>(frame.bands[j]);
     }
     return media::audio_wire_header+observation.frames.size()*media::audio_wire_frame;
 }
