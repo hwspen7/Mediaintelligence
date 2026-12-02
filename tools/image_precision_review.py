@@ -206,21 +206,69 @@ def feature_keys(d):
         result.update((band*4096+int(v)) for v in values)
     return result
 
-def build_precision_index(db,root,max_postings=2_000_000,max_pairs=10000):
+def precision_signature():
+    import hashlib
+    # Reuse only identical code and OpenCV/NumPy decoder semantics.
+    import PIL
+    return hashlib.sha256((digest(Path(__file__))+cv2.__version__+np.__version__+PIL.__version__).encode()).hexdigest()
+
+def feature_payload(p,d):
+    import hashlib
+    a=np.asarray(p,dtype="<f4").tobytes();b=np.asarray(d,dtype="<f4").tobytes()
+    return a,b,hashlib.sha256(a+b).hexdigest()
+
+def decode_payload(a,b,sha):
+    import hashlib
+    require(len(a)%8==0 and len(b)==len(a)//8*128*4 and len(a)//8<=6144 and
+        hashlib.sha256(a+b).hexdigest()==sha,"Precision feature payload identity")
+    p=np.frombuffer(a,dtype="<f4").reshape(-1,2);d=np.frombuffer(b,dtype="<f4").reshape(-1,128)
+    require(np.isfinite(p).all() and np.isfinite(d).all() and np.min(p,initial=0)>=0 and
+        np.min(d,initial=0)>=0 and np.max(d,initial=0)<=1.0001,"Invalid cached features")
+    return p,d
+
+def build_precision_index(db,root,max_postings=2_000_000,max_pairs=10000,prior=None,prior_sha=None):
+    import sqlite3
     require(1<=max_postings<=10_000_000 and 1<=max_pairs<=100000,"Precision index policy")
+    root=root.resolve(strict=True);signature=precision_signature()
+    old=None
+    if prior:
+        prior=prior.resolve(strict=True)
+        require(prior_sha and not prior.is_relative_to(root) and digest(prior)==prior_sha,"Prior snapshot identity")
+        old=sqlite3.connect(prior.as_uri()+"?mode=ro&immutable=1",uri=True)
+    try:
+        if old:
+            meta=dict(old.execute("SELECT key,value FROM metadata"))
+            require(meta.get("status")=="complete" and Path(meta["library"]).resolve()==root and
+                meta.get("image_precision_signature")==signature,"Incompatible precision snapshot")
+        return _build_precision_index(db,root,max_postings,max_pairs,old,prior,prior_sha,signature)
+    finally:
+        if old:old.close()
+
+def _build_precision_index(db,root,max_postings,max_pairs,old,prior,prior_sha,signature):
     db.executescript("""
+    CREATE TABLE image_precision_feature(sha TEXT PRIMARY KEY,points BLOB NOT NULL,descriptor BLOB NOT NULL,payload_sha TEXT NOT NULL);
     CREATE TABLE image_precision_posting(key INTEGER,id INTEGER,PRIMARY KEY(key,id));
     CREATE TABLE image_precision_candidate(a INTEGER,b INTEGER,PRIMARY KEY(a,b),CHECK(a<b));
     CREATE TABLE image_precision_edge(a INTEGER,b INTEGER,evidence TEXT NOT NULL,PRIMARY KEY(a,b),CHECK(a<b));
     """)
-    count=0;postings=0;skipped=0
+    db.execute("INSERT INTO metadata VALUES('image_precision_signature',?)",(signature,))
+    count=0;postings=0;skipped=0;reused=0;decoded=0;duplicate_reuse=0
     for i,path,sha in db.execute("SELECT id,path,sha FROM file WHERE media='image' ORDER BY id"):
         source=(root/path).resolve(strict=True)
         require(source.is_relative_to(root) and digest(source)==sha,"Precision image identity")
-        # Explicit format scope; unsupported images remain in native index.
         if source.suffix.lower() not in (".png",".jpg",".jpeg",".bmp",".tif",".tiff",".webp"):
             skipped+=1;continue
-        x=read_image(source);_,d=features(x);keys=feature_keys(d)
+        cached=db.execute("SELECT points,descriptor,payload_sha FROM image_precision_feature WHERE sha=?",(sha,)).fetchone()
+        if cached:
+            _,d=decode_payload(*cached);duplicate_reuse+=1
+        else:
+            cached=old.execute("SELECT points,descriptor,payload_sha FROM image_precision_feature WHERE sha=?",(sha,)).fetchone() if old else None
+            if cached:
+                _,d=decode_payload(*cached);reused+=1
+            else:
+                p,d=features(read_image(source));cached=feature_payload(p,d);decoded+=1
+            db.execute("INSERT INTO image_precision_feature VALUES(?,?,?,?)",(sha,*cached))
+        keys=feature_keys(d)
         require(digest(source)==sha,"Precision image changed")
         postings+=len(keys);require(postings<=max_postings,"Regional posting budget")
         db.executemany("INSERT INTO image_precision_posting VALUES(?,?)",((k,i) for k in sorted(keys)))
@@ -239,13 +287,22 @@ def build_precision_index(db,root,max_postings=2_000_000,max_pairs=10000):
         FROM image_precision_candidate c JOIN file l ON l.id=c.a JOIN file r ON r.id=c.b ORDER BY c.a,c.b"""):
         left=(root/lp).resolve(strict=True);right=(root/rp).resolve(strict=True)
         require(left.is_relative_to(root) and right.is_relative_to(root) and digest(left)==ls and digest(right)==rs,"Precision pair identity")
-        ev=compare(read_image(left),read_image(right))
+        x,y=read_image(left),read_image(right)
+        def get(sha):return decode_payload(*db.execute("SELECT points,descriptor,payload_sha FROM image_precision_feature WHERE sha=?",(sha,)).fetchone())
+        p,d=get(ls);q,e=get(rs)
+        require(np.max(p[:,0],initial=0)<x.shape[1] and np.max(p[:,1],initial=0)<x.shape[0] and
+            np.max(q[:,0],initial=0)<y.shape[1] and np.max(q[:,1],initial=0)<y.shape[0],"Cached coordinate geometry")
+        ev=compare_features(x,y,p,d,q,e)
+        if not ev["verified_containment"]:ev=compare(x,y)
         require(digest(left)==ls and digest(right)==rs,"Precision pair changed")
         if ev["verified_containment"]:
             db.execute("INSERT INTO image_precision_edge VALUES(?,?,?)",(a,b,json.dumps(ev,allow_nan=False)));verified+=1
+    if prior:require(digest(prior)==prior_sha,"Prior snapshot changed")
     db.commit()
     return {"files":count,"skipped_formats":skipped,"postings":postings,"join_work":work,
-        "candidates":candidates,"verified_containment_pairs":verified,"approximate_retrieval":True,"group_authority":False}
+        "candidates":candidates,"verified_containment_pairs":verified,"approximate_retrieval":True,"group_authority":False,
+        "feature_reused_prior":reused,"feature_decoded":decoded,"feature_reused_same_content":duplicate_reuse,
+        "candidate_graph_rebuilt":True}
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)

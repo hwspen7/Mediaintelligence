@@ -40,6 +40,7 @@ class PrecisionTests(unittest.TestCase):
             root=Path(tmp);db=sqlite3.connect(":memory:")
             try:
                 db.execute("CREATE TABLE file(id INTEGER PRIMARY KEY,path TEXT,sha TEXT,media TEXT)")
+                db.execute("CREATE TABLE metadata(key TEXT PRIMARY KEY,value TEXT)")
                 for i,x in enumerate((a,b,texture(42)),1):
                     path=root/f"{i}.png";Image.fromarray(x).save(path)
                     db.execute("INSERT INTO file VALUES(?,?,?,'image')",(i,path.name,digest(path)))
@@ -48,6 +49,24 @@ class PrecisionTests(unittest.TestCase):
                 self.assertIsNotNone(db.execute("SELECT 1 FROM image_precision_edge WHERE a=1 AND b=2").fetchone())
                 self.assertIsNone(db.execute("SELECT 1 FROM image_precision_edge WHERE a=1 AND b=3").fetchone())
             finally:db.close()
+    def test_incremental_snapshot(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base=Path(tmp);root=base/"library";root.mkdir()
+            path=root/"a.png";Image.fromarray(texture(9)).save(path)
+            prior=base/"prior.sqlite";db=sqlite3.connect(prior)
+            def setup(conn,name):
+                conn.execute("CREATE TABLE file(id INTEGER PRIMARY KEY,path TEXT,sha TEXT,media TEXT)")
+                conn.execute("CREATE TABLE metadata(key TEXT PRIMARY KEY,value TEXT)")
+                conn.executemany("INSERT INTO metadata VALUES(?,?)",[("status","complete"),("library",str(root))])
+                conn.execute("INSERT INTO file VALUES(1,?,?,'image')",(name,digest(root/name)))
+            try:
+                setup(db,path.name);first=build_precision_index(db,root);self.assertEqual(first["feature_decoded"],1)
+            finally:db.close()
+            path.rename(root/"renamed.png");new=sqlite3.connect(":memory:")
+            try:
+                setup(new,"renamed.png");r=build_precision_index(new,root,prior=prior,prior_sha=digest(prior))
+                self.assertEqual(r["feature_reused_prior"],1);self.assertEqual(r["feature_decoded"],0)
+            finally:new.close()
     def test_reflection_and_overlay(self):
         a=texture(9);b=np.ascontiguousarray(a[:,::-1])
         self.assertTrue(compare(a,b)["verified_containment"])
