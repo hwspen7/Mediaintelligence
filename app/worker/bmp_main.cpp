@@ -88,7 +88,11 @@ bool mitigations_active(){
 int main(int argc,char** argv){
     SetErrorMode(SEM_FAILCRITICALERRORS|SEM_NOGPFAULTERRORBOX|SEM_NOOPENFILEERRORBOX);
     try{
+#ifdef MEDIA_VIDEO_WORKER
+        if(argc!=7&&argc!=9)return 2;
+#else
         if(argc!=7)return 2;
+#endif
         if(!SetEvent(reinterpret_cast<HANDLE>(number(argv[5]))))return 2;
         if(!restricted_identity()||!mitigations_active()||!SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32))return 2;
         if(GetEnvironmentVariableW(L"MEDIAINTELLIGENCE_TEST_SECRET",nullptr,0)!=0)return 2;
@@ -113,8 +117,19 @@ int main(int argc,char** argv){
         if(!SetEvent(reinterpret_cast<HANDLE>(number(argv[6]))))return 2;
 #ifdef MEDIA_VIDEO_WORKER
         try{
+        std::function<void(std::size_t)> publish;
+        if(argc==9){
+            const auto page=reinterpret_cast<HANDLE>(number(argv[7]));
+            const auto ack=reinterpret_cast<HANDLE>(number(argv[8]));
+            publish=[&,page,ack](std::size_t size){
+                std::copy_n(request.begin(),media::request_nonce_bytes,target.begin()+media::frame_header_bytes);
+                media::seal_frame(target,media::video_response_kind,size+media::request_nonce_bytes);
+                if(!SetEvent(page)||WaitForSingleObject(ack,600000)!=WAIT_OBJECT_0)
+                    throw std::runtime_error("Continuous video page acknowledgement failed");
+            };
+        }
         const auto bytes=decode_video_samples(request.subspan(media::request_nonce_bytes),
-            target.subspan(media::frame_header_bytes+media::request_nonce_bytes));
+            target.subspan(media::frame_header_bytes+media::request_nonce_bytes),publish);
         std::copy_n(request.begin(),media::request_nonce_bytes,target.begin()+media::frame_header_bytes);
         media::seal_frame(target,media::video_response_kind,bytes+media::request_nonce_bytes);
         }catch(const std::exception& error){
