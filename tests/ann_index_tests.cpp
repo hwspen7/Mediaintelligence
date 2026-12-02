@@ -1,4 +1,5 @@
 #include "media/ann_index.hpp"
+#include "media/sharded_ann.hpp"
 #include <algorithm>
 #include <cmath>
 #include <iostream>
@@ -51,6 +52,22 @@ int main(){
         require(recall>=.95,"ANN recall gate failed");
         reject([&]{static_cast<void>(index.search(std::vector<float>(dim),k,64,256));});
         reject([&]{media::ApproximateFeatureIndex invalid(key,count,1);});
+        const auto small=std::span(records).first(129);
+        const auto sharded=media::search_sharded(key,small,5,32);
+        require(sharded.shards==5&&sharded.peak_shard_records==32,"Shard bounds");
+        for(std::size_t i=0;i<small.size();++i){
+            std::vector<media::FeatureMatch> exact;
+            for(std::size_t j=0;j<small.size();++j)if(i!=j)
+                exact.push_back({small[j].content_sha256,media::cosine_similarity(small[i].values,small[j].values)});
+            std::sort(exact.begin(),exact.end(),[](const auto& a,const auto& b){
+                return a.similarity!=b.similarity?a.similarity>b.similarity:a.content_sha256<b.content_sha256;
+            });
+            require(sharded.matches[i].size()==5,"Global shard result count");
+            for(std::size_t j=0;j<5;++j)
+                require(sharded.matches[i][j].content_sha256==exact[j].content_sha256,"Cross-shard top-k mismatch");
+        }
+        std::stop_source cancelled;cancelled.request_stop();
+        reject([&]{static_cast<void>(media::search_sharded(key,small,5,32,cancelled.get_token()));});
         return 0;
     }catch(const std::exception& error){std::cerr<<error.what()<<'\n';return 1;}
 }
