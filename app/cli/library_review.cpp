@@ -17,6 +17,7 @@
 #include "media/workspace_index.hpp"
 #include <charconv>
 #include <iomanip>
+#include <fstream>
 #include <iostream>
 #include <map>
 #include <set>
@@ -186,7 +187,9 @@ void require_identity(const Item& item){
 int wmain(int argc,wchar_t** argv){
     try{
         const bool streaming=argc==15&&std::wstring_view(argv[14])==L"--stream-images";
-        if(argc!=14&&argc!=18&&!streaming)throw std::invalid_argument("Usage: media_library_review <workspace> <library> <model> <model-bytes> <model-sha256> <dimensions> <threads> <image-worker> <image-bytes> <image-sha256> <video-worker> <video-bytes> <video-sha256> [second-model second-bytes second-sha256 second-dimensions | --stream-images]");
+        const bool subset=(argc==16&&std::wstring_view(argv[14])==L"--subset")||
+            (argc==20&&std::wstring_view(argv[18])==L"--subset");
+        if(argc!=14&&argc!=18&&!streaming&&!subset)throw std::invalid_argument("Usage: media_library_review <workspace> <library> <model> <model-bytes> <model-sha256> <dimensions> <threads> <image-worker> <image-bytes> <image-sha256> <video-worker> <video-bytes> <video-sha256> [second-model second-bytes second-sha256 second-dimensions] [--subset manifest | --stream-images]");
         const auto layout=media::open_workspace_layout(argv[1]);
         const auto library=media::checked_absolute_path(argv[2]);
         media::require_real_directory_chain(library);
@@ -199,11 +202,36 @@ int wmain(int argc,wchar_t** argv){
         media::CpuEmbeddingModel model(argv[3],{number(argv[4]),fs::path(argv[5]).string()},number(argv[6]),number(argv[7]));
         const auto model_key=model.rgb_feature_key();
         std::unique_ptr<media::CpuEmbeddingModel> secondary;
-        if(argc==18)secondary=std::make_unique<media::CpuEmbeddingModel>(argv[14],
+        if(argc==18||argc==20)secondary=std::make_unique<media::CpuEmbeddingModel>(argv[14],
             media::ArtifactExpectation{number(argv[15]),fs::path(argv[16]).string()},number(argv[17]),number(argv[7]));
         const auto settings=media::load_workspace_settings(layout.root).value;
         if(streaming)return stream_images(layout,library,model,iw,ie,settings);
         media::Inventory inventory;
+        if(subset){
+            const fs::path manifest=argv[argc-1];
+            if(media::FileReader(manifest).identity().size>1024*1024)
+                throw std::runtime_error("Subset manifest byte budget");
+            std::ifstream input(manifest,std::ios::binary);
+            if(!input)throw std::runtime_error("Cannot open subset manifest");
+            std::set<fs::path> seen;
+            std::string line;
+            while(std::getline(input,line)){
+                if(line.empty()||line.size()>32768||line.find('\0')!=std::string::npos||line.find('\r')!=std::string::npos)
+                    throw std::runtime_error("Invalid subset line");
+                const auto relative=fs::path(std::u8string(reinterpret_cast<const char8_t*>(line.data()),line.size()));
+                if(relative.is_absolute()||relative.has_root_path())throw std::runtime_error("Subset requires relative paths");
+                for(const auto& part:relative)if(part==".."||part==".")throw std::runtime_error("Invalid subset path component");
+                const auto path=media::checked_absolute_path(library/relative);
+                media::require_real_directory_chain(path.parent_path());
+                if(!contains(library,path.parent_path())||!seen.insert(path).second)
+                    throw std::runtime_error("Outside or duplicate subset member");
+                const auto kind=media::classify(path);
+                if(kind==media::MediaKind::other||inventory.files.size()>=32)
+                    throw std::runtime_error("Unsupported subset member or capacity");
+                inventory.files.push_back({path,kind,media::FileReader(path).identity().size});
+            }
+            if(!input.eof()||inventory.files.empty())throw std::runtime_error("Incomplete subset");
+        }else{
         const auto scanned=media::scan_stream(library,[&](const media::MediaFile& f){
             if(f.kind!=media::MediaKind::other){
                 if(inventory.files.size()>=max_media)throw std::runtime_error("Media library review exceeds bounded preview capacity");
@@ -212,6 +240,7 @@ int wmain(int argc,wchar_t** argv){
             return true;
         });
         if(!scanned.complete())throw std::runtime_error("Incomplete media discovery");
+        }
         std::ranges::sort(inventory.files,{},&media::MediaFile::path);
         std::vector<Item> items;items.reserve(inventory.files.size());
         std::map<fs::path,std::size_t> path_ids;
@@ -283,7 +312,7 @@ int wmain(int argc,wchar_t** argv){
                 }
             }
             cnn_pairs=pairs.size();
-            if(!issues){
+            if(!issues&&!subset){
                 // Stable content/path IDs, not invocation-local ordinals.
                 // No graph mutation on an incomplete decode scan.
                 const auto scope=stable_digest(path_text(library)+":"+model_key.model_sha256+":"+model_key.preprocessing);
@@ -641,6 +670,7 @@ int wmain(int argc,wchar_t** argv){
         for(const auto& item:items)require_identity(item);
         // Verify membership again; an inventory is not an OS snapshot.
         std::size_t observed{};
+        if(!subset){
         const auto final_scan=media::scan_stream(library,[&](const media::MediaFile& f){
             if(f.kind!=media::MediaKind::other){
                 if(!path_ids.contains(f.path))throw std::runtime_error("Media namespace changed");
@@ -649,9 +679,11 @@ int wmain(int argc,wchar_t** argv){
             return true;
         });
         if(!final_scan.complete()||observed!=items.size())throw std::runtime_error("Media namespace changed");
+        }
         std::cout<<std::setprecision(17)<<"{\"review_only\":true,\"mutation_authorized\":false,\"exhaustive_near_search\":false,\"complete\":"
             <<(issues?"false":"true")<<",\"model_sha256\":";
         write_json_string(model_key.model_sha256);
+        std::cout<<",\"subset_only\":"<<(subset?"true":"false");
         std::cout<<",\"secondary_model_sha256\":";
         if(secondary)write_json_string(secondary->rgb_feature_key().model_sha256);else std::cout<<"null";
         std::cout<<",\"images\":"<<images<<",\"videos\":"<<videos<<",\"embedding_cache_hits\":"<<cache_hits
