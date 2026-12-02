@@ -178,8 +178,21 @@ def main():
                        "-crf","18","-b:v","0","-colorspace","bt709","-color_range",range_tag,
                        "-color_primaries","bt709","-color_trc","bt709"))
                 before[target]=digest(target)
+                # Independently verify that the encoder actually wrote the
+                # requested color declaration into the first VP9 key frame.
+                packet=subprocess.run([str(ffmpeg),"-hide_banner","-loglevel","error","-nostdin",
+                    "-i",str(target),"-map","0:v:0","-c:v","copy","-frames:v","1",
+                    "-f","ivf","pipe:1"],capture_output=True,timeout=120,check=False)
+                raw=packet.stdout
+                require(packet.returncode==0 and len(raw)>=49 and raw[:4]==b"DKIF" and
+                    raw[8:12]==b"VP90" and int.from_bytes(raw[32:36],"little")==len(raw)-44,
+                    "Independent VP9 packet extraction failed")
+                require(raw[44]&0xfc==0x80 and raw[45:48]==bytes((0x49,0x83,0x42)),
+                    "Unexpected VP9 fixture profile or key frame")
+                expected=0x50 if range_tag=="pc" else 0x40
+                require(raw[48]&0xf0==expected,"VP9 encoder did not signal expected BT.709/range")
                 pixels=pixel_oracle(target)
-                return {"reference_pixels":pixels}
+                return {"reference_pixels":pixels,"keyframe_color_header":raw[44:49].hex()}
             check_case(label,color_check,lambda d:d["reference_pixels"]["passed"],required=args.require_codecs)
         require(all(digest(p)==h for p,h in before.items()),"Source fixture changed")
         require(artifacts=={p.name:digest(p) for p in (cli,worker,ffmpeg)},"Artifact changed")
