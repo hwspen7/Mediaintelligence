@@ -7,8 +7,8 @@
 #include <numbers>
 #include <stdexcept>
 namespace media {
-inline constexpr unsigned audio_rate=8000,audio_window=1024,audio_hop=256,audio_bands=32;
-inline constexpr std::size_t audio_frame_limit=200000;
+inline constexpr unsigned audio_rate=8000,audio_window=1024,audio_hop=128,audio_bands=32;
+inline constexpr std::size_t audio_frame_limit=400000;
 inline constexpr unsigned audio_hop_ms=1000*audio_hop/audio_rate;
 inline constexpr std::size_t audio_min_matches=1024/audio_hop_ms;
 struct AudioFrame {std::array<std::uint8_t,audio_bands> bands{};std::uint16_t peak{};bool informative{};};
