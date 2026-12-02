@@ -41,6 +41,17 @@ def comparable(a,b):
         if min(q["width"],q["height"])<32 or p["blur_support"]<.002 or p["noise_samples"]<64:return False
     return True
 
+def direction_allowed(a,b,media):
+    if not comparable(a,b) or a["width"]<b["width"] or a["height"]<b["height"]:return False
+    if a["clipped_fraction"]>b["clipped_fraction"]+.005:return False
+    x,y=a["perceptual"],b["perceptual"]
+    if x["haar_noise_mad"]>y["haar_noise_mad"]+.015 or x["weak_grid"]>y["weak_grid"]+.08 or x["blur_reblur"]>y["blur_reblur"]+.08:
+        return False
+    if media=="video":
+        t,u=a["temporal_quality"],b["temporal_quality"]
+        if any(t[k]>u[k]+.08 for k in ("p90_blur","p90_noise","p90_weak_grid")):return False
+    return True
+
 def evaluate(scores,labels,threshold):
     decisive=np.asarray(labels)!=0
     predicted=np.where(np.abs(scores)>=threshold,np.sign(scores),0)
@@ -78,6 +89,9 @@ def fit(train,calibration):
         weights-=step
         if np.max(np.abs(step))<1e-9:break
     scores=z@weights;scores[~f]=0
+    for i,r in enumerate(calibration):
+        a,b=(r['left'],r['right']) if scores[i]>=0 else (r['right'],r['left'])
+        if not direction_allowed(a,b,r['media']):scores[i]=0
     # Search only on the calibration split. Abstention counts against
     # coverage, and ties contribute to their own false-preference gate.
     thresholds=np.unique(np.concatenate(([1e-6],np.maximum(np.abs(scores),1e-6),
@@ -134,7 +148,7 @@ def preference(a,b,model,media):
     p=model["media"][media]
     score=float(((feature_vector(a)-feature_vector(b))/np.asarray(p["scale"]))@np.asarray(p["weights"]))
     require(math.isfinite(score),"Invalid preference margin")
-    return 1 if score>=p["threshold"] else -1 if score<=-p["threshold"] else 0
+    return 1 if score>=p["threshold"] and direction_allowed(a,b,media) else -1 if score<=-p["threshold"] and direction_allowed(b,a,media) else 0
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
