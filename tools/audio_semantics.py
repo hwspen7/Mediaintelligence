@@ -38,7 +38,6 @@ def windowed(x,rate,seconds):
     require(1<=seconds<=30,"Audio semantic window bound")
     for start in range(0,len(x),rate*seconds):
         y=x[start:start+rate*seconds]
-        if len(y)<rate//2:continue
         yield start/rate,(start+len(y))/rate,y
 
 def infer(root,manifest,expected,source):
@@ -59,6 +58,7 @@ def infer(root,manifest,expected,source):
         model=AutoModelForAudioClassification.from_pretrained(root,use_safetensors=True,**opts).eval()
         sampling=processor.sampling_rate;seconds=int(data.get("window_seconds",10))
         require(data.get("classification_mode") in ("single_label","multi_label"),"Declare model probability semantics")
+        threshold=float(data.get("classification_threshold",.5));require(.05<=threshold<=.95,"Classification threshold")
     require(8000<=sampling<=48000,"Unsupported model sample rate")
     # Do not silently collapse an antiphase stereo signal into silence.
     mono=x.mean(1);require(np.mean(mono**2)>=.05*np.mean(x*x) or np.max(np.abs(x))<1e-6,
@@ -68,7 +68,8 @@ def infer(root,manifest,expected,source):
     with torch.inference_mode():
         for start,end,y in windowed(mono,sampling,seconds):
             row={"start":start,"end":end}
-            if float(np.sqrt(np.mean(y*y)))<1e-5:row["status"]="silent_abstention"
+            if len(y)<sampling//2:row["status"]="short_window_abstention"
+            elif float(np.sqrt(np.mean(y*y)))<1e-5:row["status"]="silent_abstention"
             elif data["task"]=="asr":
                 inp=processor(y,sampling_rate=sampling,return_tensors="pt",return_attention_mask=True)
                 ids=model.generate(input_features=inp.input_features,attention_mask=inp.attention_mask,max_new_tokens=128,
@@ -81,11 +82,13 @@ def infer(root,manifest,expected,source):
                 prob=(logits.softmax(0) if data["classification_mode"]=="single_label" else logits.sigmoid()).cpu().numpy()
                 require(np.isfinite(prob).all() and len(prob)<=10000,"Invalid model probability")
                 order=np.argsort(-prob)[:min(10,len(prob))]
-                row.update(status="candidate",labels=[{"label":str(model.config.id2label[int(i)]),"score":float(prob[i])} for i in order])
+                positive=[int(np.argmax(prob))] if data["classification_mode"]=="single_label" else np.flatnonzero(prob>=threshold).tolist()
+                row.update(status="candidate",labels=[{"label":str(model.config.id2label[int(i)]),"score":float(prob[i])} for i in order],
+                    positive_labels=[str(model.config.id2label[i]) for i in positive])
             rows.append(row)
     require(digest(source)==source_sha and verify_model(root,manifest,expected)==data,"Inference dependencies changed")
     return {"complete":True,"task":data["task"],"source_sha256":source_sha,"model_manifest_sha256":expected,
-        "windows":rows,"qualified_accuracy":False,"review_only":True,"mutation_authorized":False}
+        "windows":rows,"input_seconds":len(x)/rate,"qualified_accuracy":False,"review_only":True,"mutation_authorized":False}
 
 def build_index(root,rows,output):
     root=root.resolve(strict=True);output=output.resolve()
