@@ -176,7 +176,8 @@ int wmain(int argc,wchar_t** argv){
                     ++images;if(item.embedding->cache_hit)++cache_hits;
                     if(item.embedding->secondary_cache_hit)++secondary_hits;
                 }else{
-                    item.video=media::observe_video(vw,ve,layout.temporary,item.file.path,1000,video_limits);
+                    item.video=media::observe_video_paged(vw,ve,layout.temporary,item.file.path,1000,
+                        static_cast<unsigned>(max_frames-frames),video_limits);
                     if(item.video->identity!=item.identity)throw std::runtime_error("Video identity mismatch");
                     if(item.video->samples.size()>max_frames-frames)throw std::runtime_error("Video frame budget exceeded");
                     frames+=item.video->samples.size();++videos;
