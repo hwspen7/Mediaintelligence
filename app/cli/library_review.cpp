@@ -120,6 +120,63 @@ void ids(std::span<const std::size_t> members){
             first=false;std::cout<<n;}
     std::cout<<']';
 }
+int stream_images(const media::WorkspaceLayout& layout,const fs::path& library,
+    media::CpuEmbeddingModel& model,const fs::path& worker,const media::ArtifactExpectation& artifact,
+    const media::RuntimeSettings& settings){
+    const auto key=model.rgb_feature_key();
+    const auto scope=stable_digest(path_text(library)+":"+key.model_sha256+":"+key.preprocessing);
+    media::PersistentGraphIndex graph(layout.cache/("stream-ann-"+scope+".sqlite"),key,settings.database_pages);
+    const media::WorkerLimits limits{256u*1024u*1024u,30000,media::WorkerIsolation::app_container};
+    std::size_t indexed{};
+    const auto stable_id=[&](const fs::path& path,const std::string& sha){return stable_digest(path_text(path)+":"+sha);};
+    const auto update=graph.synchronize_stream([&](const media::PersistentGraphIndex::Emitter& emit){
+        const auto scan=media::scan_stream(library,[&](const media::MediaFile& file){
+            if(file.kind!=media::MediaKind::image)return true;
+            const auto source=media::fingerprint(file.path);
+            if(source.identity.size!=file.size)throw std::runtime_error("Image changed after discovery");
+            const auto id=stable_id(file.path,source.sha256);
+            emit(id,[&]{
+                std::vector<float> result;
+                media::visit_image_pixels(layout.root,file.path,worker,artifact,[&](media::RgbView view,const std::string& sha,const std::string&){
+                    if(sha!=source.sha256)throw std::runtime_error("Image changed before feature extraction");
+                    result=media::normalize_feature(model.infer_rgb(view));
+                },{},limits);
+                return result;
+            });
+            if(media::FileReader(file.path).identity()!=source.identity)throw std::runtime_error("Image changed during graph update");
+            ++indexed;return true;
+        });
+        if(!scan.complete())throw std::runtime_error("Incomplete streaming image discovery");
+    });
+    if(graph.size()!=indexed)throw std::runtime_error("Streaming graph membership mismatch");
+    const auto version=graph.data_version();
+    std::cout<<std::setprecision(17)<<"{\"kind\":\"header\",\"review_only\":true,\"mutation_authorized\":false,\"scope\":\"image_candidates\",\"exhaustive\":false}\n";
+    std::size_t queried{};
+    const auto scan=media::scan_stream(library,[&](const media::MediaFile& file){
+        if(file.kind!=media::MediaKind::image)return true;
+        const auto source=media::fingerprint(file.path);
+        if(source.identity.size!=file.size)throw std::runtime_error("Image changed after discovery");
+        const auto id=stable_id(file.path,source.sha256);
+        const auto values=graph.load(id);
+        if(!values)throw std::runtime_error("Image membership changed during query");
+        const auto hits=graph.search(*values,33,64);
+        if(media::FileReader(file.path).identity()!=source.identity)throw std::runtime_error("Image changed during query");
+        std::cout<<"{\"kind\":\"image\",\"id\":";write_json_string(id);
+        std::cout<<",\"path\":";path_json(file.path);
+        std::cout<<",\"source_sha256\":";write_json_string(source.sha256);
+        std::cout<<",\"candidates\":[";bool first=true;
+        for(const auto& hit:hits)if(hit.content_sha256!=id&&hit.similarity>=cnn_candidate){
+            if(!first)std::cout<<',';first=false;
+            std::cout<<"{\"id\":";write_json_string(hit.content_sha256);std::cout<<",\"cosine\":"<<hit.similarity<<'}';
+        }
+        std::cout<<"]}\n";++queried;return true;
+    });
+    if(!scan.complete()||queried!=indexed||graph.size()!=indexed||graph.data_version()!=version)
+        throw std::runtime_error("Incomplete or changed streaming graph query");
+    std::cout<<"{\"kind\":\"footer\",\"complete\":true,\"images\":"<<queried
+        <<",\"inserted\":"<<update.inserted<<",\"retained\":"<<update.retained<<",\"removed\":"<<update.removed<<"}\n";
+    return 0;
+}
 void require_identity(const Item& item){
     if(media::FileReader(item.file.path).identity()!=item.identity)
         throw std::runtime_error("Media identity changed during review");
@@ -127,7 +184,8 @@ void require_identity(const Item& item){
 }
 int wmain(int argc,wchar_t** argv){
     try{
-        if(argc!=14&&argc!=18)throw std::invalid_argument("Usage: media_library_review <workspace> <library> <model> <model-bytes> <model-sha256> <dimensions> <threads> <image-worker> <image-bytes> <image-sha256> <video-worker> <video-bytes> <video-sha256> [second-model second-bytes second-sha256 second-dimensions]");
+        const bool streaming=argc==15&&std::wstring_view(argv[14])==L"--stream-images";
+        if(argc!=14&&argc!=18&&!streaming)throw std::invalid_argument("Usage: media_library_review <workspace> <library> <model> <model-bytes> <model-sha256> <dimensions> <threads> <image-worker> <image-bytes> <image-sha256> <video-worker> <video-bytes> <video-sha256> [second-model second-bytes second-sha256 second-dimensions | --stream-images]");
         const auto layout=media::open_workspace_layout(argv[1]);
         const auto library=media::checked_absolute_path(argv[2]);
         media::require_real_directory_chain(library);
@@ -143,6 +201,7 @@ int wmain(int argc,wchar_t** argv){
         if(argc==18)secondary=std::make_unique<media::CpuEmbeddingModel>(argv[14],
             media::ArtifactExpectation{number(argv[15]),fs::path(argv[16]).string()},number(argv[17]),number(argv[7]));
         const auto settings=media::load_workspace_settings(layout.root).value;
+        if(streaming)return stream_images(layout,library,model,iw,ie,settings);
         media::Inventory inventory;
         const auto scanned=media::scan_stream(library,[&](const media::MediaFile& f){
             if(f.kind!=media::MediaKind::other){
