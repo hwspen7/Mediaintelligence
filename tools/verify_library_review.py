@@ -90,6 +90,8 @@ def fixture_library(root, repo, ffmpeg):
             rgb.save(root/f"photo{i}.bmp")
             if i==0:
                 rgb.save(root/"photo0.png")
+                rgb.point(lambda p: round(25+.78*p)).save(root/"photo0-exposure.bmp")
+                rgb.transpose(Image.Transpose.ROTATE_90).save(root/"photo0-rotated.bmp")
     require((root/"photo2.bmp").is_file(),"Need three independent photo inputs")
     shutil.copyfile(root/"photo0.png",root/"photo0-copy.png")
     def encode(*args):
@@ -97,6 +99,8 @@ def fixture_library(root, repo, ffmpeg):
     encode("-f","lavfi","-i","testsrc2=size=320x240:rate=20:duration=12","-an","-c:v","libx264",
            "-pix_fmt","yuv420p","-threads","1",root/"video.mp4")
     encode("-i",root/"video.mp4","-map","0:v:0","-c","copy",root/"video.mkv")
+    encode("-i",root/"video.mp4","-vf","crop=160:120:80:60","-an","-c:v","libx264",
+           "-pix_fmt","yuv420p",root/"video-crop.mp4")
     encode("-i",root/"video.mp4","-t","2","-an","-c:v","libx264","-pix_fmt","yuv420p",root/"short.mp4")
     encode("-f","lavfi","-i","color=black:size=320x240:rate=20:duration=12","-an","-c:v","libx264",root/"negative.mp4")
 
@@ -177,16 +181,22 @@ def main():
     torch.use_deterministic_algorithms(True)
     with tempfile.TemporaryDirectory(prefix="library-review-",dir=args.scratch) as temp:
         base=Path(temp).resolve()
-        model,source_digest=load_model(args.repo,"mobilenet_v3_small")
-        model_path=base/"model.onnx"
-        torch.onnx.export(Pooled(model).eval(),torch.zeros(1,3,224,224),str(model_path),
-                          dynamo=False,opset_version=17,input_names=["image"],output_names=["embedding"])
-        graph=onnx.load(str(model_path),load_external_data=False)
-        onnx.checker.check_model(graph)
-        require(not any(t.data_location==onnx.TensorProto.EXTERNAL or t.external_data
-                        for t in graph.graph.initializer),"External weights")
-        artifacts=[identity(p) for p in (args.review,args.cli,args.image_worker,args.video_worker,args.ffmpeg,model_path)]
-        common=[*identity(model_path),576,1,*identity(args.image_worker),*identity(args.video_worker)]
+        def export(name, dimensions):
+            model,source_digest=load_model(args.repo,name)
+            path=base/(name+".onnx")
+            torch.onnx.export(Pooled(model).eval(),torch.zeros(1,3,224,224),str(path),
+                              dynamo=False,opset_version=17,input_names=["image"],output_names=["embedding"])
+            graph=onnx.load(str(path),load_external_data=False)
+            onnx.checker.check_model(graph)
+            require(not any(t.data_location==onnx.TensorProto.EXTERNAL or t.external_data
+                            for t in graph.graph.initializer),"External weights")
+            require(graph.graph.output[0].type.tensor_type.shape.dim[1].dim_value==dimensions,"Embedding dimensions")
+            return path,source_digest
+        model_path,source_digest=export("mobilenet_v3_small",576)
+        second_path,second_source_digest=export("mobilenet_v3_large",960)
+        artifacts=[identity(p) for p in (args.review,args.cli,args.image_worker,args.video_worker,args.ffmpeg,model_path,second_path)]
+        common=[*identity(model_path),576,1,*identity(args.image_worker),*identity(args.video_worker),
+                *identity(second_path),960]
         def scan(library,workspace):
             return json.loads(run(args.review,[workspace,library,*common],1800))
         library=base/"library"
@@ -201,18 +211,31 @@ def main():
         require(("photo0.bmp","photo0.png") in full,"Lossless cross-format image absent")
         require(("video.mkv","video.mp4") in full,"Video remux full candidate absent")
         require(("short.mp4","video.mp4") in candidates,"Short segment candidate absent")
-        require(not any("negative.mp4" in pair or "short.mp4" in pair for pair in full),
+        require(("video-crop.mp4","video.mp4") in candidates,"Center-cropped video candidate absent")
+        require(("photo0-exposure.bmp","photo0.bmp") in candidates,"Exposure candidate absent")
+        require(("photo0-rotated.bmp","photo0.bmp") in candidates,"Rotated photo candidate absent")
+        path_names=[Path(f["path"]).name for f in first["files"]]
+        exposure=next(p for p in first["pairs"] if {path_names[p["left"]],path_names[p["right"]]}=={"photo0-exposure.bmp","photo0.bmp"})
+        require(exposure["kind"] in ("image_full_candidate","image_photometric_candidate"),"Exposure structure was not verified")
+        require(first["secondary_model_sha256"]==digest(second_path) and first["video_anchor_count"]>0,
+                "New retrieval channels not active")
+        require(first["registration_deferred"]==0,"Small fixture exhausted registration budget")
+        require(not any("negative.mp4" in pair or "short.mp4" in pair or "video-crop.mp4" in pair for pair in full),
                 "Negative/partial clip promoted to full group")
         require(not any("photo1.bmp" in pair or "photo2.bmp" in pair for pair in full),
                 "Unrelated photo promoted to full group")
         require(first["embedding_cache_hits"]>=0 and second["embedding_cache_hits"]==second["images"],
                 "Warm embedding cache not reused")
+        require(second["secondary_cache_hits"]==second["images"],"Warm secondary model cache not reused")
+        first.pop("secondary_cache_hits")
+        second.pop("secondary_cache_hits")
         first.pop("embedding_cache_hits")
         second.pop("embedding_cache_hits")
         require(first==second,"Cold/warm review outputs differ")
         require(all(digest(p)==d for p,d in before.items()),"Source media changed")
         report={"fixture_passed":True,"fixture":first,"model_source_sha256":source_digest,
-                "model_onnx_sha256":digest(model_path),"corpus":{"status":"not_run"}}
+                "model_onnx_sha256":digest(model_path),"secondary_source_sha256":second_source_digest,
+                "secondary_onnx_sha256":digest(second_path),"corpus":{"status":"not_run"}}
         if args.dataset:
             root=args.dataset.resolve(strict=True)
             require(not args.scratch.resolve().is_relative_to(root) and not args.output.resolve().is_relative_to(root),
