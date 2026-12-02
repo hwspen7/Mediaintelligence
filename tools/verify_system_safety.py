@@ -23,9 +23,8 @@ import time
 import traceback
 import wave
 from system_job import run_job
-from quality_reference_review import digest,require
-from release_package import REQUIRED,install,activate
-from audio_channel_review import observe_channel,compare_channels
+from release_package import REQUIRED,install,activate,digest,require
+from qualification_dependencies import inspect_dependencies
 
 def sparse_mp4(source,target,free_bytes):
     import msvcrt
@@ -152,8 +151,15 @@ def main():
         require(all(x.is_file() for x in binaries),"Missing native binaries")
         report["commit"]=subprocess.check_output(["git","-C",str(a.repo),"rev-parse","HEAD"],text=True).strip()
         report["binary_sha256"]={x.name:digest(x) for x in binaries}
+        report["dependencies"]=inspect_dependencies()
+        require(report["dependencies"]["passed"],"Qualification dependency preflight failed: "+json.dumps(report["dependencies"]["errors"]))
         return report["binary_sha256"]
     check("setup",setup)
+    if not report["cases"]["setup"]["passed"]:
+        report.update(passed=False,seven_gap_passed=False)
+        save()
+        print(json.dumps({"passed":False,"seven_gap_passed":False,"release_passed":False,"report":str(a.output)}))
+        raise SystemExit(1)
     ws=base/"workspace";command("workspace",[cli,"workspace-init",ws],120)
     worker_common=[ws,vw,vw.stat().st_size,digest(vw)]
     image_common=[ws,iw,iw.stat().st_size,digest(iw)]
@@ -211,6 +217,7 @@ def main():
         return {"reused":reused,"cold":cold,"prior_sha256":before,"scope":"audio_incremental_features_full_retrieval_revalidation"}
     check("03_incremental_index",incremental)
     def channel_reverse():
+        from audio_channel_review import observe_channel,compare_channels
         require(audio is not None and audio.get("cases",{}).get("fixture_source",{}).get("passed") is True,"Audio fingerprint fixture prerequisite failed; inspect mixed-audio child report")
         directory=Path(audio["fixture_directory"])
         source=directory/"source.wav";negative=directory/"negative.wav"

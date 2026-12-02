@@ -97,6 +97,7 @@ jobs:
           persist-credentials: false
       - name: Native process tree and package publication contracts
         run: |
+          python tools/test_qualification_dependencies.py
           python tools/test_system_job.py
           python tools/test_release_package.py
   quality-math:

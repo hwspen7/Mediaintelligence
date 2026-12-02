@@ -1,0 +1,5 @@
+# Install torch==2.7.1 and torchvision==0.22.1 from the official CPU index separately.
+numpy==2.3.5
+Pillow==11.2.1
+onnx==1.18.0
+scikit-image==0.25.2
