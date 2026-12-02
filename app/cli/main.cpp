@@ -482,7 +482,9 @@ int run(const std::vector<fs::path>& args) {
             <<",\"source_period_ms\":"<<a.period_ms<<",\"target_period_ms\":"<<b.period_ms
             <<",\"source_samples\":"<<a.samples.size()<<",\"target_samples\":"<<b.samples.size()
             <<",\"pair_checks\":"<<result.pair_checks<<",\"transition_checks\":"<<result.transition_checks
-            <<",\"candidates\":"<<result.candidates<<",\"source_verified_coverage\":"<<result.source_verified_coverage
+            <<",\"candidates\":"<<result.candidates<<",\"anchors\":"<<result.anchors<<",\"retrieval_work\":"<<result.retrieval_work
+            <<",\"approximate_retrieval\":"<<(result.approximate_retrieval?"true":"false")<<",\"ambiguous\":"<<(result.ambiguous?"true":"false")
+            <<",\"source_verified_coverage\":"<<result.source_verified_coverage
             <<",\"target_verified_coverage\":"<<result.target_verified_coverage<<",\"source_interval_coverage\":"<<result.source_interval_coverage
             <<",\"target_interval_coverage\":"<<result.target_interval_coverage<<",\"segments\":[";
         bool first=true;

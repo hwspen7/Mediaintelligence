@@ -1,6 +1,9 @@
 #pragma once
 #include "media/video_review.hpp"
 #include <tuple>
+#include <map>
+#include <numeric>
+#include <unordered_map>
 namespace media {
 // Review-only edit mapping. Source intervals may be reused; destination
 // intervals may not overlap. No complete-copy or mutation authorization.
@@ -16,6 +19,8 @@ struct EditReview {
     std::size_t pair_checks{},transition_checks{},candidates{};
     double source_verified_coverage{},target_verified_coverage{},source_interval_coverage{},target_interval_coverage{};
     bool incomplete{};
+    bool approximate_retrieval{},ambiguous{};
+    std::size_t retrieval_work{},anchors{};
 };
 namespace edit_detail {
 inline std::pair<unsigned,unsigned> rotate(unsigned x,unsigned y,unsigned side,unsigned turn){
@@ -93,86 +98,233 @@ inline std::vector<std::size_t> select(std::vector<Candidate>& c){
     std::reverse(result.begin(),result.end());return result;
 }
 }
+namespace edit_detail {
+using EditVector=std::array<float,visual_dimensions>;
+inline EditVector retrieval_vector(const VisualGrid& g,EditSpatial mode,bool source){
+    EditVector v{};
+    const auto crop=mode==EditSpatial::source_center||mode==EditSpatial::target_center;
+    const auto container=(mode==EditSpatial::source_center)==source;
+    for(unsigned y=0;y<8;++y)for(unsigned x=0;x<8;++x)for(unsigned c=0;c<3;++c){
+        auto& value=v[(y*8+x)*3+c];
+        if(crop){
+            if(container)value=g.values[((y/2+2)*8+x/2+2)*3+c];
+            else for(unsigned dy=0;dy<2;++dy)for(unsigned dx=0;dx<2;++dx)
+                value+=g.values[((y/2*2+dy)*8+x/2*2+dx)*3+c]*.25f;
+        }else if(mode==EditSpatial::interior&&(x==0||y==0||x==7||y==7))continue;
+        else{
+            const auto [u,w]=rotate(x,y,8,source?0:static_cast<unsigned>(mode)<=3?static_cast<unsigned>(mode):0);
+            value=g.values[(w*8+u)*3+c];
+        }
+    }
+    return v;
+}
+// Stable rank hashes. Identical projected grids share all bands. Approximate
+// retrieval for changed grids is explicitly reported, never called exhaustive.
+inline std::array<std::uint32_t,8> rank_keys(const EditVector& v){
+    std::array<std::uint32_t,8> out{};
+    std::uint32_t seed=1831565813u;
+    for(unsigned band=0;band<8;++band){
+        auto key=static_cast<std::uint32_t>(band)<<16;
+        for(unsigned bit=0;bit<16;++bit){
+            seed=1664525u*seed+1013904223u;const auto a=(seed>>8)%visual_dimensions;
+            seed=1664525u*seed+1013904223u;const auto b=(seed>>8)%visual_dimensions;
+            if(v[a]>v[b])key|=1u<<bit;
+        }
+        out[band]=key;
+    }
+    return out;
+}
+struct Anchor {std::size_t i{},j{};EditSpatial mode{};double score{};};
+inline constexpr std::size_t edit_anchor_limit=65536;
+inline constexpr std::size_t edit_max_step=256;
+inline constexpr std::size_t no_slot=std::numeric_limits<std::size_t>::max();
+struct State {
+    Objective objective{};
+    std::size_t prev=no_slot;
+    bool valid{},start{},ambiguous{};
+};
+inline bool equal_objective(Objective a,Objective b){
+    return a.count==b.count&&a.segments==b.segments&&std::abs(a.score-b.score)<=1e-9;
+}
+inline bool prefer(Objective a,Objective b){
+    if(a.count!=b.count)return a.count>b.count;
+    if(std::abs(a.score-b.score)>1e-9)return a.score>b.score;
+    return a.segments<b.segments;
+}
+inline void update(State& dest,const State& s){
+    if(!dest.valid||prefer(s.objective,dest.objective)){dest=s;return;}
+    if(equal_objective(s.objective,dest.objective))
+        dest.ambiguous=dest.ambiguous||s.ambiguous||s.prev!=dest.prev||s.start!=dest.start;
+}
+// Dynamic programming over the entire sparse anchor DAG. An open segment
+// retains minimum-length and motion states. A new segment starts from the
+// optimal completed prefix, so no best-ending-chain candidate is discarded
+// solely because its interval conflicts with a different selected segment.
+inline void optimize(const VideoObservation& a,const VideoObservation& b,std::vector<Anchor>& anchors,
+    EditReview& out,std::size_t transition_budget,std::stop_token stop){
+    const auto n=a.samples.size(),m=b.samples.size();
+    std::sort(anchors.begin(),anchors.end(),[](const auto& x,const auto& y){
+        return std::tie(x.j,x.i,x.mode)<std::tie(y.j,y.i,y.mode);
+    });
+    anchors.erase(std::unique(anchors.begin(),anchors.end(),[](const auto& x,const auto& y){
+        return x.i==y.i&&x.j==y.j&&x.mode==y.mode;
+    }),anchors.end());
+    out.anchors=anchors.size();
+    std::vector<std::vector<std::size_t>> rows(m),cols(n);
+    for(std::size_t k=0;k<anchors.size();++k){rows[anchors[k].j].push_back(k);cols[anchors[k].i].push_back(k);}
+    std::vector<std::array<State,16>> states(anchors.size());
+    const auto slot=[&](std::size_t k)->State&{return states[k/16][k%16];};
+    const auto charge=[&](){if(out.transition_checks>=transition_budget){out.incomplete=true;return false;}++out.transition_checks;return true;};
+    std::size_t completed=no_slot;
+    bool prefix_ambiguous=false,exhausted=false;
+    for(std::size_t j=0;j<m&&!exhausted;++j){
+        if(stop.stop_requested())throw Cancelled{};
+        const auto before=completed;
+        const auto before_ambiguous=prefix_ambiguous;
+        for(auto k:rows[j]){
+            if(stop.stop_requested())throw Cancelled{};
+            const auto& x=anchors[k];
+            for(unsigned direction=0;direction<2&&!exhausted;++direction){
+                const bool reverse=direction==1;
+                const auto base=k*16+direction*8;
+                State first;
+                if(before!=no_slot)first.objective=slot(before).objective;
+                ++first.objective.count;++first.objective.segments;first.objective.score+=x.score;
+                first.prev=before;first.start=true;first.valid=true;first.ambiguous=before_ambiguous;
+                update(slot(base),first);
+                const auto extend=[&](std::size_t q){
+                    if(exhausted)return;
+                    if(!charge()){exhausted=true;return;}
+                    const auto& y=anchors[q];
+                    if(x.mode!=y.mode||y.j>=x.j||(reverse?y.i<=x.i:y.i>=x.i))return;
+                    const auto di=reverse?y.i-x.i:x.i-y.i,dj=x.j-y.j;
+                    if(!((di==1&&dj<=edit_max_step)||(dj==1&&di<=edit_max_step)||(di<=4&&dj<=4)))return;
+                    const bool motion=compare_grids(a.samples[y.i].frame.grid,a.samples[x.i].frame.grid)<.995&&
+                                      compare_grids(b.samples[y.j].frame.grid,b.samples[x.j].frame.grid)<.995;
+                    for(unsigned s=0;s<8;++s){
+                        const auto prev=q*16+direction*8+s;
+                        const auto& prior=slot(prev);
+                        if(!prior.valid)continue;
+                        State next=prior;next.prev=prev;next.start=false;++next.objective.count;next.objective.score+=x.score;
+                        const auto length=std::min(3u,s/2+1);const bool varied=(s%2!=0)||motion;
+                        update(slot(base+length*2+(varied?1u:0u)),next);
+                    }
+                };
+                const auto row_visit=[&](std::size_t row,std::size_t max_step){
+                    const auto lo=reverse?x.i+1:x.i>max_step?x.i-max_step:0;
+                    const auto hi=reverse?std::min(n-1,x.i+max_step):x.i?x.i-1:0;
+                    if(lo>hi||(!reverse&&!x.i))return;
+                    const auto& ids=rows[row];
+                    auto it=std::lower_bound(ids.begin(),ids.end(),lo,[&](std::size_t id,std::size_t v){return anchors[id].i<v;});
+                    for(;it!=ids.end()&&anchors[*it].i<=hi&&!exhausted;++it)extend(*it);
+                };
+                if(j)row_visit(j-1,edit_max_step);
+                if(j>=2&&((reverse&&x.i+1<n)||(!reverse&&x.i))){
+                    const auto& ids=cols[reverse?x.i+1:x.i-1];
+                    const auto lo=j>edit_max_step?j-edit_max_step:0;
+                    auto it=std::lower_bound(ids.begin(),ids.end(),lo,[&](std::size_t id,std::size_t v){return anchors[id].j<v;});
+                    for(;it!=ids.end()&&anchors[*it].j<=j-2&&!exhausted;++it)extend(*it);
+                }
+                for(std::size_t dj=2;dj<=4&&dj<=j&&!exhausted;++dj)row_visit(j-dj,4);
+            }
+            if(exhausted)break;
+        }
+        if(exhausted)break; // never publish an incompletely optimized row
+        for(auto k:rows[j])for(unsigned direction=0;direction<2;++direction){
+            const auto id=k*16+direction*8+7;
+            const auto& candidate=slot(id);
+            if(!candidate.valid)continue;
+            if(completed==no_slot||prefer(candidate.objective,slot(completed).objective)){
+                completed=id;prefix_ambiguous=candidate.ambiguous;
+            }else if(equal_objective(candidate.objective,slot(completed).objective))
+                prefix_ambiguous=prefix_ambiguous||candidate.ambiguous||id!=completed;
+        }
+    }
+    out.ambiguous=prefix_ambiguous;
+    std::vector<std::size_t> path;
+    for(auto k=completed;k!=no_slot;k=slot(k).prev)path.push_back(k);
+    std::reverse(path.begin(),path.end());
+    std::vector<bool> sv(n),tv(m),si(n),ti(m);
+    double sum{};
+    const auto finish=[&](){
+        if(out.segments.empty())return;
+        auto& s=out.segments.back();
+        s.mean_similarity=sum/static_cast<double>(s.matched);
+        s.speed_ratio=static_cast<double>(s.source_last-s.source_first)*a.period_ms/
+                      (static_cast<double>(s.target_last-s.target_first)*b.period_ms);
+        for(auto i=s.source_first;i<=s.source_last;++i)si[i]=true;
+        for(auto j=s.target_first;j<=s.target_last;++j)ti[j]=true;
+    };
+    for(auto id:path){
+        const auto& x=anchors[id/16];const bool reverse=id%16>=8;
+        if(slot(id).start){
+            finish();sum=0;
+            out.segments.push_back({x.i,x.i,x.j,x.j,0,0,0,x.mode,reverse});
+        }
+        auto& s=out.segments.back();
+        s.source_first=std::min(s.source_first,x.i);s.source_last=std::max(s.source_last,x.i);
+        s.target_last=x.j;++s.matched;sum+=x.score;sv[x.i]=true;tv[x.j]=true;
+    }
+    finish();
+    const auto fraction=[](const auto& v){return static_cast<double>(std::count(v.begin(),v.end(),true))/static_cast<double>(v.size());};
+    out.source_verified_coverage=fraction(sv);out.target_verified_coverage=fraction(tv);
+    out.source_interval_coverage=fraction(si);out.target_interval_coverage=fraction(ti);
+    out.candidates=out.anchors; // compatibility: now counts sparse verified anchors
+}
+}
 inline EditReview review_edits(const VideoObservation& a,const VideoObservation& b,
     std::size_t pair_budget=262144,std::size_t transition_budget=8388608,std::stop_token stop={}){
     using namespace edit_detail;
     review_detail::validate(a);review_detail::validate(b);
     if(pair_budget>1048576||transition_budget>33554432)throw std::invalid_argument("Edit review budget");
-    EditReview out;
-    const auto n=a.samples.size(),m=b.samples.size();
+    EditReview out;const auto n=a.samples.size(),m=b.samples.size();
     if(n<4||m<4)return out;
-    if(!pair_budget||!transition_budget){out.incomplete=true;return out;}
-    // Bound all per-mode matrices before allocation; use the scalable
-    // sparse legacy path separately for very long timelines.
-    if(n>pair_budget/m){out.incomplete=true;return out;}
-    const auto cells=n*m;
-    constexpr auto none=std::numeric_limits<std::size_t>::max();
-    std::vector<Node> nodes;
-    std::vector<Candidate> candidates;
+    if(pair_budget<7||!transition_budget){out.incomplete=true;return out;}
+    const bool dense=n<=16384/m&&n*m<=pair_budget/7;
+    out.approximate_retrieval=!dense;
+    std::vector<Anchor> anchors;
     for(unsigned mode_index=0;mode_index<7&&!out.incomplete;++mode_index){
         const auto mode=static_cast<EditSpatial>(mode_index);
-        if(cells>pair_budget-out.pair_checks){out.incomplete=true;break;}
-        std::vector<double> scores(cells);
-        for(std::size_t j=0;j<m;++j)for(std::size_t i=0;i<n;++i){
+        const auto check=[&](std::size_t i,std::size_t j){
             if(stop.stop_requested())throw Cancelled{};
+            if(out.pair_checks>=pair_budget){out.incomplete=true;return;}
             ++out.pair_checks;
             const auto& x=a.samples[i];const auto& y=b.samples[j];
-            if(!x.has_detail||!y.has_detail)continue;
+            if(!x.has_detail||!y.has_detail)return;
             const auto coarse=rgb_score(x.frame.grid,y.frame.grid,mode);
-            if(coarse<.97)continue;
+            if(coarse<.97)return;
             const auto d=fine(x.detail,y.detail,mode);
-            if(d.informative&&d.luma_similarity>=.94&&d.gradient_cosine>=.85)
-                scores[j*n+i]=(coarse+d.luma_similarity)*.5;
+            if(d.informative&&d.luma_similarity>=.94&&d.gradient_cosine>=.85){
+                if(anchors.size()>=edit_anchor_limit){out.incomplete=true;return;}
+                anchors.push_back({i,j,mode,(coarse+d.luma_similarity)*.5});
+            }
+        };
+        if(dense){
+            for(std::size_t j=0;j<m&&!out.incomplete;++j)for(std::size_t i=0;i<n&&!out.incomplete;++i)check(i,j);
+            continue;
         }
-        for(unsigned direction=0;direction<2&&!out.incomplete;++direction){
-            const bool reverse=direction==1;
-            const auto source=[&](std::size_t i){return reverse?n-1-i:i;};
-            std::vector<std::size_t> ids(cells,none);
-            for(std::size_t j=0;j<m&&!out.incomplete;++j)for(std::size_t i=0;i<n&&!out.incomplete;++i){
-                if(stop.stop_requested())throw Cancelled{};
-                const auto original=source(i);
-                const auto score=scores[j*n+original];
-                if(!score)continue;
-                Node best{original,j,none,1,original,j,score,false};
-                const auto extend=[&](std::size_t di,std::size_t dj){
-                    if(out.incomplete||di>i||dj>j)return;
-                    if(out.transition_checks==transition_budget){out.incomplete=true;return;}
-                    ++out.transition_checks;
-                    const auto p=ids[(j-dj)*n+i-di];
-                    if(p==none)return;
-                    const auto& prev=nodes[p];
-                    auto candidate=prev;candidate.source=original;candidate.target=j;
-                    candidate.previous=p;++candidate.count;candidate.sum+=score;
-                    candidate.motion=candidate.motion||(
-                        compare_grids(a.samples[prev.source].frame.grid,a.samples[original].frame.grid)<.995&&
-                        compare_grids(b.samples[prev.target].frame.grid,b.samples[j].frame.grid)<.995);
-                    if(candidate.count>best.count||(candidate.count==best.count&&candidate.sum>best.sum))best=candidate;
-                };
-                for(std::size_t k=1;k<=16&&!out.incomplete;++k){extend(1,k);if(k>1)extend(k,1);}
-                for(std::size_t di=2;di<=4&&!out.incomplete;++di)for(std::size_t dj=2;dj<=4;++dj)extend(di,dj);
-                if(out.incomplete)break;
-                const auto id=nodes.size();ids[j*n+i]=id;nodes.push_back(best);
-                const auto lo=std::min(best.start_source,original),hi=std::max(best.start_source,original);
-                const auto sa=hi-lo+1,sb=j-best.start_target+1;
-                if(best.count>=4&&best.motion&&best.count*2>=std::min(sa,sb)){
-                    candidates.push_back({{lo,hi,best.start_target,j,best.count,best.sum/static_cast<double>(best.count),
-                        static_cast<double>(sa-1)*a.period_ms/(static_cast<double>(sb-1)*b.period_ms),mode,reverse},id});
+        std::unordered_map<std::uint32_t,std::vector<std::size_t>> index;
+        for(std::size_t i=0;i<n;++i){
+            if(stop.stop_requested())throw Cancelled{};
+            for(auto key:rank_keys(retrieval_vector(a.samples[i].frame.grid,mode,true)))index[key].push_back(i);
+        }
+        std::vector<std::size_t> seen(n,no_slot);
+        for(std::size_t j=0;j<m&&!out.incomplete;++j){
+            if(stop.stop_requested())throw Cancelled{};
+            for(auto key:rank_keys(retrieval_vector(b.samples[j].frame.grid,mode,false))){
+                const auto it=index.find(key);if(it==index.end())continue;
+                for(auto i:it->second){
+                    if(out.retrieval_work>=pair_budget*32){out.incomplete=true;break;}
+                    ++out.retrieval_work;
+                    if(seen[i]==j)continue;
+                    seen[i]=j;check(i,j);
+                    if(out.incomplete)break;
                 }
+                if(out.incomplete)break;
             }
         }
     }
-    out.candidates=candidates.size();
-    std::vector<bool> sv(n),tv(m),si(n),ti(m);
-    for(auto k:select(candidates)){
-        if(stop.stop_requested())throw Cancelled{};
-        const auto& c=candidates[k];out.segments.push_back(c.segment);
-        for(auto p=c.segment.source_first;p<=c.segment.source_last;++p)si[p]=true;
-        for(auto p=c.segment.target_first;p<=c.segment.target_last;++p)ti[p]=true;
-        for(auto p=c.node;p!=none;p=nodes[p].previous){sv[nodes[p].source]=true;tv[nodes[p].target]=true;}
-    }
-    const auto fraction=[](const auto& v){return static_cast<double>(std::count(v.begin(),v.end(),true))/static_cast<double>(v.size());};
-    out.source_verified_coverage=fraction(sv);out.target_verified_coverage=fraction(tv);
-    out.source_interval_coverage=fraction(si);out.target_interval_coverage=fraction(ti);
+    optimize(a,b,anchors,out,transition_budget,stop);
     return out;
 }
 }

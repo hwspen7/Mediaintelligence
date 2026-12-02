@@ -198,6 +198,26 @@ int main(){
             for(unsigned y=0;y<32;++y)for(unsigned x=0;x<32;++x)
                 sample.detail.luma[y*32+x]=detail.luma[x*32+31-y];
         }
+        // A sparse search on a timeline whose dense 7-mode matrix exceeds the budget.
+        media::VideoObservation long_edit;long_edit.period_ms=1000;
+        for(unsigned i=0;i<1600;++i){
+            auto sample=left.samples[i%100];
+            if(i>=100&&i<1500){
+                for(auto& v:sample.frame.grid.values){rng=rng*1664525u+1013904223u;v=static_cast<float>(rng%1000)/1000.f;}
+                for(auto& v:sample.detail.luma){rng=rng*1664525u+1013904223u;v=static_cast<float>(rng%1000)/1000.f;}
+            }
+            sample.frame.milliseconds=i*1000ull;sample.actual_milliseconds=i*1000;long_edit.samples.push_back(sample);
+        }
+        const auto sparse_edit=media::review_edits(long_edit,reuse,1048576);
+        require(sparse_edit.approximate_retrieval&&!sparse_edit.incomplete&&sparse_edit.target_verified_coverage==1.,
+            "Sparse long edit retrieval");
+        // Exact optimization must allow a shorter prefix chain instead of
+        // committing only to the longest chain ending at a target anchor.
+        media::EditReview oracle;std::vector<media::edit_detail::Anchor> aa;
+        for(unsigned j=0;j<4;++j)aa.push_back({j,j,media::EditSpatial::full,1.});
+        for(unsigned j=4;j<8;++j)aa.push_back({20+j,j,media::EditSpatial::rotate90,1.});
+        media::edit_detail::optimize(left,left,aa,oracle,100000,{});
+        require(oracle.segments.size()==2&&std::abs(oracle.target_verified_coverage-.08)<1e-12,"Global anchor DAG segment switch");
         const auto rotation=media::review_edits(left,rotated);
         require(!rotation.incomplete&&rotation.target_verified_coverage==1.&&rotation.segments.size()==1&&
             rotation.segments[0].spatial==media::EditSpatial::rotate90,"Joint spatial and temporal rotation");
