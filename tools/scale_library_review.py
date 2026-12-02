@@ -63,9 +63,12 @@ def build_catalog(db, rows):
         CREATE INDEX grouped_rep ON grouped(category,representative);
         CREATE TABLE metadata(key TEXT PRIMARY KEY,value TEXT NOT NULL);
     """)
+    db.execute("CREATE TEMP TABLE discovery(path TEXT PRIMARY KEY,media TEXT NOT NULL,sha TEXT NOT NULL,identity TEXT NOT NULL)")
     for row in rows:
-        db.execute("INSERT INTO file(path,media,sha,identity) VALUES(?,?,?,?)",
+        db.execute("INSERT INTO discovery VALUES(?,?,?,?)",
                    (row["path"],row["media"],row["sha256"],row["identity"]))
+    db.execute("INSERT INTO file(path,media,sha,identity) SELECT path,media,sha,identity FROM discovery ORDER BY path")
+    db.execute("DROP TABLE discovery")
     db.commit()
 
 def groups(db, category, types):
