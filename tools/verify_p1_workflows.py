@@ -10,6 +10,7 @@ import hashlib
 import json
 import math
 import os
+import random
 from pathlib import Path
 import shutil
 import subprocess
@@ -117,6 +118,28 @@ def main():
             require(result=={"samples":2052,"first_ms":0,"last_ms":2051000,"pages":[0,2048000]},"Continuous paging oracle failed")
             report.setdefault("continuous_video",{})[mode or "restricted"]=result
         save()
+        print("Running encoded variable-rate fixture",flush=True)
+        rng=random.Random(20261201)
+        frames=[]
+        for t in range(100):
+            cells=[tuple(rng.randrange(32,224) for _ in range(3)) for _ in range(64)]
+            frames.append(bytes(cells[(y//8)*8+x//8][c] for y in range(64) for x in range(64) for c in range(3)))
+        selected=[]
+        i=0
+        while i<len(frames):
+            selected.append(frames[i])
+            i+=1+(i//15)%4
+        videos=[]
+        for name,sequence in (("variable-original",frames),("variable-edited",selected)):
+            raw=base/(name+".rgb");raw.write_bytes(b"".join(sequence))
+            source=base/(name+".mp4")
+            encode("-f","rawvideo","-pixel_format","rgb24","-video_size","64x64","-framerate","1","-i",raw,
+                   "-an","-c:v","libx264","-crf","12","-g","1","-pix_fmt","yuv420p",source)
+            videos.append(source)
+        warped=media("video-variable-review-appcontainer",*videos)
+        require(len(warped["segments"])==1 and warped["segments"][0]["matched"]==len(selected) and
+                warped["right_coverage"]==1,"Encoded variable-speed oracle")
+        report["variable_speed"]=warped;save()
         print("Running native 10-bit/HDR fixtures",flush=True)
         report["p010"]={}
         for name,trc,matrix,primaries,profile in (("sdr10","bt709","bt709","bt709",1),
