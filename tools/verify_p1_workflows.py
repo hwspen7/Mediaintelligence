@@ -292,11 +292,16 @@ def main():
         if second:
             require(report["copy_and_restore"]["different_volumes"],"Not a true cross-volume test")
             report["cross_volume"]=report["copy_and_restore"]
+            cross_faults=invoke(exe/"media_transfer_tests.exe",["cross-volume",base/"cross-fault-source",second/("cross-fault-target-"+base.name)])
+            require(cross_faults["passed"] and cross_faults["different_volumes"] and cross_faults["process_death_checkpoints"]==4,
+                    "Real cross-volume interruption gate")
+            report["cross_volume_faults"]=cross_faults;save()
         desktop=exe/"media_desktop.exe"
         if desktop.is_file():
             env=os.environ.copy();env["QT_QPA_PLATFORM"]="offscreen"
             invoke(desktop,["--smoke"],timeout=60,env=env)
-            report["qt"]={"passed":True,"scope":"startup smoke"}
+            invoke(desktop,["--self-test"],timeout=60,env=env)
+            report["qt"]={"passed":True,"scope":"startup, SQL pagination, root binding and invalidation"}
         report["fixture_passed"]=True;save()
         if a.with_p0:
             baseline=a.output.with_suffix(".p0.json")
