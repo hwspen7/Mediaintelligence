@@ -1,0 +1,69 @@
+#pragma once
+#include "media/image_detail.hpp"
+#include "media/audio_fingerprint.hpp"
+namespace media {
+struct PixelQuality {
+    double mean_luma{},luma_stddev{},laplacian_energy{},edge_energy{},flat_noise{},block_ratio{},clipped_fraction{};
+    std::uint64_t pixels{},noise_samples{},block_samples{};
+};
+namespace quality_detail {
+template<class Sample> PixelQuality analyze(unsigned w,unsigned h,Sample at,std::stop_token stop){
+    if(!w||!h||w>8192||h>8192)throw std::invalid_argument("Invalid quality extent");
+    PixelQuality q;
+    q.pixels=static_cast<std::uint64_t>(w)*h;
+    double sum{},sq{},clip{},lap{},edge{},noise{},block{},interior{};
+    std::uint64_t local{},internal{};
+    for(unsigned y=0;y<h;++y){
+        if(stop.stop_requested())throw Cancelled{};
+        for(unsigned x=0;x<w;++x){
+            const double c=at(x,y);
+            if(!std::isfinite(c)||c<0||c>1)throw std::invalid_argument("Invalid quality sample");
+            sum+=c;sq+=c*c;clip+=(c<=.01||c>=.99)?1.:0.;
+            if(x&&y&&x+1<w&&y+1<h){
+                const auto l=at(x-1,y),r=at(x+1,y),u=at(x,y-1),d=at(x,y+1);
+                const auto high=4*c-l-r-u-d;
+                lap+=high*high;
+                edge+=(r-l)*(r-l)+(d-u)*(d-u);++local;
+                // Restrict high-pass noise proxy to low-gradient neighborhoods.
+                if(std::abs(r-l)+std::abs(d-u)<.035){noise+=std::abs(high);++q.noise_samples;}
+            }
+            if(x){
+                const auto delta=std::abs(c-at(x-1,y));
+                if(x%8==0){block+=delta;++q.block_samples;}else{interior+=delta;++internal;}
+            }
+            if(y){
+                const auto delta=std::abs(c-at(x,y-1));
+                if(y%8==0){block+=delta;++q.block_samples;}else{interior+=delta;++internal;}
+            }
+        }
+    }
+    const auto n=static_cast<double>(q.pixels);
+    q.mean_luma=sum/n;q.luma_stddev=std::sqrt(std::max(0.,sq/n-q.mean_luma*q.mean_luma));
+    q.clipped_fraction=clip/n;
+    if(local){q.laplacian_energy=lap/static_cast<double>(local);q.edge_energy=edge/static_cast<double>(local);}
+    if(q.noise_samples)q.flat_noise=noise/static_cast<double>(q.noise_samples);
+    if(q.block_samples&&internal)q.block_ratio=(block/static_cast<double>(q.block_samples)+1e-6)/
+        (interior/static_cast<double>(internal)+1e-6);
+    return q;
+}
+}
+inline PixelQuality analyze_pixels(RgbView image,std::stop_token stop={}){
+    if(static_cast<std::uint64_t>(image.width)*image.height*3!=image.pixels.size()||image.pixels.size()>bmp_ipc_limit)
+        throw std::invalid_argument("Invalid RGB quality extent");
+    return quality_detail::analyze(image.width,image.height,[&](unsigned x,unsigned y){
+        const auto i=(static_cast<std::size_t>(y)*image.width+x)*3;
+        return (77.*std::to_integer<unsigned>(image.pixels[i])+150.*std::to_integer<unsigned>(image.pixels[i+1])+
+            29.*std::to_integer<unsigned>(image.pixels[i+2]))/(256*255);
+    },stop);
+}
+inline PixelQuality analyze_thumbnail(const ImageDetail& detail){
+    return quality_detail::analyze(32,32,[&](unsigned x,unsigned y){return static_cast<double>(detail.luma[y*32+x]);},{});
+}
+struct AudioQuality{double seconds{},informative_fraction{};unsigned rate{},channels{};};
+inline AudioQuality analyze_audio(const AudioObservation& audio){
+    if(!audio.source_rate||!audio.channels||audio.frames.empty())throw std::invalid_argument("Invalid audio quality input");
+    const auto informative=std::count_if(audio.frames.begin(),audio.frames.end(),[](const auto& f){return f.informative;});
+    return {static_cast<double>(audio.input_frames)/audio.source_rate,
+        static_cast<double>(informative)/static_cast<double>(audio.frames.size()),audio.source_rate,audio.channels};
+}
+}
