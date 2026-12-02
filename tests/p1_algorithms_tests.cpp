@@ -1,5 +1,6 @@
 #include "media/audio_intelligence.hpp"
 #include "media/video_p010.hpp"
+#include "media/hevc_sps_color.hpp"
 #include "media/quality_analysis.hpp"
 #include "media/variable_speed_review.hpp"
 #include <iostream>
@@ -25,6 +26,18 @@ media::AudioObservation audio(std::span<const std::byte> data){
 }
 int main(){
     try{
+        constexpr std::array sps0{std::byte{0x42},std::byte{0x01},std::byte{0x01},std::byte{0x02},std::byte{0x20},std::byte{0x00},std::byte{0x00},std::byte{0x03},std::byte{0x00},std::byte{0x90},std::byte{0x00},std::byte{0x00},std::byte{0x03},std::byte{0x00},std::byte{0x00},std::byte{0x03},std::byte{0x00},std::byte{0x1e},std::byte{0xa0},std::byte{0x20},std::byte{0x81},std::byte{0x04},std::byte{0xd9},std::byte{0x65},std::byte{0x66},std::byte{0x92},std::byte{0x4c},std::byte{0xaf},std::byte{0x01},std::byte{0x6a},std::byte{0x02},std::byte{0x02},std::byte{0x02},std::byte{0x08},std::byte{0x00},std::byte{0x00},std::byte{0x03},std::byte{0x00},std::byte{0x08},std::byte{0x00},std::byte{0x00},std::byte{0x03},std::byte{0x00},std::byte{0x08},std::byte{0x40}};
+        constexpr std::array sps1{std::byte{0x42},std::byte{0x01},std::byte{0x01},std::byte{0x02},std::byte{0x20},std::byte{0x00},std::byte{0x00},std::byte{0x03},std::byte{0x00},std::byte{0x90},std::byte{0x00},std::byte{0x00},std::byte{0x03},std::byte{0x00},std::byte{0x00},std::byte{0x03},std::byte{0x00},std::byte{0x1e},std::byte{0xa0},std::byte{0x20},std::byte{0x81},std::byte{0x04},std::byte{0xd9},std::byte{0x65},std::byte{0x66},std::byte{0x92},std::byte{0x4c},std::byte{0xaf},std::byte{0x01},std::byte{0x6a},std::byte{0x12},std::byte{0x20},std::byte{0x12},std::byte{0x08},std::byte{0x00},std::byte{0x00},std::byte{0x03},std::byte{0x00},std::byte{0x08},std::byte{0x00},std::byte{0x00},std::byte{0x03},std::byte{0x00},std::byte{0x08},std::byte{0x40}};
+        constexpr std::array sps2{std::byte{0x42},std::byte{0x01},std::byte{0x01},std::byte{0x02},std::byte{0x20},std::byte{0x00},std::byte{0x00},std::byte{0x03},std::byte{0x00},std::byte{0x90},std::byte{0x00},std::byte{0x00},std::byte{0x03},std::byte{0x00},std::byte{0x00},std::byte{0x03},std::byte{0x00},std::byte{0x1e},std::byte{0xa0},std::byte{0x20},std::byte{0x81},std::byte{0x04},std::byte{0xd9},std::byte{0x65},std::byte{0x66},std::byte{0x92},std::byte{0x4c},std::byte{0xaf},std::byte{0x01},std::byte{0x6a},std::byte{0x12},std::byte{0x24},std::byte{0x12},std::byte{0x08},std::byte{0x00},std::byte{0x00},std::byte{0x03},std::byte{0x00},std::byte{0x08},std::byte{0x00},std::byte{0x00},std::byte{0x03},std::byte{0x00},std::byte{0x08},std::byte{0x40}};
+        const auto sdr=media::parse_hevc_sps_color(sps0),pq=media::parse_hevc_sps_color(sps1),
+            hlg=media::parse_hevc_sps_color(sps2);
+        require(sdr.depth==10&&sdr.transfer==1&&sdr.matrix==1&&sdr.primaries==1&&sdr.full_range==false,
+            "HEVC SDR10 SPS VUI");
+        require(pq.depth==10&&pq.transfer==16&&pq.matrix==9&&pq.primaries==9&&pq.full_range==false,
+            "HEVC PQ SPS VUI");
+        require(hlg.depth==10&&hlg.transfer==18&&hlg.matrix==9&&hlg.primaries==9&&hlg.full_range==false,
+            "HEVC HLG SPS VUI");
+        reject([&]{static_cast<void>(media::parse_hevc_sps_color(std::span(sps1).first(10)));});
         using media::VideoYuvMatrix;using media::VideoYuvRange;using media::VideoTransfer;
         const media::VideoYuvColor color{VideoYuvMatrix::bt709,VideoYuvRange::limited};
         constexpr unsigned w=64,h=64,pitch=w*2;
