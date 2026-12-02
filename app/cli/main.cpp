@@ -245,11 +245,12 @@ int run(const std::vector<fs::path>& args) {
                 throw std::runtime_error("Video identity changed during short review");
             a=dense_a;b=dense_b;
         }
-        auto result=a.samples.size()*b.samples.size()>262144?
-            media::review_long_video(a,b).review:media::review_video(a,b);
         const bool variable_only=args[0]=="video-variable-review-appcontainer";
+        media::VideoReview result;
+        if(!variable_only)result=a.samples.size()*b.samples.size()>262144?
+            media::review_long_video(a,b).review:media::review_video(a,b);
         std::size_t previous_matches{};for(const auto& segment:result.segments)previous_matches+=segment.matched;
-        if(variable_only||previous_matches<.90*static_cast<double>(std::min(a.samples.size(),b.samples.size()))){
+        if(variable_only||static_cast<double>(previous_matches)<.90*static_cast<double>(std::min(a.samples.size(),b.samples.size()))){
             auto variable=media::review_variable_speed(a,b);
             if(variable_only||(!variable.review.segments.empty()&&variable.review.segments.front().matched>previous_matches))
                 result=std::move(variable.review);
