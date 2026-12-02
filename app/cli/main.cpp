@@ -487,6 +487,25 @@ int run(const std::vector<fs::path>& args) {
             if(variable_only||(!variable.review.segments.empty()&&variable_matches>previous_matches))
                 result=std::move(variable.review);
         }
+        bool adaptive_cross_rate=false;
+        const bool left_short=a.samples.size()<=b.samples.size();
+        const auto short_count=std::min(a.samples.size(),b.samples.size()),long_count=std::max(a.samples.size(),b.samples.size());
+        const auto old_coverage=left_short?result.left_coverage:result.right_coverage;
+        if(!cross_rate&&a.period_ms==1000&&b.period_ms==1000&&short_count<=12&&long_count>=4*short_count&&old_coverage<.90){
+            auto dense=media::observe_video_paged(args[2],expected,layout.temporary,left_short?args[5]:args[6],250,64,limits);
+            if(dense.identity!=(left_short?a.identity:b.identity))throw std::runtime_error("Adaptive short source changed");
+            if(dense.samples.size()>=4&&long_count>=4){
+                auto refined=media::review_variable_speed(left_short?dense:a,left_short?b:dense,1048576);
+                variable_cells+=refined.checked_cells;variable_alignment_work+=refined.alignment_work;
+                variable_attempted=variable_attempted||refined.attempted;
+                variable_budget_exhausted=variable_budget_exhausted||refined.band_limited;
+                const auto new_coverage=left_short?refined.review.left_coverage:refined.review.right_coverage;
+                if(!refined.review.segments.empty()&&new_coverage>old_coverage+.02){
+                    if(left_short)a=std::move(dense);else b=std::move(dense);
+                    result=std::move(refined.review);adaptive_cross_rate=true;
+                }
+            }
+        }
         std::optional<media::AudioMatch> audio_support;
         std::string audio_status="not_requested";
         if(args[0]=="video-review-with-audio-appcontainer"){
@@ -515,7 +534,8 @@ int run(const std::vector<fs::path>& args) {
         std::cout<<"],\"search_incomplete\":"<<(result.search_incomplete?"true":"false")<<",\"search_work\":"<<result.search_work;
         if(variable_only||variable_attempted)std::cout<<",\"variable_attempted\":"<<(variable_attempted?"true":"false")
             <<",\"variable_budget_exhausted\":"<<(variable_budget_exhausted?"true":"false")<<",\"variable_cells\":"<<variable_cells
-            <<",\"variable_alignment_work\":"<<variable_alignment_work<<",\"variable_max_step\":"<<media::variable_max_step;
+            <<",\"variable_alignment_work\":"<<variable_alignment_work<<",\"variable_max_step\":"<<media::variable_max_step
+            <<",\"adaptive_cross_rate\":"<<(adaptive_cross_rate?"true":"false");
         if(result.right_period_ms)std::cout<<",\"left_period_ms\":"<<result.period_ms<<",\"right_period_ms\":"<<result.right_period()
             <<",\"left_verified_coverage\":"<<result.left_verified_coverage<<",\"right_verified_coverage\":"<<result.right_verified_coverage;
         if(args[0]=="video-review-with-audio-appcontainer"){
