@@ -1,5 +1,6 @@
 #include "media/bmp_decode.hpp"
 #include "media/video_intelligence.hpp"
+#include "media/audio_intelligence.hpp"
 #include "media/binary_protocol.hpp"
 #include "media/private_workspace.hpp"
 #include "media/path_policy.hpp"
@@ -515,6 +516,29 @@ VideoObservation observe_video_paged(const std::filesystem::path& worker,const A
     static_cast<void>(worker);static_cast<void>(artifact);static_cast<void>(workspace);static_cast<void>(source);
     static_cast<void>(period);static_cast<void>(limits);static_cast<void>(stop);
     throw std::runtime_error("Native video decoding requires Windows");
+#endif
+}
+AudioObservation observe_audio(const std::filesystem::path& worker,const ArtifactExpectation& artifact,
+    const std::filesystem::path& workspace,const std::filesystem::path& source,WorkerLimits limits,std::stop_token stop){
+#ifdef _WIN32
+    FileReader reader(source);const auto before=reader.identity();
+    if(before.size<12||before.size>16ull*1024*1024*1024)throw std::invalid_argument("Audio source size");
+    Handle held{reinterpret_cast<HANDLE>(reader.duplicate_worker_read_handle())};
+    const auto value=static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(held.value));
+    std::array<std::byte,video_request_bytes> request{};
+    wire_write(request,4,static_cast<std::uint32_t>(audio_frame_limit));
+    wire_write(request,8,static_cast<std::uint32_t>(value));wire_write(request,12,static_cast<std::uint32_t>(value>>32));
+    wire_write(request,16,static_cast<std::uint32_t>(before.size));wire_write(request,20,static_cast<std::uint32_t>(before.size>>32));
+    wire_write(request,24,video_wire_version);wire_write(request,32,audio_request_mode);
+    const auto payload=exchange_worker(worker,artifact,workspace,request,audio_wire_header+audio_frame_limit*audio_wire_frame,
+        limits,stop,video_request_kind,video_response_kind,reinterpret_cast<std::uintptr_t>(held.value));
+    auto result=parse_audio_samples(payload);
+    if(reader.identity()!=before)throw std::runtime_error("Audio source changed during decoding");
+    result.identity=before;return result;
+#else
+    static_cast<void>(worker);static_cast<void>(artifact);static_cast<void>(workspace);static_cast<void>(source);
+    static_cast<void>(limits);static_cast<void>(stop);
+    throw std::runtime_error("Native audio decoding requires Windows");
 #endif
 }
 }
