@@ -1,0 +1,36 @@
+import tempfile
+from pathlib import Path
+import unittest
+import numpy as np
+from audio_enhancement import enhance,read_pcm,write_pcm24,digest
+
+class EnhancementTests(unittest.TestCase):
+    def test_denoise_and_hum(self):
+        rate=16000;t=np.arange(rate*4)/rate
+        clean=np.where(t>=.5,.23*np.sin(2*np.pi*437*t)+.13*np.sin(2*np.pi*893*t),0)
+        clean=np.column_stack([clean,.7*clean])
+        rng=np.random.default_rng(921)
+        noisy=clean+.035*rng.normal(size=clean.shape)+.08*np.sin(2*np.pi*60*t)[:,None]+.025
+        y,e=enhance(noisy,rate,dc=True,hum=60,noise_interval=(0,.45))
+        a=np.mean((noisy[rate:]-clean[rate:])**2);b=np.mean((y[rate:]-clean[rate:])**2)
+        self.assertLess(b,a/3)
+        self.assertGreater(np.corrcoef(y[rate:,0],clean[rate:,0])[0,1],.97)
+        self.assertFalse(e["subjective_improvement_proven"])
+        self.assertEqual(y.shape,noisy.shape)
+    def test_pcm24_and_boundaries(self):
+        rate=8000;t=np.arange(rate*2)/rate
+        x=(.2*np.sin(2*np.pi*331*t))[:,None];x[100:103]=1.
+        x[300:350]=1.
+        y,e=enhance(x,rate,repair=True,peak_db=-3.)
+        self.assertEqual(e["short_clip_samples_repaired"],3)
+        self.assertLessEqual(np.max(np.abs(y)),10**(-3/20)+1e-10)
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp)/"output.wav"
+            write_pcm24(p,y,rate);before=digest(p);z,r=read_pcm(p)
+            self.assertEqual(r,rate);self.assertLessEqual(np.max(np.abs(y-z)),1/8388608)
+            with self.assertRaises(FileExistsError):write_pcm24(p,y,rate)
+            self.assertEqual(digest(p),before)
+        with self.assertRaises(ValueError):enhance(x,rate,noise_interval=(0,.01))
+        with self.assertRaises(ValueError):enhance(x,rate)
+        with self.assertRaises(ValueError):enhance(x*float("nan"),rate,dc=True)
+if __name__=="__main__":unittest.main()
