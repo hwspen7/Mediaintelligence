@@ -74,6 +74,10 @@ if(NOT BUILD_TESTING)
 endif()
 
 if(WIN32)
+  # Explicit, separate trusted-user mutation surface. media_cli remains read-only.
+  add_executable(media_archive_review app/cli/archive_review.cpp)
+  target_link_libraries(media_archive_review PRIVATE media_core)
+  media_warnings(media_archive_review)
   add_executable(media_bmp_worker app/worker/bmp_main.cpp app/worker/image_decode.cpp core/src/bmp_decode.cpp)
   target_compile_definitions(media_bmp_worker PRIVATE _WIN32_WINNT=0x0A00 WINVER=0x0A00)
   target_include_directories(media_bmp_worker PRIVATE core/include)
