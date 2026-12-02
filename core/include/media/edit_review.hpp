@@ -279,7 +279,7 @@ inline void optimize(const VideoObservation& a,const VideoObservation& b,std::ve
 }
 namespace edit_detail {
 inline void geometry_anchors(const VideoObservation& a,const VideoObservation& b,std::vector<Anchor>& anchors,
-    EditReview& out,std::size_t pair_budget,std::stop_token stop){
+    EditReview& out,std::size_t pair_budget,std::stop_token stop,std::size_t geometry_budget){
     using namespace video_geometry;
     out.geometry_approximate=true;
     // Protect memory and CPU independently from the ordinary anchor budget.
@@ -291,7 +291,7 @@ inline void geometry_anchors(const VideoObservation& a,const VideoObservation& b
     out.geometry_postings=index.posting_count;
     std::map<std::pair<std::size_t,std::size_t>,bool> known;
     for(const auto& x:anchors)known[{x.i,x.j}]=true;
-    const auto limit=std::min<std::size_t>(1024,pair_budget/8);
+    const auto limit=std::min(geometry_budget,pair_budget/8);
     std::size_t work{};
     for(std::size_t j=0;j<b.samples.size();++j){
         if(stop.stop_requested())throw Cancelled{};
@@ -333,10 +333,10 @@ inline void geometry_anchors(const VideoObservation& a,const VideoObservation& b
 }
 }
 inline EditReview review_edits(const VideoObservation& a,const VideoObservation& b,
-    std::size_t pair_budget=262144,std::size_t transition_budget=8388608,std::stop_token stop={}){
+    std::size_t pair_budget=262144,std::size_t transition_budget=8388608,std::stop_token stop={},std::size_t geometry_budget=1024){
     using namespace edit_detail;
     review_detail::validate(a);review_detail::validate(b);
-    if(pair_budget>1048576||transition_budget>33554432)throw std::invalid_argument("Edit review budget");
+    if(pair_budget>1048576||transition_budget>33554432||geometry_budget>4096)throw std::invalid_argument("Edit review budget");
     EditReview out;const auto n=a.samples.size(),m=b.samples.size();
     if(n<4||m<4)return out;
     if(pair_budget<7||!transition_budget){out.incomplete=true;return out;}
@@ -384,7 +384,7 @@ inline EditReview review_edits(const VideoObservation& a,const VideoObservation&
             }
         }
     }
-    geometry_anchors(a,b,anchors,out,pair_budget,stop);
+    geometry_anchors(a,b,anchors,out,pair_budget,stop,geometry_budget);
     optimize(a,b,anchors,out,transition_budget,stop);
     return out;
 }

@@ -15,11 +15,12 @@ from pathlib import Path
 import sqlite3
 import subprocess
 import tempfile
+from edit_library_index import stream_index
 
 FULL = {"image_full_candidate", "video_full_candidate"}
 IMAGE_COPY = FULL | {"image_photometric_candidate", "image_registered_region_candidate",
                      "image_local_geometry_candidate", "image_projective_candidate", "image_region_candidate"}
-VIDEO_COPY = FULL | {"video_segment_candidate"}
+VIDEO_COPY = FULL | {"video_segment_candidate","video_complex_edit_candidate"}
 def require(ok, message):
     if not ok:
         raise ValueError(message)
@@ -101,7 +102,7 @@ def ingest(db, report, expected, root, tile_i, tile_j, block, sparse=False):
     require(report["complete"] and report["subset_only"] and report["review_only"] and
             not report["mutation_authorized"],"Native subset is incomplete or unsafe")
     require(report["verification_only"]==sparse,"Wrong native verification mode")
-    require(not any(report.get(k,0) for k in ("registration_deferred","local_deferred","projective_deferred","video_cnn_deferred","variable_deferred","fixed_deferred")),
+    require(not any(report.get(k,0) for k in ("registration_deferred","local_deferred","projective_deferred",video_cnn_deferred","variable_deferred","fixed_deferred","edit_deferred")),
             "Native verification work was deferred; reduce block size")
     paths=[Path(x["path"]).resolve().relative_to(root).as_posix() for x in report["files"]]
     require(len(paths)==len(expected) and set(paths)==set(expected),"Native subset membership mismatch")
@@ -125,7 +126,7 @@ def ingest(db, report, expected, root, tile_i, tile_j, block, sparse=False):
         evidence=dict(p,catalog_left=ids[p["left"]],catalog_right=ids[p["right"]])
         edge(p["left"],p["right"],p["kind"],p["visual"],evidence)
 
-def sparse_candidates(db, review, common, root, log, budget):
+def sparse_candidates(db, review, common, root, log, budget,edit_postings=20000000,edit_join_work=100000000):
     db.executescript("""
       CREATE TABLE candidate(a INTEGER NOT NULL,b INTEGER NOT NULL,PRIMARY KEY(a,b),CHECK(a<b));
       CREATE TABLE node(node_id TEXT PRIMARY KEY,file_id INTEGER NOT NULL);
@@ -186,6 +187,7 @@ def sparse_candidates(db, review, common, root, log, budget):
                "FROM hit h JOIN node l ON l.node_id=h.source JOIN node r ON r.node_id=h.target "
                "WHERE l.file_id<>r.file_id LIMIT ?",(budget+1,))
     require(db.execute("SELECT count(*) FROM candidate").fetchone()[0]<=budget,"Graph candidate budget exceeded")
+    stream_index(db,review,common[:13],root,log,budget,edit_postings,edit_join_work)
     db.execute("CREATE INDEX file_sha ON file(sha)")
     remaining=budget-db.execute("SELECT count(*) FROM candidate").fetchone()[0]
     db.execute("INSERT INTO candidate SELECT a.id,b.id FROM file a JOIN file b ON a.sha=b.sha AND a.id<b.id "
@@ -193,7 +195,7 @@ def sparse_candidates(db, review, common, root, log, budget):
                "(SELECT 1 FROM candidate c WHERE c.a=a.id AND c.b=b.id) LIMIT ?",(remaining+1,))
     require(db.execute("SELECT count(*) FROM candidate").fetchone()[0]<=budget,"Exact candidate budget exceeded")
     db.commit()
-    return len(channels)
+    return len(channels)+1
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
@@ -208,6 +210,8 @@ def main():
     p.add_argument("--max-tiles",type=int,default=100000)
     p.add_argument("--mode",choices=("reference","sparse"),default="sparse")
     p.add_argument("--max-candidates",type=int,default=2000000)
+    p.add_argument("--max-edit-postings",type=int,default=20000000)
+    p.add_argument("--max-edit-join-work",type=int,default=100000000)
     a=p.parse_args()
     for name in ("cli","review","image_worker","video_worker","workspace","library","model"):
         setattr(a,name,getattr(a,name).resolve(strict=True))
@@ -216,6 +220,7 @@ def main():
             and not a.library.is_relative_to(a.workspace),"Output/workspace must be new and outside library")
     require(digest(a.model)==a.model_sha256,"Primary model identity mismatch")
     require(1<=a.max_tiles<=1000000 and 1<=a.max_candidates<=10000000,"Invalid work budget")
+    require(1<=a.max_edit_postings<=200000000 and 1<=a.max_edit_join_work<=1000000000,"Invalid edit index budget")
     common=[a.workspace,a.library,*identity(a.model),a.dimensions,1,*identity(a.image_worker),*identity(a.video_worker)]
     if any((a.secondary,a.secondary_sha256,a.secondary_dimensions)):
         require(all((a.secondary,a.secondary_sha256,a.secondary_dimensions)) and digest(a.secondary)==a.secondary_sha256,
@@ -235,7 +240,7 @@ def main():
         blocks=(n+a.block-1)//a.block
         sparse=a.mode=="sparse"
         if sparse:
-            channels=sparse_candidates(db,a.review,common,a.library,log,a.max_candidates)
+            channels=sparse_candidates(db,a.review,common,a.library,log,a.max_candidates,a.max_edit_postings,a.max_edit_join_work)
             db.execute("CREATE TABLE schedule(i INTEGER,j INTEGER,PRIMARY KEY(i,j))")
             db.execute("INSERT INTO schedule SELECT DISTINCT (a-1)/?,(b-1)/? FROM candidate",(a.block,a.block))
             total=db.execute("SELECT count(*) FROM schedule").fetchone()[0]
@@ -280,6 +285,8 @@ def main():
         result={"complete":True,"review_only":True,"mutation_authorized":False,"exhaustive_near_search":False,
                 "files":n,"tiles":total,"block":a.block,"mode":a.mode,"retrieval_channels":channels,"exact_groups":exact,"review_groups":near,
                 "edges":db.execute("SELECT count(*) FROM edge").fetchone()[0]}
+        edit=db.execute("SELECT value FROM metadata WHERE key='edit_retrieval'").fetchone()
+        result["edit_retrieval"]=json.loads(edit[0]) if edit else None
         db.execute("UPDATE metadata SET value='complete' WHERE key='status'")
         db.execute("INSERT INTO metadata VALUES('summary',?)",(json.dumps(result),))
         db.commit()

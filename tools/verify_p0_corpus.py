@@ -18,7 +18,7 @@ SCHEMA={"left","right","media","relation","stratum","left_sha256","right_sha256"
         "left_start_ms","left_end_ms","right_start_ms","right_end_ms"}
 IMAGE_COPY={"image_full_candidate","image_photometric_candidate","image_registered_region_candidate",
             "image_local_geometry_candidate","image_projective_candidate","exact"}
-VIDEO_COPY={"video_full_candidate","video_segment_candidate","exact"}
+VIDEO_COPY={"video_full_candidate","video_segment_candidate","video_complex_edit_candidate","exact"}
 
 def iou(a,b):
     overlap=max(0,min(a[1],b[1])-max(a[0],b[0]))
@@ -100,12 +100,23 @@ def evaluate(db, root, manifest):
                         # ordinals. Stored orientation is explicit.
                         if ev.get("catalog_left")!=a:
                             expected=expected[::-1]
+                        found=False
                         for seg in ev.get("segments",[]):
                             left=(seg["left_first"]*left_period,(seg["left_last"]+1)*left_period)
                             right=(seg["right_first"]*right_period,(seg["right_last"]+1)*right_period)
                             if iou(left,expected[0])>=.5 and iou(right,expected[1])>=.5:
-                                localized["success"]+=1
+                                found=True
                                 break
+                        for name,reverse in (("complex_edit_forward",False),("complex_edit_backward",True)):
+                            edit=ev.get(name)
+                            if not edit or edit.get("search_incomplete"):continue
+                            sp,tp=edit["source_period_ms"],edit["target_period_ms"]
+                            for seg in edit["segments"]:
+                                source=(seg["source_first"]*sp,(seg["source_last"]+1)*sp)
+                                target=(seg["target_first"]*tp,(seg["target_last"]+1)*tp)
+                                left,right=(target,source) if reverse else (source,target)
+                                if iou(left,expected[0])>=.5 and iou(right,expected[1])>=.5:found=True;break
+                        localized["success"]+=int(found)
     reports={}
     passed=True
     for media in ("image","video"):

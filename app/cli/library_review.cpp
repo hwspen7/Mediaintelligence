@@ -15,6 +15,7 @@
 #include "media/video_detail_review.hpp"
 #include "media/long_video_review.hpp"
 #include "media/variable_speed_review.hpp"
+#include "media/video_edit_keys.hpp"
 #include "media/workspace_index.hpp"
 #include <charconv>
 #include <iomanip>
@@ -88,6 +89,7 @@ struct Evidence {
     std::optional<media::LocalGeometry> local;
     std::optional<media::VideoDetailEvidence> fine_video;
     std::optional<media::ProjectiveEvidence> projective;
+    std::optional<media::EditReview> edit_forward{},edit_backward{};
 };
 std::vector<float> frame_vector(const media::VisualGrid& g,unsigned turn=0){
     std::vector<float> result;result.reserve(1+media::visual_dimensions);
@@ -346,6 +348,71 @@ int stream_videos(const media::WorkspaceLayout& layout,const fs::path& library,
         <<",\"inserted\":"<<update.inserted<<",\"retained\":"<<update.retained<<",\"removed\":"<<update.removed<<"}\n";
     return 0;
 }
+int stream_edit_keys(const media::WorkspaceLayout& layout,const fs::path& library,
+    const fs::path& worker,const media::ArtifactExpectation& artifact){
+    const media::WorkerLimits limits{256u*1024u*1024u,120000,media::WorkerIsolation::app_container};
+    std::cout<<"{\"kind\":\"header\",\"scope\":\"video_edit_keys\",\"review_only\":true,\"mutation_authorized\":false,\"exhaustive\":false,\"schema\":1}\n";
+    std::size_t files{},samples{},keys{};
+    const auto scan=media::scan_stream(library,[&](const media::MediaFile& file){
+        if(file.kind!=media::MediaKind::video)return true;
+        const auto source=media::fingerprint(file.path);
+        if(source.identity.size!=file.size)throw std::runtime_error("Edit stream source changed");
+        std::cout<<"{\"kind\":\"video_start\",\"path\":";path_json(file.path);
+        std::cout<<",\"source_sha256\":";write_json_string(source.sha256);std::cout<<"}\n";
+        const auto decode=[&](unsigned period){
+            std::size_t i{};
+            const auto summary=media::stream_video_pages(worker,artifact,layout.temporary,file.path,period,
+                media::video_timeline_limit,64,[&](std::span<const media::VideoSample> page){
+                    for(const auto& sample:page){
+                        const auto values=media::video_edit_keys(sample);
+                        std::cout<<"{\"kind\":\"anchor\",\"period_ms\":"<<period<<",\"sample\":"<<i++<<",\"keys\":[";
+                        bool first=true;
+                        for(auto key:values){if(!first)std::cout<<',';first=false;std::cout<<key;}
+                        std::cout<<"]}\n";++samples;keys+=values.size();
+                    }
+                },limits);
+            if(summary.identity!=source.identity||summary.samples!=i)throw std::runtime_error("Edit key stream identity or count");
+            return i;
+        };
+        const auto primary=decode(1000);
+        const auto dense=primary<4?decode(250):0;
+        if(media::FileReader(file.path).identity()!=source.identity)throw std::runtime_error("Edit stream source changed");
+        std::cout<<"{\"kind\":\"video_end\",\"primary_samples\":"<<primary<<",\"dense_samples\":"<<dense<<"}\n";
+        ++files;return true;
+    });
+    if(!scan.complete()||!std::cout)throw std::runtime_error("Incomplete edit key stream");
+    std::cout<<"{\"kind\":\"footer\",\"complete\":true,\"videos\":"<<files<<",\"samples\":"<<samples<<",\"keys\":"<<keys<<"}\n";
+    return 0;
+}
+void print_edit(const media::EditReview& v,unsigned source_period,unsigned target_period){
+    std::cout<<"{\"review_only\":true,\"mutation_authorized\":false,\"search_incomplete\":"<<(v.incomplete?"true":"false")
+        <<",\"approximate_retrieval\":"<<(v.approximate_retrieval?"true":"false")
+        <<",\"geometry_approximate\":"<<(v.geometry_approximate?"true":"false")
+        <<",\"geometry_incomplete\":"<<(v.geometry_incomplete?"true":"false")
+        <<",\"ambiguous\":"<<(v.ambiguous?"true":"false")
+        <<",\"source_period_ms\":"<<source_period<<",\"target_period_ms\":"<<target_period
+        <<",\"source_verified_coverage\":"<<v.source_verified_coverage<<",\"target_verified_coverage\":"<<v.target_verified_coverage
+        <<",\"pair_checks\":"<<v.pair_checks<<",\"transition_checks\":"<<v.transition_checks
+        <<",\"geometry_checks\":"<<v.geometry_checks<<",\"segments\":[";
+    bool first=true;
+    for(const auto& s:v.segments){
+        if(!first)std::cout<<',';
+        first=false;
+        std::cout<<"{\"source_first\":"<<s.source_first<<",\"source_last\":"<<s.source_last
+            <<",\"target_first\":"<<s.target_first<<",\"target_last\":"<<s.target_last
+            <<",\"matched\":"<<s.matched<<",\"mean_similarity\":"<<s.mean_similarity
+            <<",\"speed_ratio\":"<<s.speed_ratio<<",\"spatial_mode\":"<<static_cast<unsigned>(s.spatial)
+            <<",\"reverse\":"<<(s.reverse?"true":"false")<<",\"geometric_anchors\":"<<s.geometric_anchors
+            <<",\"representative_transform\":";
+        if(s.geometric_anchors){
+            std::cout<<'[';bool initial=true;
+            for(auto x:s.representative_transform){if(!initial)std::cout<<',';initial=false;std::cout<<x;}
+            std::cout<<']';
+        }else std::cout<<"null";
+        std::cout<<'}';
+    }
+    std::cout<<"]}";
+}
 void require_identity(const Item& item){
     if(media::FileReader(item.file.path).identity()!=item.identity)
         throw std::runtime_error("Media identity changed during review");
@@ -355,12 +422,13 @@ int wmain(int argc,wchar_t** argv){
     try{
         const bool streaming=argc==15&&std::wstring_view(argv[14])==L"--stream-images";
         const bool streaming_video=argc==15&&(std::wstring_view(argv[14])==L"--stream-videos"||std::wstring_view(argv[14])==L"--stream-video-grid");
+        const bool streaming_edit=argc==15&&std::wstring_view(argv[14])==L"--stream-video-edit-keys";
         const bool streaming_visual=argc==15&&(std::wstring_view(argv[14])==L"--stream-image-grid"||std::wstring_view(argv[14])==L"--stream-image-hash");
         const bool force_subset=(argc==16&&std::wstring_view(argv[14])==L"--verify-subset")||
             (argc==20&&std::wstring_view(argv[18])==L"--verify-subset");
         const bool subset=force_subset||(argc==16&&std::wstring_view(argv[14])==L"--subset")||
             (argc==20&&std::wstring_view(argv[18])==L"--subset");
-        if(argc!=14&&argc!=18&&!streaming&&!streaming_video&&!streaming_visual&&!subset)throw std::invalid_argument("Usage: media_library_review <workspace> <library> <model> <model-bytes> <model-sha256> <dimensions> <threads> <image-worker> <image-bytes> <image-sha256> <video-worker> <video-bytes> <video-sha256> [second-model second-bytes second-sha256 second-dimensions] [--subset manifest | --verify-subset manifest | --stream-images | --stream-videos]");
+        if(argc!=14&&argc!=18&&!streaming&&!streaming_video&&!streaming_visual&&!streaming_edit&&!subset)throw std::invalid_argument("Usage: media_library_review <workspace> <library> <model> <model-bytes> <model-sha256> <dimensions> <threads> <image-worker> <image-bytes> <image-sha256> <video-worker> <video-bytes> <video-sha256> [second-model second-bytes second-sha256 second-dimensions] [--subset manifest | --verify-subset manifest | --stream-images | --stream-videos]");
         const auto layout=media::open_workspace_layout(argv[1]);
         const auto library=media::checked_absolute_path(argv[2]);
         media::require_real_directory_chain(library);
@@ -370,6 +438,7 @@ int wmain(int argc,wchar_t** argv){
         const media::ArtifactExpectation ie{number(argv[9]),fs::path(argv[10]).string()};
         const media::ArtifactExpectation ve{number(argv[12]),fs::path(argv[13]).string()};
         static_cast<void>(media::verify_artifact(iw,ie));static_cast<void>(media::verify_artifact(vw,ve));
+        if(streaming_edit)return stream_edit_keys(layout,library,vw,ve);
         media::CpuEmbeddingModel model(argv[3],{number(argv[4]),fs::path(argv[5]).string()},number(argv[6]),number(argv[7]));
         const auto model_key=model.rgb_feature_key();
         std::unique_ptr<media::CpuEmbeddingModel> secondary;
@@ -664,6 +733,7 @@ int wmain(int argc,wchar_t** argv){
         }
         const auto image_pairs=pairs.size();pairs.clear();
         std::size_t video_anchor_count{},video_anchor_added_pairs{},video_cnn_count{},video_cnn_added_pairs{},video_cnn_cache_hits{},video_cnn_deferred{},variable_deferred{},variable_cells{},variable_alignment_work{},fixed_deferred{},fixed_work{},dense_frames{},adaptive_cross_rate_count{};
+        std::size_t edit_pair_work{},edit_transition_work{},edit_geometry_work{},edit_deferred{},edit_added_pairs{},edit_suppressed_keys{};
         if(frames){
             media::FeatureKey frame_key{std::string(64,'0'),"video-grid-candidate-v1",1+media::visual_dimensions};
             {
@@ -768,6 +838,30 @@ int wmain(int argc,wchar_t** argv){
                 }
             }
             video_cnn_added_pairs=pairs.size()-before_cnn;
+            if(!force_subset){
+                const auto before_edit=pairs.size();
+                // Preview retrieval: bounded file-level inverted keys. The
+                // disk-backed stream indexes all decoded timeline samples.
+                std::map<std::uint32_t,std::set<std::size_t>> posting;
+                std::size_t work{};
+                for(std::size_t i=0;i<items.size();++i)if(items[i].video)
+                    for(auto j:media::select_video_anchors(*items[i].video,64))
+                        for(auto key:media::video_edit_keys(items[i].video->samples[j])){
+                            if(++work>4000000)throw std::runtime_error("Edit retrieval posting budget");
+                            auto& ids=posting[key];if(ids.size()<65)ids.insert(i);
+                        }
+                std::map<Pair,unsigned> votes;
+                for(const auto& [key,ids]:posting){
+                    static_cast<void>(key);
+                    if(ids.size()>64){++edit_suppressed_keys;continue;}
+                    for(auto i=ids.begin();i!=ids.end();++i)for(auto j=std::next(i);j!=ids.end();++j){
+                        if(!eligible(*i,*j))continue;
+                        if(++votes[{*i,*j}]==2)add_pair(pairs,*i,*j);
+                        if(votes.size()>max_pairs*4)throw std::runtime_error("Edit candidate vote budget");
+                    }
+                }
+                edit_added_pairs=pairs.size()-before_edit;
+            }
             if(force_subset)for(std::size_t i=0;i<items.size();++i)if(items[i].video)
                 for(std::size_t j=i+1;j<items.size();++j)if(items[j].video&&eligible(i,j))add_pair(pairs,i,j);
             std::size_t cells{},long_work{};
@@ -850,7 +944,6 @@ int wmain(int argc,wchar_t** argv){
                         }
                     }
                 }
-                if(review.segments.empty())continue;
                 double best{};
                 for(const auto& segment:review.segments)best=std::max(best,segment.mean_similarity);
                 const auto informative=[](const media::VideoObservation& observation){
@@ -878,9 +971,31 @@ int wmain(int argc,wchar_t** argv){
                         fine=media::verify_video_detail(*left,*right,hypothesis.segments.front());
                 }
                 const bool full=proposed_full&&fine&&fine->verified;
+                std::optional<media::EditReview> forward,backward;
+                if(!full&&std::min(left->samples.size(),right->samples.size())>=4){
+                    const auto run_edit=[&](const auto& x,const auto& y){
+                        const auto pair_budget=std::min<std::size_t>(1048576,8000000-edit_pair_work);
+                        const auto transition_budget=std::min<std::size_t>(33554432,64000000-edit_transition_work);
+                        const auto geometry_budget=std::min<std::size_t>(1024,4096-edit_geometry_work);
+                        if(pair_budget<7||!transition_budget)throw std::runtime_error("Complex edit tile budget exhausted");
+                        auto v=media::review_edits(x,y,pair_budget,transition_budget,{},geometry_budget);
+                        edit_pair_work+=v.pair_checks;edit_transition_work+=v.transition_checks;edit_geometry_work+=v.geometry_checks;
+                        if(v.incomplete)++edit_deferred;
+                        for(const auto& s:v.segments)best=std::max(best,s.mean_similarity);
+                        return v;
+                    };
+                    forward=run_edit(*left,*right);backward=run_edit(*right,*left);
+                }
+                const bool complex=(forward&&!forward->segments.empty())||(backward&&!backward->segments.empty());
+                if(review.segments.empty()&&!complex)continue;
                 if(full)edges.push_back({p.first,p.second,best});
-                evidence.push_back({p,full?"video_full_candidate":proposed_full?"video_detail_unconfirmed":"video_segment_candidate",
-                    0,best,0,0,0,0,0,std::move(review),0,{},{},{},std::move(fine),{}});
+                // Complex edits are review evidence only. They never enter
+                // the full-copy clique or archive authorization path.
+                if(!review.period_ms)review.period_ms=left->period_ms;
+                if(!review.right_period_ms&&left->period_ms!=right->period_ms)review.right_period_ms=right->period_ms;
+                evidence.push_back({p,full?"video_full_candidate":complex?"video_complex_edit_candidate":
+                    proposed_full?"video_detail_unconfirmed":"video_segment_candidate",
+                    0,best,0,0,0,0,0,std::move(review),0,{},{},{},std::move(fine),{},std::move(forward),std::move(backward)});
             }
         }
         if(evidence.size()>max_pairs)throw std::runtime_error("Combined evidence budget exceeded");
@@ -937,6 +1052,9 @@ int wmain(int argc,wchar_t** argv){
             <<",\"variable_deferred\":"<<variable_deferred<<",\"variable_cells\":"<<variable_cells
             <<",\"variable_alignment_work\":"<<variable_alignment_work
             <<",\"fixed_deferred\":"<<fixed_deferred<<",\"fixed_work\":"<<fixed_work<<",\"dense_frames\":"<<dense_frames<<",\"adaptive_cross_rate_count\":"<<adaptive_cross_rate_count
+            <<",\"edit_pair_work\":"<<edit_pair_work<<",\"edit_transition_work\":"<<edit_transition_work
+            <<",\"edit_geometry_work\":"<<edit_geometry_work<<",\"edit_deferred\":"<<edit_deferred
+            <<",\"edit_added_pairs\":"<<edit_added_pairs<<",\"edit_suppressed_keys\":"<<edit_suppressed_keys
             <<",\"issues\":"<<issues<<",\"files\":[";
         bool first=true;
         for(const auto& item:items){
@@ -1026,6 +1144,8 @@ int wmain(int argc,wchar_t** argv){
                         <<",\"speed_ratio\":"<<s.speed_ratio<<",\"spatial_mode\":"<<static_cast<unsigned>(s.mode)<<'}';
                 }
                 std::cout<<']';
+                if(e.edit_forward){std::cout<<",\"complex_edit_forward\":";print_edit(*e.edit_forward,v.period_ms,v.right_period());}
+                if(e.edit_backward){std::cout<<",\"complex_edit_backward\":";print_edit(*e.edit_backward,v.right_period(),v.period_ms);}
             }
             std::cout<<'}';
         }

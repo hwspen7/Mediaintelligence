@@ -6,6 +6,7 @@
 #include "media/long_video_review.hpp"
 #include "media/variable_speed_review.hpp"
 #include "media/edit_review.hpp"
+#include "media/video_edit_keys.hpp"
 #include "media/temporal_diagnostics.hpp"
 #include "media/natural_statistics.hpp"
 #include <iostream>
@@ -182,6 +183,8 @@ int main(){
             auto sample=left.samples[index];const auto t=static_cast<unsigned>(reuse.samples.size())*1000;
             sample.frame.milliseconds=t;sample.actual_milliseconds=t;reuse.samples.push_back(sample);
         }
+        const auto key_a=media::video_edit_keys(left.samples[5]);
+        require(!key_a.empty()&&key_a==media::video_edit_keys(reuse.samples[0]),"Content-bound edit retrieval keys");
         const auto edit=media::review_edits(left,reuse);
         require(!edit.incomplete&&edit.segments.size()==3&&edit.segments[1].reverse&&
             edit.target_verified_coverage==1.&&std::abs(edit.source_verified_coverage-.04)<1e-12,
