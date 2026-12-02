@@ -59,6 +59,13 @@ inline PixelQuality analyze_pixels(RgbView image,std::stop_token stop={}){
 inline PixelQuality analyze_thumbnail(const ImageDetail& detail){
     return quality_detail::analyze(32,32,[&](unsigned x,unsigned y){return static_cast<double>(detail.luma[y*32+x]);},{});
 }
+// A bounded diagnostic, not a calibrated perceptual impairment score.
+// Preserve raw ratio for backwards compatibility. A natural periodic
+// edge can also cause a large value; do not infer JPEG damage from it.
+inline double normalized_block_excess(double ratio){
+    if(!std::isfinite(ratio)||ratio<0)throw std::invalid_argument("Invalid block ratio");
+    return ratio<=1?0.:1.-2./(ratio+1.);
+}
 struct AudioQuality{double seconds{},informative_fraction{};unsigned rate{},channels{};double rms{},peak{},clipped_fraction{};};
 inline AudioQuality analyze_audio(const AudioObservation& audio){
     if(!audio.source_rate||!audio.channels||audio.frames.empty())throw std::invalid_argument("Invalid audio quality input");
