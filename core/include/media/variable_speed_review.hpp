@@ -94,7 +94,7 @@ inline VariableSpeedReview review_variable_speed(const VideoObservation& a,const
         std::sort(anchors.begin()+static_cast<std::ptrdiff_t>(row_start),anchors.end(),
             [](const Anchor& x,const Anchor& y){return x.j<y.j;});
     }
-    if(anchors.empty())return out;
+    if(anchors.empty()){out.review.search_incomplete=out.band_limited;return out;}
     // Sorted sparse adjacency: range queries visit actual verified anchors,
     // not all 256 hypothetical steps. Both indices store immutable IDs.
     std::vector<std::vector<std::size_t>> rows(n),cols(m);
