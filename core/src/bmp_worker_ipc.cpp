@@ -478,7 +478,7 @@ VideoPage observe_video_page(const std::filesystem::path& worker,const ArtifactE
 }
 VideoStreamSummary stream_video_pages(const std::filesystem::path& worker,const ArtifactExpectation& artifact,
     const std::filesystem::path& workspace,const std::filesystem::path& source,unsigned period,
-    unsigned total_budget,unsigned page_capacity,const VideoPageVisitor& visitor,WorkerLimits limits,std::stop_token stop){
+    unsigned total_budget,unsigned page_capacity,const VideoPageVisitor& visitor,WorkerLimits limits,std::stop_token stop,bool full_quality){
     if(!total_budget||total_budget>video_timeline_limit||!page_capacity||page_capacity>video_sample_limit||!visitor)
         throw std::invalid_argument("Invalid streaming policy");
 #ifdef _WIN32
@@ -493,7 +493,7 @@ VideoStreamSummary stream_video_pages(const std::filesystem::path& worker,const 
     wire_write(request,0,period);wire_write(request,4,count);
     wire_write(request,8,static_cast<std::uint32_t>(value));wire_write(request,12,static_cast<std::uint32_t>(value>>32));
     wire_write(request,16,static_cast<std::uint32_t>(before.size));wire_write(request,20,static_cast<std::uint32_t>(before.size>>32));
-    wire_write(request,24,video_wire_version);wire_write(request,28,0);wire_write(request,32,2);
+    wire_write(request,24,video_wire_version);wire_write(request,28,0);wire_write(request,32,full_quality?4u:2u);
     VideoStreamSummary result{before,0,0,period};
     std::uint32_t last{};
     const auto append=[&](std::span<const std::byte> input,bool more){
@@ -507,6 +507,8 @@ VideoStreamSummary stream_video_pages(const std::filesystem::path& worker,const 
         if(result.samples&&page.front().actual_milliseconds<=last)
             throw std::runtime_error("Continuous timeline not monotone");
         last=page.back().actual_milliseconds;
+        for(const auto& sample:page)if(sample.pixel_quality.has_value()!=full_quality)
+            throw std::runtime_error("Unexpected quality evidence");
         if(more&&result.samples+page.size()==total_budget)throw std::runtime_error("Timeline budget exhausted before EOF");
         if(stop.stop_requested())throw Cancelled{};
         visitor(page);
@@ -519,7 +521,7 @@ VideoStreamSummary stream_video_pages(const std::filesystem::path& worker,const 
     return result;
 #else
     static_cast<void>(worker);static_cast<void>(artifact);static_cast<void>(workspace);static_cast<void>(source);
-    static_cast<void>(period);static_cast<void>(limits);static_cast<void>(stop);
+    static_cast<void>(period);static_cast<void>(limits);static_cast<void>(stop);static_cast<void>(full_quality);
     throw std::runtime_error("Native video decoding requires Windows");
 #endif
 }
