@@ -2,6 +2,8 @@
 #include "media/video_p010.hpp"
 #include "media/hevc_sps_color.hpp"
 #include "media/quality_analysis.hpp"
+#include "media/perceptual_reference.hpp"
+#include "media/long_video_review.hpp"
 #include "media/variable_speed_review.hpp"
 #include <iostream>
 #include <numbers>
@@ -96,6 +98,28 @@ int main(){
             media::normalized_block_excess(3.)==.5&&media::normalized_block_excess(q1.block_ratio)<1.,
             "Bounded block diagnostic");
         reject([]{static_cast<void>(media::normalized_block_excess(-1.));});
+        const auto sharp_diag=media::perceptual_diagnostics(64,64,[](unsigned x,unsigned){return x<32?.2:.8;});
+        const auto soft_diag=media::perceptual_diagnostics(64,64,[](unsigned x,unsigned){return .2+.6*std::clamp((static_cast<double>(x)-24)/16,0.,1.);});
+        require(sharp_diag.blur_support>0&&soft_diag.blur_support>0&&soft_diag.blur>sharp_diag.blur+.3,
+            "Perceptual reblur ordering");
+        const auto weak=media::perceptual_diagnostics(128,128,[](unsigned x,unsigned){return (x/8)%2?.46:.40;});
+        const auto strong=media::perceptual_diagnostics(128,128,[](unsigned x,unsigned){return (x/8)%2?.8:.2;});
+        require(weak.weak_grid>.5&&weak.grid_support>.9&&strong.weak_grid==0,
+            "Weak block phase versus high-contrast natural structure");
+        constexpr unsigned qw=192,qh=192;
+        std::vector<float> clean(qw*qh),degraded(qw*qh);
+        for(unsigned y=0;y<qh;++y)for(unsigned x=0;x<qw;++x){
+            const auto value=.5+.2*std::sin(x*.13)+.2*std::cos(y*.17);
+            const auto p=static_cast<std::size_t>(y)*qw+x;
+            clean[p]=static_cast<float>(value);
+            degraded[p]=static_cast<float>(std::clamp(value+((x+y)%2?.08:-.08),0.,1.));
+        }
+        const auto identical=media::compare_luma_quality(clean,clean,qw,qh);
+        const auto distorted=media::compare_luma_quality(clean,degraded,qw,qh);
+        require(identical.mse==0&&!identical.psnr_db&&std::abs(identical.ssim-1)<1e-10&&identical.ms_ssim&&
+            std::abs(*identical.ms_ssim-1)<1e-10&&identical.gmsd<1e-7,"Reference identity");
+        require(distorted.psnr_db&&*distorted.psnr_db>20&&*distorted.psnr_db<24&&distorted.ssim<.95&&
+            distorted.ms_ssim&&*distorted.ms_ssim<1,"Reference perceptual loss");
         media::VideoObservation left;left.period_ms=1000;
         std::uint32_t rng=1009;
         for(unsigned i=0;i<100;++i){
@@ -136,6 +160,44 @@ int main(){
             edits.review.segments[0].left_first==10&&edits.review.segments[0].right_first==10&&
             edits.review.segments[1].left_first==70&&edits.review.segments[1].right_first==0,
             "Reordered variable segments without double counting");
+        media::VideoObservation many;many.period_ms=1000;
+        for(const auto start:{84u,72u,60u,48u,36u,24u,12u,0u})for(unsigned j=start;j<start+6;++j){
+            auto sample=left.samples[j];const auto t=static_cast<unsigned>(many.samples.size())*many.period_ms;
+            sample.frame.milliseconds=t;sample.actual_milliseconds=t;many.samples.push_back(sample);
+        }
+        const auto multi=media::review_variable_speed(left,many);
+        require(!multi.band_limited&&multi.review.segments.size()==8&&multi.review.right_verified_coverage==1.&&
+            multi.review.right_coverage==1.,"More than four disjoint edits");
+        const auto fixed=media::review_video(left,many);
+        require(!fixed.search_incomplete&&fixed.segments.size()==8&&std::abs(fixed.right_coverage-1)<1e-9,"Fixed multi-edit search");
+        const auto fixed_budget=media::review_video(left,many,.97,{},1);
+        require(fixed_budget.search_incomplete&&fixed_budget.segments.empty(),"Fixed work budget");
+        media::VideoObservation large;large.period_ms=1000;
+        for(unsigned i=0;i<2600;++i){
+            media::VideoSample frame;frame.frame.milliseconds=i*1000ull;frame.actual_milliseconds=i*1000;
+            frame.frame.grid.width=64;frame.frame.grid.height=64;
+            for(auto& v:frame.frame.grid.values){rng=rng*1664525u+1013904223u;v=static_cast<float>(rng%1000)/1000.f;}
+            for(auto& v:frame.detail.luma){rng=rng*1664525u+1013904223u;v=static_cast<float>(rng%1000)/1000.f;}
+            frame.has_detail=true;large.samples.push_back(frame);
+        }
+        media::VideoObservation extreme;extreme.period_ms=250;
+        for(const auto index:{1000u,1128u,1328u,1584u,1840u}){
+            auto sample=large.samples[index];const auto t=static_cast<unsigned>(extreme.samples.size())*extreme.period_ms;
+            sample.frame.milliseconds=t;sample.actual_milliseconds=t;extreme.samples.push_back(sample);
+        }
+        const auto extreme_result=media::review_variable_speed(large,extreme);
+        require(!extreme_result.band_limited&&extreme_result.review.segments.size()==1&&
+            extreme_result.review.segments.front().left_first==1000&&extreme_result.review.right_verified_coverage==1.&&
+            extreme_result.review.right_period()==250&&extreme_result.review.segments.front().speed_ratio==840.,
+            "Extreme rate and independent clocks");
+        media::VideoObservation excerpt;excerpt.period_ms=1000;
+        for(unsigned j=2300;j<2310;++j){
+            auto sample=large.samples[j];const auto t=static_cast<unsigned>(excerpt.samples.size())*excerpt.period_ms;
+            sample.frame.milliseconds=t;sample.actual_milliseconds=t;excerpt.samples.push_back(sample);
+        }
+        const auto late=media::review_long_video(large,excerpt);
+        require(!late.review.segments.empty()&&late.review.segments.front().left_first==2300&&late.review.right_coverage==1.,
+            "Bidirectional retrieval of late short excerpt");
         for(auto& frame:right.samples)for(auto& v:frame.detail.luma)v=1-v;
         require(media::review_variable_speed(left,right).review.segments.empty(),"Variable detail rejection");
         std::cout<<"P1 P010, HDR transfer, spectral audio, image quality and variable speed regressions passed.\n";
