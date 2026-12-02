@@ -19,7 +19,7 @@ inline std::optional<double> sample(const ImageDetail& d,double u,double v){
     const auto p=x-i,q=y-j;
     return (1-q)*((1-p)*d.luma[j*32+i]+p*d.luma[j*32+k])+q*((1-p)*d.luma[l*32+i]+p*d.luma[l*32+k]);
 }
-inline WarpEvidence one_way(const ImageDetail& a,const ImageDetail& b,const H& h){
+inline WarpEvidence one_way(const ImageDetail& a,const ImageDetail& b,const H& h,bool common_scale=false){
     WarpEvidence result;
     std::size_t valid{},good{},overlap{};double score{};
     unsigned quadrants{};
@@ -31,10 +31,27 @@ inline WarpEvidence one_way(const ImageDetail& a,const ImageDetail& b,const H& h
         double sx{},sy{},xx{},yy{},xy{};unsigned n{};
         for(unsigned v=0;v<4;++v)for(unsigned u=0;u<4;++u){
             const auto px=tx*4+u,py=ty*4+v,k=v*4+u;
-            const auto point=projective_detail::project(h,{(px+.5)/32.,(py+.5)/32.});
-            if(!point)continue;
-            const auto q=sample(b,(*point)[0],(*point)[1]);if(!q)continue;
-            const double p=a.luma[py*32+px];
+            double p{},qsum{};
+            if(common_scale){
+                // Integrate the same physical footprint in both domains.
+                // An invalid subpoint invalidates the whole footprint.
+                bool inside=true;
+                for(double dy:{-.85,0.,.85})for(double dx:{-.85,0.,.85}){
+                    const auto u=(px+.5+dx)/32.,v=(py+.5+dy)/32.;
+                    const auto av=sample(a,u,v);
+                    const auto pt=projective_detail::project(h,{u,v});
+                    const auto bv=pt?sample(b,(*pt)[0],(*pt)[1]):std::nullopt;
+                    if(!av||!bv){inside=false;continue;}
+                    p+=*av/9;qsum+=*bv/9;
+                }
+                if(!inside)continue;
+            }else{
+                const auto pt=projective_detail::project(h,{(px+.5)/32.,(py+.5)/32.});
+                if(!pt)continue;
+                const auto bv=sample(b,(*pt)[0],(*pt)[1]);if(!bv)continue;
+                p=a.luma[py*32+px];qsum=*bv;
+            }
+            const auto q=std::optional<double>{qsum};
             if(!std::isfinite(p)||p<0||p>1||!std::isfinite(*q)||*q<0||*q>1)throw std::invalid_argument("Invalid geometry sample");
             x[k]=p;y[k]=*q;mask[k]=true;++n;++overlap;
             sx+=p;sy+=*q;xx+=p*p;yy+=(*q)*(*q);xy+=p*(*q);
@@ -68,11 +85,11 @@ inline WarpEvidence one_way(const ImageDetail& a,const ImageDetail& b,const H& h
     result.verified=result.overlap>=.25&&good>=8&&static_cast<double>(good)>=.35*static_cast<double>(overlap)/16&&std::popcount(quadrants)>=2&&result.support>=.70&&result.score>=.94;
     return result;
 }
-inline WarpEvidence verify_warp(const ImageDetail& a,const ImageDetail& b,const H& h){
+inline WarpEvidence verify_warp(const ImageDetail& a,const ImageDetail& b,const H& h,bool common_scale=false){
     for(const auto* d:{&a,&b})for(float x:d->luma)if(!std::isfinite(x)||x<0||x>1)throw std::invalid_argument("Invalid warp detail");
     const auto inv=projective_detail::inverse(h);
     if(!inv||!projective_detail::safe_domain(h,*inv,1,1))return {};
-    const auto f=one_way(a,b,h),r=one_way(b,a,*inv);
+    const auto f=one_way(a,b,h,common_scale),r=one_way(b,a,*inv,common_scale);
     return {std::min(f.score,r.score),std::min(f.overlap,r.overlap),std::min(f.support,r.support),f.verified&&r.verified};
 }
 inline LocalFeatures features(const ImageDetail& d,std::stop_token stop){
@@ -126,6 +143,119 @@ inline std::optional<H> crop_transform(const ImageRegistration& r){
     return r.left_is_container?h:projective_detail::inverse(*h);
 }
 struct Registration {unsigned mode{};double score{};H transform{};};
+// Direct registration for sparse or low-texture keypoint cases. Fit on a
+// subsampled lattice, validate with distributed photometric/gradient tiles.
+using DirectParameters=std::array<double,8>;
+inline H direct_matrix(const DirectParameters& p){
+    const auto z=1.-.5*(p[6]+p[7]);
+    return {(p[0]+.5*p[6])/z,(p[1]+.5*p[7])/z,(p[2]-.5*(p[0]+p[1])+.5*z)/z,
+            (p[3]+.5*p[6])/z,(p[4]+.5*p[7])/z,(p[5]-.5*(p[3]+p[4])+.5*z)/z,p[6]/z,p[7]/z,1.};
+}
+struct DirectFit{DirectParameters p{};double loss=10.;};
+inline double direct_loss(const ImageDetail& source,const ImageDetail& target,const DirectParameters& p,unsigned side){
+    const auto determinant=p[0]*p[4]-p[1]*p[3];
+    if(determinant<.16||determinant>6||std::abs(p[2])>.65||std::abs(p[5])>.65||
+       std::abs(p[6])+std::abs(p[7])>.8)return 10.;
+    double sx{},sy{},xx{},yy{},xy{};unsigned count{};
+    for(unsigned y=0;y<side;++y)for(unsigned x=0;x<side;++x){
+        const auto u=(x+.5)/side-.5,v=(y+.5)/side-.5;
+        const auto z=1+p[6]*u+p[7]*v;
+        const auto a=sample(source,.5+(p[0]*u+p[1]*v+p[2])/z,.5+(p[3]*u+p[4]*v+p[5])/z);
+        const auto b=sample(target,u+.5,v+.5);
+        if(!a||!b)continue;
+        sx+=*a;sy+=*b;xx+=(*a)*(*a);yy+=(*b)*(*b);xy+=(*a)*(*b);++count;
+    }
+    if(count<side*side/2)return 10.;
+    const auto n=static_cast<double>(count);
+    const auto vx=xx-sx*sx/n,vy=yy-sy*sy/n,cov=xy-sx*sy/n;
+    if(vx<.0004*n||vy<.0004*n||cov<=0)return 10.;
+    const auto corr=std::clamp(cov/std::sqrt(vx*vy),0.,1.);
+    const auto raw=std::max(0.,(xx+yy-2*xy)/n);
+    return 1-corr+raw+.004*(1-n/(side*side));
+}
+inline DirectFit direct_refine(const ImageDetail& a,const ImageDetail& b,DirectFit fit,unsigned dimensions,unsigned side,
+    double initial,std::stop_token stop){
+    fit.loss=direct_loss(a,b,fit.p,side);
+    const std::array<unsigned,8> order{2,5,0,1,3,4,6,7};
+    for(double step=initial;step>=.0015;step*=.5){
+        for(unsigned pass=0;pass<12;++pass){
+            if(stop.stop_requested())throw Cancelled{};
+            bool changed=false;
+            for(unsigned k=0;k<dimensions;++k){
+                const auto index=order[k];
+                auto best=fit;
+                for(double sign:{-1.,1.}){
+                    auto p=fit.p;p[index]+=sign*step;
+                    if(dimensions==4){if(index==0)p[4]=p[0];if(index==1)p[3]=-p[1];}
+                    const auto loss=direct_loss(a,b,p,side);
+                    if(loss<best.loss-1e-9)best={p,loss};
+                }
+                if(best.loss<fit.loss){fit=best;changed=true;}
+            }
+            if(!changed)break;
+        }
+    }
+    return fit;
+}
+inline std::vector<DirectFit> direct_seeds(const ImageDetail& a,const ImageDetail& b,std::stop_token stop){
+    std::vector<DirectFit> top;
+    const auto add=[&](DirectParameters p){
+        const auto cost=direct_loss(a,b,p,8);
+        if(cost>.40)return;
+        auto it=std::lower_bound(top.begin(),top.end(),cost,[](const auto& x,double y){return x.loss<y;});
+        top.insert(it,{p,cost});if(top.size()>5)top.pop_back();
+    };
+    for(unsigned turn=0;turn<12;++turn){
+        if(stop.stop_requested())throw Cancelled{};
+        const auto theta=static_cast<double>(turn)*.523598775598298873;
+        for(double scale:{.50,.68,.84,1.,1.22,1.48,1.8})for(double dx:{-.24,-.12,0.,.12,.24})for(double dy:{-.24,-.12,0.,.12,.24}){
+            const auto c=scale*std::cos(theta),sn=scale*std::sin(theta);
+            add({c,-sn,dx,sn,c,dy,0,0});
+        }
+    }
+    return top;
+}
+inline std::optional<Registration> direct_register(const ImageDetail& a,const ImageDetail& b,const std::vector<DirectFit>& top,std::stop_token stop){
+    // Fit target -> source, report source -> target.
+    DirectFit sim,aff,pro;
+    for(auto seed:top){
+        seed=direct_refine(a,b,seed,4,16,.06,stop);
+        if(seed.loss<sim.loss)sim=seed;
+    }
+    if(sim.loss>.40)return {};
+    sim=direct_refine(a,b,sim,4,32,.025,stop);
+    aff=direct_refine(a,b,sim,6,32,.035,stop);
+    pro=direct_refine(a,b,aff,8,32,.06,stop);
+    for(double g:{-.24,0.,.24})for(double h:{-.24,0.,.24}){
+        if(g==0&&h==0)continue;
+        DirectFit seed{{1,0,0,0,1,0,g,h},0};
+        seed=direct_refine(a,b,seed,8,16,.05,stop);
+        if(seed.loss<.10){
+            seed=direct_refine(a,b,seed,8,32,.025,stop);
+            if(seed.loss<pro.loss)pro=seed;
+        }
+    }
+    const auto verify=[&](const DirectFit& fit,unsigned mode)->std::optional<Registration>{
+        auto h=projective_detail::inverse(direct_matrix(fit.p));if(!h||std::abs((*h)[8])<.1)return {};
+        const auto z=(*h)[8];for(auto& v:*h)v/=z;
+        const auto w=verify_warp(a,b,*h,true);
+        if(!w.verified)return {};
+        return Registration{mode,w.score,*h};
+    };
+    // Prefer a more expressive model only for a material fit improvement.
+    // All models pass the same distributed verification thresholds.
+    const bool perspective=std::hypot(pro.p[6],pro.p[7])>.07&&pro.loss+.0005<aff.loss*.82;
+    const bool affine=aff.loss+.0005<sim.loss*.82&&
+        (std::abs(aff.p[0]-aff.p[4])+std::abs(aff.p[1]+aff.p[3])>.035);
+    const auto crop=std::abs(sim.p[1])<.035&&std::abs(sim.p[3])<.035&&sim.p[0]>.35&&
+        (std::abs(sim.p[0]-1)>.08||std::hypot(sim.p[2],sim.p[5])>.05);
+    if(perspective)if(auto result=verify(pro,10))return result;
+    if(affine)if(auto result=verify(aff,9))return result;
+    if(auto result=verify(sim,crop?7u:8u))return result;
+    if(auto result=verify(aff,9))return result;
+    return verify(pro,10);
+}
+
 // Mode 7: off-center crop/photometric registration; 8: similarity;
 // 9: affine; 10: projective; 11: distributed robust overlay.
 inline std::optional<Registration> verify_pair(const VideoSample& a,const VideoSample& b,
@@ -139,17 +269,17 @@ inline std::optional<Registration> verify_pair(const VideoSample& a,const VideoS
     const auto g=register_image(a.detail,b.detail,x.width,x.height,y.width,y.height,true,stop);
     if(g.verified){
         const auto h=crop_transform(g);
-        if(h)return Registration{7,std::clamp((g.correlation+g.gradient_cosine)*.5,0.,1.),*h};
+        if(h){const auto w=verify_warp(a.detail,b.detail,*h,true);if(w.verified)return Registration{7,w.score,*h};}
     }
     const auto l=verify_local(fa,fb,stop);
     if(l.verified){
         const auto& t=l.transform;const H h{t[0],t[1],t[2],t[3],t[4],t[5],0,0,1};
-        const auto w=verify_warp(a.detail,b.detail,h);
+        const auto w=verify_warp(a.detail,b.detail,h,true);
         if(w.verified)return Registration{l.affine?9u:8u,w.score,h};
     }
     const auto p=verify_projective(fa,fb,stop);
     if(p.verified){
-        const auto w=verify_warp(a.detail,b.detail,p.homography);
+        const auto w=verify_warp(a.detail,b.detail,p.homography,true);
         if(w.verified)return Registration{10,w.score,p.homography};
     }
     return {};
