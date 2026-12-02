@@ -1421,6 +1421,10 @@ std::uint64_t PersistentGraphIndex::size() const{
     std::lock_guard guard(state_->lock);
     return nonnegative_scalar(state_->db,"SELECT count(*) FROM graph_nodes");
 }
+std::uint64_t PersistentGraphIndex::data_version() const{
+    std::lock_guard guard(state_->lock);
+    return nonnegative_scalar(state_->db,"PRAGMA data_version");
+}
 bool PersistentGraphIndex::insert(const FeatureRecord& record,std::stop_token stop){
     std::lock_guard guard(state_->lock);
     DatabaseTransaction transaction(state_->db,"BEGIN IMMEDIATE");
