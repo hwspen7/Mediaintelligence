@@ -7,6 +7,7 @@
 #include <mfreadwrite.h>
 #include <wrl/client.h>
 #include <limits>
+#include <string_view>
 namespace {
 using Microsoft::WRL::ComPtr;
 void check(HRESULT hr,const char* msg){if(FAILED(hr))throw std::runtime_error(msg);}
