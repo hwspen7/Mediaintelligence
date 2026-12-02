@@ -128,6 +128,7 @@ jobs:
           build/quality-env/bin/python -m py_compile tools/audio_edit_review.py tools/audio_edit_index.py tools/audio_reference_quality.py tools/audio_visual_fusion.py tools/verify_audio_intelligence_gaps.py tools/verify_audio_edit_corpus.py tools/hdr_display_color.py tools/verify_production_quality.py
           build/quality-env/bin/python tools/test_audio_intelligence.py
           build/quality-env/bin/python tools/test_audio_enhancement.py
+          build/quality-env/bin/python tools/test_audio_stream_restore.py
           build/quality-env/bin/python tools/test_audio_polyphonic_review.py
           build/quality-env/bin/python tools/test_audio_semantics.py
           build/quality-env/bin/python tools/test_audio_separation.py
