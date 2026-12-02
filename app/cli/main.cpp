@@ -10,6 +10,7 @@
 #include "media/variable_speed_review.hpp"
 #include "media/audio_intelligence.hpp"
 #include "media/quality_analysis.hpp"
+#include "media/path_policy.hpp"
 #include <iomanip>
 #include <charconv>
 #include <iostream>
@@ -172,6 +173,70 @@ int run(const std::vector<fs::path>& args) {
         if(audio)print_audio(media::analyze_audio(*audio));else std::cout<<"null";
         std::cout<<"}\n";return 0;
     }
+    if(args.size()==6&&(args[0]=="audio-library-review-appcontainer"||args[0]=="audio-library-with-video-appcontainer")){
+        const auto layout=media::open_workspace_layout(args[1]);
+        const media::ArtifactExpectation expected{unsigned_value(args[3]),args[4].string()};
+        const media::WorkerLimits limits{256*1024*1024,120000,media::WorkerIsolation::app_container};
+        const auto root=media::checked_absolute_path(args[5]);
+        const auto within=[](const fs::path& base,const fs::path& child){
+            const auto r=child.lexically_relative(base);
+            return !r.empty()&&*r.begin()!="..";
+        };
+        if(within(root,layout.root)||within(layout.root,root))throw std::invalid_argument("Library/workspace overlap");
+        struct Entry{fs::path path;media::AudioObservation observation;};
+        std::vector<Entry> entries;
+        std::size_t frames{},attempted{},unavailable{};
+        const auto scan=media::scan_stream(root,[&](const media::MediaFile& file){
+            auto extension=file.path.extension().u8string();
+            for(auto& ch:extension)if(ch>=u8'A'&&ch<=u8'Z')ch=static_cast<char8_t>(ch-u8'A'+u8'a');
+            const bool audio=extension==u8".wav"||extension==u8".mp3"||extension==u8".m4a";
+            const bool video=args[0]=="audio-library-with-video-appcontainer"&&
+                (extension==u8".mp4"||extension==u8".mov"||extension==u8".m4v");
+            if(!audio&&!video)return true;
+            if(++attempted>128)throw std::runtime_error("Audio library file budget exceeded");
+            std::optional<media::AudioObservation> observation;
+            try{observation=media::observe_audio(args[2],expected,layout.temporary,file.path,limits);}
+            catch(const std::exception& error){
+                if(audio)throw;
+                ++unavailable;print_path(std::cerr,file.path);std::cerr<<": "<<error.what()<<'\n';return true;
+            }
+            if(observation->identity.size!=file.size||observation->frames.size()>200000-frames)
+                throw std::runtime_error("Audio library identity or frame budget");
+            frames+=observation->frames.size();entries.push_back({file.path,std::move(*observation)});
+            return true;
+        });
+        if(!scan.complete())throw std::runtime_error("Audio inventory incomplete");
+        struct Edge{std::size_t a,b;media::AudioMatch match;};
+        std::vector<Edge> matches;
+        std::size_t work{};
+        for(std::size_t i=0;i<entries.size();++i)for(std::size_t j=i+1;j<entries.size();++j){
+            const auto n=entries[i].observation.frames.size(),m=entries[j].observation.frames.size();
+            const auto charge=std::min<std::size_t>(64,n)*m+16*std::min(n,m);
+            if(charge>20000000-work)throw std::runtime_error("Audio library matching work budget exceeded");
+            work+=charge;
+            const auto match=media::compare_audio(entries[i].observation,entries[j].observation);
+            if(match.verified)matches.push_back({i,j,match});
+        }
+        for(const auto& e:entries)if(media::FileReader(e.path).identity()!=e.observation.identity)
+            throw std::runtime_error("Audio library changed during matching");
+        std::cout<<std::setprecision(17)<<"{\"review_only\":true,\"mutation_authorized\":false,\"complete\":"<<(unavailable?"false":"true")
+            <<",\"unavailable\":"<<unavailable<<",\"files\":[";
+        bool first=true;
+        for(const auto& e:entries){
+            if(!first)std::cout<<',';
+            first=false;
+            const auto value=e.path.generic_u8string();json_string({reinterpret_cast<const char*>(value.data()),value.size()});
+        }
+        std::cout<<"],\"pairs\":[";first=true;
+        for(const auto& e:matches){
+            if(!first)std::cout<<',';
+            first=false;
+            std::cout<<"{\"left\":"<<e.a<<",\"right\":"<<e.b<<",\"matched\":"<<e.match.matched
+                <<",\"left_coverage\":"<<e.match.left_coverage<<",\"right_coverage\":"<<e.match.right_coverage
+                <<",\"mean_similarity\":"<<e.match.mean_similarity<<'}';
+        }
+        std::cout<<"]}\n";return unavailable?2:0;
+    }
     if(args.size()==7&&args[0]=="audio-compare-appcontainer"){
         const auto layout=media::open_workspace_layout(args[1]);
         const media::ArtifactExpectation expected{unsigned_value(args[3]),args[4].string()};
@@ -231,7 +296,7 @@ int run(const std::vector<fs::path>& args) {
         }
         std::cout<<"]}\n";return 0;
     }
-    if(args.size()==7&&(args[0]=="video-review"||args[0]=="video-review-appcontainer"||args[0]=="video-variable-review-appcontainer")){
+    if(args.size()==7&&(args[0]=="video-review"||args[0]=="video-review-appcontainer"||args[0]=="video-variable-review-appcontainer"||args[0]=="video-review-with-audio-appcontainer")){
         const auto layout=media::open_workspace_layout(args[1]);
         const media::ArtifactExpectation expected{unsigned_value(args[3]),args[4].string()};
         media::WorkerLimits limits{256*1024*1024,120000};
@@ -255,6 +320,16 @@ int run(const std::vector<fs::path>& args) {
             if(variable_only||(!variable.review.segments.empty()&&variable.review.segments.front().matched>previous_matches))
                 result=std::move(variable.review);
         }
+        std::optional<media::AudioMatch> audio_support;
+        std::string audio_status="not_requested";
+        if(args[0]=="video-review-with-audio-appcontainer"){
+            try{
+                const auto aa=media::observe_audio(args[2],expected,layout.temporary,args[5],limits);
+                const auto bb=media::observe_audio(args[2],expected,layout.temporary,args[6],limits);
+                if(aa.identity!=a.identity||bb.identity!=b.identity)throw std::runtime_error("Audio/video source identity changed");
+                audio_support=media::compare_audio(aa,bb);audio_status="observed";
+            }catch(const std::exception& error){audio_status="unavailable";std::cerr<<error.what()<<'\n';}
+        }
         std::cout<<std::setprecision(17)<<"{\"period_ms\":"<<result.period_ms
             <<",\"left_samples\":"<<a.samples.size()<<",\"right_samples\":"<<b.samples.size()
             <<",\"left_coverage\":"<<result.left_coverage<<",\"right_coverage\":"<<result.right_coverage
@@ -270,7 +345,14 @@ int run(const std::vector<fs::path>& args) {
                 <<",\"matched\":"<<s.matched<<",\"mean_similarity\":"<<s.mean_similarity
                 <<",\"speed_ratio\":"<<s.speed_ratio<<",\"spatial_mode\":"<<static_cast<unsigned>(s.mode)<<'}';
         }
-        std::cout<<"]}\n";return 0;
+        std::cout<<"]";
+        if(args[0]=="video-review-with-audio-appcontainer"){
+            std::cout<<",\"audio_status\":";json_string(audio_status);
+            if(audio_support)std::cout<<",\"audio_support\":{\"verified\":"<<(audio_support->verified?"true":"false")
+                <<",\"matched\":"<<audio_support->matched<<",\"mean_similarity\":"<<audio_support->mean_similarity
+                <<",\"left_coverage\":"<<audio_support->left_coverage<<",\"right_coverage\":"<<audio_support->right_coverage<<'}';
+        }
+        std::cout<<"}\n";return 0;
     }
     if(args.size()==7&&(args[0]=="video-compare"||args[0]=="video-compare-appcontainer")){
         const auto layout=media::open_workspace_layout(args[1]);
