@@ -17,6 +17,12 @@ class MapsTests(unittest.TestCase):
             with np.load(Path(tmp)/e["difference"]["numeric"],allow_pickle=False) as a:
                 self.assertTrue(np.array_equal(a["valid"],l["difference"]["valid"]))
                 self.assertEqual(a["x_edges"][-1],256)
+    def test_hypothesis_mask(self):
+        x=np.random.default_rng(31).integers(20,230,(256,256,3),dtype=np.uint8)
+        _,_,r=registered_maps(x,x,np.eye(3),[[0,0],[127,0],[127,127],[0,127]])
+        self.assertTrue(r["difference"]["valid"][0,0])
+        self.assertFalse(r["difference"]["valid"][2:,:].any())
+        self.assertFalse(r["difference"]["valid"][:,2:].any())
     def test_unknown_flat_and_outside(self):
         x=np.full((256,256,3),120,np.uint8)
         _,_,q=quality_maps(x)

@@ -168,7 +168,9 @@ def compare_features(a,b,p,d,q,e):
         model=geometry(p[remaining[:,0]],q[remaining[:,1]],a.shape,b.shape)
         if model is None:break
         H,inliers,ev=model;support=pixel_support(a,b,H,q[remaining[inliers,1]])
-        ev.update(matrix=H.tolist(),pixel_support=support,verified=bool(support["supported"] and ev["inliers"]>=12))
+        ev.update(matrix=H.tolist(),pixel_support=support,verified=bool(support["supported"] and ev["inliers"]>=12),
+            source_polygon=cv2.convexHull(p[remaining[inliers,0]].astype(np.float32)).reshape(-1,2).tolist(),
+            target_polygon=cv2.convexHull(q[remaining[inliers,1]].astype(np.float32)).reshape(-1,2).tolist())
         if ev["verified"]:ev["dense_registration"]=dense_registration(a,b,H)
         regions.append(ev);remaining=remaining[~inliers]
     verified=[v for v in regions if v["verified"]]
@@ -187,6 +189,7 @@ def compare(a,b):
     transform=np.array([[-1.,0.,b.shape[1]-1],[0.,1.,0.],[0.,0.,1.]])
     for region in other["regions"]:
         region["matrix"]=(transform@np.asarray(region["matrix"])).tolist()
+        region["target_polygon"]=project(np.asarray(region["target_polygon"]),transform).tolist()
         region["reflection"]=True
     if other["verified_containment"]:
         other["reflection_checked"]=True

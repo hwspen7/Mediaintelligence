@@ -54,7 +54,7 @@ def quality_maps(x):
             for k,v in vals.items():set_value(layers[k],i,j,v)
     return ys,xs,layers
 
-def registered_maps(source,target,H):
+def registered_maps(source,target,H,polygon=None):
     gray(source);gray(target);ys,xs=grid(target)
     require(np.asarray(H).shape==(3,3) and np.isfinite(H).all() and abs(np.linalg.det(H))>1e-10,"Invalid registration")
     # Warp on a capped analysis plane, retaining native-coordinate cell bounds.
@@ -64,11 +64,19 @@ def registered_maps(source,target,H):
     b=cv2.resize(target,size,interpolation=cv2.INTER_AREA).astype(np.float32)/255
     mask=cv2.warpPerspective(np.ones(source.shape[:2],np.uint8),M,size,flags=cv2.INTER_NEAREST)
     mask=cv2.erode(mask,np.ones((9,9),np.uint8))>0
+    if polygon is not None:
+        poly=np.asarray(polygon,float)
+        require(poly.ndim==2 and poly.shape[1]==2 and 3<=len(poly)<=6144 and np.isfinite(poly).all() and
+            np.min(poly)>=-1 and np.max(poly[:,0])<=w and np.max(poly[:,1])<=h,"Registered polygon")
+        support=np.zeros((size[1],size[0]),np.uint8)
+        scaled=np.rint(poly*np.array([size[0]/w,size[1]/h])).astype(np.int32)
+        cv2.fillConvexPoly(support,cv2.convexHull(scaled),1)
+        mask &= cv2.erode(support,np.ones((9,9),np.uint8))>0
     ga=cv2.cvtColor(a,cv2.COLOR_RGB2GRAY);gb=cv2.cvtColor(b,cv2.COLOR_RGB2GRAY)
     la=cv2.Laplacian(cv2.GaussianBlur(ga,(5,5),1),cv2.CV_32F)
     lb=cv2.Laplacian(cv2.GaussianBlur(gb,(5,5),1),cv2.CV_32F)
     layers={k:layer(ys,xs,*v) for k,v in {
-        "overlap":("fraction",[0,1],"Geometric coverage; not verified content"),
+        "overlap":("fraction",[0,1],"Geometric coverage within supported hypothesis; not verified content"),
         "match":("correlation",[-1,1],"Independent local gradient correlation on registered overlap"),
         "difference":("normalized_rgb_mae",[0,.25],"Aligned RGB error including color/photometric changes"),
         "detail_difference":("normalized_laplacian_mae",[0,.08],"Aligned high-frequency residual error")}.items()}
@@ -146,14 +154,17 @@ def main():
         "palette":"TURBO low-to-high; gray means unsupported; no per-image rescaling",
         "quality":export_group(a.output,"quality",x,ys,xs,layers),"review_only":True,"mutation_authorized":False}
     if a.reference:
-        ref=read_image(a.reference);match=compare(ref,x)
+        ref=read_image(a.reference)
+        if ref.shape==x.shape and np.array_equal(ref,x):
+            match={"verified_containment":True,"identical_decoded_pixels":True,"regions":[{"verified":True,"matrix":np.eye(3).tolist()}]}
+        else:match=compare(ref,x)
         regions=[v for v in match["regions"] if v["verified"]]
         e["registration"]=match
         e["reference_sha256"]=a.reference_sha256
         # Export each verified map separately; no merging conflicting hypotheses.
         e["registered"]=[]
         for i,region in enumerate(regions):
-            yy,xx,m=registered_maps(ref,x,np.asarray(region["matrix"]))
+            yy,xx,m=registered_maps(ref,x,np.asarray(region["matrix"]),region.get("target_polygon"))
             e["registered"].append(export_group(a.output,f"region-{i+1}",x,yy,xx,m))
     if a.model:
         require(a.manifest.stat().st_size<=65536 and digest(a.manifest)==a.manifest_sha256,"Model manifest identity")
