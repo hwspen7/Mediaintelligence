@@ -59,11 +59,12 @@ inline PixelQuality analyze_pixels(RgbView image,std::stop_token stop={}){
 inline PixelQuality analyze_thumbnail(const ImageDetail& detail){
     return quality_detail::analyze(32,32,[&](unsigned x,unsigned y){return static_cast<double>(detail.luma[y*32+x]);},{});
 }
-struct AudioQuality{double seconds{},informative_fraction{};unsigned rate{},channels{};};
+struct AudioQuality{double seconds{},informative_fraction{};unsigned rate{},channels{};double rms{},peak{},clipped_fraction{};};
 inline AudioQuality analyze_audio(const AudioObservation& audio){
     if(!audio.source_rate||!audio.channels||audio.frames.empty())throw std::invalid_argument("Invalid audio quality input");
     const auto informative=std::count_if(audio.frames.begin(),audio.frames.end(),[](const auto& f){return f.informative;});
     return {static_cast<double>(audio.input_frames)/audio.source_rate,
-        static_cast<double>(informative)/static_cast<double>(audio.frames.size()),audio.source_rate,audio.channels};
+        static_cast<double>(informative)/static_cast<double>(audio.frames.size()),audio.source_rate,audio.channels,
+        audio.rms,audio.peak_amplitude,audio.total_samples?static_cast<double>(audio.clipped_samples)/static_cast<double>(audio.total_samples):0.};
 }
 }
