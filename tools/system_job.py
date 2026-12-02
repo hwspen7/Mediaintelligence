@@ -39,10 +39,47 @@ def run_job(command,log,timeout,memory_bytes=8*1024**3,process_limit=64):
     query=bind("QueryInformationJobObject",W.BOOL,[W.HANDLE,C.c_int,C.c_void_p,W.DWORD,C.c_void_p])
     terminate=bind("TerminateJobObject",W.BOOL,[W.HANDLE,W.UINT])
     close=bind("CloseHandle",W.BOOL,[W.HANDLE])
+    open_file=bind("CreateFileW",W.HANDLE,[W.LPCWSTR,W.DWORD,W.DWORD,C.c_void_p,W.DWORD,W.DWORD,W.HANDLE])
     def check(value):
         if not value:raise C.WinError(C.get_last_error())
     job=create(None,None);check(job);proc=None;assigned=False
     start=time.monotonic()
+    def wait_idle(seconds):
+        account=Accounting()
+        deadline=time.monotonic()+seconds
+        while True:
+            check(query(job,1,C.byref(account),C.sizeof(account),None))
+            if not account.active_processes or time.monotonic()>=deadline:return account
+            time.sleep(.01)
+
+    def terminate_and_drain(code):
+        # TerminateJobObject requests termination; it does not establish that
+        # every process has exited or finished releasing inherited handles.
+        check(terminate(job,code))
+        final=wait_idle(30)
+        if final.active_processes:
+            raise RuntimeError(f"Job termination did not drain: {final.active_processes} active processes")
+        return final
+
+    def verify_log_released():
+        # With our own writer closed, an exclusive open establishes that
+        # inherited log handles have been released as well as job accounting.
+        filename=str(log.absolute())
+        if not filename.startswith("\\\\?\\"):
+            filename="\\\\?\\UNC\\"+filename[2:] if filename.startswith("\\\\") else "\\\\?\\"+filename
+        deadline=time.monotonic()+30
+        invalid=C.c_void_p(-1).value
+        while True:
+            handle=open_file(filename,0x80000000,0,None,3,0x80,None)
+            if handle!=invalid:
+                check(handle)
+                check(close(handle))
+                return
+            error=C.get_last_error()
+            if error not in (32,33) or time.monotonic()>=deadline:
+                raise OSError(error,f"Job log handle release failed: {log}")
+            time.sleep(.01)
+
     try:
         limits=Extended()
         # ACTIVE_PROCESS | JOB_MEMORY | KILL_ON_JOB_CLOSE
@@ -57,30 +94,34 @@ def run_job(command,log,timeout,memory_bytes=8*1024**3,process_limit=64):
             timed_out=False
             try:code=proc.wait(timeout=timeout)
             except subprocess.TimeoutExpired:
-                timed_out=True;check(terminate(job,124));code=proc.wait(timeout=30)
-            actual=Extended();account=Accounting()
-            check(query(job,9,C.byref(actual),C.sizeof(actual),None))
-            check(query(job,1,C.byref(account),C.sizeof(account),None))
-            initial_active=account.active_processes
-            # Process handles can signal before Job Object accounting settles.
-            # Require actual zero active processes; never classify survivors
-            # as success merely because they can be forcibly terminated.
+                timed_out=True
+                terminate_and_drain(124)
+                code=proc.wait(timeout=30)
+            initial_active=wait_idle(0).active_processes
             cleanup_start=time.monotonic()
-            deadline=cleanup_start+1.0
-            while account.active_processes and time.monotonic()<deadline:
-                time.sleep(.01)
-                check(query(job,1,C.byref(account),C.sizeof(account),None))
+            account=wait_idle(1)
             orphaned=account.active_processes
-            if orphaned:check(terminate(job,125))
-            cleanup_seconds=time.monotonic()-cleanup_start
+            # Preserve the pre-termination orphan count as a failure even
+            # after forced cleanup has successfully drained the tree.
+            if orphaned:account=terminate_and_drain(125)
+            actual=Extended()
+            check(query(job,9,C.byref(actual),C.sizeof(actual),None))
+        verify_log_released()
+        cleanup_seconds=time.monotonic()-cleanup_start
         return {"returncode":code,"timed_out":timed_out,"orphaned_processes":orphaned,
-            "initial_active_processes":initial_active,"cleanup_seconds":cleanup_seconds,
+            "initial_active_processes":initial_active,"final_active_processes":account.active_processes,
+            "log_handles_released":True,"cleanup_seconds":cleanup_seconds,
             "seconds":time.monotonic()-start,"peak_job_commit_bytes":int(actual.peak_job_memory),
             "peak_process_commit_bytes":int(actual.peak_process_memory),"memory_limit_bytes":memory_bytes,
             "process_limit":process_limit,"total_processes":account.total_processes,"log":str(log)}
     finally:
-        if proc is not None and proc.poll() is None:
-            if assigned:terminate(job,125)
-            else:proc.kill()
-            proc.wait(timeout=30)
-        close(job)
+        try:
+            # Also drain descendants after an exception when the bootstrap
+            # itself has already exited; checking proc.poll alone is unsafe.
+            if assigned and wait_idle(0).active_processes:
+                terminate_and_drain(125)
+            if proc is not None and proc.poll() is None:
+                if not assigned:proc.kill()
+                proc.wait(timeout=30)
+        finally:
+            close(job)
