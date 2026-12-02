@@ -139,3 +139,57 @@ runs the existing complete P0 fixture regression. P1 fixture acceptance
 is not production acceptance. All unexecuted checks remain explicitly
 not_run, and p1_release_passed is false until production criteria and
 remaining full UX/accuracy work are independently qualified.
+
+
+## Follow-up production qualification
+
+The variable-rate path now extracts up to four disjoint intervals on both
+timelines, including reordered excerpts, by deterministic strongest-chain
+selection. It is not an optimal or unrestricted edit decomposition. The
+normalised block excess metric is bounded in [0,1], but a high value can
+also arise from natural periodic edges. The raw legacy metric remains
+visible. `quality_keeper_review.py` recommends a keeper only on explicit
+comparative dominance, abstains otherwise, and never changes group authority.
+It is not a calibrated MOS or VMAF implementation.
+
+The desktop now provides batch rename with preview and journal undo
+(up to 64 explicit file/name pairs in one NTFS directory), exact-group
+archive checkbox approval, elapsed task time, quality recommendation
+reports and separate cross-volume plan/copy/relocate/status operations.
+The Qt self-test exercises two-page SQL review, library-root rejection and
+invalidation. These are not complete UI automation or full video playback.
+
+`verify_p1_workflows.py --hdr-hd` additionally runs actual 1920x1080
+PQ and HLG encoded samples, and compares native RGB/luma grids against
+FFmpeg software-decoded planar YUV and independent analytic NumPy reference.
+The thresholds are mean absolute error <=1 and maximum <=3 in 8-bit feature
+units, not display HDR fidelity. With `--second-volume`, the native transfer
+test terminates a disposable child at four durable copy checkpoints and
+validates source preservation and publication state.
+
+`verify_release_readiness.py` runs P0 and P1 fixture regression independently,
+then optional labeled mixed-media accuracy, mixed scale, audio accuracy,
+quality preference and resident soak gates. Supply existing authorized data
+and provenance, not generated test copies represented as independent labels.
+
+- Mixed: existing P0 CSV; `--dataset --pairs --provenance`.
+- Scale: `--scale-dataset --scale-min-files 100000` (10% each media);
+  optional explicit hardware throughput target `--scale-min-rate`.
+- Audio: `--audio-dataset --audio-pairs --audio-provenance`. CSV fields:
+  left,right,relation,stratum,left_sha256,right_sha256; relation copy or
+  unrelated; >=1000 each, >=1000 distinct digests, P/R/F1 >=.95 and retrieval
+  recall >=.98.
+- Quality: `--quality-dataset --quality-pairs --quality-provenance`. CSV
+  left,right,left_sha256,right_sha256,media,preferred,stratum; preferred
+  left/right/tie, independent preference for whole-copy variants. Per media:
+  >=200 decisive, >=50 ties and >=200 distinct digests, precision >=.95,
+  decisive coverage >=.80, tie false preference <=.05.
+- `--second-volume` existing different fixed NTFS directory, and
+  `--soak-hours 72` for resident exact inventory/SQLite soak only.
+
+These thresholds are provisional release evidence targets, not measurements.
+Configured stages are recorded independently, even when another stage fails.
+A report does not authorize release while design limitations remain. The
+full isolated continuous playback, comprehensive UI recovery/interaction,
+arbitrary edit recall, full mixed-media soak and independent display HDR
+calibration still require work.
