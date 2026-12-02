@@ -103,7 +103,7 @@ def main():
     exe=a.build/"Release";cli=exe/"media_cli.exe";iw=exe/"media_bmp_worker.exe";vw=exe/"media_video_worker.exe"
     report={"schema":1,"scope":"system_engineering_qualification","fixture_directory":str(base),"cases":{},
         "real_gates":{k:{"status":"not_supplied"} for k in ("large_media","mixed_scale","physical_cross_disk","72h_soak","signed_desktop_release")},
-        "release_passed":False}
+        "release_passed":False,"child_reports":{}}
     def save():
         tmp=a.output.with_suffix(".tmp")
         tmp.write_text(json.dumps(report,indent=2,allow_nan=False),encoding="utf-8");os.replace(tmp,a.output)
@@ -115,6 +115,19 @@ def main():
         if real:result["status"]="passed" if result["passed"] else "failed";report["real_gates"][name]=result
         else:report["cases"][name]=result
         save();print(name,"PASS" if result["passed"] else "FAIL",flush=True)
+    def retain_child(name,path):
+        # Preserve the actual subtest errors even when the parent exits 1.
+        try:
+            data=json.loads(path.read_text(encoding="utf-8-sig"))
+            failures={k:v.get("error","") for k,v in data.get("cases",{}).items() if v.get("passed") is False}
+            report["child_reports"][name]={"path":str(path),"failures":failures,
+                "failure":data.get("failure"),"passed":data.get("passed",data.get("fixture_passed"))}
+            save()
+            return data
+        except (OSError,ValueError,TypeError) as exc:
+            report["child_reports"][name]={"path":str(path),"read_error":str(exc)}
+            save()
+            return None
     def command(name,args,timeout=1800,success=True):
         log=base/(name+".log")
         result=run_job(args,log,timeout,a.job_memory_gib*1024**3,a.job_process_limit)
@@ -127,10 +140,12 @@ def main():
         return json.loads(Path(result["log"]).read_text(encoding="utf-8-sig")),result
     def workflow(name,script,extra=(),timeout=7200,expected="passed"):
         scratch=base/(name+"-scratch");scratch.mkdir();out=base/(name+".json")
-        job=command(name,[sys.executable,a.repo/"tools"/script,"--repo",a.repo,"--build",a.build,
-            "--scratch",scratch,"--ffmpeg",a.ffmpeg,"--output",out,*extra],timeout)
-        result=json.loads(out.read_text(encoding="utf-8-sig"))
-        require(result.get(expected) is True,"Workflow gate failed: "+name)
+        try:
+            job=command(name,[sys.executable,a.repo/"tools"/script,"--repo",a.repo,"--build",a.build,
+                "--scratch",scratch,"--ffmpeg",a.ffmpeg,"--output",out,*extra],timeout)
+        finally:
+            result=retain_child(name,out)
+        require(result is not None and result.get(expected) is True,"Workflow gate failed: "+name)
         return result,job
     def setup():
         binaries=(cli,iw,vw,exe/"media_library_review.exe",exe/"media_archive_review.exe")
@@ -166,13 +181,16 @@ def main():
         commands=[[sys.executable,a.repo/"tools/verify_audio_intelligence_gaps.py",*common,"--scratch",aa,"--output",ap],
             [sys.executable,a.repo/"tools/verify_p0_workflows.py",*common,"--scratch",vv,"--output",vp,"--skip-baseline"]]
         helper="import subprocess,sys,json; from concurrent.futures import ThreadPoolExecutor; cmds=json.loads(sys.argv[1]); pool=ThreadPoolExecutor(2); codes=list(pool.map(subprocess.call,cmds)); pool.shutdown(); sys.exit(int(any(codes)))"
-        job=command("mixed-process-tree",[sys.executable,"-I","-c",helper,json.dumps([[str(x) for x in c] for c in commands])],14400)
-        audio=json.loads(ap.read_text(encoding="utf-8"));p0=json.loads(vp.read_text(encoding="utf-8"))
-        require(audio["passed"] and p0["fixture_passed"],"Concurrent mixed pipeline evidence")
+        try:
+            job=command("mixed-process-tree",[sys.executable,"-I","-c",helper,json.dumps([[str(x) for x in c] for c in commands])],14400)
+        finally:
+            audio=retain_child("mixed-audio",ap)
+            p0=retain_child("mixed-visual",vp)
+        require(audio is not None and p0 is not None and audio["passed"] and p0["fixture_passed"],"Concurrent mixed pipeline evidence")
         return {"audio_report":str(ap),"visual_report":str(vp),"resources":job}
     check("02_mixed_process_tree",mixed)
     def incremental():
-        require(audio is not None,"Audio pipeline prerequisite")
+        require(audio is not None and audio.get("passed") is True,"Audio index prerequisite failed; inspect mixed-audio child report")
         directory=Path(audio["fixture_directory"]);root=directory/"audio-library";prior=directory/"audio.sqlite"
         before=digest(prior)
         (root/"tempo.wav").rename(root/"renamed.wav")
@@ -193,7 +211,7 @@ def main():
         return {"reused":reused,"cold":cold,"prior_sha256":before,"scope":"audio_incremental_features_full_retrieval_revalidation"}
     check("03_incremental_index",incremental)
     def channel_reverse():
-        require(audio is not None,"Audio fixture prerequisite")
+        require(audio is not None and audio.get("cases",{}).get("fixture_source",{}).get("passed") is True,"Audio fingerprint fixture prerequisite failed; inspect mixed-audio child report")
         directory=Path(audio["fixture_directory"])
         source=directory/"source.wav";negative=directory/"negative.wav"
         with wave.open(str(source),"rb") as stream:

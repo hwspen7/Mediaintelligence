@@ -24,17 +24,18 @@ void validate_parts(const fs::path& path) {
     }
 }
 void check_directory(const fs::path& path) {
+#ifdef _WIN32
+    const auto attributes = GetFileAttributesW(win32_file_path(path).c_str());
+    if (attributes == INVALID_FILE_ATTRIBUTES)
+        throw std::system_error(static_cast<int>(GetLastError()), std::system_category(), "Inspect directory");
+    if (!(attributes & FILE_ATTRIBUTE_DIRECTORY) || (attributes & FILE_ATTRIBUTE_REPARSE_POINT))
+        throw std::runtime_error("Directory chain contains a link or non-directory");
+#else
     std::error_code ec;
     const auto status = fs::symlink_status(path, ec);
     if (ec) throw std::system_error(ec, "Inspect directory");
     if (fs::is_symlink(status) || !fs::is_directory(status))
         throw std::runtime_error("Directory chain contains a link or non-directory");
-#ifdef _WIN32
-    const auto attributes = GetFileAttributesW(win32_file_path(path).c_str());
-    if (attributes == INVALID_FILE_ATTRIBUTES)
-        throw std::system_error(static_cast<int>(GetLastError()), std::system_category(), "Inspect directory");
-    if (attributes & FILE_ATTRIBUTE_REPARSE_POINT)
-        throw std::runtime_error("Directory chain contains a reparse point");
 #endif
 }
 }

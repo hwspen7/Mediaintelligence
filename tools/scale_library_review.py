@@ -31,7 +31,7 @@ def identity(p):
     return [p, p.stat().st_size, digest(p)]
 def run(exe, args, timeout=1800):
     result = subprocess.run([str(exe), *map(str,args)], capture_output=True, timeout=timeout)
-    require(result.returncode == 0, result.stderr.decode("utf-8",errors="replace")[-4000:])
+    require(result.returncode == 0, f"Native exit {result.returncode} (0x{result.returncode & 0xffffffff:08x}): " + result.stderr.decode("utf-8",errors="replace")[-4000:])
     return result.stdout.decode("utf-8")
 def inventory(cli, root, log):
     with log.open("ab") as error, subprocess.Popen([str(cli),"inventory-jsonl",str(root)],

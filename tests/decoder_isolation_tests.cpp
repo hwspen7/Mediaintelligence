@@ -1,5 +1,6 @@
 #include "media/bmp_decode.hpp"
 #include "media/private_workspace.hpp"
+#include "media/path_policy.hpp"
 #include "media/binary_protocol.hpp"
 #include <chrono>
 #include <cstring>
@@ -73,7 +74,7 @@ struct ProcessHandle {
 };
 unsigned leases(const std::filesystem::path& workspace){
     unsigned count{};
-    for(const auto& e:std::filesystem::directory_iterator(workspace))
+    for(const auto& e:std::filesystem::directory_iterator(std::filesystem::path(media::win32_file_path(workspace))))
         if(e.path().filename().native().ends_with(L".profile-lease"))++count;
     return count;
 }

@@ -73,13 +73,13 @@ void recover_profiles(const std::filesystem::path& work){
     // Bound work on every admission. Do not follow symlinks or remove other
     // applications' profiles. Sharing violation means another controller owns it.
     unsigned checked{};
-    for(const auto& entry:std::filesystem::directory_iterator(work)){
+    for(const auto& entry:std::filesystem::directory_iterator(std::filesystem::path(win32_file_path(work)))){
         const auto filename=entry.path().filename().native();
         if(!filename.ends_with(marker_suffix))continue;
         const auto name=filename.substr(0,filename.size()-marker_suffix.size());
         if(!valid_profile_name(name))continue;
         if(++checked>256)throw std::runtime_error("Decoder profile recovery budget exhausted");
-        Handle lease{CreateFileW(win32_file_path(entry.path()).c_str(),GENERIC_READ|DELETE,0,nullptr,OPEN_EXISTING,
+        Handle lease{CreateFileW(win32_file_path(work/entry.path().filename()).c_str(),GENERIC_READ|DELETE,0,nullptr,OPEN_EXISTING,
             FILE_FLAG_OPEN_REPARSE_POINT,nullptr)};
         if(lease.value==INVALID_HANDLE_VALUE){
             const auto error=GetLastError();
