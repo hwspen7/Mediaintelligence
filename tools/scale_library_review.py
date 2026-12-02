@@ -222,6 +222,9 @@ def main():
     p.add_argument("--max-edit-join-work",type=int,default=100000000)
     p.add_argument("--trusted-image-precision",action="store_true",help="Opt-in trusted RGB image corpus; regional containment evidence only")
     p.add_argument("--image-precision-prior",type=Path);p.add_argument("--image-precision-prior-sha256")
+    p.add_argument("--image-precision-sparse",action="store_true")
+    p.add_argument("--image-precision-postings",type=int,default=2000000)
+    p.add_argument("--image-precision-pairs",type=int,default=10000)
     a=p.parse_args()
     require(bool(a.image_precision_prior)==bool(a.image_precision_prior_sha256) and (not a.image_precision_prior or a.trusted_image_precision),"Explicit prior precision snapshot identity required")
     for name in ("cli","review","image_worker","video_worker","workspace","library","model"):
@@ -291,7 +294,7 @@ def main():
         precision=None
         if a.trusted_image_precision:
             from image_precision_review import build_precision_index
-            precision=build_precision_index(db,a.library,max_pairs=min(a.max_candidates,10000),prior=a.image_precision_prior,prior_sha=a.image_precision_prior_sha256)
+            precision=build_precision_index(db,a.library,max_postings=a.image_precision_postings,max_pairs=min(a.max_candidates,a.image_precision_pairs),prior=a.image_precision_prior,prior_sha=a.image_precision_prior_sha256,sparse=a.image_precision_sparse)
         # Verify the full namespace again, with the same native inventory.
         observed=0
         db.execute("CREATE TEMP TABLE observed(path TEXT PRIMARY KEY)")

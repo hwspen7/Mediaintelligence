@@ -209,6 +209,20 @@ def feature_keys(d):
         result.update((band*4096+int(v)) for v in values)
     return result
 
+def sparse_feature_keys(d,limit=512):
+    """Higher-entropy regional keys; candidate generation remains approximate."""
+    require(d.ndim==2 and d.shape[1]==128 and 32<=limit<=1024,"Sparse descriptor geometry")
+    if len(d)>limit:d=d[np.linspace(0,len(d)-1,limit,dtype=int)]
+    rng=np.random.default_rng(6402)
+    projection=rng.normal(size=(128,240)).astype(np.float32)
+    projection-=projection.mean(axis=0,keepdims=True)
+    bits=(d@projection)>0
+    keys=set()
+    for band in range(8):
+        values=bits[:,band*30:(band+1)*30]@(1<<np.arange(30,dtype=np.int64))
+        keys.update(band*(1<<30)+int(v) for v in values)
+    return keys
+
 def precision_signature():
     import hashlib
     # Reuse only identical code and OpenCV/NumPy decoder semantics.
@@ -229,9 +243,9 @@ def decode_payload(a,b,sha):
         np.min(d,initial=0)>=0 and np.max(d,initial=0)<=1.0001,"Invalid cached features")
     return p,d
 
-def build_precision_index(db,root,max_postings=2_000_000,max_pairs=10000,prior=None,prior_sha=None):
+def build_precision_index(db,root,max_postings=2_000_000,max_pairs=10000,prior=None,prior_sha=None,sparse=False):
     import sqlite3
-    require(1<=max_postings<=10_000_000 and 1<=max_pairs<=100000,"Precision index policy")
+    require(1<=max_postings<=8_000_000_000 and 1<=max_pairs<=10_000_000 and type(sparse) is bool,"Precision index policy")
     root=root.resolve(strict=True);signature=precision_signature()
     old=None
     if prior:
@@ -243,11 +257,11 @@ def build_precision_index(db,root,max_postings=2_000_000,max_pairs=10000,prior=N
             meta=dict(old.execute("SELECT key,value FROM metadata"))
             require(meta.get("status")=="complete" and Path(meta["library"]).resolve()==root and
                 meta.get("image_precision_signature")==signature,"Incompatible precision snapshot")
-        return _build_precision_index(db,root,max_postings,max_pairs,old,prior,prior_sha,signature)
+        return _build_precision_index(db,root,max_postings,max_pairs,old,prior,prior_sha,signature,sparse)
     finally:
         if old:old.close()
 
-def _build_precision_index(db,root,max_postings,max_pairs,old,prior,prior_sha,signature):
+def _build_precision_index(db,root,max_postings,max_pairs,old,prior,prior_sha,signature,sparse):
     db.executescript("""
     CREATE TABLE image_precision_feature(sha TEXT PRIMARY KEY,points BLOB NOT NULL,descriptor BLOB NOT NULL,payload_sha TEXT NOT NULL);
     CREATE TABLE image_precision_posting(key INTEGER,id INTEGER,PRIMARY KEY(key,id));
@@ -271,18 +285,20 @@ def _build_precision_index(db,root,max_postings,max_pairs,old,prior,prior_sha,si
             else:
                 p,d=features(read_image(source));cached=feature_payload(p,d);decoded+=1
             db.execute("INSERT INTO image_precision_feature VALUES(?,?,?,?)",(sha,*cached))
-        keys=feature_keys(d)
+        keys=sparse_feature_keys(d) if sparse else feature_keys(d)
         require(digest(source)==sha,"Precision image changed")
         postings+=len(keys);require(postings<=max_postings,"Regional posting budget")
         db.executemany("INSERT INTO image_precision_posting VALUES(?,?)",((k,i) for k in sorted(keys)))
         count+=1
-    db.execute("CREATE TEMP TABLE ip_key AS SELECT key,count(*) n FROM image_precision_posting GROUP BY key HAVING count(*)<=32")
+    db.execute("CREATE TEMP TABLE ip_key AS SELECT key,count(*) n FROM image_precision_posting GROUP BY key HAVING count(*) BETWEEN 2 AND 32")
+    saturated=db.execute("SELECT count(*) FROM (SELECT key FROM image_precision_posting GROUP BY key HAVING count(*)>32)").fetchone()[0]
+    usable=db.execute("SELECT coalesce(sum(n),0) FROM ip_key").fetchone()[0]
     work=db.execute("SELECT coalesce(sum(n*(n-1)/2),0) FROM ip_key").fetchone()[0]
     require(work<=max_postings*16,"Regional join budget")
     db.execute("""INSERT INTO image_precision_candidate
         SELECT a.id,b.id FROM ip_key k JOIN image_precision_posting a ON a.key=k.key
         JOIN image_precision_posting b ON b.key=k.key AND a.id<b.id
-        GROUP BY a.id,b.id HAVING count(*)>=12 LIMIT ?""",(max_pairs+1,))
+        GROUP BY a.id,b.id HAVING count(*)>=? ORDER BY a.id,b.id LIMIT ?""",(3 if sparse else 12,max_pairs+1,))
     candidates=db.execute("SELECT count(*) FROM image_precision_candidate").fetchone()[0]
     require(candidates<=max_pairs,"Regional candidate budget")
     verified=0
@@ -305,7 +321,8 @@ def _build_precision_index(db,root,max_postings,max_pairs,old,prior,prior_sha,si
     return {"files":count,"skipped_formats":skipped,"postings":postings,"join_work":work,
         "candidates":candidates,"verified_containment_pairs":verified,"approximate_retrieval":True,"group_authority":False,
         "feature_reused_prior":reused,"feature_decoded":decoded,"feature_reused_same_content":duplicate_reuse,
-        "candidate_graph_rebuilt":True}
+        "candidate_graph_rebuilt":True,"key_policy":"sparse_8x30" if sparse else "dense_4x12",
+        "saturated_keys":saturated,"usable_shared_postings":usable,"retrieval_recall_qualified":False}
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)

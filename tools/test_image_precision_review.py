@@ -49,6 +49,17 @@ class PrecisionTests(unittest.TestCase):
                 self.assertIsNotNone(db.execute("SELECT 1 FROM image_precision_edge WHERE a=1 AND b=2").fetchone())
                 self.assertIsNone(db.execute("SELECT 1 FROM image_precision_edge WHERE a=1 AND b=3").fetchone())
             finally:db.close()
+    def test_sparse_key_entropy_and_repeatability(self):
+        from image_precision_review import sparse_feature_keys
+        rng=np.random.default_rng(18);d=rng.random((1024,128),dtype=np.float32)
+        d/=np.linalg.norm(d,axis=1,keepdims=True)
+        keys=sparse_feature_keys(d)
+        self.assertEqual(keys,sparse_feature_keys(d))
+        self.assertGreater(len(keys),4000)
+        self.assertTrue(all(0<=k<8*(1<<30) for k in keys))
+        unrelated=rng.random((1024,128),dtype=np.float32)
+        unrelated/=np.linalg.norm(unrelated,axis=1,keepdims=True)
+        self.assertLess(len(keys & sparse_feature_keys(unrelated)),20)
     def test_incremental_snapshot(self):
         with tempfile.TemporaryDirectory() as tmp:
             base=Path(tmp);root=base/"library";root.mkdir()
