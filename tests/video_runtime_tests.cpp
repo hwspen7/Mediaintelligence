@@ -62,6 +62,23 @@ int wmain(int argc,wchar_t** argv){
         try{static_cast<void>(media::observe_video_paged(worker,artifact,workspace.path,source,1000,2,limits));}
         catch(const std::exception&){truncated=true;}
         require(truncated,"Continuous budget fails closed");
+        std::size_t seen{},pages{};
+        const auto streamed=media::stream_video_pages(worker,artifact,workspace.path,source,1000,6,2,
+            [&](std::span<const media::VideoSample> page){
+                require(page.size()==2,"Continuous page capacity");
+                for(const auto& sample:page){require(sample.rgb_detail==dense.samples[seen].rgb_detail,"Visitor page parity");++seen;}
+                ++pages;
+            },limits);
+        require(streamed.samples==6&&streamed.pages==3&&seen==6&&pages==3,"Single-session actual page coverage");
+        bool aborted=false;
+        try{static_cast<void>(media::stream_video_pages(worker,artifact,workspace.path,source,1000,6,2,
+            [](std::span<const media::VideoSample>){throw std::runtime_error("Fixture visitor abort");},limits));}
+        catch(const std::exception&){aborted=true;}
+        require(aborted,"Visitor failure must abort worker");
+        const auto quality=media::stream_video_pages(worker,artifact,workspace.path,source,1000,6,2,
+            [](std::span<const media::VideoSample> page){for(const auto& frame:page)require(frame.pixel_quality.has_value()&&
+                frame.pixel_quality->pixels==64*48,"Native full-pixel quality evidence");},limits,{},true);
+        require(quality.pages==3&&quality.samples==6,"Quality stream coverage");
         const auto repeat=media::observe_video(worker,artifact,workspace.path,source,1000,limits);
         require(media::compare_video(dense,repeat,.99,6).alignment.frames==6,"Repeated video mismatch");
         const auto bad=workspace.path/"malformed.mp4";
