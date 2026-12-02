@@ -1366,7 +1366,8 @@ struct PersistentGraphIndex::State {
     std::mutex lock;
     ~State(){if(db)sqlite3_close(db);}
 };
-PersistentGraphIndex::PersistentGraphIndex(const fs::path& input,const FeatureKey& key):state_(std::make_unique<State>()){
+PersistentGraphIndex::PersistentGraphIndex(const fs::path& input,const FeatureKey& key,std::uint64_t page_limit):state_(std::make_unique<State>()){
+    if(page_limit<256||page_limit>2147483647ull)throw std::invalid_argument("Invalid graph page budget");
     validate_feature_key(key);
     if(key.dimensions>4096)throw std::invalid_argument("Persisted graph dimensions");
     state_->key=key;
@@ -1410,9 +1411,10 @@ PersistentGraphIndex::PersistentGraphIndex(const fs::path& input,const FeatureKe
     {Statement foreign(db,"PRAGMA foreign_key_check");if(foreign.step()!=SQLITE_DONE)throw std::runtime_error("Invalid graph references");}
     {Statement mode(db,"PRAGMA journal_mode=WAL");if(mode.step()!=SQLITE_ROW||column_text(mode.value,0)!="wal")throw std::runtime_error("Graph WAL unavailable");}
     execute(db,"PRAGMA synchronous=FULL");
-    // One GiB page budget per graph (4KiB default SQLite page); do not
-    // silently claim this limits WAL or every database physical allocation.
-    execute(db,"PRAGMA max_page_count=262144");
+    if(nonnegative_scalar(db,"PRAGMA page_count")>page_limit)throw std::runtime_error("Graph exceeds page budget");
+    const auto page_sql="PRAGMA max_page_count="+std::to_string(page_limit);
+    if(nonnegative_scalar(db,page_sql.c_str())!=page_limit)throw std::runtime_error("Graph page budget rejected");
+    execute(db,"PRAGMA temp_store=FILE");
 }
 PersistentGraphIndex::~PersistentGraphIndex()=default;
 std::uint64_t PersistentGraphIndex::size() const{
@@ -1460,6 +1462,39 @@ PersistentGraphUpdate PersistentGraphIndex::synchronize(std::span<const FeatureR
         if(graph_insert(db,state_->key,r,stop))++result.inserted;else ++result.retained;
     }
     check_cancelled(stop);transaction.commit();return result;
+}
+PersistentGraphUpdate PersistentGraphIndex::synchronize_stream(const std::function<void(const Emitter&)>& producer,std::stop_token stop){
+    if(!producer)throw std::invalid_argument("Missing graph producer");
+    std::lock_guard guard(state_->lock);
+    auto* db=state_->db;
+    DatabaseTransaction transaction(db,"BEGIN IMMEDIATE");
+    execute(db,"CREATE TEMP TABLE graph_wanted(id TEXT PRIMARY KEY) WITHOUT ROWID");
+    PersistentGraphUpdate result;
+    std::size_t count{};
+    Statement wanted(db,"INSERT INTO graph_wanted VALUES(?)");
+    const Emitter emit=[&](const std::string& id,const Supplier& supplier){
+        check_cancelled(stop);
+        if(++count>1000000)throw std::runtime_error("Graph streaming membership budget");
+        require_content_digest(id);
+        wanted.bind(1,id);done(wanted);wanted.reset();
+        if(graph_node(db,state_->key,id)){++result.retained;return;}
+        if(!supplier)throw std::invalid_argument("Missing graph feature supplier");
+        auto values=supplier();
+        if(!graph_insert(db,state_->key,{id,std::move(values)},stop))throw std::runtime_error("Graph changed within transaction");
+        ++result.inserted;
+    };
+    producer(emit);
+    check_cancelled(stop);
+    execute(db,"DELETE FROM graph_nodes WHERE id NOT IN (SELECT id FROM graph_wanted)");
+    result.removed=static_cast<std::size_t>(sqlite3_changes(db));
+    // Finalize the prepared statement before dropping its table.
+    wanted.reset();
+    execute(db,"DROP TABLE graph_wanted");
+    check_cancelled(stop);transaction.commit();return result;
+}
+std::optional<std::vector<float>> PersistentGraphIndex::load(const std::string& digest) const{
+    std::lock_guard guard(state_->lock);
+    return graph_node(state_->db,state_->key,digest);
 }
 std::vector<FeatureMatch> PersistentGraphIndex::search(std::span<const float> query,
     std::size_t k,std::size_t exploration,std::stop_token stop) const{
