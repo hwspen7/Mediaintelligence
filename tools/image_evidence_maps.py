@@ -58,7 +58,7 @@ def registered_maps(source,target,H):
     gray(source);gray(target);ys,xs=grid(target)
     require(np.asarray(H).shape==(3,3) and np.isfinite(H).all() and abs(np.linalg.det(H))>1e-10,"Invalid registration")
     # Warp on a capped analysis plane, retaining native-coordinate cell bounds.
-    h,w=target.shape[:2];scale=min(1.,2048/max(h,w));size=(round(w*scale),round(h*scale))
+    h,w=target.shape[:2];scale=min(1.,2048/max(h,w));size=(max(1,round(w*scale)),max(1,round(h*scale)))
     S=np.diag([size[0]/w,size[1]/h,1.]);M=S@H
     a=cv2.warpPerspective(source,M,size).astype(np.float32)/255
     b=cv2.resize(target,size,interpolation=cv2.INTER_AREA).astype(np.float32)/255
@@ -81,7 +81,10 @@ def registered_maps(source,target,H):
             if m.sum()<64 or m.mean()<.8:continue
             set_value(layers["difference"],i,j,float(np.mean(np.abs(a[v][m]-b[v][m]))))
             set_value(layers["detail_difference"],i,j,float(np.mean(np.abs(la[v][m]-lb[v][m]))))
-            u,z=la[v][m],lb[v][m]
+            interior=m.copy()
+            interior[:4,:]=False;interior[-4:,:]=False;interior[:,:4]=False;interior[:,-4:]=False
+            if interior.sum()<64:continue
+            u,z=la[v][interior],lb[v][interior]
             if min(u.std(),z.std())>=.003:
                 set_value(layers["match"],i,j,float(np.corrcoef(u,z)[0,1]))
     return ys,xs,layers
@@ -132,6 +135,7 @@ def main():
     p.add_argument("--reference",type=Path);p.add_argument("--source-sha256",required=True);p.add_argument("--reference-sha256")
     for k in ("model","manifest"):p.add_argument("--"+k,type=Path)
     for k in ("model-sha256","manifest-sha256"):p.add_argument("--"+k)
+    p.add_argument("--binary-model",type=Path,help="Explicit Detectra upstream model, separately digest-verified")
     p.add_argument("--trusted-images",action="store_true",required=True)
     a=p.parse_args();require(not a.output.exists() and digest(a.source)==a.source_sha256,"Source/output identity")
     require(bool(a.reference)==bool(a.reference_sha256) and (not a.reference or digest(a.reference)==a.reference_sha256),"Reference identity")
@@ -158,6 +162,18 @@ def main():
         e["forensics"]=export_group(a.output,"forensic",x,yy,xx,m)
         e.update(model_sha256=a.model_sha256,manifest_sha256=a.manifest_sha256,localization_qualified=False)
         require(digest(a.model)==a.model_sha256 and digest(a.manifest)==a.manifest_sha256,"Model changed")
+    if a.binary_model:
+        from image_binary_forensics import open_model,score,DETECTRA_SHA
+        session=open_model(a.binary_model);h,w=x.shape[:2];tile=384
+        yy=list(range(0,h,tile))+[h];xx=list(range(0,w,tile))+[w]
+        require((len(yy)-1)*(len(xx)-1)<=256,"Binary patch budget")
+        z=layer(yy,xx,"uncalibrated_binary_score",[0,1],"AI-generated patch classifier score, not AI edit localization")
+        for i,(a0,b0) in enumerate(zip(yy,yy[1:])):
+            for j,(c0,d0) in enumerate(zip(xx,xx[1:])):
+                if b0-a0==tile and d0-c0==tile:set_value(z,i,j,score(x[a0:b0,c0:d0],session))
+        e["binary_forensics"]={"whole_image_score":score(x,session),"model_sha256":DETECTRA_SHA,
+            "localization_qualified":False,"maps":export_group(a.output,"binary",x,yy,xx,{"ai_generated":z})}
+        require(digest(a.binary_model)==DETECTRA_SHA,"Binary model changed")
     require(digest(a.source)==a.source_sha256 and (not a.reference or digest(a.reference)==a.reference_sha256),"Source changed")
     e["complete"]=True
     with (a.output/"evidence.json").open("x",encoding="utf-8") as f:json.dump(e,f,indent=2,allow_nan=False)
