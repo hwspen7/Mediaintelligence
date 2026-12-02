@@ -17,6 +17,8 @@ struct VideoReview {
     double left_coverage{},right_coverage{};
     unsigned right_period_ms{}; // zero means the common legacy sampling period
     double left_verified_coverage{},right_verified_coverage{};
+    std::size_t search_work{};
+    bool search_incomplete{};
     [[nodiscard]] unsigned right_period()const noexcept{return right_period_ms?right_period_ms:period_ms;}
 };
 namespace review_detail {
@@ -83,13 +85,18 @@ inline bool better(const Cell& a,const Cell& b){
 // fixed spatial hypothesis per segment, disjoint intervals on both clips.
 // Candidate evidence only; not a duplicate/deletion verdict.
 inline VideoReview review_video(const VideoObservation& left,const VideoObservation& right,
-    double threshold=.97,std::stop_token stop={}){
+    double threshold=.97,std::stop_token stop={},std::size_t work_budget=16777216){
     using namespace review_detail;
     if(!std::isfinite(threshold)||threshold<.9||threshold>1||left.period_ms!=right.period_ms)
         throw std::invalid_argument("Invalid video review policy");
     validate(left);validate(right);
     const auto n=left.samples.size(),m=right.samples.size();
     if(n*m>262144)throw std::invalid_argument("Video review pair budget exceeded");
+    VideoReview result{left.period_ms,{},0,0};
+    const auto pass_work=4*n*m;
+    if(work_budget>67108864)throw std::invalid_argument("Invalid fixed alignment budget");
+    if(pass_work>work_budget){result.search_incomplete=true;return result;}
+    result.search_work=pass_work;
     const bool short_clip=left.period_ms==250;
     const unsigned minimum=short_clip?4u:3u;
     const std::array modes{VideoSpatialMode::full,VideoSpatialMode::left_center_crop,
@@ -103,10 +110,12 @@ inline VideoReview review_video(const VideoObservation& left,const VideoObservat
                 table[i*m+j]=static_cast<float>(spatial_score(left.samples[i].frame.grid,right.samples[j].frame.grid,modes[k]));
         }
     }
-    VideoReview result{left.period_ms,{},0,0};
     std::vector<bool> used_left(n),used_right(m);
+    std::size_t remaining_left=n,remaining_right=m;
     std::vector<Cell> cells(n*m);
-    for(unsigned round=0;round<4;++round){
+    while(std::min(remaining_left,remaining_right)>=minimum){
+        if(pass_work>work_budget-result.search_work){result.search_incomplete=true;break;}
+        result.search_work+=pass_work;
         Cell best{};std::size_t bi{},bj{},bk{};
         for(std::size_t k=0;k<modes.size();++k){
             std::fill(cells.begin(),cells.end(),Cell{});
@@ -149,6 +158,7 @@ inline VideoReview review_video(const VideoObservation& left,const VideoObservat
             static_cast<double>(bi-a)/static_cast<double>(bj-b),modes[bk]});
         for(auto i=a;i<=bi;++i)used_left[i]=true;
         for(auto j=b;j<=bj;++j)used_right[j]=true;
+        remaining_left-=bi-a+1;remaining_right-=bj-b+1;
         result.left_coverage+=static_cast<double>(bi-a+1)/static_cast<double>(n);
         result.right_coverage+=static_cast<double>(bj-b+1)/static_cast<double>(m);
     }
