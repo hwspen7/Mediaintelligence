@@ -9,6 +9,7 @@
 #include "media/long_video_review.hpp"
 #include "media/variable_speed_review.hpp"
 #include "media/audio_intelligence.hpp"
+#include "media/quality_analysis.hpp"
 #include <iomanip>
 #include <charconv>
 #include <iostream>
@@ -117,6 +118,59 @@ int run(const std::vector<fs::path>& args) {
         }
         std::cout<<"]}\n";
         return 0;
+    }
+    if(args.size()==6&&(args[0]=="image-quality-appcontainer"||args[0]=="video-quality-appcontainer"||
+        args[0]=="video-quality-with-audio-appcontainer"||args[0]=="audio-quality-appcontainer")){
+        const auto layout=media::open_workspace_layout(args[1]);
+        const media::ArtifactExpectation expected{unsigned_value(args[3]),args[4].string()};
+        const media::WorkerLimits limits{256*1024*1024,120000,media::WorkerIsolation::app_container};
+        std::cout<<std::setprecision(17);
+        const auto print_quality=[](const media::PixelQuality& q){
+            std::cout<<"{\"mean_luma\":"<<q.mean_luma<<",\"luma_stddev\":"<<q.luma_stddev
+                <<",\"laplacian_energy\":"<<q.laplacian_energy<<",\"edge_energy\":"<<q.edge_energy
+                <<",\"flat_noise_proxy\":"<<q.flat_noise<<",\"block_ratio_proxy\":"<<q.block_ratio
+                <<",\"clipped_fraction\":"<<q.clipped_fraction<<",\"noise_samples\":"<<q.noise_samples
+                <<",\"block_samples\":"<<q.block_samples<<",\"sampled_pixels\":"<<q.pixels<<'}';
+        };
+        const auto print_audio=[](const media::AudioQuality& q){
+            std::cout<<"{\"decoded_seconds\":"<<q.seconds<<",\"informative_fraction\":"<<q.informative_fraction
+                <<",\"rate\":"<<q.rate<<",\"channels\":"<<q.channels<<'}';
+        };
+        if(args[0]=="image-quality-appcontainer"){
+            media::PixelQuality quality;unsigned w{},h{};
+            media::visit_image_pixels(layout.root,args[5],args[2],expected,
+                [&](media::RgbView image,const std::string&,const std::string&){
+                    w=image.width;h=image.height;quality=media::analyze_pixels(image);
+                },{},limits);
+            std::cout<<"{\"review_only\":true,\"width\":"<<w<<",\"height\":"<<h<<",\"quality\":";
+            print_quality(quality);std::cout<<"}\n";return 0;
+        }
+        if(args[0]=="audio-quality-appcontainer"){
+            const auto audio=media::observe_audio(args[2],expected,layout.temporary,args[5],limits);
+            std::cout<<"{\"review_only\":true,\"audio\":";print_audio(media::analyze_audio(audio));std::cout<<"}\n";return 0;
+        }
+        const auto video=media::observe_video_paged(args[2],expected,layout.temporary,args[5],1000,32768,limits);
+        std::optional<media::AudioObservation> audio;
+        if(args[0]=="video-quality-with-audio-appcontainer"){
+            audio=media::observe_audio(args[2],expected,layout.temporary,args[5],limits);
+            if(audio->identity!=video.identity)throw std::runtime_error("Media changed between video and audio analysis");
+        }
+        double lap{},clipped{},noise{};
+        std::size_t noise_frames{};
+        for(const auto& sample:video.samples){
+            const auto q=media::analyze_thumbnail(sample.detail);
+            lap+=q.laplacian_energy;clipped+=q.clipped_fraction;
+            if(q.noise_samples){noise+=q.flat_noise;++noise_frames;}
+        }
+        const auto n=static_cast<double>(video.samples.size());
+        std::cout<<"{\"review_only\":true,\"sample_count\":"<<video.samples.size()
+            <<",\"width\":"<<video.samples.front().frame.grid.width<<",\"height\":"<<video.samples.front().frame.grid.height
+            <<",\"thumbnail_laplacian_energy\":"<<lap/n<<",\"thumbnail_clipped_fraction\":"<<clipped/n
+            <<",\"thumbnail_flat_noise_proxy\":"<<(noise_frames?noise/static_cast<double>(noise_frames):0.)
+            <<",\"container_bitrate_estimate_bps\":"<<8.*static_cast<double>(video.identity.size)/n
+            <<",\"duration_estimate_seconds\":"<<n<<",\"audio\":";
+        if(audio)print_audio(media::analyze_audio(*audio));else std::cout<<"null";
+        std::cout<<"}\n";return 0;
     }
     if(args.size()==7&&args[0]=="audio-compare-appcontainer"){
         const auto layout=media::open_workspace_layout(args[1]);
