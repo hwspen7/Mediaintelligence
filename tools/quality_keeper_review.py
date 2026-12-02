@@ -13,7 +13,7 @@ import sqlite3
 import subprocess
 from scale_library_review import digest, require, FULL
 
-from quality_calibration import comparable, preference, load_model
+from quality_calibration import direction_allowed, preference, load_model
 
 def assess(report, media):
     require(report["review_only"] is True,"Invalid quality report")
@@ -41,17 +41,8 @@ def assess(report, media):
     return dict(width=w,height=h,**values)
 
 def dominates(a,b,model=None,media="image"):
-    if not comparable(a,b):return False
-    if a["width"]<b["width"] or a["height"]<b["height"]:return False
-    if a["clipped_fraction"]>b["clipped_fraction"]+.005:return False
+    if not direction_allowed(a,b,media):return False
     x,y=a["perceptual"],b["perceptual"]
-    # A calibrated preference cannot override severe degradation in an
-    # independent measurement. A high raw grid ratio is not a codec verdict.
-    if x["haar_noise_mad"]>y["haar_noise_mad"]+.015 or x["weak_grid"]>y["weak_grid"]+.08 or x["blur_reblur"]>y["blur_reblur"]+.08:
-        return False
-    if media=="video":
-        t,u=a["temporal_quality"],b["temporal_quality"]
-        if any(t[k]>u[k]+.08 for k in ("p90_blur","p90_noise","p90_weak_grid")):return False
     if model is not None:
         return preference(a,b,model,media)==1
     # Uncalibrated fallback: resolution alone never qualifies. Require
