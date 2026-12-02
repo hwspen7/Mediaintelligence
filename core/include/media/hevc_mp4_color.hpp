@@ -1,4 +1,5 @@
 #pragma once
+#include "media/hevc_sps_color.hpp"
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -113,6 +114,46 @@ std::optional<HevcMp4Color> read_hevc_mp4_color(std::uint64_t length,Read read){
                 }
             }
         }
+        // hvcC arrays carry the actual SPS. Container tags may use CICP
+        // unspecified (2), or be absent entirely. Explicit contradictions
+        // are rejected instead of guessing a color pipeline.
+        const auto extent=config->end-config->begin;
+        if(extent>1024u*1024u)throw std::invalid_argument("HEVC configuration budget");
+        std::vector<std::byte> record(static_cast<std::size_t>(extent));
+        fetch(config->begin,record);
+        std::size_t pos=23;
+        const auto merge=[](unsigned& dest,unsigned value){
+            if(!value||value==2)return;
+            if(dest&&dest!=2&&dest!=value)throw std::invalid_argument("Conflicting HEVC color metadata");
+            dest=value;
+        };
+        const auto read16=[&]{
+            if(record.size()-pos<2)throw std::invalid_argument("Truncated HEVC NAL array");
+            const auto v=static_cast<unsigned>(be(std::span(record).subspan(pos,2)));pos+=2;return v;
+        };
+        const auto arrays=std::to_integer<unsigned>(record[22]);
+        unsigned nals{};
+        for(unsigned a=0;a<arrays;++a){
+            if(pos==record.size())throw std::invalid_argument("Truncated HEVC array header");
+            const auto nal_type=std::to_integer<unsigned>(record[pos++])&63u;
+            const auto total=read16();
+            for(unsigned k=0;k<total;++k){
+                const auto bytes=read16();
+                if(++nals>4096||!bytes||bytes>record.size()-pos)throw std::invalid_argument("Invalid HEVC NAL extent");
+                if(nal_type==33){
+                    const auto sps=parse_hevc_sps_color(std::span(record).subspan(pos,bytes));
+                    if(sps.depth!=color.depth)throw std::invalid_argument("Conflicting HEVC bit depth");
+                    merge(color.primaries,sps.primaries);merge(color.transfer,sps.transfer);merge(color.matrix,sps.matrix);
+                    if(sps.full_range.has_value()){
+                        if(color.full_range.has_value()&&color.full_range!=sps.full_range)
+                            throw std::invalid_argument("Conflicting HEVC range");
+                        color.full_range=sps.full_range;
+                    }
+                }
+                pos+=bytes;
+            }
+        }
+        if(pos!=record.size())throw std::invalid_argument("Trailing HEVC configuration data");
         result=color;
     });
     if(count!=1)throw std::invalid_argument("Missing MP4 sample entry");
