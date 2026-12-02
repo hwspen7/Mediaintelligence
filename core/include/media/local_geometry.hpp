@@ -152,11 +152,13 @@ inline LocalFeatures describe_local(RgbView image,std::stop_token stop={}){
 struct LocalGeometry {
     std::size_t matches{},inliers{};
     double inlier_ratio{},scale{},rotation_degrees{},rms{},left_extent{},right_extent{};
-    bool verified{};
+    bool verified{},affine{};
+    std::array<double,6> transform{};
 };
 // Mutual ratio-filtered matches, followed by exhaustive deterministic
 // two-point similarity consensus (bounded by 128 correspondences).
-// No projective, reflection or arbitrary affine claim.
+// A bounded affine fallback uses three noncollinear matches when the
+// similarity model fails. No projective or reflection claim.
 inline LocalGeometry verify_local(const LocalFeatures& a,const LocalFeatures& b,std::stop_token stop={}){
     using namespace local_detail;
     validate(a);validate(b);
@@ -217,7 +219,53 @@ inline LocalGeometry verify_local(const LocalFeatures& a,const LocalFeatures& b,
             const bool verified=ratio>=.65&&ea>=.025&&eb>=.025&&rms<=.012;
             if((verified&&!best.verified)||(verified==best.verified&&(count>best.inliers||
                (count==best.inliers&&rms<best.rms))))
-                best={pairs.size(),count,ratio,scale,std::atan2(t,c)*57.29577951308232,rms,ea,eb,verified};
+                best={pairs.size(),count,ratio,scale,std::atan2(t,c)*57.29577951308232,rms,ea,eb,verified,false,{c,-t,tx,t,c,ty}};
+        }
+    }
+    if(best.verified)return best;
+    // Uniform deterministic subset of correspondences, at most C(24,3)
+    // hypotheses; reject degenerate, mirrored and highly ill-conditioned maps.
+    const auto sample_count=std::min<std::size_t>(24,pairs.size());
+    for(std::size_t i=0;i<sample_count;++i){
+        if(stop.stop_requested())throw Cancelled{};
+        for(std::size_t j=i+1;j<sample_count;++j)for(std::size_t k=j+1;k<sample_count;++k){
+            const auto pi=i*pairs.size()/sample_count,pj=j*pairs.size()/sample_count,pk=k*pairs.size()/sample_count;
+            const auto& p=point_a(pi);const auto& q=point_a(pj);const auto& r=point_a(pk);
+            const auto& u=point_b(pi);const auto& v=point_b(pj);const auto& w=point_b(pk);
+            const double x=q.x-p.x,y=q.y-p.y,z=r.x-p.x,t=r.y-p.y;
+            const double det=x*t-y*z;
+            if(std::abs(det)<.005)continue;
+            const double bx=v.x-u.x,by=v.y-u.y,cx=w.x-u.x,cy=w.y-u.y;
+            const double a00=(bx*t-cx*y)/det,a01=(cx*x-bx*z)/det;
+            const double a10=(by*t-cy*y)/det,a11=(cy*x-by*z)/det;
+            const auto determinant=a00*a11-a01*a10;
+            if(determinant<.0625||determinant>16)continue;
+            const auto norm=a00*a00+a01*a01+a10*a10+a11*a11;
+            const auto max_sv=std::sqrt((norm+std::sqrt(std::max(0.,norm*norm-4*determinant*determinant)))/2);
+            const auto min_sv=determinant/max_sv;
+            if(min_sv<.25||max_sv>4||max_sv/min_sv>2.5)continue;
+            const auto tx=u.x-a00*p.x-a01*p.y,ty=u.y-a10*p.x-a11*p.y;
+            std::size_t count{};
+            double error{},ax0=1,ay0=1,bx0=1,by0=1,ax1=0,ay1=0,bx1=0,by1=0;
+            for(std::size_t l=0;l<pairs.size();++l){
+                const auto& ap=point_a(l);const auto& bp=point_b(l);
+                const auto ex=a00*ap.x+a01*ap.y+tx-bp.x,ey=a10*ap.x+a11*ap.y+ty-bp.y;
+                const auto e=ex*ex+ey*ey;
+                if(e>.000225)continue;
+                ++count;error+=e;
+                ax0=std::min(ax0,static_cast<double>(ap.x));ax1=std::max(ax1,static_cast<double>(ap.x));
+                ay0=std::min(ay0,static_cast<double>(ap.y));ay1=std::max(ay1,static_cast<double>(ap.y));
+                bx0=std::min(bx0,static_cast<double>(bp.x));bx1=std::max(bx1,static_cast<double>(bp.x));
+                by0=std::min(by0,static_cast<double>(bp.y));by1=std::max(by1,static_cast<double>(bp.y));
+            }
+            if(count<10)continue;
+            const auto rms=std::sqrt(error/static_cast<double>(count));
+            const auto ea=(ax1-ax0)*(ay1-ay0),eb=(bx1-bx0)*(by1-by0);
+            const auto ratio=static_cast<double>(count)/static_cast<double>(pairs.size());
+            if(ratio<.75||ea<.04||eb<.04||rms>.010)continue;
+            if(!best.verified||count>best.inliers||(count==best.inliers&&rms<best.rms))
+                best={pairs.size(),count,ratio,std::sqrt(determinant),
+                    std::atan2(a10-a01,a00+a11)*57.29577951308232,rms,ea,eb,true,true,{a00,a01,tx,a10,a11,ty}};
         }
     }
     return best;
