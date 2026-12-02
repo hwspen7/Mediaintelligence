@@ -11,6 +11,7 @@
 #include <QFileInfo>
 #include <QCryptographicHash>
 #include <QImage>
+#include <QImageReader>
 #include <QPixmap>
 #include <QUuid>
 #include <QTimer>
@@ -156,6 +157,66 @@ class Window final : public QMainWindow {
         QSqlDatabase::removeDatabase(name);
         return ok;
     }
+    static QString evidence_hash(const QString& path){
+        QFile f(path);
+        if(!f.open(QIODevice::ReadOnly)||f.size()>qint64(512)*1024*1024)return {};
+        QCryptographicHash h(QCryptographicHash::Sha256);
+        if(!h.addData(&f))return {};
+        return QString::fromLatin1(h.result().toHex());
+    }
+    void show_image_maps(const QString& directory,const QString& expected){
+        const QDir root(directory);
+        QFile report(root.filePath("evidence.json"));
+        if(!report.open(QIODevice::ReadOnly)||report.size()>8*1024*1024){append("Heatmap evidence unavailable");return;}
+        const auto e=json(report.readAll());
+        if(!e.value("complete").toBool()||e.value("source_sha256").toString()!=expected||
+            !e.value("review_only").toBool()||e.value("mutation_authorized").toBool(true)){
+            append("Heatmap evidence identity invalid");return;
+        }
+        QList<QJsonObject> records;QStringList names;
+        const auto add=[&](const QString& prefix,const QJsonObject& group){
+            for(auto it=group.begin();it!=group.end();++it){
+                if(!it.value().isObject())continue;
+                const auto row=it.value().toObject();const auto name=row.value("overlay").toString();
+                if(!QRegularExpression("^[a-zA-Z0-9_-]+\\.png$").match(name).hasMatch())continue;
+                const auto file=root.filePath(name);
+                if(QFileInfo(file).isSymLink()||evidence_hash(file)!=row.value("overlay_sha256").toString()||
+                    !QRegularExpression("^[0-9a-f]{64}$").match(row.value("overlay_sha256").toString()).hasMatch())continue;
+                records.push_back(row);names.push_back(prefix+it.key());
+            }
+        };
+        add("Quality / ",e.value("quality").toObject());
+        const auto regions=e.value("registered").toArray();
+        for(qsizetype i=0;i<regions.size();++i)add(QString("Region %1 / ").arg(i+1),regions[i].toObject());
+        add("Forensics / ",e.value("forensics").toObject());
+        add("Binary model / ",e.value("binary_forensics").toObject().value("maps").toObject());
+        if(records.isEmpty()){append("No verified heatmap overlays");return;}
+        QDialog dialog(this);dialog.setWindowTitle("Image evidence heatmaps");dialog.resize(1050,800);
+        auto* layout=new QVBoxLayout(&dialog);
+        auto* choose=new QComboBox;choose->addItems(names);layout->addWidget(choose);
+        auto* note=new QLabel;note->setWordWrap(true);layout->addWidget(note);
+        auto* scroll=new QScrollArea;auto* picture=new QLabel;
+        picture->setAlignment(Qt::AlignCenter);scroll->setWidget(picture);scroll->setWidgetResizable(true);
+        layout->addWidget(scroll,1);
+        auto* legend=new QLabel("Fixed TURBO scale: low (blue) to high (red); gray = unsupported. Scores are not authenticity proof.");
+        legend->setWordWrap(true);layout->addWidget(legend);
+        const auto load=[&](int i){
+            if(i<0||i>=records.size())return;
+            const auto row=records[i];const auto file=root.filePath(row.value("overlay").toString());
+            if(evidence_hash(file)!=row.value("overlay_sha256").toString()){picture->clear();note->setText("Overlay changed");return;}
+            QImageReader reader(file,"png");const auto size=reader.size();
+            if(!size.isValid()||size.width()>1280||size.height()>1280){picture->clear();note->setText("Invalid overlay size");return;}
+            const auto image=reader.read();
+            if(image.isNull()){picture->clear();note->setText("Cannot load overlay");return;}
+            picture->setPixmap(QPixmap::fromImage(image));
+            const auto limits=row.value("display_limits").toArray();
+            const auto units=row.value("units").toString();
+            const auto range=limits.size()==2?QString(" [%1, %2]").arg(limits[0].toDouble()).arg(limits[1].toDouble()):QString{};
+            note->setText(row.value("meaning").toString()+" | "+units+range+
+                QString(" | Valid cells: %1/%2").arg(row.value("valid_cells").toInt()).arg(row.value("total_cells").toInt()));
+        };
+        connect(choose,qOverload<int>(&QComboBox::currentIndexChanged),&dialog,load);load(0);dialog.exec();
+    }
     void show_audio_database(const QString& database){
         QDialog dialog(this);dialog.setWindowTitle("Audio intelligence | read-only evidence");dialog.resize(940,620);
         auto* layout=new QVBoxLayout(&dialog);
@@ -266,6 +327,7 @@ public:
         auto* inspect=new QHBoxLayout;root->addLayout(inspect);
         auto* pair=new QPushButton("Compare previews");inspect->addWidget(pair);
         auto* quality=new QPushButton("Selected file quality");inspect->addWidget(quality);
+        auto* maps=new QPushButton("Image heatmaps");inspect->addWidget(maps);
         auto* status=new QPushButton("Recovery status");inspect->addWidget(status);
         auto* audio_scan=new QPushButton("Audio library review");inspect->addWidget(audio_scan);
         auto* audio_open=new QPushButton("Audio evidence");inspect->addWidget(audio_open);
@@ -403,6 +465,33 @@ public:
                 });
         });
 #endif
+        connect(maps,&QPushButton::clicked,this,[this]{
+            if(python_->text().trimmed().isEmpty()||repo_->text().trimmed().isEmpty())return;
+            if(QMessageBox::question(this,"Trusted image analysis","Select explicitly trusted images only. This generates read-only evidence; no source will be changed.",
+                QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes)return;
+            const auto source=QFileDialog::getOpenFileName(this,"Image to analyze",path(library_),"Images (*.png *.jpg *.jpeg *.bmp *.tif *.tiff *.webp)");
+            if(source.isEmpty())return;
+            const auto sha=evidence_hash(source);if(sha.isEmpty()){append("Source hash unavailable");return;}
+            auto outbase=QFileDialog::getExistingDirectory(this,"Select evidence export folder",path(workspace_));
+            if(outbase.isEmpty())return;
+            const auto out=QDir(outbase).filePath("image-evidence-"+QUuid::createUuid().toString(QUuid::WithoutBraces));
+            QStringList args{QDir(path(repo_)).filePath("tools/image_evidence_maps.py"),"--source",source,
+                "--source-sha256",sha,"--output",out,"--trusted-images"};
+            if(QMessageBox::question(this,"Registered comparison","Compare against another trusted image?",
+                QMessageBox::Yes|QMessageBox::No,QMessageBox::No)==QMessageBox::Yes){
+                const auto other=QFileDialog::getOpenFileName(this,"Reference image",path(library_),"Images (*.png *.jpg *.jpeg *.bmp *.tif *.tiff *.webp)");
+                if(other.isEmpty())return;
+                const auto hash=evidence_hash(other);if(hash.isEmpty()){append("Reference hash unavailable");return;}
+                args<<"--reference"<<other<<"--reference-sha256"<<hash;
+            }
+            if(QMessageBox::question(this,"Optional AI model","Use an explicitly approved Detectra binary model file?",
+                QMessageBox::Yes|QMessageBox::No,QMessageBox::No)==QMessageBox::Yes){
+                const auto model=QFileDialog::getOpenFileName(this,"Select model",{},"ONNX (*.onnx)");
+                if(model.isEmpty())return;
+                args<<"--binary-model"<<model;
+            }
+            start(path(python_),args,[this,out,sha](const QByteArray&){show_image_maps(out,sha);});
+        });
         connect(audio_quality,&QPushButton::clicked,this,[this]{
             if(workspace_->text().trimmed().isEmpty())return;
             const auto source=QFileDialog::getOpenFileName(this,"Audio quality review",path(library_),"Audio (*.wav *.mp3 *.m4a);;Video (*.mp4 *.mov *.m4v)");
