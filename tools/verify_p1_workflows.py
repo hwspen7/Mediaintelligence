@@ -1,0 +1,189 @@
+"""Native Windows P1 qualification. All mutations use disposable fixtures.
+
+Missing Qt or a second NTFS volume is explicitly not_run. A passing
+fixture does not certify arbitrary rate changes, production HDR fidelity,
+or large-library audio search.
+"""
+import argparse
+from array import array
+import hashlib
+import json
+import math
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import traceback
+import wave
+from verify_p0_workflows import archive_gate
+
+def require(ok,msg):
+    if not ok:
+        raise ValueError(msg)
+def digest(p):
+    with p.open("rb") as f:
+        return hashlib.file_digest(f,"sha256").hexdigest()
+def invoke(exe,args,expected=True,timeout=600,env=None):
+    p=subprocess.run([str(exe),*map(str,args)],capture_output=True,timeout=timeout,env=env)
+    require((p.returncode==0)==expected,p.stderr.decode("utf-8",errors="replace")[-5000:])
+    return json.loads(p.stdout) if expected and p.stdout.strip().startswith(b"{") else None
+def wav(path,gain,delta=0):
+    rate=48000
+    pcm=array("h",(round(32767*gain*math.sin(2*math.pi*(200+(i//12288*137)%2200+delta)*i/rate))
+                   for i in range(rate*8)))
+    with wave.open(str(path),"wb") as stream:
+        stream.setnchannels(1)
+        stream.setsampwidth(2)
+        stream.setframerate(rate)
+        stream.writeframes(pcm.tobytes())
+def cross_gate(cli,archive,base,target_parent):
+    ws=base/"cross-workspace"
+    src_dir=base/"cross-source"
+    quarantine=base/"cross-quarantine"
+    invoke(cli,["workspace-init",ws])
+    for path in (src_dir,quarantine):
+        invoke(archive,["init",path])
+    target=target_parent/("media-copy-"+base.name)
+    invoke(archive,["init",target])
+    source=src_dir/"source.dat";source.write_bytes(b"cross-volume fixture"*65536)
+    dest=target/"copy.dat"
+    sha=digest(source)
+    args=[ws,source,dest,"d"*32]
+    try:
+        pre=invoke(archive,["copy-preview",*args])
+        invoke(archive,["copy-apply",*args,"f"*64,0,"0"*64],False)
+        require(source.is_file() and not dest.exists(),"Invalid copy approval mutated source")
+        copy=invoke(archive,["copy-apply",*args,pre["approval_sha256"],0,"0"*64])
+        require(copy["enrolled"] and copy["anchor_count"]==1 and digest(dest)==sha and digest(source)==sha,"Verified copy failed")
+        require(invoke(archive,["copy-status",ws,"d"*32])["matching_copy"],"Copy receipt mismatch")
+        invoke(archive,["copy-apply",*args,pre["approval_sha256"],0,"0"*64],False)
+        different=source.stat().st_dev!=dest.stat().st_dev
+        move=[ws,source,dest,quarantine,"e"*32,"exact"]
+        approval=invoke(archive,["preview",*move])
+        moved=invoke(archive,["apply",*move,approval["approval_sha256"],copy["anchor_count"],copy["anchor_tip"]])
+        require(moved["enrolled"] and not source.exists() and digest(dest)==sha,"Source quarantine failed")
+        undo=invoke(archive,["undo-preview",ws,"e"*32,"f"*32])
+        restored=invoke(archive,["undo",ws,"e"*32,"f"*32,undo["journal_sha256"],moved["anchor_count"],moved["anchor_tip"]])
+        require(restored["enrolled"] and digest(source)==sha and digest(dest)==sha,"Cross-volume restoration failed")
+        return {"passed":True,"different_volumes":different,"original_restored":True,"destination_retained":True}
+    finally:
+        # Only this newly created disposable target directory is eligible.
+        # Preserve failure evidence in the outer fixture directory on error.
+        if sys.exc_info()[0] is None:
+            shutil.rmtree(target)
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    for name in ("build","repo","scratch","ffmpeg","output"):
+        p.add_argument("--"+name,type=Path,required=True)
+    p.add_argument("--second-volume",type=Path)
+    p.add_argument("--with-p0",action="store_true")
+    a=p.parse_args()
+    if os.name!="nt":p.error("Windows native qualification required")
+    for name in ("build","repo","scratch","ffmpeg"):
+        setattr(a,name,getattr(a,name).resolve(strict=True))
+    a.output=a.output.resolve()
+    require(not a.output.exists(),"Evidence already exists")
+    second=a.second_volume.resolve(strict=True) if a.second_volume else None
+    if second:
+        require(second.is_dir() and second.stat().st_dev!=a.scratch.stat().st_dev,"Provide an actual different fixed NTFS volume")
+    exe=a.build/"Release"
+    cli,worker,iw,archive=(exe/x for x in ("media_cli.exe","media_video_worker.exe","media_bmp_worker.exe","media_archive_review.exe"))
+    base=Path(tempfile.mkdtemp(prefix="p1-native-",dir=a.scratch))
+    report={"fixture_passed":False,"p1_release_passed":False,"fixture_directory":str(base),
+            "qt":{"status":"not_run"},"cross_volume":{"status":"not_run"},"p0":{"status":"not_run"}}
+    print("P1 fixture directory:",base,flush=True)
+    def save():
+        tmp=a.output.with_suffix(".tmp")
+        tmp.write_text(json.dumps(report,indent=2,allow_nan=False),encoding="utf-8")
+        os.replace(tmp,a.output)
+    try:
+        print("Running portable P1 regression",flush=True)
+        invoke(exe/"media_p1_algorithms_tests.exe",[])
+        report["algorithms"]={"passed":True};save()
+        ws=base/"workspace"
+        invoke(cli,["workspace-init",ws])
+        common=[ws,worker,worker.stat().st_size,digest(worker)]
+        def encode(*args):
+            invoke(a.ffmpeg,["-hide_banner","-loglevel","error","-nostdin","-n",*args])
+        def media(command,*sources):
+            return invoke(cli,[command,*common,*sources])
+        print("Running continuous native video paging",flush=True)
+        long=base/"long.mp4"
+        encode("-f","lavfi","-i","testsrc2=size=64x48:rate=1:duration=2052","-an","-c:v","libx264","-preset","ultrafast",
+               "-g","30","-pix_fmt","yuv420p",long)
+        for mode in ("","-appcontainer"):
+            result=media("video-paged-summary"+mode,long)
+            require(result=={"samples":2052,"first_ms":0,"last_ms":2051000,"pages":[0,2048000]},"Continuous paging oracle failed")
+            report.setdefault("continuous_video",{})[mode or "restricted"]=result
+        save()
+        print("Running native 10-bit/HDR fixtures",flush=True)
+        report["p010"]={}
+        for name,trc,matrix,primaries,profile in (("sdr10","bt709","bt709","bt709",1),
+                ("pq","smpte2084","bt2020nc","bt2020",2),("hlg","arib-std-b67","bt2020nc","bt2020",3)):
+            source=base/(name+".mp4")
+            encode("-f","lavfi","-i","smptebars=size=64x64:rate=1:duration=6","-an","-pix_fmt","yuv420p10le",
+                   "-c:v","libx265","-profile:v","main10","-x265-params","pools=none:frame-threads=1",
+                   "-color_range","tv","-color_trc",trc,"-colorspace",matrix,"-color_primaries",primaries,source)
+            result=media("video-inspect-appcontainer",source)
+            samples=result["samples"]
+            require(len(samples)==6 and all(s["color_profile"]==profile and len(s["luma32"])==1024 for s in samples),
+                    f"{name}: did not use intended P010 path")
+            require(all(max(s["luma32"])-min(s["luma32"])>20 for s in samples),f"{name}: implausible contrast")
+            report["p010"][name]={"passed":True,"frames":len(samples),"color_profile":profile,"sha256":digest(source)}
+            save()
+        print("Running audio and quality fixtures",flush=True)
+        original=base/"audio.wav";gain=base/"gain.wav";negative=base/"negative.wav"
+        wav(original,.6);wav(gain,.25);wav(negative,.6,67)
+        positive=media("audio-compare-appcontainer",original,gain)
+        require(positive["verified"] and positive["left_coverage"]>=.95 and positive["mean_similarity"]>=.99,"Audio gain oracle")
+        unrelated=media("audio-compare-appcontainer",original,negative)
+        require(not unrelated["verified"],"Unrelated audio accepted")
+        movie=base/"audio-video.mp4"
+        encode("-f","lavfi","-i","testsrc2=size=64x64:rate=10:duration=8","-i",original,"-c:v","libx264","-pix_fmt","yuv420p",
+               "-c:a","aac","-b:a","128k","-shortest",movie)
+        same_track=media("audio-compare-appcontainer",original,movie)
+        require(same_track["verified"] and same_track["left_coverage"]>=.75,"AAC video-track correspondence")
+        mp3=base/"audio.mp3"
+        encode("-i",original,"-c:a","libmp3lame","-b:a","128k",mp3)
+        compressed=media("audio-compare-appcontainer",original,mp3)
+        require(compressed["verified"] and compressed["left_coverage"]>=.75,"MP3 correspondence")
+        quality=media("video-quality-with-audio-appcontainer",movie)
+        require(quality["sample_count"]==8 and quality["audio"]["decoded_seconds"]>=7.8 and quality["audio"]["informative_fraction"]>.95,
+                "Audio quality and video coverage")
+        from PIL import Image
+        image=base/"quality.png"
+        Image.frombytes("RGB",(64,64),bytes((220 if (x//8)%2 else 30) for y in range(64) for x in range(64) for c in range(3))).save(image)
+        iq=invoke(cli,["image-quality-appcontainer",ws,iw,iw.stat().st_size,digest(iw),image])
+        require(iq["quality"]["block_ratio_proxy"]>10 and iq["quality"]["laplacian_energy"]>0,"Pixel quality oracle")
+        report["audio"]={"gain":positive,"negative":unrelated,"video_track":same_track,"mp3":compressed}
+        report["quality"]={"image":iq,"video":quality};save()
+        print("Running verified copy and rollback",flush=True)
+        report["copy_and_restore"]=cross_gate(cli,archive,base,second or base)
+        if second:
+            require(report["copy_and_restore"]["different_volumes"],"Not a true cross-volume test")
+            report["cross_volume"]=report["copy_and_restore"]
+        desktop=exe/"media_desktop.exe"
+        if desktop.is_file():
+            env=os.environ.copy();env["QT_QPA_PLATFORM"]="offscreen"
+            invoke(desktop,["--smoke"],timeout=60,env=env)
+            report["qt"]={"passed":True,"scope":"startup smoke"}
+        report["fixture_passed"]=True;save()
+        if a.with_p0:
+            baseline=a.output.with_suffix(".p0.json")
+            subprocess.run([sys.executable,str(a.repo/"tools/verify_p0_workflows.py"),"--build",str(a.build),"--repo",str(a.repo),
+                "--scratch",str(a.scratch),"--ffmpeg",str(a.ffmpeg),"--output",str(baseline)],check=True,timeout=21600)
+            report["p0"]=json.loads(baseline.read_text(encoding="utf-8"))
+        # This test does not certify production-level arbitrary rate matching,
+        # HDR color fidelity, audio library recall, or full desktop UX.
+        report["p1_release_passed"]=False
+    except BaseException as exc:
+        report["failure"]={"type":type(exc).__name__,"message":str(exc),"traceback":traceback.format_exc()}
+        raise
+    finally:
+        save()
+        print(json.dumps({"fixture_passed":report["fixture_passed"],"p1_release_passed":report["p1_release_passed"],
+                          "qt":report["qt"],"cross_volume":report["cross_volume"],"report":str(a.output)}),flush=True)
+if __name__=="__main__":
+    main()
