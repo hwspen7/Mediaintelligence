@@ -66,7 +66,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Build native AI and integrated library review
         run: |
-          cmake --build build/ai --config Release --target media_library_review media_archive_review media_onnx_probe media_ann_tests media_review_grouping_tests media_persistent_ann_tests --parallel 4
+          cmake --build build/ai --config Release --target media_library_review media_archive_review media_onnx_probe media_ann_tests media_review_grouping_tests media_persistent_ann_tests media_p1_algorithms_tests --parallel 4
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Verify sharded ANN and algorithm regressions
         run: |
@@ -76,7 +76,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & build/ai/Release/media_persistent_ann_tests.exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -m py_compile tools/verify_library_review.py tools/export_extra_embedding.py tools/verify_advanced_media.py tools/qualify_remaining_algorithms.py tools/scale_library_review.py tools/verify_p0_corpus.py tools/archive_review_plan.py tools/verify_p0_workflows.py
+          & build/ai/Release/media_p1_algorithms_tests.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m py_compile tools/verify_library_review.py tools/export_extra_embedding.py tools/verify_advanced_media.py tools/qualify_remaining_algorithms.py tools/scale_library_review.py tools/verify_p0_corpus.py tools/archive_review_plan.py tools/verify_p0_workflows.py tools/verify_p1_workflows.py tools/cross_volume_archive.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python tools/test_p0_logic.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
