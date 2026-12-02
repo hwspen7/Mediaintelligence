@@ -45,7 +45,7 @@ class EditTests(unittest.TestCase):
     def test_reordered_and_noise(self):
         peaks=sequence()
         a=fixture(peaks,name="source")
-        b=fixture(np.concatenate([peaks[512:768],peaks[:256],peaks[256:512]]),noise=.004,name="mixed")
+        b=fixture(np.concatenate([peaks[512:768],peaks[:256],peaks[768:1024]]),noise=.004,name="mixed")
         r=review(a,b)
         self.assertTrue(r["verified"],r)
         self.assertGreater(r["target_interval_coverage"],.85)
