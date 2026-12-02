@@ -50,7 +50,9 @@ def direction_allowed(a,b,media):
     if media=="video":
         t,u=a["temporal_quality"],b["temporal_quality"]
         if any(t[k]>u[k]+.08 for k in ("p90_blur","p90_noise","p90_weak_grid")):return False
-    return True
+    return (x["blur_reblur"]+.04<y["blur_reblur"] or x["haar_noise_mad"]+.005<y["haar_noise_mad"] or
+            (x["weak_grid"]+.05<y["weak_grid"] and y["grid_support"]>=.15) or
+            a["clipped_fraction"]+.01<b["clipped_fraction"] or x["ringing_proxy"]+.10<y["ringing_proxy"])
 
 def evaluate(scores,labels,threshold):
     decisive=np.asarray(labels)!=0
@@ -94,23 +96,37 @@ def fit(train,calibration):
         if not direction_allowed(a,b,r['media']):scores[i]=0
     # Search only on the calibration split. Abstention counts against
     # coverage, and ties contribute to their own false-preference gate.
-    thresholds=np.unique(np.concatenate(([1e-6],np.maximum(np.abs(scores),1e-6),
-                                         np.nextafter(np.abs(scores),np.inf))))
+    # Sort once and accumulate at distinct margin values, rather than
+    # rescanning the entire corpus at every threshold (O(N log N)).
+    order=np.argsort(-np.abs(scores),kind="stable")
+    abs_scores=np.abs(scores[order])
+    labels=v[order];signed=np.sign(scores[order])
+    decisive=int(np.sum(v!=0));ties=int(np.sum(v==0))
+    answered=correct=tie_wrong=0
     best=None
-    for threshold in thresholds:
-        if threshold<1e-6:continue
-        result=evaluate(scores,v,threshold)
+    for i,threshold in enumerate(abs_scores):
+        if threshold<1e-6:break
+        if labels[i]==0:tie_wrong+=1
+        else:
+            answered+=1
+            correct+=int(signed[i]==labels[i])
+        if i+1<len(abs_scores) and abs_scores[i+1]==threshold:continue
+        result={"decisive":decisive,"ties":ties,"correct":correct,"answered":answered,
+                "precision":correct/max(1,answered),"coverage":answered/max(1,decisive),
+                "tie_false_preference":tie_wrong/max(1,ties)}
         if result["precision"]>=.95 and result["coverage"]>=.80 and result["tie_false_preference"]<=.05:
             if best is None or (result["coverage"],result["precision"],-result["tie_false_preference"],threshold)>(
                 best[1]["coverage"],best[1]["precision"],-best[1]["tie_false_preference"],best[0]):
                 best=(float(threshold),result)
     require(best is not None,"Calibration failed precision/coverage/tie gate")
+    require(best[1]==evaluate(scores,v,best[0]),"Calibration threshold oracle mismatch")
     return {"weights":weights.tolist(),"scale":scale.tolist(),"threshold":best[0],"calibration":best[1]}
 
 def read_measurements(path):
     require(path.stat().st_size<=128*1024*1024,"Measurement budget")
     data=json.loads(path.read_text(encoding="utf-8"))
     require(data["schema"]==2 and data["provenance"].strip(),"Invalid measurement schema or provenance")
+    require(isinstance(data["rows"],list) and len(data["rows"])<=100000,"Measurement row budget")
     groups=set();digests=set();pairs=set();rows={"image":[],"video":[]}
     for r in data["rows"]:
         require(r["media"] in rows and r["content_id"].strip() and r["preferred"] in ("left","right","tie"),"Invalid label")
