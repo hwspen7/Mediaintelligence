@@ -192,11 +192,13 @@ def main():
         encode("-f","lavfi","-i","testsrc2=size=64x64:rate=10:duration=8","-i",original,"-c:v","libx264","-pix_fmt","yuv420p",
                "-c:a","aac","-b:a","128k","-shortest",movie)
         same_track=media("audio-compare-appcontainer",original,movie)
-        require(same_track["verified"] and same_track["left_coverage"]>=.75,"AAC video-track correspondence")
+        report["audio"]={"gain":positive,"negative":unrelated,"video_track":same_track};save()
+        require(same_track["verified"] and same_track["left_coverage"]>=.75,f"AAC video-track correspondence: {same_track}")
         mp3=base/"audio.mp3"
         encode("-i",original,"-c:a","libmp3lame","-b:a","128k",mp3)
         compressed=media("audio-compare-appcontainer",original,mp3)
-        require(compressed["verified"] and compressed["left_coverage"]>=.75,"MP3 correspondence")
+        report["audio"]["mp3"]=compressed;save()
+        require(compressed["verified"] and compressed["left_coverage"]>=.75,f"MP3 correspondence: {compressed}")
         quality=media("video-quality-with-audio-appcontainer",movie)
         require(quality["sample_count"]==8 and quality["sampled_pixels"]==8*64*64 and quality["quality_scope"]=="sampled_full_visible_frames" and
                 quality["audio"]["decoded_seconds"]>=7.8 and quality["audio"]["informative_fraction"]>.95 and
