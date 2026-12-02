@@ -18,6 +18,9 @@
 #include <functional>
 #include <algorithm>
 #include <utility>
+#ifdef MEDIA_AUDIO_PLAYBACK
+#include "audio_preview.hpp"
+#endif
 
 class Window final : public QMainWindow {
     QWidget* panel_=new QWidget;
@@ -267,6 +270,9 @@ public:
         auto* audio_scan=new QPushButton("Audio library review");inspect->addWidget(audio_scan);
         auto* audio_open=new QPushButton("Audio evidence");inspect->addWidget(audio_open);
         auto* audio_quality=new QPushButton("Audio quality");inspect->addWidget(audio_quality);
+#ifdef MEDIA_AUDIO_PLAYBACK
+        auto* audition=new QPushButton("Audio A/B audition");inspect->addWidget(audition);
+#endif
         auto* rename=new QPushButton("Batch rename");inspect->addWidget(rename);
         auto* rename_undo=new QPushButton("Undo rename");inspect->addWidget(rename_undo);
         auto* recommend=new QPushButton("Keeper recommendations");inspect->addWidget(recommend);
@@ -368,6 +374,35 @@ public:
             const auto db=QFileDialog::getOpenFileName(this,"Open completed audio evidence",{},"SQLite (*.sqlite)");
             if(!db.isEmpty())show_audio_database(db);
         });
+#ifdef MEDIA_AUDIO_PLAYBACK
+        connect(audition,&QPushButton::clicked,this,[this]{
+            if(python_->text().trimmed().isEmpty()||repo_->text().trimmed().isEmpty())return;
+            if(QMessageBox::question(this,"Trusted PCM only","Select trusted integer PCM WAV originals and derivatives, not unknown downloads. This creates a temporary PCM16 audition without modifying the input.",
+                QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes)return;
+            const auto a=QFileDialog::getOpenFileName(this,"Original PCM WAV",path(library_),"WAV (*.wav)");
+            if(a.isEmpty())return;
+            const auto b=QFileDialog::getOpenFileName(this,"Enhanced PCM WAV",path(library_),"WAV (*.wav)");
+            if(b.isEmpty())return;
+            auto hash=[](const QString& file){
+                QFile input(file);if(!input.open(QIODevice::ReadOnly)||input.size()>128*1024*1024)return QString{};
+                QCryptographicHash h(QCryptographicHash::Sha256);if(!h.addData(&input))return QString{};
+                return QString::fromLatin1(h.result().toHex());
+            };
+            const auto sa=hash(a),sb=hash(b);if(sa.isEmpty()||sb.isEmpty())return;
+            auto temp=std::make_shared<QTemporaryDir>();if(!temp->isValid())return;
+            const auto script=QDir(path(repo_)).filePath("tools/audio_preview.py");
+            const auto pa=temp->filePath("a"),pb=temp->filePath("b");
+            start(path(python_),{script,"--source",a,"--source-sha256",sa,"--output",pa,"--trusted-pcm"},
+                [this,temp,script,b,sb,sa,pa,pb](const QByteArray&){
+                    start(path(python_),{script,"--source",b,"--source-sha256",sb,"--output",pb,"--trusted-pcm"},
+                        [this,temp,sa,sb,pa,pb](const QByteArray&){
+                            audio_preview::Clip left,right;
+                            if(!audio_preview::load(pa,sa,left)||!audio_preview::load(pb,sb,right)){append("Audition evidence invalid");return;}
+                            audio_preview::show(this,std::move(left),std::move(right));
+                        });
+                });
+        });
+#endif
         connect(audio_quality,&QPushButton::clicked,this,[this]{
             if(workspace_->text().trimmed().isEmpty())return;
             const auto source=QFileDialog::getOpenFileName(this,"Audio quality review",path(library_),"Audio (*.wav *.mp3 *.m4a);;Video (*.mp4 *.mov *.m4v)");

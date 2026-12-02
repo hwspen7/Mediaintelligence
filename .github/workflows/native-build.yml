@@ -135,6 +135,7 @@ jobs:
           build/quality-env/bin/python tools/test_audio_neural_processing.py
           build/quality-env/bin/python tools/test_audio_quality_recovery.py
           build/quality-env/bin/python tools/test_audio_production.py
+          build/quality-env/bin/python tools/test_audio_preview.py
           build/quality-env/bin/python tools/test_audio_polyphonic_review.py
           build/quality-env/bin/python tools/test_audio_semantics.py
           build/quality-env/bin/python tools/test_audio_separation.py
