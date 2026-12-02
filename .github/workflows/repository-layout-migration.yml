@@ -6,12 +6,15 @@ permissions:
   contents: write
 jobs:
   migrate:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           fetch-depth: 0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065b
+        with:
+          python-version: '3.12'
       - name: Prepare and validate repository layout
         shell: bash
         run: |
@@ -20,6 +23,9 @@ jobs:
           python "$RUNNER_TEMP/reorganize_repository.py"
           git diff --cached --check
           python tools/qualification/verify_repository_conventions.py
+          python --version
+          python -m venv "$RUNNER_TEMP/media-python"
+          source "$RUNNER_TEMP/media-python/bin/activate"
           python -m pip install --only-binary=:all: numpy==2.3.5 scipy==1.15.3 onnx==1.18.0 onnxruntime==1.22.1 opencv-python-headless==4.11.0.86 Pillow==11.2.1
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends ffmpeg
