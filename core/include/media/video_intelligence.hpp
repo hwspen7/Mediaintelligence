@@ -10,7 +10,7 @@ inline constexpr std::size_t video_detail_offset=16+visual_dimensions;
 inline constexpr std::size_t video_sample_wire_bytes=video_detail_offset+detail_side*detail_side;
 // Versioned worker request: stale workers cannot silently produce the old wire shape.
 inline constexpr std::uint32_t video_wire_version=2;
-inline constexpr std::size_t video_request_bytes=24;
+inline constexpr std::size_t video_request_bytes=28;
 struct VideoSample {
     FrameSignature frame; // nominal uniform sample grid
     std::uint32_t actual_milliseconds{};
