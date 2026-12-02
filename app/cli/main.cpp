@@ -21,6 +21,11 @@
 #include <iostream>
 #include <stdexcept>
 #include <string_view>
+#ifdef _WIN32
+#include <fcntl.h>
+#include <io.h>
+#include <cstdio>
+#endif
 
 namespace fs = std::filesystem;
 namespace {
@@ -128,6 +133,34 @@ int run(const std::vector<fs::path>& args) {
             std::cout<<"{\"disk_number\":"<<disk.disk_number<<",\"medium\":\""<<medium<<"\"}";
         }
         std::cout<<"]}\n";
+        return 0;
+    }
+    if(args.size()==6&&args[0]=="image-rgb-appcontainer"){
+        const auto layout=media::open_workspace_layout(args[1]);
+        const media::ArtifactExpectation expected{unsigned_value(args[3]),args[4].string()};
+        const media::WorkerLimits limits{256*1024*1024,120000,media::WorkerIsolation::app_container};
+        const auto before=media::fingerprint(args[5]);
+        std::vector<std::byte> rgb;unsigned w{},h{};
+        media::visit_image_pixels(layout.root,args[5],args[2],expected,
+            [&](media::RgbView image,const std::string& sha,const std::string&){
+                if(sha!=before.sha256||!rgb.empty())throw std::runtime_error("RGB source identity or multiple callbacks");
+                w=image.width;h=image.height;
+                const auto pixels=static_cast<std::uint64_t>(w)*h;
+                if(w<32||h<32||pixels>24000000||image.pixels.size()!=pixels*3)
+                    throw std::runtime_error("RGB export geometry budget");
+                rgb.assign(image.pixels.begin(),image.pixels.end());
+            },{},limits);
+        if(rgb.empty()||media::FileReader(args[5]).identity()!=before.identity)
+            throw std::runtime_error("RGB export incomplete or source changed");
+#ifdef _WIN32
+        if(_setmode(_fileno(stdout),_O_BINARY)==-1)throw std::runtime_error("Binary stdout unavailable");
+#endif
+        std::cout<<"{\"schema\":1,\"width\":"<<w<<",\"height\":"<<h<<",\"bytes\":"<<rgb.size()<<",\"source_sha256\":";
+        json_string(before.sha256);
+        std::cout<<",\"encoding\":\"native_rgb8\",\"review_only\":true}\n";
+        std::cout.write(reinterpret_cast<const char*>(rgb.data()),static_cast<std::streamsize>(rgb.size()));
+        std::cout.flush();
+        if(!std::cout)throw std::runtime_error("RGB output incomplete");
         return 0;
     }
     if(args.size()==6&&(args[0]=="image-preview-appcontainer"||args[0]=="video-preview-appcontainer")){

@@ -144,17 +144,29 @@ def main():
     for k in ("model","manifest"):p.add_argument("--"+k,type=Path)
     for k in ("model-sha256","manifest-sha256"):p.add_argument("--"+k)
     p.add_argument("--binary-model",type=Path,help="Explicit Detectra upstream model, separately digest-verified")
-    p.add_argument("--trusted-images",action="store_true",required=True)
+    for k in ("native-cli","native-worker","native-workspace"):p.add_argument("--"+k,type=Path)
+    for k in ("native-cli-sha256","native-worker-sha256"):p.add_argument("--"+k)
+    p.add_argument("--trusted-images",action="store_true")
     a=p.parse_args();require(not a.output.exists() and digest(a.source)==a.source_sha256,"Source/output identity")
     require(bool(a.reference)==bool(a.reference_sha256) and (not a.reference or digest(a.reference)==a.reference_sha256),"Reference identity")
     assets=(a.model,a.model_sha256,a.manifest,a.manifest_sha256)
     require(all(assets) or not any(assets),"Complete model identity")
-    x=read_image(a.source);a.output.mkdir();ys,xs,layers=quality_maps(x)
-    e={"schema":1,"source_sha256":a.source_sha256,"source_shape":list(x.shape),"coordinates":"EXIF-oriented native pixels",
+    native=(a.native_cli,a.native_cli_sha256,a.native_worker,a.native_worker_sha256,a.native_workspace)
+    require(all(native) or not any(native),"Complete native decoder identity required")
+    require(bool(all(native)) != bool(a.trusted_images),"Select native isolation or explicitly trusted image decoding")
+    def load(path,sha):
+        if all(native):
+            from image_native_pixels import decode
+            return decode(path,sha,a.native_cli,a.native_cli_sha256,a.native_worker,a.native_worker_sha256,a.native_workspace)
+        return read_image(path)
+    x=load(a.source,a.source_sha256);a.output.mkdir();ys,xs,layers=quality_maps(x)
+    e={"schema":1,"source_sha256":a.source_sha256,"source_shape":list(x.shape),"coordinates":"native decoder pixel coordinates" if all(native) else "EXIF-oriented native pixels",
+        "decode_policy":"native_appcontainer_rgb8" if all(native) else "trusted_python",
+        "color_management_certified":False if all(native) else None,
         "palette":"TURBO low-to-high; gray means unsupported; no per-image rescaling",
         "quality":export_group(a.output,"quality",x,ys,xs,layers),"review_only":True,"mutation_authorized":False}
     if a.reference:
-        ref=read_image(a.reference)
+        ref=load(a.reference,a.reference_sha256)
         if ref.shape==x.shape and np.array_equal(ref,x):
             match={"verified_containment":True,"identical_decoded_pixels":True,"regions":[{"verified":True,"matrix":np.eye(3).tolist()}]}
         else:match=compare(ref,x)
