@@ -3,6 +3,7 @@
 #include "media/feature_vector.hpp"
 #include "media/image_preprocess.hpp"
 #include "media/image_detail.hpp"
+#include "media/perceptual_image.hpp"
 #include "media/worker_containment.hpp"
 namespace media {
 // Only built with an explicitly provisioned ONNX Runtime CPU SDK.
@@ -30,11 +31,14 @@ struct EmbeddingObservation {
     std::vector<float> values;
     ImageSignature spatial;
     ImageDetail detail;
-    bool cache_hit{};
+    PerceptualImage perceptual;
+    FeatureKey secondary_key;
+    std::vector<float> secondary_values;
+    bool cache_hit{},secondary_cache_hit{};
 };
 // Read-only decoded pixels -> versioned preprocessing -> CPU inference ->
 // normalized feature cache. Never authorizes media mutation.
 [[nodiscard]] EmbeddingObservation observe_embedding(CpuEmbeddingModel& model,
     const std::filesystem::path& workspace,const std::filesystem::path& source,
-    const std::filesystem::path& worker={},const ArtifactExpectation& artifact={},std::stop_token stop={},WorkerLimits limits={});
+    const std::filesystem::path& worker={},const ArtifactExpectation& artifact={},std::stop_token stop={},WorkerLimits limits={},CpuEmbeddingModel* secondary=nullptr);
 }
