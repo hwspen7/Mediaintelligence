@@ -10,6 +10,7 @@ import json
 from pathlib import Path
 import subprocess
 from quality_keeper_review import assess, choose
+from quality_calibration import load_model
 from scale_library_review import digest, require
 
 def evaluate(rows):
@@ -33,6 +34,9 @@ def main():
     for name in ("dataset","pairs","cli","workspace","image-worker","video-worker","output"):
         p.add_argument("--"+name,type=Path,required=True)
     p.add_argument("--provenance",required=True)
+    p.add_argument("--measurements",type=Path,help="Write schema-2 labeled native feature measurements for separate development data")
+    p.add_argument("--calibration",type=Path)
+    p.add_argument("--calibration-sha256")
     a=p.parse_args()
     root=a.dataset.resolve(strict=True);ws=a.workspace.resolve(strict=True)
     out=a.output.resolve()
@@ -40,13 +44,26 @@ def main():
             not root.is_relative_to(ws),"Unsafe evidence destination")
     workers={m:(x.resolve(strict=True),digest(x)) for m,x in (("image",a.image_worker),("video",a.video_worker))}
     manifest=digest(a.pairs)
+    require(bool(a.calibration)==bool(a.calibration_sha256),"Calibration artifact and SHA required together")
+    model=load_model(a.calibration,a.calibration_sha256) if a.calibration else None
+    if a.measurements:
+        require(not a.measurements.exists() and not a.measurements.resolve().is_relative_to(root),"Unsafe measurement output")
+    development_ids=set(model["development_content_ids"]) if model else set()
+    development_digests=set(model["development_digests"]) if model else set()
+    measured=[]
     seen=set();observations={};labels={"image":[],"video":[]};strata={}
     with a.pairs.open(encoding="utf-8-sig",newline="") as stream:
         reader=csv.DictReader(stream)
-        require(set(reader.fieldnames or [])=={"left","right","left_sha256","right_sha256","media","preferred","stratum"},"Invalid quality labels")
+        columns={"left","right","left_sha256","right_sha256","media","preferred","stratum"}
+        if a.measurements or model:columns.add("content_id")
+        require(set(reader.fieldnames or [])==columns,"Invalid quality labels")
         for row in reader:
             media=row["media"]
             require(len(seen)<100000 and media in labels and row["preferred"] in ("left","right","tie") and row["stratum"].strip(),"Invalid quality label")
+            if model or a.measurements:
+                require(row["content_id"].strip() and row["content_id"] not in development_ids and
+                        row["left_sha256"] not in development_digests and row["right_sha256"] not in development_digests,
+                        "Development/acceptance content leakage")
             sources=[]
             measurements=[]
             for side in ("left","right"):
@@ -67,7 +84,9 @@ def main():
             require(pair[0]!=pair[1] and pair not in seen,"Duplicate or self quality label")
             require(row["left_sha256"]!=row["right_sha256"] or row["preferred"]=="tie","Identical bytes have inconsistent quality preference")
             seen.add(pair)
-            result=(row["preferred"],choose(measurements))
+            result=(row["preferred"],choose(measurements,model,media))
+            if a.measurements:measured.append({**{k:row[k] for k in ("content_id","media","preferred","left_sha256","right_sha256")},
+                "left":measurements[0]["quality"],"right":measurements[1]["quality"]})
             labels[media].append(result)
             strata.setdefault((media,row["stratum"]),[]).append(result)
     results={m:evaluate(rows) for m,rows in labels.items()}
@@ -78,7 +97,12 @@ def main():
                          and r["coverage"]>=.80 and r["tie_false_preference"]<=.05)
     require(digest(a.pairs)==manifest and all(digest(p)==sha for (p,_),(sha,_) in observations.items()),"Quality evidence changed")
     require(all(digest(w)==sha for w,sha in workers.values()),"Worker changed")
+    if a.calibration:require(digest(a.calibration)==a.calibration_sha256,"Calibration changed")
+    if a.measurements:
+        with a.measurements.open("x",encoding="utf-8") as stream:
+            json.dump({"schema":2,"provenance":a.provenance,"manifest_sha256":manifest,"rows":measured},stream,allow_nan=False)
     result={"passed":all(r["passed"] for r in results.values()),"provenance":a.provenance,
+        "calibration_sha256":a.calibration_sha256,
         "manifest_sha256":manifest,"media":results,"strata":{m+":"+s:evaluate(rows) for (m,s),rows in strata.items()},
         "scope":"keeper_preference_not_perceptual_MOS"}
     with out.open("x",encoding="utf-8") as stream:json.dump(result,stream,indent=2,allow_nan=False)
