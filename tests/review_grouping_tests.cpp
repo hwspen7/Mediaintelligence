@@ -13,6 +13,9 @@ int main(){
         const std::array chain{media::ReviewEdge{0,1,.99},media::ReviewEdge{1,2,.99}};
         const auto groups=media::review_cliques(3,chain);
         require(groups==std::vector<std::vector<std::size_t>>{{0,1}},"Transitive false merge");
+        const std::array weighted_chain{media::ReviewEdge{0,1,.97},media::ReviewEdge{1,2,.999}};
+        require(media::review_cliques(3,weighted_chain)==std::vector<std::vector<std::size_t>>{{1,2}},
+            "Prefer stronger evidence over file path order");
         const std::array triangle{media::ReviewEdge{1,2,.98},media::ReviewEdge{0,2,.97},media::ReviewEdge{0,1,.99}};
         require(media::review_cliques(4,triangle)==std::vector<std::vector<std::size_t>>{{0,1,2}},"Direct clique");
         const std::array reversed{media::ReviewEdge{1,0,.99}};
