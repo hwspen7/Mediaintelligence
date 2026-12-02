@@ -150,15 +150,31 @@ def main():
                 ("pq","smpte2084","bt2020nc","bt2020",2),("hlg","arib-std-b67","bt2020nc","bt2020",3)):
             source=base/(name+".mp4")
             encode("-f","lavfi","-i","smptebars=size=64x64:rate=1:duration=6","-an","-pix_fmt","yuv420p10le",
-                   "-c:v","libx265","-profile:v","main10","-x265-params","pools=none:frame-threads=1",
-                   "-color_range","tv","-color_trc",trc,"-colorspace",matrix,"-color_primaries",primaries,source)
+                   "-c:v","libx265","-profile:v","main10","-x265-params",
+                   f"pools=none:frame-threads=1:colorprim={primaries}:transfer={trc}:colormatrix={matrix}:range=limited",
+                   "-color_range","tv","-color_trc",trc,"-colorspace",matrix,"-color_primaries",primaries,
+                   "-movflags","+write_colr",source)
+            # Verify the fixture itself independently before judging the worker.
+            # Some FFmpeg/x265 versions do not propagate output color options to SPS.
+            ffprobe=a.ffmpeg.with_name("ffprobe.exe")
+            require(ffprobe.is_file(),"Matching ffprobe.exe is required for HDR fixture provenance")
+            probe=invoke(ffprobe,["-v","error","-select_streams","v:0","-show_entries",
+                "stream=pix_fmt,color_range,color_space,color_transfer,color_primaries","-of","json",source])
+            streams=probe["streams"]
+            require(len(streams)==1,"Unexpected HDR fixture stream count")
+            expected_metadata={"pix_fmt":"yuv420p10le","color_range":"tv","color_space":matrix,
+                               "color_transfer":trc,"color_primaries":primaries}
+            report["p010"][name]={"passed":False,"fixture_metadata":streams[0],"expected_metadata":expected_metadata,
+                                  "sha256":digest(source)}
+            save()
+            require(all(streams[0].get(k)==v for k,v in expected_metadata.items()),
+                    f"{name}: invalid encoded HDR fixture metadata: {streams[0]}")
             result=media("video-inspect-appcontainer",source)
             samples=result["samples"]
             observed_profiles=[s.get("color_profile") for s in samples]
             observed_luma_lengths=[len(s.get("luma32",[])) for s in samples]
-            report["p010"][name]={"passed":False,"frames":len(samples),"expected_color_profile":profile,
-                                  "observed_color_profiles":observed_profiles,"luma_lengths":observed_luma_lengths,
-                                  "sha256":digest(source)}
+            report["p010"][name].update(frames=len(samples),expected_color_profile=profile,
+                                       observed_color_profiles=observed_profiles,luma_lengths=observed_luma_lengths)
             save()
             require(len(samples)==6 and all(s["color_profile"]==profile and len(s["luma32"])==1024 for s in samples),
                     f"{name}: intended profile {profile}; observed {observed_profiles}, frames={len(samples)}, luma_lengths={observed_luma_lengths}")
