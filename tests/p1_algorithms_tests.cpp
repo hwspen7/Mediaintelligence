@@ -76,7 +76,7 @@ int main(){
         require(!media::compare_audio(a,c).verified,"Different frequency sequence");
         // Non-integral codec priming offset: 1024 input samples at 48 kHz
         // corresponds to roughly 171 samples at the fingerprint rate.
-        for(const auto delay:{85u,171u,256u,341u,427u}){
+        for(const auto delay:{32u,64u,85u,128u,171u,256u,341u,427u}){
             std::vector<std::byte> delayed(delay*2,std::byte{0});
             delayed.insert(delayed.end(),raw.begin(),raw.end());
             const auto d=media::compare_audio(a,audio(delayed));
