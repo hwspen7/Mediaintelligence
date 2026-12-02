@@ -351,7 +351,7 @@ int wmain(int argc,wchar_t** argv){
             }
         }
         const auto image_pairs=pairs.size();pairs.clear();
-        std::size_t video_anchor_count{},video_anchor_added_pairs{};
+        std::size_t video_anchor_count{},video_anchor_added_pairs{},video_cnn_count{},video_cnn_added_pairs{},video_cnn_cache_hits{},video_cnn_deferred{};
         if(frames){
             media::FeatureKey frame_key{std::string(64,'0'),"video-grid-candidate-v1",1+media::visual_dimensions};
             {
@@ -398,6 +398,64 @@ int wmain(int argc,wchar_t** argv){
                 }
             }
             video_anchor_added_pairs=pairs.size()-before_anchors;
+            const auto before_cnn=pairs.size();
+            {
+                // Distinct preprocessing namespace: a 32x32 decoded RGB
+                // area thumbnail is not a full-resolution image embedding.
+                auto key=model_key;
+                key.preprocessing="video-rgb32-area-clip-v1";
+                media::FingerprintCache cache(layout.cache/"video-embedding.sqlite",media::DatabaseOpenPolicy::trusted_shared);
+                static_cast<void>(cache.set_database_page_limit(settings.database_pages));
+                struct Anchor {std::size_t file;std::vector<float> embedding;};
+                std::vector<Anchor> anchors;
+                constexpr std::size_t anchor_budget=4096;
+                for(std::size_t i=0;i<items.size();++i)if(items[i].video){
+                    auto& observation=*items[i].video;
+                    for(auto j:media::select_video_anchors(observation,8)){
+                        if(anchors.size()==anchor_budget){++video_cnn_deferred;continue;}
+                        auto& sample=observation.samples[j];
+                        if(!sample.has_detail)throw std::runtime_error("Missing video RGB thumbnail");
+                        const auto digest=media::sha256_bytes(sample.rgb_detail);
+                        auto cached=cache.load_feature(digest,key);
+                        std::vector<float> values;
+                        if(cached){
+                            const auto normalized=media::normalize_feature(*cached);
+                            for(std::size_t k=0;k<normalized.size();++k)
+                                if(std::abs(static_cast<double>(normalized[k])-(*cached)[k])>1e-6)
+                                    throw std::runtime_error("Invalid cached video embedding");
+                            values=std::move(*cached);++video_cnn_cache_hits;
+                        }else{
+                            values=media::normalize_feature(model.infer_rgb({32,32,sample.rgb_detail}));
+                            const std::array records{media::FeatureRecord{digest,values}};
+                            cache.store_features(key,records,64ull*1024*1024);
+                        }
+                        anchors.push_back({i,std::move(values)});
+                    }
+                }
+                video_cnn_count=anchors.size();
+                if(!anchors.empty()){
+                    media::ApproximateFeatureIndex index(key,anchors.size(),ann_budget);
+                    std::map<std::string,std::size_t> lookup;
+                    for(std::size_t k=0;k<anchors.size();++k){
+                        auto id=label(k);index.add({id,anchors[k].embedding});lookup.emplace(std::move(id),k);
+                    }
+                    std::map<Pair,unsigned> votes;
+                    for(const auto& anchor:anchors){
+                        std::set<std::size_t> seen;
+                        for(const auto& hit:index.search(anchor.embedding,64,128,256)){
+                            const auto other=anchors[lookup.at(hit.content_sha256)].file;
+                            if(hit.similarity>=.90&&eligible(anchor.file,other))seen.insert(other);
+                        }
+                        for(auto other:seen){
+                            const Pair directed{anchor.file,other};
+                            auto& count=votes[directed];
+                            if(++count==2)add_pair(pairs,anchor.file,other);
+                            if(votes.size()>max_pairs*2)throw std::runtime_error("Video CNN vote budget exceeded");
+                        }
+                    }
+                }
+            }
+            video_cnn_added_pairs=pairs.size()-before_cnn;
             std::size_t cells{};
             for(const auto& p:pairs){
                 auto& a=items[p.first];auto& b=items[p.second];
@@ -472,6 +530,8 @@ int wmain(int argc,wchar_t** argv){
             <<",\"image_pairs\":"<<image_pairs<<",\"cnn_pairs\":"<<cnn_pairs
             <<",\"visual_added_pairs\":"<<visual_added_pairs<<",\"video_pairs\":"<<pairs.size()
             <<",\"video_anchor_count\":"<<video_anchor_count<<",\"video_anchor_added_pairs\":"<<video_anchor_added_pairs
+            <<",\"video_cnn_count\":"<<video_cnn_count<<",\"video_cnn_added_pairs\":"<<video_cnn_added_pairs
+            <<",\"video_cnn_cache_hits\":"<<video_cnn_cache_hits<<",\"video_cnn_deferred\":"<<video_cnn_deferred
             <<",\"issues\":"<<issues<<",\"files\":[";
         bool first=true;
         for(const auto& item:items){
