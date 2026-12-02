@@ -143,6 +143,8 @@ def main():
     p.add_argument("--pairs",type=Path)
     p.add_argument("--provenance")
     p.add_argument("--scale-dataset",type=Path,help="Separate authorized mixed-media scale library")
+    p.add_argument("--scale-min-files",type=int,default=10000)
+    p.add_argument("--scale-min-rate",type=float,help="Explicit minimum files per second for the selected hardware")
     p.add_argument("--require-release",action="store_true")
     p.add_argument("--skip-baseline",action="store_true",help="Run P0 fixture only; cannot produce release pass")
     a=p.parse_args()
@@ -150,6 +152,9 @@ def main():
     for field in ("build","repo","scratch","ffmpeg"):
         setattr(a,field,getattr(a,field).resolve(strict=True))
     a.output=a.output.resolve()
+    require(10000<=a.scale_min_files<=1000000,"Invalid production scale gate")
+    if a.scale_min_rate is not None:
+        require(0<a.scale_min_rate<float("inf"),"Invalid minimum throughput")
     if a.require_release and (not a.dataset or not a.scale_dataset or a.skip_baseline):
         p.error("Release gate requires independent corpus, scale dataset and baseline regression")
     if a.scale_dataset:
@@ -233,9 +238,15 @@ def main():
                 counts=dict(db.execute("SELECT media,count(*) FROM file GROUP BY media"))
             # Provisional 10k mixed-media acceptance gate, not a million-file
             # or minimum-throughput claim. Actual time is always reported.
-            ok=summary["complete"] and summary["files"]>=10000 and all(counts.get(k,0)>=1000 for k in ("image","video"))
-            report["production_scale"]={"passed":ok,"counts":counts,"seconds":elapsed,
-                "files_per_second":summary["files"]/max(elapsed,1e-6),"summary":summary}
+            rate=summary["files"]/max(elapsed,1e-6)
+            minimum_each=max(1000,a.scale_min_files//10)
+            ok=summary["complete"] and summary["files"]>=a.scale_min_files and all(counts.get(k,0)>=minimum_each for k in ("image","video"))
+            rate_ok=a.scale_min_rate is None or rate>=a.scale_min_rate
+            report["production_scale"]={"passed":ok and rate_ok,"counts":counts,"seconds":elapsed,
+                "files_per_second":rate,"minimum_files":a.scale_min_files,"minimum_each_media":minimum_each,
+                "throughput_target":a.scale_min_rate,"throughput_status":"not_specified" if a.scale_min_rate is None else "passed" if rate_ok else "failed",
+                "database_bytes":database.stat().st_size,"summary":summary}
+            ok=ok and rate_ok
             require(ok,"Mixed production scale gate failed")
         report["p0_release_passed"]=bool(report["fixture_passed"] and report["baseline"].get("fixture_passed") is True and
             report["corpus"].get("passed") is True and report["production_scale"].get("passed") is True)
