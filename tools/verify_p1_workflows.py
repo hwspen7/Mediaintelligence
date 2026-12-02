@@ -154,10 +154,16 @@ def main():
                    "-color_range","tv","-color_trc",trc,"-colorspace",matrix,"-color_primaries",primaries,source)
             result=media("video-inspect-appcontainer",source)
             samples=result["samples"]
+            observed_profiles=[s.get("color_profile") for s in samples]
+            observed_luma_lengths=[len(s.get("luma32",[])) for s in samples]
+            report["p010"][name]={"passed":False,"frames":len(samples),"expected_color_profile":profile,
+                                  "observed_color_profiles":observed_profiles,"luma_lengths":observed_luma_lengths,
+                                  "sha256":digest(source)}
+            save()
             require(len(samples)==6 and all(s["color_profile"]==profile and len(s["luma32"])==1024 for s in samples),
-                    f"{name}: did not use intended P010 path")
+                    f"{name}: intended profile {profile}; observed {observed_profiles}, frames={len(samples)}, luma_lengths={observed_luma_lengths}")
             require(all(max(s["luma32"])-min(s["luma32"])>20 for s in samples),f"{name}: implausible contrast")
-            report["p010"][name]={"passed":True,"frames":len(samples),"color_profile":profile,"sha256":digest(source)}
+            report["p010"][name].update(passed=True,color_profile=profile)
             save()
         print("Running audio and quality fixtures",flush=True)
         original=base/"audio.wav";gain=base/"gain.wav";negative=base/"negative.wav"
