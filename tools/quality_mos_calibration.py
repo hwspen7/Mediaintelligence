@@ -6,6 +6,7 @@ production evidence. Domains are separately trained; unsupported data abstains.
 """
 import argparse
 import csv
+import hashlib
 import json
 import math
 from pathlib import Path
@@ -141,7 +142,7 @@ def grouped_bootstrap(rows,y,p,valid,radius):
 def fit_domain(rows):
     labels(rows)
     subsets={s:[r for r in rows if r["split"]==s] for s in SPLITS}
-    for split,n,g in (("train",200,30),("calibration",100,20),("test",200,30)):
+    for split,n,g in (("train",200,30),("calibration",200,40),("test",200,30)):
         subset=subsets[split]
         require(len(subset)>=n and len({r["content_id"] for r in subset})>=g,"Insufficient independent "+split+" ratings")
     train,cal,test=(subsets[s] for s in SPLITS)
@@ -155,16 +156,27 @@ def fit_domain(rows):
     low=x.min(0)-.15*scale;high=x.max(0)+.15*scale
     in_cal=np.all((z>=low)&(z<=high),axis=1)
     require(np.mean(in_cal)>=.9,"Calibration outside training support")
-    selected=[row for row,keep in zip(cal,in_cal) if keep]
-    px,py=isotonic(raw[in_cal],v[in_cal],group_weights(selected))
+    # Fit the monotone curve and calibrate its prediction interval on
+    # disjoint content groups. In-sample isotonic residuals systematically
+    # underestimate uncertainty, even when held-out rank accuracy is high.
+    groups=sorted({row["content_id"] for row in cal},key=lambda g:hashlib.sha256(g.encode()).digest())
+    curve_groups=set(groups[::2])
+    curve=in_cal & np.asarray([row["content_id"] in curve_groups for row in cal])
+    interval=in_cal & ~np.asarray([row["content_id"] in curve_groups for row in cal])
+    require(len({row["content_id"] for row,keep in zip(cal,curve) if keep})>=20 and
+            len({row["content_id"] for row,keep in zip(cal,interval) if keep})>=20 and
+            int(curve.sum())>=50 and int(interval.sum())>=50,"Insufficient disjoint curve/interval calibration")
+    selected=[row for row,keep in zip(cal,curve) if keep]
+    px,py=isotonic(raw[curve],v[curve],group_weights(selected))
     pred=np.interp(raw,px,py)
     residual={}
-    for row,e,ok in zip(cal,np.abs(pred-v),in_cal):
+    for row,e,ok in zip(cal,np.abs(pred-v),interval):
         if ok:residual[row["content_id"]]=max(residual.get(row["content_id"],0.),float(e))
     require(len(residual)>=20,"Insufficient calibration content support")
     ordered=sorted(residual.values());radius=ordered[min(len(ordered)-1,math.ceil(.9*(len(ordered)+1))-1)]
     model={"mean":mu.tolist(),"scale":scale.tolist(),"support_low":low.tolist(),"support_high":high.tolist(),
-           "weights":weights.tolist(),"isotonic_x":px.tolist(),"isotonic_y":py.tolist(),"radius":radius}
+           "weights":weights.tolist(),"isotonic_x":px.tolist(),"isotonic_y":py.tolist(),"radius":radius,
+           "curve_content_groups":sorted(curve_groups),"interval_content_groups":sorted(residual)}
     result,valid=scores(u,model);m=metrics(t,result,valid,radius)
     ci=grouped_bootstrap(test,t,result,valid,radius)
     strata={}
@@ -188,6 +200,8 @@ def load_model(path,sha):
             m["qualified"] is True and m["domains"],"No qualified MOS model")
     for domain,model in m["domains"].items():
         require(domain in DOMAINS and model["qualified"] is True and 0<=model["radius"]<=20,"Invalid MOS domain")
+        curve=set(model["curve_content_groups"]);interval=set(model["interval_content_groups"])
+        require(len(curve)>=20 and len(interval)>=20 and not curve&interval,"Overlapping or missing interval calibration groups")
         scores(np.zeros((1,len(FEATURES))),model)
     return m
 

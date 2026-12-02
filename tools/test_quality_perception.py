@@ -9,7 +9,7 @@ class MosTests(unittest.TestCase):
     def test_content_split_and_regression_mechanism(self):
         # Synthetic labels validate fit/calibration mechanics only.
         rows=[]
-        for split,n,groups in (("train",240,40),("calibration",120,24),("test",240,40)):
+        for split,n,groups in (("train",240,40),("calibration",240,48),("test",240,40)):
             for i in range(n):
                 x=np.zeros(len(FEATURES));x[0]=.05+.9*((i*37)%n)/(n-1)
                 x[1]=.1+.02*((i*17)%7)
@@ -19,6 +19,8 @@ class MosTests(unittest.TestCase):
                     "mos":10+80*x[0]+.3*np.sin(i),"features":x.tolist()})
         m=fit_domain(rows)
         self.assertTrue(m["qualified"],m["heldout_metrics"])
+        self.assertFalse(set(m["curve_content_groups"]) & set(m["interval_content_groups"]))
+        self.assertGreaterEqual(m["heldout_metrics"]["interval_coverage"],.85)
         self.assertGreater(m["heldout_metrics"]["srcc"],.95)
         probe=np.array([rows[0]["features"],rows[0]["features"]])
         probe[1,0]=2
