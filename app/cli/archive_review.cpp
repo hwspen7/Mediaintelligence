@@ -69,6 +69,33 @@ int wmain(int argc,wchar_t** argv){
         if(command=="init"&&argc==3){
             static_cast<void>(media::create_private_workspace(argv[2]));return 0;
         }
+        if((command=="copy-preview"&&argc==6)||(command=="copy-apply"&&argc==9)){
+            const auto layout=media::open_workspace_layout(argv[2]);
+            const auto source=media::checked_absolute_path(argv[3]),destination=media::checked_absolute_path(argv[4]);
+            const auto id=ascii(argv[5]);
+            if(!hex(id,32))throw std::invalid_argument("Invalid copy request");
+            media::verify_private_workspace(destination.parent_path());
+            const auto plan=media::plan_transfer(media::TransferKind::copy,source,destination,
+                destination.parent_path()/(id+".media-transfer"));
+            const auto plan_sha=media::transfer_plan_digest(plan);
+            if(command=="copy-preview"){
+                std::cout<<"{\"approval_sha256\":\""<<plan_sha<<"\",\"source_sha256\":\""<<plan.fingerprint.sha256
+                    <<"\",\"bytes\":"<<plan.fingerprint.identity.size<<",\"mutation_authorized\":false}\n";return 0;
+            }
+            const media::EvidenceAnchor anchor{integer(argv[7]),ascii(argv[8])};
+            if(!hex(anchor.tip,64)||ascii(argv[6])!=plan_sha)throw std::runtime_error("Stale copy approval");
+            result(media::execute_recorded_transfer(plan,
+                {layout.receipts,id,plan_sha,media::RecoveryAction::transfer_copy},anchor));
+            return 0;
+        }
+        if(command=="copy-status"&&argc==4){
+            const auto layout=media::open_workspace_layout(argv[2]);
+            const auto e=media::inspect_operation_evidence(layout.receipts,ascii(argv[3]));
+            if(e.state!=media::RecoveryReceiptState::completed||e.action!="transfer-copy"||
+               media::inspect_transfer(e.journal)!=media::TransferState::matching_copy)
+                throw std::runtime_error("Copy is not independently verified or requires reconciliation");
+            std::cout<<"{\"matching_copy\":true,\"mutation_authorized\":false}\n";return 0;
+        }
         if((command=="preview"&&argc==8)||(command=="apply"&&argc==11)){
             const auto layout=media::open_workspace_layout(argv[2]);
             const auto id=ascii(argv[6]),mode=ascii(argv[7]);
