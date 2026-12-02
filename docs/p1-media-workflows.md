@@ -2,7 +2,7 @@
 
 ## Continuous video decode
 
-Protocol v8 extends the existing isolated worker response with per-frame
+Protocol v9 extends the existing isolated worker response with per-frame
 color-path evidence. `observe_video_paged` now holds one decoder session,
 one inherited read-only file handle and one shared response mapping.
 Continuation pages are CRC/nonce checked by the controller, parsed against
@@ -48,13 +48,15 @@ contrast, not colorimetric fidelity.
 The existing isolated native worker accepts a separate audio request
 for RIFF WAV, MPEG audio and ISO BMFF (PCM, MP3 and AAC allowlist).
 Actual PCM16 is downmixed and resampled to 8 kHz with bounded box
-aggregation; 1024-point FFT with 512-hop, 32 band energies plus dominant
+aggregation; 1024-point FFT with 128-hop (16 ms), 32 band energies plus dominant
 spectral peak, followed by bidirectional peak postings, offset votes and temporally
-supported matches. Actual PCM RMS, peak and clipping are measured.
+supported matches. A fixed offset can bridge at most two failed 16 ms
+windows; at least 90% of a returned span must independently match, and
+coverage counts only verified frames. Actual PCM RMS, peak and clipping are measured.
 No full audio samples are returned to the controller. Malformed payloads
 and duration mismatches fail closed. This is a custom fingerprint, not
 Chromaprint, and gain/offset fixtures do not establish general music
-identification accuracy. The in-memory audio-only review is bounded to 128 files, 200000
+identification accuracy. The in-memory audio-only review is bounded to 128 files, 800000
 fingerprint frames and a work budget. The separate
 `tools/scale_audio_review.py` builds a disk-backed fingerprint and
 temporal two-peak postings store with native re-verification. It has
