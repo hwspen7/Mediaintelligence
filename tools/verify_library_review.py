@@ -262,6 +262,14 @@ def main():
         require(first["embedding_cache_hits"]>=0 and second["embedding_cache_hits"]==second["images"],
                 "Warm embedding cache not reused")
         require(second["secondary_cache_hits"]==second["images"],"Warm secondary model cache not reused")
+        require(first["video_cnn_count"]>0 and first["video_cnn_deferred"]==0 and
+                second["video_cnn_cache_hits"]==second["video_cnn_count"],"Video CNN cache/channel not exercised")
+        require(first["cnn_shards"]>0 and first["cnn_peak_shard"]<=512,"Primary shard bounds")
+        for group_key,rep_key in (("exact_groups","exact_representatives"),("review_groups","review_representatives")):
+            require(len(first[group_key])==len(first[rep_key]) and all(r in g for g,r in zip(first[group_key],first[rep_key])),
+                    "Invalid representative suggestion")
+        first.pop("video_cnn_cache_hits")
+        second.pop("video_cnn_cache_hits")
         first.pop("secondary_cache_hits")
         second.pop("secondary_cache_hits")
         first.pop("embedding_cache_hits")
