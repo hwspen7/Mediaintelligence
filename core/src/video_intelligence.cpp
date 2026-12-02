@@ -5,7 +5,7 @@
 namespace media {
 std::vector<VideoSample> parse_video_samples(std::span<const std::byte> payload,unsigned period,unsigned first,bool full_geometry){
     const auto stride=full_geometry?video_geometry_sample_wire_bytes:video_sample_wire_bytes;
-    if(!video_period_supported(period))throw std::invalid_argument("Unsupported video sample period");
+    if(!video_period_supported(period)&&(period!=video_all_frames_period||full_geometry))throw std::invalid_argument("Unsupported video sample period");
     if(payload.size()<4)throw std::invalid_argument("Missing video sample count");
     const auto count=wire_read(payload,0);
     if(first>=video_timeline_limit||!count||count>video_sample_limit||count>video_timeline_limit-first||payload.size()!=4+static_cast<std::size_t>(count)*stride)
@@ -15,8 +15,10 @@ std::vector<VideoSample> parse_video_samples(std::span<const std::byte> payload,
     for(std::uint32_t i=0;i<count;++i){
         const auto item=payload.subspan(4+static_cast<std::size_t>(i)*stride,stride);
         const auto nominal=wire_read(item,0),actual=wire_read(item,4),w=wire_read(item,8),h=wire_read(item,12);
-        if(nominal!=(first+i)*period||actual<nominal||actual-nominal>period/2||(i&&actual<=last)||
-            !w||!h||w>8192||h>8192)
+        const bool invalid_time=period==video_all_frames_period?
+            (nominal!=actual||(!first&&!i&&actual!=0)):
+            (nominal!=(first+i)*period||actual<nominal||actual-nominal>period/2);
+        if(invalid_time||(i&&actual<=last)||!w||!h||w>8192||h>8192)
             throw std::invalid_argument("Invalid video sample timestamp or geometry");
         VideoSample sample{{nominal,{w,h,{}}},actual};
         for(unsigned k=0;k<visual_dimensions;++k)
@@ -83,6 +85,7 @@ std::vector<VideoSample> parse_video_samples(std::span<const std::byte> payload,
                 throw std::invalid_argument("Unexpected geometry padding");
             local_detail::validate(geometry);sample.geometry=std::move(geometry);
         }
+        if(period==video_all_frames_period&&!sample.pixel_quality)throw std::invalid_argument("Missing all-frame quality evidence");
         sample.has_detail=true;
         result.push_back(sample);last=actual;
     }

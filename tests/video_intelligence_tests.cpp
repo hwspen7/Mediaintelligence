@@ -1,5 +1,6 @@
 #include "media/video_intelligence.hpp"
 #include "media/video_sampling_clock.hpp"
+#include "media/frame_cadence.hpp"
 #include "media/video_geometry.hpp"
 #include "media/video_rgb_surface.hpp"
 #include "media/video_yuv_surface.hpp"
@@ -153,6 +154,22 @@ int main(){
         catch(const media::VideoSamplingCadenceUnavailable&){throw std::runtime_error("Budget error misclassified as cadence");}
         catch(const std::runtime_error&){budget_rejected=true;}
         require(budget_rejected,"Sampling budget fails closed");
+        media::VideoSamplingClock all_clock(0,32);
+        media::FrameCadenceAnalyzer cadence_test;
+        for(unsigned i=0;i<12;++i){
+            const auto timestamp=i*40+(i>=8?80u:0u);
+            const auto point=all_clock.observe(static_cast<std::int64_t>(timestamp)*10000);
+            require(point&&point->actual_ms==timestamp&&point->nominal_ms==timestamp,"All-frame timestamp parity");
+            cadence_test.append(timestamp,i==3||i==4?1.:.8);
+        }
+        const auto timing=cadence_test.finish();
+        require(timing.frames==12&&timing.regular_cadence_supported&&timing.nominal_fps==25&&
+            timing.long_gap_candidates==1&&timing.missing_nominal_slots==2&&timing.bracketed_hold_runs==1,
+            "Cadence and bracketed hold evidence");
+        reject([&]{static_cast<void>(all_clock.observe(0));});
+        media::FrameCadenceAnalyzer static_test;
+        for(unsigned i=0;i<12;++i)static_test.append(i*40,1.);
+        require(static_test.finish().bracketed_hold_runs==0,"Static content is not a proven freeze");
         const auto make_video=[](std::initializer_list<unsigned> ids,unsigned period=1000){
             media::VideoObservation v{{},period,{}};
             for(auto id:ids){

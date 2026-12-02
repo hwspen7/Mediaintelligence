@@ -10,6 +10,7 @@
 #include "media/variable_speed_review.hpp"
 #include "media/edit_review.hpp"
 #include "media/temporal_diagnostics.hpp"
+#include "media/frame_cadence.hpp"
 #include "media/natural_statistics.hpp"
 #include "media/audio_intelligence.hpp"
 #include "media/quality_analysis.hpp"
@@ -197,7 +198,8 @@ int run(const std::vector<fs::path>& args) {
             <<",\"identical_luma\":"<<(q.mse==0?"true":"false")<<"}\n";return 0;
     }
     if(args.size()==6&&(args[0]=="image-quality-appcontainer"||args[0]=="video-quality-appcontainer"||
-        args[0]=="video-quality-with-audio-appcontainer"||args[0]=="video-quality-dense-appcontainer"||args[0]=="audio-quality-appcontainer")){
+        args[0]=="video-quality-with-audio-appcontainer"||args[0]=="video-quality-dense-appcontainer"||
+        args[0]=="video-quality-all-frames-appcontainer"||args[0]=="audio-quality-appcontainer")){
         const auto layout=media::open_workspace_layout(args[1]);
         const media::ArtifactExpectation expected{unsigned_value(args[3]),args[4].string()};
         const media::WorkerLimits limits{256*1024*1024,120000,media::WorkerIsolation::app_container};
@@ -247,7 +249,10 @@ int run(const std::vector<fs::path>& args) {
         std::array<std::array<std::uint64_t,101>,3> quality_hist{};
         unsigned color_profile{};bool have_profile=false;
         media::TemporalAnalyzer temporal;media::NaturalStatistics nss;
-        const unsigned quality_period=args[0]=="video-quality-dense-appcontainer"?250u:1000u;
+        const bool all_frames=args[0]=="video-quality-all-frames-appcontainer";
+        const unsigned quality_period=all_frames?media::video_all_frames_period:args[0]=="video-quality-dense-appcontainer"?250u:1000u;
+        media::FrameCadenceAnalyzer cadence;
+        std::optional<media::ImageDetail> cadence_prior;
         unsigned w{},h{};
         std::uint64_t pixels{},last_ms{};
         const auto video=media::stream_video_pages(args[2],expected,layout.temporary,args[5],quality_period,
@@ -263,6 +268,11 @@ int run(const std::vector<fs::path>& args) {
                     if(!have_profile){color_profile=sample.color_profile;have_profile=true;}
                     if(color_profile!=sample.color_profile)throw std::runtime_error("Video color pipeline changed");
                     temporal.append(sample);
+                    if(all_frames){
+                        cadence.append(sample.actual_milliseconds,cadence_prior?
+                            media::compare_detail(*cadence_prior,sample.detail,0).luma_similarity:1.);
+                        cadence_prior=sample.detail;
+                    }
                     const auto statistics=media::natural_statistics(sample.detail);
                     for(std::size_t k=0;k<nss.values.size();++k)nss.values[k]+=statistics.values[k];
                     const auto& p=q.perceptual;
@@ -284,7 +294,8 @@ int run(const std::vector<fs::path>& args) {
             if(audio->identity!=video.identity)throw std::runtime_error("Media changed between video and audio analysis");
         }
         const auto n=static_cast<double>(video.samples);
-        const auto duration=(static_cast<double>(last_ms)+quality_period)/1000;
+        const auto timing=cadence.finish();
+        const auto duration=(static_cast<double>(last_ms)+(all_frames?timing.median_interval_ms:quality_period))/1000;
         for(auto& v:nss.values)v/=n;
         diagnostics.blur=blur_frames?diagnostics.blur/static_cast<double>(blur_frames):0.;
         diagnostics.noise_mad=robust_noise_frames?diagnostics.noise_mad/static_cast<double>(robust_noise_frames):0.;
@@ -297,13 +308,13 @@ int run(const std::vector<fs::path>& args) {
         };
         std::cout<<"{\"review_only\":true,\"sample_count\":"<<video.samples
             <<",\"width\":"<<w<<",\"height\":"<<h
-            <<",\"quality_scope\":\"sampled_full_visible_frames\",\"sampled_pixels\":"<<pixels
+            <<",\"quality_scope\":"<<(all_frames?"\"all_decoded_visible_frames\"":"\"sampled_full_visible_frames\"")<<",\"sampled_pixels\":"<<pixels
             <<",\"laplacian_energy\":"<<lap/n<<",\"edge_energy\":"<<edge/n<<",\"clipped_fraction\":"<<clipped/n
             <<",\"mean_luma\":"<<luma/n<<",\"mean_luma_stddev\":"<<contrast/n
             <<",\"flat_noise_proxy\":"<<(noise_frames?noise/static_cast<double>(noise_frames):0.)
             <<",\"block_ratio_proxy\":"<<(block_frames?block/static_cast<double>(block_frames):0.)
             <<",\"block_excess_normalized\":"<<(block_frames?block_excess/static_cast<double>(block_frames):0.)
-            <<",\"container_bitrate_estimate_bps\":"<<8.*static_cast<double>(video.identity.size)/duration
+            <<",\"container_bitrate_estimate_bps\":"<<(duration>0?8.*static_cast<double>(video.identity.size)/duration:0.)
             <<",\"duration_estimate_seconds\":"<<duration<<",\"perceptual\":";
         print_perceptual(diagnostics);std::cout<<",\"natural_statistics\":";print_nss(nss);
         const auto td=temporal.finish();
@@ -313,7 +324,17 @@ int run(const std::vector<fs::path>& args) {
             <<",\"repeat_runs\":"<<td.repeat_runs<<",\"longest_repeat_run_transitions\":"<<td.longest_repeat_run
             <<",\"flash_candidates\":"<<td.flash_candidates<<",\"scene_cut_candidates\":"<<td.scene_cut_candidates
             <<",\"mean_luma_delta\":"<<td.mean_luma_delta<<",\"mean_detail_delta\":"<<td.mean_detail_delta
-            <<",\"sample_period_ms\":"<<quality_period<<",\"scope\":\"sample_domain_not_frame_cadence\"},\"audio\":";
+            <<",\"sample_period_ms\":"<<quality_period<<",\"scope\":"<<(all_frames?"\"decoded_frame_domain\"":"\"sample_domain_not_frame_cadence\"")<<"},\"frame_cadence\":";
+        if(all_frames)std::cout<<"{\"frames\":"<<timing.frames<<",\"intervals\":"<<timing.intervals
+            <<",\"regular_cadence_supported\":"<<(timing.regular_cadence_supported?"true":"false")
+            <<",\"median_interval_ms\":"<<timing.median_interval_ms<<",\"p95_interval_ms\":"<<timing.p95_interval_ms
+            <<",\"max_interval_ms\":"<<timing.max_interval_ms<<",\"nominal_fps\":"<<timing.nominal_fps
+            <<",\"jitter_mad_ms\":"<<timing.jitter_mad_ms<<",\"long_gap_candidates\":"<<timing.long_gap_candidates
+            <<",\"missing_nominal_slots\":"<<timing.missing_nominal_slots<<",\"repeat_transitions\":"<<timing.repeat_transitions
+            <<",\"bracketed_hold_runs\":"<<timing.bracketed_hold_runs<<",\"bracketed_hold_transitions\":"<<timing.bracketed_hold_transitions
+            <<",\"player_stall_observed\":false,\"scope\":\"decoded_pts_and_content_candidates\"}";
+        else std::cout<<"null";
+        std::cout<<",\"audio\":";
         if(audio)print_audio(media::analyze_audio(*audio));else std::cout<<"null";
         std::cout<<"}\n";return 0;
     }

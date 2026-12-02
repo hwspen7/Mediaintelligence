@@ -482,11 +482,11 @@ VideoPage observe_video_page(const std::filesystem::path& worker,const ArtifactE
 VideoStreamSummary stream_video_pages(const std::filesystem::path& worker,const ArtifactExpectation& artifact,
     const std::filesystem::path& workspace,const std::filesystem::path& source,unsigned period,
     unsigned total_budget,unsigned page_capacity,const VideoPageVisitor& visitor,WorkerLimits limits,std::stop_token stop,bool full_quality,bool full_geometry){
-    if(full_quality&&full_geometry)throw std::invalid_argument("Conflicting video stream modes");
+    if((full_quality&&full_geometry)||(period==video_all_frames_period&&!full_quality))throw std::invalid_argument("Conflicting video stream modes");
     if(!total_budget||total_budget>video_timeline_limit||!page_capacity||page_capacity>video_sample_limit||!visitor)
         throw std::invalid_argument("Invalid streaming policy");
 #ifdef _WIN32
-    if(!video_period_supported(period))throw std::invalid_argument("Unsupported video sample period");
+    if(!video_period_supported(period)&&period!=video_all_frames_period)throw std::invalid_argument("Unsupported video sample period");
     FileReader reader(source);
     const auto before=reader.identity();
     if(before.size<12||before.size>16ull*1024*1024*1024)throw std::invalid_argument("Video size exceeds policy");
@@ -497,7 +497,7 @@ VideoStreamSummary stream_video_pages(const std::filesystem::path& worker,const 
     wire_write(request,0,period);wire_write(request,4,count);
     wire_write(request,8,static_cast<std::uint32_t>(value));wire_write(request,12,static_cast<std::uint32_t>(value>>32));
     wire_write(request,16,static_cast<std::uint32_t>(before.size));wire_write(request,20,static_cast<std::uint32_t>(before.size>>32));
-    wire_write(request,24,video_wire_version);wire_write(request,28,0);wire_write(request,32,full_geometry?6u:full_quality?4u:2u);
+    wire_write(request,24,video_wire_version);wire_write(request,28,0);wire_write(request,32,period==video_all_frames_period?video_all_frames_mode:full_geometry?6u:full_quality?4u:2u);
     const auto stride=full_geometry?video_geometry_sample_wire_bytes:video_sample_wire_bytes;
     VideoStreamSummary result{before,0,0,period};
     std::uint32_t last{};

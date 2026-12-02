@@ -9,6 +9,8 @@ namespace media {
 inline constexpr std::size_t video_sample_limit=2048; // per worker response
 inline constexpr unsigned video_timeline_limit=65536;
 inline constexpr std::uint32_t video_more_flag=0x80000000u;
+inline constexpr unsigned video_all_frames_period=0; // exclusive to quality streaming
+inline constexpr unsigned video_all_frames_mode=8;
 inline constexpr bool video_period_supported(unsigned period) noexcept {
     return period==250||period==1000||period==5000;
 }

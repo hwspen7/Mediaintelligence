@@ -21,7 +21,7 @@ public:
     struct Point {std::uint32_t nominal_ms,actual_ms;};
     VideoSamplingClock(unsigned period,unsigned limit,std::uint64_t duration=0):
         period_(static_cast<std::uint64_t>(period)*10000),duration_(duration),limit_(limit){
-        if((period!=250&&period!=1000&&period!=5000)||!limit||limit>65536)
+        if((period!=0&&period!=250&&period!=1000&&period!=5000)||!limit||limit>65536)
             throw std::invalid_argument("Invalid video sampling clock policy");
     }
     std::optional<Point> observe(std::int64_t timestamp){
@@ -29,6 +29,14 @@ public:
         if(origin_<0)origin_=timestamp;
         previous_=timestamp;
         const auto elapsed=static_cast<std::uint64_t>(timestamp-origin_);
+        if(!period_){
+            if(count_>=limit_||elapsed/10000>std::numeric_limits<std::uint32_t>::max())
+                throw std::runtime_error("Excessive all-frame video sampling");
+            const auto ms=elapsed/10000;
+            if(count_&&ms<=nominal_)throw std::runtime_error("Nonunique all-frame millisecond timestamp");
+            nominal_=ms;++count_;
+            return Point{static_cast<std::uint32_t>(ms),static_cast<std::uint32_t>(ms)};
+        }
         if(elapsed<nominal_||(duration_&&(nominal_>=duration_||elapsed>=duration_)))return {};
         if(count_>=limit_||elapsed/10000>std::numeric_limits<std::uint32_t>::max())
             throw std::runtime_error("Excessive video sampling");

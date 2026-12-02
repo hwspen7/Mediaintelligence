@@ -347,13 +347,14 @@ std::size_t decode_video_samples(std::span<const std::byte> request,std::span<st
         throw std::invalid_argument("Invalid video request or protocol version");
     const auto period=media::wire_read(request,0),limit=media::wire_read(request,4);
     const auto first=media::wire_read(request,28),paged=media::wire_read(request,32);
-    const bool quality=paged==4;
+    const bool all_frames=paged==media::video_all_frames_mode;
+    const bool quality=paged==4||all_frames;
     const bool geometric=paged==6;
     const bool streaming=paged==2||quality||geometric;
     const auto stride=geometric?media::video_geometry_sample_wire_bytes:media::video_sample_wire_bytes;
     if((paged>2&&!quality&&!geometric)||streaming!=static_cast<bool>(publish_page)||(streaming&&first)||(!paged&&first)||first>=media::video_timeline_limit||limit>media::video_timeline_limit-first)
         throw std::invalid_argument("Invalid video page request");
-    if(!media::video_period_supported(period)||!limit||limit>media::video_sample_limit||
+    if((all_frames?period!=media::video_all_frames_period:!media::video_period_supported(period))||!limit||limit>media::video_sample_limit||
        response.size()<4+static_cast<std::size_t>(limit)*stride)
         throw std::invalid_argument("Invalid sampling limits");
     const auto handle_value=read64(request,8),length=read64(request,16);
