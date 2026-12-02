@@ -206,12 +206,12 @@ void samples_from_rgb(IMFSample* sample,IMFMediaType* type,const media::VideoGeo
         static_cast<std::size_t>(top),signed_stride,w,h));
 }
 }
-std::size_t decode_video_samples(std::span<const std::byte> request,std::span<std::byte> response){
+std::size_t decode_video_samples(std::span<const std::byte> request,std::span<std::byte> response,const std::function<void(std::size_t)>& publish_page){
     if(request.size()!=media::video_request_bytes||media::wire_read(request,24)!=media::video_wire_version)
         throw std::invalid_argument("Invalid video request or protocol version");
     const auto period=media::wire_read(request,0),limit=media::wire_read(request,4);
     const auto first=media::wire_read(request,28),paged=media::wire_read(request,32);
-    if(paged>1||(!paged&&first)||first>=media::video_timeline_limit||limit>media::video_timeline_limit-first)
+    if(paged>2||(paged==2)!=static_cast<bool>(publish_page)||(paged==2&&first)||(!paged&&first)||first>=media::video_timeline_limit||limit>media::video_timeline_limit-first)
         throw std::invalid_argument("Invalid video page request");
     if(!media::video_period_supported(period)||!limit||limit>media::video_sample_limit||
        response.size()<4+static_cast<std::size_t>(limit)*media::video_sample_wire_bytes)
@@ -317,7 +317,12 @@ std::size_t decode_video_samples(std::span<const std::byte> request,std::span<st
             geometry_guard.observe(*geometry);
             if(const auto point=clock.observe(timestamp)){
                 if(clock.count()-1>=first){
-                if(stored==limit){more=true;break;}
+                if(stored==limit){
+                    if(!publish_page){more=true;break;}
+                    media::wire_write(response,0,stored|media::video_more_flag);
+                    publish_page(4+static_cast<std::size_t>(stored)*media::video_sample_wire_bytes);
+                    stored=0;
+                }
                 auto item=response.subspan(4+static_cast<std::size_t>(stored++)*media::video_sample_wire_bytes,media::video_sample_wire_bytes);
                 media::wire_write(item,0,point->nominal_ms);media::wire_write(item,4,point->actual_ms);
                 if(explicit_yuv)samples_from_nv12(sample.Get(),native.Get(),current.Get(),*geometry,*vp9_color,item);
