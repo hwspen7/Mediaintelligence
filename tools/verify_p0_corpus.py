@@ -5,6 +5,7 @@ No random unannotated video pair is silently called a negative. A report
 cannot pass merely because the system retrieves a semantically similar item.
 """
 import argparse
+from contextlib import closing
 import csv
 import json
 import math
@@ -144,7 +145,7 @@ def main():
     out=a.output.resolve()
     require(not out.exists() and not out.is_relative_to(root) and not database.is_relative_to(root),"Unsafe evidence destination")
     before=digest(manifest)
-    with sqlite3.connect(database.as_uri()+"?mode=ro",uri=True) as db:
+    with closing(sqlite3.connect(database.as_uri()+"?mode=ro",uri=True)) as db:
         report=evaluate(db,root,manifest)
     require(digest(manifest)==before,"Independent manifest changed")
     report.update(provenance=a.provenance,manifest_sha256=before,database_sha256=digest(database))
