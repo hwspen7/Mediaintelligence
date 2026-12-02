@@ -64,6 +64,13 @@ def cross_gate(cli,archive,base,target_parent):
         different=source.stat().st_dev!=dest.stat().st_dev
         move=[ws,source,dest,quarantine,"e"*32,"exact"]
         approval=invoke(archive,["preview",*move])
+        # A conflicting destination after approval must leave the source untouched.
+        original=dest.read_bytes()
+        dest.write_bytes(b"conflicting keeper")
+        invoke(archive,["apply",*move,approval["approval_sha256"],copy["anchor_count"],copy["anchor_tip"]],False)
+        require(source.is_file() and digest(source)==sha,"Stale keeper mutated source")
+        dest.write_bytes(original)
+        approval=invoke(archive,["preview",*move])
         moved=invoke(archive,["apply",*move,approval["approval_sha256"],copy["anchor_count"],copy["anchor_tip"]])
         require(moved["enrolled"] and not source.exists() and digest(dest)==sha,"Source quarantine failed")
         undo=invoke(archive,["undo-preview",ws,"e"*32,"f"*32])
@@ -77,12 +84,34 @@ def cross_gate(cli,archive,base,target_parent):
         # Preserve failure evidence in the outer fixture directory on error.
         if sys.exc_info()[0] is None:
             shutil.rmtree(target)
+def rename_gate(cli,archive,base):
+    ws=base/"rename-workspace"
+    invoke(cli,["workspace-init",ws])
+    folder=base/"rename-fixture";folder.mkdir()
+    a,b=folder/"a.png",folder/"b.png"
+    a.write_bytes(b"rename A");b.write_bytes(b"rename B")
+    original=(digest(a),digest(b))
+    rid="1"*32
+    pairs=[a,"b.png",b,"a.png"]
+    preview=invoke(archive,["rename-preview",ws,rid,*pairs])
+    require(preview["files"]==2 and not preview["mutation_authorized"],"Invalid rename preview")
+    invoke(archive,["rename-apply",ws,rid,"f"*64,0,"0"*64,*pairs],False)
+    require((digest(a),digest(b))==original,"Invalid rename approval mutated data")
+    result=invoke(archive,["rename-apply",ws,rid,preview["approval_sha256"],0,"0"*64,*pairs])
+    require(result["enrolled"] and (digest(b),digest(a))==original,"Rename cycle publication")
+    uid="2"*32
+    undo=invoke(archive,["rename-undo-preview",ws,rid,uid])
+    invoke(archive,["rename-undo",ws,rid,uid,"f"*64,result["anchor_count"],result["anchor_tip"]],False)
+    restored=invoke(archive,["rename-undo",ws,rid,uid,undo["journal_sha256"],result["anchor_count"],result["anchor_tip"]])
+    require(restored["enrolled"] and (digest(a),digest(b))==original,"Rename undo failed")
+    return {"passed":True,"cycle":True,"original_restored":True}
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     for name in ("build","repo","scratch","ffmpeg","output"):
         p.add_argument("--"+name,type=Path,required=True)
     p.add_argument("--second-volume",type=Path)
     p.add_argument("--with-p0",action="store_true")
+    p.add_argument("--hdr-hd",action="store_true",help="Run additional 1080p P010 PQ/HLG path checks")
     a=p.parse_args()
     if os.name!="nt":p.error("Windows native qualification required")
     for name in ("build","repo","scratch","ffmpeg"):
@@ -181,6 +210,23 @@ def main():
             require(all(max(s["luma32"])-min(s["luma32"])>20 for s in samples),f"{name}: implausible contrast")
             report["p010"][name].update(passed=True,color_profile=profile)
             save()
+        if a.hdr_hd:
+            report["hdr_hd"]={}
+            for name,trc,profile in (("pq","smpte2084",2),("hlg","arib-std-b67",3)):
+                source=base/("hd-"+name+".mp4")
+                encode("-f","lavfi","-i","smptebars=size=1920x1080:rate=1:duration=3",
+                       "-an","-pix_fmt","yuv420p10le","-c:v","libx265","-preset","ultrafast","-profile:v","main10",
+                       "-x265-params",f"pools=none:frame-threads=1:colorprim=bt2020:transfer={trc}:colormatrix=bt2020nc:range=limited",
+                       "-color_range","tv","-color_trc",trc,"-colorspace","bt2020nc","-color_primaries","bt2020",
+                       "-movflags","+write_colr",source)
+                decoded=media("video-inspect-appcontainer",source)
+                require(len(decoded["samples"])==3 and all(x["color_profile"]==profile for x in decoded["samples"]),
+                        "HD HDR pipeline mismatch")
+                quality=media("video-quality-appcontainer",source)
+                require(quality["width"]==1920 and quality["height"]==1080 and quality["sampled_pixels"]==3*1920*1080,
+                        "HD HDR visible geometry mismatch")
+                report["hdr_hd"][name]={"passed":True,"quality":quality,"sha256":digest(source)}
+                save()
         print("Running audio and quality fixtures",flush=True)
         original=base/"audio.wav";gain=base/"gain.wav";negative=base/"negative.wav"
         wav(original,.6);wav(gain,.25);wav(negative,.6,67)
@@ -233,7 +279,10 @@ def main():
                     "Disk audio false-negative or false-positive gate")
         report["audio"]={"gain":positive,"negative":unrelated,"video_track":same_track,"mp3":compressed,
                          "library":batch,"disk_library":disk_result,"assisted":assisted}
+        require(0<=iq["quality"]["block_excess_normalized"]<=1 and 0<=quality["block_excess_normalized"]<=1,
+                "Normalized block diagnostic bounds")
         report["quality"]={"image":iq,"video":quality};save()
+        report["rename"]=rename_gate(cli,archive,base);save()
         print("Running verified copy and rollback",flush=True)
         report["copy_and_restore"]=cross_gate(cli,archive,base,second or base)
         if second:
