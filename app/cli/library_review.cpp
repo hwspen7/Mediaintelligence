@@ -267,9 +267,11 @@ int wmain(int argc,wchar_t** argv){
     try{
         const bool streaming=argc==15&&std::wstring_view(argv[14])==L"--stream-images";
         const bool streaming_video=argc==15&&std::wstring_view(argv[14])==L"--stream-videos";
-        const bool subset=(argc==16&&std::wstring_view(argv[14])==L"--subset")||
+        const bool force_subset=(argc==16&&std::wstring_view(argv[14])==L"--verify-subset")||
+            (argc==20&&std::wstring_view(argv[18])==L"--verify-subset");
+        const bool subset=force_subset||(argc==16&&std::wstring_view(argv[14])==L"--subset")||
             (argc==20&&std::wstring_view(argv[18])==L"--subset");
-        if(argc!=14&&argc!=18&&!streaming&&!streaming_video&&!subset)throw std::invalid_argument("Usage: media_library_review <workspace> <library> <model> <model-bytes> <model-sha256> <dimensions> <threads> <image-worker> <image-bytes> <image-sha256> <video-worker> <video-bytes> <video-sha256> [second-model second-bytes second-sha256 second-dimensions] [--subset manifest | --stream-images | --stream-videos]");
+        if(argc!=14&&argc!=18&&!streaming&&!streaming_video&&!subset)throw std::invalid_argument("Usage: media_library_review <workspace> <library> <model> <model-bytes> <model-sha256> <dimensions> <threads> <image-worker> <image-bytes> <image-sha256> <video-worker> <video-bytes> <video-sha256> [second-model second-bytes second-sha256 second-dimensions] [--subset manifest | --verify-subset manifest | --stream-images | --stream-videos]");
         const auto layout=media::open_workspace_layout(argv[1]);
         const auto library=media::checked_absolute_path(argv[2]);
         media::require_real_directory_chain(library);
@@ -514,6 +516,8 @@ int wmain(int argc,wchar_t** argv){
                 }
             }
             local_added_pairs=pairs.size()-before_local;
+            if(force_subset)for(std::size_t i=0;i<items.size();++i)if(items[i].embedding)
+                for(std::size_t j=i+1;j<items.size();++j)if(items[j].embedding&&eligible(i,j))add_pair(pairs,i,j);
             // Run independent local verification before the lower-priority
             // fallback candidates. The global work cap is reported, not hidden.
             std::vector<Pair> ordered(pairs.begin(),pairs.end());
@@ -674,6 +678,8 @@ int wmain(int argc,wchar_t** argv){
                 }
             }
             video_cnn_added_pairs=pairs.size()-before_cnn;
+            if(force_subset)for(std::size_t i=0;i<items.size();++i)if(items[i].video)
+                for(std::size_t j=i+1;j<items.size();++j)if(items[j].video&&eligible(i,j))add_pair(pairs,i,j);
             std::size_t cells{},long_work{};
             for(const auto& p:pairs){
                 auto& a=items[p.first];auto& b=items[p.second];
@@ -764,7 +770,7 @@ int wmain(int argc,wchar_t** argv){
         std::cout<<std::setprecision(17)<<"{\"review_only\":true,\"mutation_authorized\":false,\"exhaustive_near_search\":false,\"complete\":"
             <<(issues?"false":"true")<<",\"model_sha256\":";
         write_json_string(model_key.model_sha256);
-        std::cout<<",\"subset_only\":"<<(subset?"true":"false");
+        std::cout<<",\"subset_only\":"<<(subset?"true":"false")<<",\"verification_only\":"<<(force_subset?"true":"false");
         std::cout<<",\"secondary_model_sha256\":";
         if(secondary)write_json_string(secondary->rgb_feature_key().model_sha256);else std::cout<<"null";
         std::cout<<",\"images\":"<<images<<",\"videos\":"<<videos<<",\"embedding_cache_hits\":"<<cache_hits
