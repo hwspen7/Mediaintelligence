@@ -1,4 +1,9 @@
 import unittest
+import sqlite3
+import tempfile
+from pathlib import Path
+from audio_enhancement import write_pcm24,digest
+from audio_polyphonic_review import build_library
 import numpy as np
 from audio_polyphonic_review import compare,peaks,RATE
 
@@ -25,4 +30,17 @@ class PolyphonicTests(unittest.TestCase):
         r=compare(peaks(source,RATE),peaks(target,RATE))
         self.assertTrue(r["verified"],r)
         self.assertAlmostEqual(r["segments"][0]["offset_hops"],16,delta=4)
+    def test_disk_library(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp);db=sqlite3.connect(":memory:")
+            db.execute("CREATE TABLE file(id INTEGER PRIMARY KEY,path TEXT,sha TEXT)")
+            a,b=music(4),music(19)
+            for i,x in enumerate((a,a+.8*b,b),1):
+                p=root/f"{i}.wav";write_pcm24(p,x,RATE)
+                db.execute("INSERT INTO file VALUES(?,?,?)",(i,p.name,digest(p)))
+            result=build_library(db,root)
+            self.assertEqual(result["trusted_pcm_files"],3)
+            self.assertIsNotNone(db.execute("SELECT 1 FROM poly_edge WHERE a=1 AND b=2").fetchone())
+            self.assertIsNone(db.execute("SELECT 1 FROM poly_edge WHERE a=1 AND b=3").fetchone())
+            db.close()
 if __name__=="__main__":unittest.main()

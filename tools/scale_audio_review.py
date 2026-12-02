@@ -162,6 +162,7 @@ def main():
     p.add_argument("--reuse-from",type=Path,help="Explicitly trusted previous complete local database")
     p.add_argument("--reuse-sha256")
     p.add_argument("--complex-edits",action="store_true",help="Also build and verify a separate transformed-excerpt index")
+    p.add_argument("--trusted-polyphonic-pcm",action="store_true",help="Explicitly trusted WAV corpus only: independent polyphonic index")
     p.add_argument("--max-files",type=int,default=100000)
     p.add_argument("--max-frames",type=int,default=20000000)
     p.add_argument("--max-postings",type=int,default=2000000)
@@ -235,6 +236,10 @@ def main():
             edit_summary=edit_build(db,a.max_postings,a.max_pairs)
             edit_summary.update(edit_verify(db))
             db.commit()
+        poly_summary=None
+        if a.trusted_polyphonic_pcm:
+            from audio_polyphonic_review import build_library
+            poly_summary=build_library(db,a.library,a.max_postings,a.max_pairs)
         observed=0
         for row in inventory(a.cli,a.library):
             require(db.execute("SELECT 1 FROM file WHERE path=? AND sha=? AND identity=?",
@@ -245,7 +250,7 @@ def main():
         summary={"reused_features":reused,"decoded_features":decoded,"complete":True,"review_only":True,"mutation_authorized":False,"exhaustive":False,
                  "files":count,"fingerprint_frames":frames,"posting_work":work,
                  "candidates":db.execute("SELECT count(*) FROM candidate").fetchone()[0],
-                 "verified_pairs":db.execute("SELECT count(*) FROM edge").fetchone()[0],"complex_edits":edit_summary}
+                 "verified_pairs":db.execute("SELECT count(*) FROM edge").fetchone()[0],"complex_edits":edit_summary,"polyphonic":poly_summary}
         db.execute("INSERT INTO metadata VALUES('summary',?)",(json.dumps(summary),))
         db.execute("UPDATE metadata SET value='complete' WHERE key='status'")
         db.commit()

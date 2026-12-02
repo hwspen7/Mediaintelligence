@@ -108,6 +108,69 @@ def compare(source,target,max_work=MAX_WORK):
         "work":work,"frequent_keys_skipped":skipped,"approximate_retrieval":True,
         "review_only":True,"mutation_authorized":False,"whole_track_equivalence_proven":False}
 
+def build_library(db,root,max_postings=2_000_000,max_pairs=100_000):
+    """Add independent polyphonic evidence to the existing audio catalog.
+
+    Explicitly trusted PCM WAV only. Unsupported geometry fails closed;
+    non-WAV files remain covered by the original native index.
+    """
+    db.executescript("""
+    CREATE TABLE poly_feature(sha TEXT PRIMARY KEY,frames TEXT NOT NULL);
+    CREATE TABLE poly_posting(key INTEGER NOT NULL,sha TEXT NOT NULL,ordinal INTEGER NOT NULL,PRIMARY KEY(key,sha,ordinal));
+    CREATE TABLE poly_candidate(a INTEGER NOT NULL,b INTEGER NOT NULL,PRIMARY KEY(a,b),CHECK(a<b));
+    CREATE TABLE poly_edge(a INTEGER NOT NULL,b INTEGER NOT NULL,evidence TEXT NOT NULL,PRIMARY KEY(a,b),CHECK(a<b));
+    """)
+    n=0;postings=0;skipped=0
+    for path,sha in db.execute("SELECT path,sha FROM file ORDER BY id"):
+        if Path(path).suffix.lower()!=".wav":skipped+=1;continue
+        source=(root/path).resolve(strict=True)
+        require(source.is_relative_to(root) and digest(source)==sha,"Polyphonic source changed")
+        n+=1
+        if db.execute("SELECT 1 FROM poly_feature WHERE sha=?",(sha,)).fetchone():continue
+        x,rate=read_pcm(source);frames=peaks(x,rate)
+        require(digest(source)==sha,"Polyphonic source changed during decode")
+        db.execute("INSERT INTO poly_feature VALUES(?,?)",(sha,json.dumps(frames,separators=(",",":"))))
+        for (a,b,c),positions in landmarks(frames).items():
+            if len(positions)>32:continue
+            key=(a*128+b)*128+c
+            values=set(positions);postings+=len(values)
+            require(postings<=max_postings,"Polyphonic posting budget")
+            db.executemany("INSERT INTO poly_posting VALUES(?,?,?)",((key,sha,i) for i in values))
+    # Bound posting joins before executing SQL. Common keys contribute
+    # no evidence; exact byte copies bypass approximate candidate retrieval.
+    db.execute("CREATE TEMP TABLE poly_keys AS SELECT key,count(*) AS n FROM poly_posting GROUP BY key HAVING count(*)<=64")
+    join_work=db.execute("SELECT coalesce(sum(n*(n-1)/2),0) FROM poly_keys").fetchone()[0]
+    require(join_work<=10*max_postings,"Polyphonic posting join budget")
+    db.execute("""INSERT INTO poly_candidate
+        SELECT min(a.id,b.id),max(a.id,b.id) FROM file a JOIN file b ON a.sha=b.sha AND a.id<b.id
+        JOIN poly_feature f ON f.sha=a.sha
+        WHERE lower(substr(a.path,-4))='.wav' AND lower(substr(b.path,-4))='.wav' LIMIT ?""",(max_pairs+1,))
+    require(db.execute("SELECT count(*) FROM poly_candidate").fetchone()[0]<=max_pairs,"Polyphonic exact pair budget")
+    # Two independently timed constellation keys, at a consistent offset.
+    db.execute("""CREATE TEMP TABLE poly_vote AS SELECT p.sha AS l,q.sha AS r,q.ordinal-p.ordinal AS offset
+        FROM poly_keys k JOIN poly_posting p ON p.key=k.key JOIN poly_posting q ON q.key=k.key AND p.sha<q.sha
+        GROUP BY p.sha,q.sha,q.ordinal-p.ordinal HAVING count(DISTINCT p.key)>=2""")
+    remaining=max_pairs-db.execute("SELECT count(*) FROM poly_candidate").fetchone()[0]
+    db.execute("""INSERT OR IGNORE INTO poly_candidate SELECT DISTINCT min(a.id,b.id),max(a.id,b.id)
+        FROM poly_vote v JOIN file a ON a.sha=v.l JOIN file b ON b.sha=v.r
+        WHERE lower(substr(a.path,-4))='.wav' AND lower(substr(b.path,-4))='.wav' AND NOT EXISTS
+        (SELECT 1 FROM poly_candidate c WHERE c.a=min(a.id,b.id) AND c.b=max(a.id,b.id)) LIMIT ?""",(remaining+1,))
+    count=db.execute("SELECT count(*) FROM poly_candidate").fetchone()[0]
+    require(count<=max_pairs,"Polyphonic candidate budget")
+    verify_work=0;verified=0
+    for a,b,ls,rs in db.execute("SELECT c.a,c.b,l.sha,r.sha FROM poly_candidate c JOIN file l ON l.id=c.a JOIN file r ON r.id=c.b ORDER BY c.a,c.b"):
+        left=json.loads(db.execute("SELECT frames FROM poly_feature WHERE sha=?",(ls,)).fetchone()[0])
+        right=json.loads(db.execute("SELECT frames FROM poly_feature WHERE sha=?",(rs,)).fetchone()[0])
+        f=compare([tuple(x) for x in left],[tuple(x) for x in right])
+        g=compare([tuple(x) for x in right],[tuple(x) for x in left])
+        verify_work+=f["work"]+g["work"]
+        require(verify_work<=100*max_postings,"Polyphonic total verification budget")
+        if f["verified"] or g["verified"]:
+            db.execute("INSERT INTO poly_edge VALUES(?,?,?)",(a,b,json.dumps({"forward":f,"backward":g},allow_nan=False)));verified+=1
+    db.commit()
+    return {"trusted_pcm_files":n,"non_wav_files_skipped":skipped,"postings":postings,"join_work":join_work,
+        "candidates":count,"verified_pairs":verified,"verification_work":verify_work,"approximate_retrieval":True}
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     for k in ("source","target","output"):p.add_argument("--"+k,type=Path,required=True)
