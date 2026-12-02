@@ -119,3 +119,46 @@ flat rejection, scene-change anchor selection and sparse interval rejection.
 The original external corpus metrics continue to count only the original
 conservative full-duplicate categories; separate candidate recall includes
 the new review categories. No new real-world accuracy claim is implied.
+
+## Local geometry and decoded fine video evidence
+
+The local image channel reduces the long dimension to at most 192 pixels
+while retaining aspect ratio. Three sampling scales use a structure-tensor
+minimum-eigenvalue corner score, spatial suppression and intensity-centroid
+orientation. Each retained keypoint has a normalized 64-component quantized
+patch descriptor, with at most 126 keypoints per image. Up to 12 descriptors
+per image populate a separate HNSW index; up to 24 query descriptors vote for
+other files. At least three query-point votes create a candidate. Mutual
+nearest-neighbor ratio filtering and bounded exhaustive two-correspondence
+similarity consensus require eight inliers, inlier ratio >= .65, normalized
+RMS <= .012 and bounding-box extent >= .025 in both images. This is a custom
+method, not ORB, SIFT, general homography or reflection verification.
+At most 512 candidate pairs receive local verification; deferred work is
+reported. Local evidence alone does not create a whole-image group edge.
+
+Video worker protocol v2 adds 1024 independently area-sampled luminance
+bytes to each frame (32x32). Both RGB and NV12 CPU paths produce the new
+detail from actual decoded pixels, not interpolation of the 8x8 grid.
+A versioned 28-byte request and exact response extent reject stale binaries.
+Rebuild both the controller and worker together. The old 8x8 RGB comparison
+and existing advanced partial/crop review are preserved.
+
+Whole video classification additionally requires independent 32x32
+monotone alignment within +/- four samples of the endpoint timing map:
+per-frame luminance >= .94, informative gradient cosine >= .85, at least
+three informative matches and >= .90 actual shorter-span sample support.
+The full hypothesis is also examined for near-whole interior/crop results
+for diagnosis; they are never promoted on the fine evidence alone.
+The added feature uses more CPU and memory than the previous protocol,
+with the same media/frame/pair limits. Long-video streaming, fine
+verification of arbitrary crops, and real CNN keyframe inference remain
+separate work.
+
+The fixture qualification includes a real off-center photo crop and two
+independently H.264-encoded moving textures with nearly identical coarse
+RGB but distinct fine luminance. The advanced codec oracle additionally
+compares the 32x32 feature against independent FFmpeg decoded RGB for each
+existing codec/colour case, retaining the .97 mean and 10/12 frame gates.
+The local and fine algorithms also have portable regression cases for
+geometric outliers, reflection, flat texture, absent detail and coarse
+collisions. These are fixture checks, not a population accuracy estimate.
