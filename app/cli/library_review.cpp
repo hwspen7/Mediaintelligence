@@ -179,10 +179,89 @@ int stream_images(const media::WorkspaceLayout& layout,const fs::path& library,
         <<",\"inserted\":"<<update.inserted<<",\"retained\":"<<update.retained<<",\"removed\":"<<update.removed<<"}\n";
     return 0;
 }
+int stream_image_visual(const media::WorkspaceLayout& layout,const fs::path& library,
+    const fs::path& worker,const media::ArtifactExpectation& artifact,
+    const media::RuntimeSettings& settings,bool hashes){
+    const media::FeatureKey key{std::string(64,'0'),hashes?"stream-image-hash-v1":"stream-image-grid-v1",
+        hashes?127u:static_cast<unsigned>(1+media::visual_dimensions)};
+    const auto scope=stable_digest(path_text(library)+":"+key.preprocessing);
+    media::PersistentGraphIndex graph(layout.cache/("stream-visual-"+scope+".sqlite"),key,settings.database_pages);
+    const media::WorkerLimits limits{256u*1024u*1024u,30000,media::WorkerIsolation::app_container};
+    std::size_t indexed{},informative{};
+    const auto visit=[&](const auto& consumer){
+        const auto scan=media::scan_stream(library,[&](const media::MediaFile& file){
+            if(file.kind!=media::MediaKind::image)return true;
+            const auto source=media::fingerprint(file.path);
+            if(source.identity.size!=file.size)throw std::runtime_error("Visual image changed after discovery");
+            const auto id=stable_digest(path_text(file.path)+":"+source.sha256);
+            std::vector<std::vector<float>> queries;
+            if(hashes){
+                media::visit_image_pixels(layout.root,file.path,worker,artifact,[&](media::RgbView view,const std::string& sha,const std::string&){
+                    if(sha!=source.sha256)throw std::runtime_error("Image digest changed before hash extraction");
+                    const auto h=media::perceptual_image(media::describe_detail(view));
+                    if(h.informative)for(unsigned turn=0;turn<4;++turn)queries.push_back(media::hash_vector(h,turn));
+                },{},limits);
+            }else{
+                const auto observation=media::observe_image(layout.root,file.path,worker,artifact,{},limits);
+                if(observation.source_sha256!=source.sha256)throw std::runtime_error("Image digest changed before grid extraction");
+                for(const auto& region:observation.signature.regions)
+                    for(unsigned turn=0;turn<4;++turn)queries.push_back(frame_vector(region,turn));
+            }
+            consumer(file,source,id,queries);
+            if(media::FileReader(file.path).identity()!=source.identity)throw std::runtime_error("Visual image identity changed");
+            return true;
+        });
+        if(!scan.complete())throw std::runtime_error("Incomplete visual image stream");
+    };
+    const auto update=graph.synchronize_stream([&](const media::PersistentGraphIndex::Emitter& emit){
+        visit([&](const auto&,const auto&,const std::string& id,const auto& queries){
+            if(!queries.empty()){
+                emit(id,[&]{return queries.front();});
+                ++informative;
+            }
+            ++indexed;
+        });
+    });
+    if(graph.size()!=informative)throw std::runtime_error("Visual graph size mismatch");
+    const auto version=graph.data_version();
+    std::cout<<std::setprecision(17)<<"{\"kind\":\"header\",\"review_only\":true,\"mutation_authorized\":false,\"scope\":\"image_candidates\",\"exhaustive\":false}\n";
+    std::size_t queried{},queried_informative{};
+    visit([&](const media::MediaFile& file,const media::Fingerprint& source,const std::string& id,const auto& queries){
+        std::map<std::string,double> matches;
+        if(!queries.empty()){
+            ++queried_informative;
+            if(!graph.load(id))throw std::runtime_error("Visual graph member changed");
+            for(const auto& q:queries)for(const auto& hit:graph.search(q,33,64)){
+                // 127 signed hash components: cosine >= .62 corresponds to
+                // approximately 24 differing bits. Final Hamming and spatial
+                // verification remains in the original native review.
+                if(hit.content_sha256!=id&&hit.similarity>=(hashes?.62:.95))
+                    matches[hit.content_sha256]=std::max(matches[hit.content_sha256],hit.similarity);
+            }
+        }
+        std::cout<<"{\"kind\":\"image\",\"id\":";write_json_string(id);
+        std::cout<<",\"path\":";path_json(file.path);
+        std::cout<<",\"source_sha256\":";write_json_string(source.sha256);
+        std::cout<<",\"candidates\":[";
+        bool first=true;
+        for(const auto& [other,score]:matches){
+            if(!first)std::cout<<',';
+            first=false;
+            std::cout<<"{\"id\":";write_json_string(other);std::cout<<",\"cosine\":"<<score<<'}';
+        }
+        std::cout<<"]}\n";++queried;
+    });
+    if(indexed!=queried||informative!=queried_informative||graph.size()!=informative||graph.data_version()!=version)
+        throw std::runtime_error("Visual graph membership changed");
+    std::cout<<"{\"kind\":\"footer\",\"complete\":true,\"images\":"<<queried
+        <<",\"inserted\":"<<update.inserted<<",\"retained\":"<<update.retained<<",\"removed\":"<<update.removed<<"}\n";
+    return 0;
+}
 int stream_videos(const media::WorkspaceLayout& layout,const fs::path& library,
     media::CpuEmbeddingModel& model,const fs::path& worker,const media::ArtifactExpectation& artifact,
-    const media::RuntimeSettings& settings){
+    const media::RuntimeSettings& settings,bool visual=false){
     auto key=model.rgb_feature_key();key.preprocessing="stream-video-rgb32-v1";
+    if(visual)key={std::string(64,'0'),"stream-video-grid-v1",1+media::visual_dimensions};
     const auto scope=stable_digest(path_text(library)+":"+key.model_sha256+":"+key.preprocessing);
     media::PersistentGraphIndex graph(layout.cache/("stream-video-"+scope+".sqlite"),key,settings.database_pages);
     const media::WorkerLimits limits{256u*1024u*1024u,120000,media::WorkerIsolation::app_container};
@@ -216,7 +295,8 @@ int stream_videos(const media::WorkspaceLayout& layout,const fs::path& library,
         visit([&](const auto&,const auto&,const std::string& id,const auto& observation,const auto& selected){
             for(auto i:selected){
                 const auto& sample=observation.samples[i];
-                emit(anchor_id(id,sample),[&]{return media::normalize_feature(model.infer_rgb({32,32,sample.rgb_detail}));});
+                emit(anchor_id(id,sample),[&]{return visual?frame_vector(sample.frame.grid):
+                    media::normalize_feature(model.infer_rgb({32,32,sample.rgb_detail}));});
                 ++anchors;
             }
             ++indexed;
@@ -243,10 +323,17 @@ int stream_videos(const media::WorkspaceLayout& layout,const fs::path& library,
             std::cout<<"{\"id\":";write_json_string(aid);
             std::cout<<",\"candidates\":[";
             bool first_hit=true;
-            for(const auto& hit:graph.search(*values,65,128))if(hit.content_sha256!=aid&&hit.similarity>=.90){
+            std::map<std::string,double> matches;
+            const auto collect=[&](const std::vector<float>& q){
+                for(const auto& hit:graph.search(q,65,128))if(hit.content_sha256!=aid&&hit.similarity>=(visual?.95:.90))
+                    matches[hit.content_sha256]=std::max(matches[hit.content_sha256],hit.similarity);
+            };
+            collect(*values);
+            if(visual)collect(frame_vector(media::center_video_query(sample.frame.grid)));
+            for(const auto& [other,score]:matches){
                 if(!first_hit)std::cout<<',';
                 first_hit=false;
-                std::cout<<"{\"id\":";write_json_string(hit.content_sha256);std::cout<<",\"cosine\":"<<hit.similarity<<'}';
+                std::cout<<"{\"id\":";write_json_string(other);std::cout<<",\"cosine\":"<<score<<'}';
             }
             std::cout<<"]}";++queried_anchors;
         }
@@ -266,12 +353,13 @@ void require_identity(const Item& item){
 int wmain(int argc,wchar_t** argv){
     try{
         const bool streaming=argc==15&&std::wstring_view(argv[14])==L"--stream-images";
-        const bool streaming_video=argc==15&&std::wstring_view(argv[14])==L"--stream-videos";
+        const bool streaming_video=argc==15&&(std::wstring_view(argv[14])==L"--stream-videos"||std::wstring_view(argv[14])==L"--stream-video-grid");
+        const bool streaming_visual=argc==15&&(std::wstring_view(argv[14])==L"--stream-image-grid"||std::wstring_view(argv[14])==L"--stream-image-hash");
         const bool force_subset=(argc==16&&std::wstring_view(argv[14])==L"--verify-subset")||
             (argc==20&&std::wstring_view(argv[18])==L"--verify-subset");
         const bool subset=force_subset||(argc==16&&std::wstring_view(argv[14])==L"--subset")||
             (argc==20&&std::wstring_view(argv[18])==L"--subset");
-        if(argc!=14&&argc!=18&&!streaming&&!streaming_video&&!subset)throw std::invalid_argument("Usage: media_library_review <workspace> <library> <model> <model-bytes> <model-sha256> <dimensions> <threads> <image-worker> <image-bytes> <image-sha256> <video-worker> <video-bytes> <video-sha256> [second-model second-bytes second-sha256 second-dimensions] [--subset manifest | --verify-subset manifest | --stream-images | --stream-videos]");
+        if(argc!=14&&argc!=18&&!streaming&&!streaming_video&&!streaming_visual&&!subset)throw std::invalid_argument("Usage: media_library_review <workspace> <library> <model> <model-bytes> <model-sha256> <dimensions> <threads> <image-worker> <image-bytes> <image-sha256> <video-worker> <video-bytes> <video-sha256> [second-model second-bytes second-sha256 second-dimensions] [--subset manifest | --verify-subset manifest | --stream-images | --stream-videos]");
         const auto layout=media::open_workspace_layout(argv[1]);
         const auto library=media::checked_absolute_path(argv[2]);
         media::require_real_directory_chain(library);
@@ -288,7 +376,8 @@ int wmain(int argc,wchar_t** argv){
             media::ArtifactExpectation{number(argv[15]),fs::path(argv[16]).string()},number(argv[17]),number(argv[7]));
         const auto settings=media::load_workspace_settings(layout.root).value;
         if(streaming)return stream_images(layout,library,model,iw,ie,settings);
-        if(streaming_video)return stream_videos(layout,library,model,vw,ve,settings);
+        if(streaming_video)return stream_videos(layout,library,model,vw,ve,settings,std::wstring_view(argv[14])==L"--stream-video-grid");
+        if(streaming_visual)return stream_image_visual(layout,library,iw,ie,settings,std::wstring_view(argv[14])==L"--stream-image-hash");
         media::Inventory inventory;
         if(subset){
             const fs::path manifest=argv[argc-1];
