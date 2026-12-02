@@ -54,7 +54,6 @@ bool contains(const fs::path& parent,fs::path child){
 struct Item {
     media::MediaFile file;
     media::FileIdentity identity;
-    std::optional<media::ImageObservation> image;
     std::optional<media::EmbeddingObservation> embedding;
     std::optional<media::VideoObservation> video;
     std::string issue;
@@ -62,7 +61,7 @@ struct Item {
 struct Evidence {
     Pair pair;
     std::string kind;
-    double cnn{},visual{};
+    double cnn{},visual{},detail_luma{},detail_gradient{};
     unsigned left_region{},right_region{},rotation{};
     std::optional<media::VideoReview> video;
 };
@@ -116,7 +115,7 @@ int wmain(int argc,wchar_t** argv){
         for(const auto& f:inventory.files){
             const auto identity=media::FileReader(f.path).identity();
             if(identity.size!=f.size)throw std::runtime_error("Media size changed after scan");
-            path_ids.emplace(f.path,items.size());items.push_back({f,identity,{},{},{},{}});
+            path_ids.emplace(f.path,items.size());items.push_back({f,identity,{},{},{}});
         }
         const auto exact=media::find_exact_duplicates(inventory,settings.workers);
         if(!exact.complete())throw std::runtime_error("Exact verification incomplete");
@@ -138,9 +137,8 @@ int wmain(int argc,wchar_t** argv){
             require_identity(item);
             try{
                 if(item.file.kind==media::MediaKind::image){
-                    item.image=media::observe_image(layout.root,item.file.path,iw,ie,{},image_limits);
                     item.embedding=media::observe_embedding(model,layout.root,item.file.path,iw,ie,{},image_limits);
-                    if(item.image->source_sha256!=item.embedding->source_sha256||item.embedding->key!=model_key)
+                    if(item.embedding->key!=model_key)
                         throw std::runtime_error("Image/embedding evidence mismatch");
                     ++images;if(item.embedding->cache_hit)++cache_hits;
                 }else{
@@ -150,7 +148,7 @@ int wmain(int argc,wchar_t** argv){
                     frames+=item.video->samples.size();++videos;
                 }
             }catch(const std::bad_alloc&){throw;}
-            catch(const std::exception& e){item.image.reset();item.embedding.reset();item.video.reset();item.issue=e.what();++issues;}
+            catch(const std::exception& e){item.embedding.reset();item.video.reset();item.issue=e.what();++issues;}
             require_identity(item);
         }
         std::set<Pair> pairs;
@@ -174,16 +172,16 @@ int wmain(int argc,wchar_t** argv){
             for(const auto& p:pairs){
                 const auto& a=items[p.first];const auto& b=items[p.second];
                 const auto cnn=media::cosine_similarity(a.embedding->values,b.embedding->values);
-                const auto full=media::compare_images(a.image->signature,b.image->signature,false);
-                const auto any=media::compare_images(a.image->signature,b.image->signature,true);
+                const auto full=media::compare_images(a.embedding->spatial,b.embedding->spatial,false);
+                const auto any=media::compare_images(a.embedding->spatial,b.embedding->spatial,true);
+                const auto detail=media::compare_detail(a.embedding->detail,b.embedding->detail,full.quarter_turns);
                 std::string kind="semantic_candidate";
-                if(cnn>=cnn_review&&full.similarity>=visual_review&&
-                   media::review_detail::textured(a.image->signature.regions[0])&&
-                   media::review_detail::textured(b.image->signature.regions[0])){
+                if(cnn>=cnn_review&&full.similarity>=visual_review&&detail.informative&&
+                   detail.luma_similarity>=.94&&detail.gradient_cosine>=.90){
                     kind="image_full_candidate";edges.push_back({p.first,p.second,full.similarity});
                 }else if(any.similarity>=visual_review)kind="image_region_candidate";
                 const auto match=kind=="image_full_candidate"?full:any;
-                evidence.push_back({p,std::move(kind),cnn,match.similarity,match.left_region,match.right_region,match.quarter_turns,{}});
+                evidence.push_back({p,std::move(kind),cnn,match.similarity,detail.luma_similarity,detail.gradient_cosine,match.left_region,match.right_region,match.quarter_turns,{}});
             }
         }
         const auto image_pairs=pairs.size();pairs.clear();
@@ -233,7 +231,7 @@ int wmain(int argc,wchar_t** argv){
                 const bool full=review.segments.size()==1&&review.left_coverage>=.95&&review.right_coverage>=.95&&
                     review.segments.front().mode==media::VideoSpatialMode::full&&informative(*left)&&informative(*right);
                 if(full)edges.push_back({p.first,p.second,best});
-                evidence.push_back({p,full?"video_full_candidate":"video_segment_candidate",0,best,0,0,0,std::move(review)});
+                evidence.push_back({p,full?"video_full_candidate":"video_segment_candidate",0,best,0,0,0,0,0,std::move(review)});
             }
         }
         if(evidence.size()>max_pairs)throw std::runtime_error("Combined evidence budget exceeded");
@@ -271,7 +269,7 @@ int wmain(int argc,wchar_t** argv){
         for(const auto& e:evidence){
             if(!first)std::cout<<',';first=false;
             std::cout<<"{\"left\":"<<e.pair.first<<",\"right\":"<<e.pair.second<<",\"kind\":";quoted(e.kind);
-            std::cout<<",\"cnn\":"<<e.cnn<<",\"visual\":"<<e.visual<<",\"left_region\":"<<e.left_region
+            std::cout<<",\"cnn\":"<<e.cnn<<",\"visual\":"<<e.visual<<",\"detail_luma\":"<<e.detail_luma<<",\"detail_gradient\":"<<e.detail_gradient<<",\"left_region\":"<<e.left_region
                 <<",\"right_region\":"<<e.right_region<<",\"quarter_turns\":"<<e.rotation;
             if(e.video){
                 const auto& v=*e.video;
