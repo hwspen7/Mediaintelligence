@@ -4,6 +4,7 @@
 #include <QJsonObject>
 #include <QJsonArray>
 #include <QElapsedTimer>
+#include <QTemporaryDir>
 #include <QProcess>
 #include <QRegularExpression>
 #include <QDir>
@@ -499,6 +500,44 @@ public:
             });
         });
     }
+    bool self_test(){
+        QTemporaryDir temp;
+        if(!temp.isValid()||!QSqlDatabase::isDriverAvailable("QSQLITE"))return false;
+        database_=temp.filePath("fixture.sqlite");review_root_=temp.path();library_->setText(review_root_);page_offset_=0;
+        const auto connection=QUuid::createUuid().toString(QUuid::Id128);
+        bool built=false;
+        {
+            auto db=QSqlDatabase::addDatabase("QSQLITE",connection);db.setDatabaseName(database_);
+            if(db.open()){
+                QSqlQuery q(db);
+                built=q.exec("CREATE TABLE metadata(key TEXT,value TEXT)")&&
+                    q.exec("INSERT INTO metadata VALUES('status','complete')")&&
+                    q.exec("CREATE TABLE file(id INTEGER PRIMARY KEY,path TEXT,sha TEXT)")&&
+                    q.exec("CREATE TABLE grouped(category TEXT,representative INTEGER,member INTEGER)");
+                if(built){
+                    q.prepare("INSERT INTO metadata VALUES('library',?)");q.addBindValue(review_root_);built=q.exec();
+                    for(int i=1;built&&i<=202;++i){
+                        q.prepare("INSERT INTO file VALUES(?,?,?)");q.addBindValue(i);
+                        q.addBindValue(QString("%1.png").arg(i));q.addBindValue(QString(64,'a'));built=q.exec();
+                        if(built&&i>1){q.prepare("INSERT INTO grouped VALUES('exact',1,?)");q.addBindValue(i);built=q.exec();}
+                    }
+                }
+                db.close();
+            }
+        }
+        QSqlDatabase::removeDatabase(connection);
+        if(!built)return false;
+        load_groups();
+        if(groups_->topLevelItemCount()!=200||!next_->isEnabled()||previous_->isEnabled())return false;
+        next_->click();
+        if(groups_->topLevelItemCount()!=1||next_->isEnabled()||!previous_->isEnabled())return false;
+        previous_->click();
+        if(groups_->topLevelItemCount()!=200)return false;
+        const auto original=review_root_;review_root_=temp.filePath("missing");load_groups();
+        if(groups_->topLevelItemCount()!=0)return false;
+        review_root_=original;load_groups();invalidate_review();
+        return groups_->topLevelItemCount()==0&&!next_->isEnabled()&&!previous_->isEnabled();
+    }
 protected:
     void closeEvent(QCloseEvent* event)override{
         if(process_.state()!=QProcess::NotRunning){
@@ -510,6 +549,7 @@ protected:
 };
 int main(int argc,char** argv){
     QApplication app(argc,argv);Window window;window.show();
-    if(app.arguments().contains("--smoke"))QTimer::singleShot(0,&app,[&app]{app.quit();});
+    if(app.arguments().contains("--self-test"))QTimer::singleShot(0,&app,[&app,&window]{app.exit(window.self_test()?0:1);});
+    else if(app.arguments().contains("--smoke"))QTimer::singleShot(0,&app,[&app]{app.quit();});
     return app.exec();
 }
