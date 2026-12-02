@@ -9,6 +9,7 @@
 #include "media/video_review.hpp"
 #include "media/video_candidates.hpp"
 #include "media/video_detail_review.hpp"
+#include "media/long_video_review.hpp"
 #include "media/workspace_index.hpp"
 #include <charconv>
 #include <iomanip>
@@ -456,7 +457,7 @@ int wmain(int argc,wchar_t** argv){
                 }
             }
             video_cnn_added_pairs=pairs.size()-before_cnn;
-            std::size_t cells{};
+            std::size_t cells{},long_work{};
             for(const auto& p:pairs){
                 auto& a=items[p.first];auto& b=items[p.second];
                 std::optional<media::VideoObservation> short_a,short_b;
@@ -469,9 +470,19 @@ int wmain(int argc,wchar_t** argv){
                     left=&*short_a;right=&*short_b;
                 }
                 const auto n=left->samples.size()*right->samples.size();
-                if(n>262144||n>4000000u-cells)throw std::runtime_error("Video alignment budget exceeded");
-                cells+=n;
-                auto review=media::review_video(*left,*right);
+                std::optional<media::LongVideoReview> long_result;
+                media::VideoReview review;
+                if(n>262144){
+                    const auto work=16*right->samples.size()+8*std::min(left->samples.size(),right->samples.size());
+                    if(work>2000000u-long_work)throw std::runtime_error("Long video alignment work budget exceeded");
+                    long_work+=work;
+                    long_result=media::review_long_video(*left,*right);
+                    review=std::move(long_result->review);
+                }else{
+                    if(n>4000000u-cells)throw std::runtime_error("Video alignment budget exceeded");
+                    cells+=n;
+                    review=media::review_video(*left,*right);
+                }
                 if(review.segments.empty())continue;
                 double best{};
                 for(const auto& segment:review.segments)best=std::max(best,segment.mean_similarity);
@@ -490,7 +501,8 @@ int wmain(int argc,wchar_t** argv){
                 // Test the independent full-frame hypothesis even when an
                 // interior/crop hypothesis narrowly won the coarse score.
                 // This provides negative evidence without promoting a crop.
-                if(review.segments.size()==1){
+                if(long_result)fine=long_result->fine;
+                else if(review.segments.size()==1){
                     auto hypothesis=review;
                     hypothesis.segments.front().mode=media::VideoSpatialMode::full;
                     if(media::full_video_support(hypothesis,left->samples.size(),right->samples.size())&&
