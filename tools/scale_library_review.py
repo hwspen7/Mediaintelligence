@@ -6,6 +6,7 @@ The reference path schedules every block pair with native candidate filters.
 Neither is a measured million-media throughput result.
 """
 import argparse
+from contextlib import closing
 import hashlib
 import itertools
 import json
@@ -223,7 +224,7 @@ def main():
     # Reserve exclusively; never connect to an existing arbitrary DB.
     with a.output.open("xb"):
         pass
-    with sqlite3.connect(a.output) as db:
+    with closing(sqlite3.connect(a.output)) as db:
         db.execute("PRAGMA temp_store=FILE")
         db.execute("PRAGMA journal_mode=DELETE")
         db.execute("PRAGMA synchronous=FULL")
