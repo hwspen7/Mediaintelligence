@@ -147,6 +147,7 @@ def sparse_candidates(db, review, common, root, log, budget,edit_postings=200000
     for media,flag,args in channels:
         with log.open("ab") as error, subprocess.Popen([str(review),*map(str,args),flag],
                 stdout=subprocess.PIPE,stderr=error) as proc:
+            offset=error.tell()
             try:
                 header=footer=False
                 count=0
@@ -174,8 +175,15 @@ def sparse_candidates(db, review, common, root, log, budget,edit_postings=200000
                             for anchor in row["anchors"]:
                                 node(anchor["id"],record[0],anchor["candidates"])
                         count+=1
-                require(proc.wait()==0 and header and footer and count==db.execute(
-                    "SELECT count(*) FROM file WHERE media=?",(media,)).fetchone()[0],"Graph stream failed or incomplete")
+                code=proc.wait()
+                expected=db.execute("SELECT count(*) FROM file WHERE media=?",(media,)).fetchone()[0]
+                if not (code==0 and header and footer and count==expected):
+                    with log.open("rb") as diagnostic:
+                        diagnostic.seek(0,2)
+                        diagnostic.seek(max(offset,diagnostic.tell()-8192))
+                        tail=diagnostic.read(8192).decode("utf-8",errors="replace")
+                    raise ValueError(f"Graph stream {flag} failed: exit={code} (0x{code & 0xffffffff:08x}), "
+                        f"header={header}, footer={footer}, records={count}/{expected}; native stderr: {tail}")
                 db.execute("DROP TABLE seen_stream")
             finally:
                 if proc.poll() is None:

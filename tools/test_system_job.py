@@ -20,4 +20,17 @@ class JobTests(unittest.TestCase):
             b=run_job([sys.executable,"-c","import time;time.sleep(60)"],root/"timeout.log",2,512*1024**2,8)
             self.assertTrue(b["timed_out"])
             self.assertNotEqual(b["returncode"],0)
+    def test_quick_exits_and_real_orphan(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            for i in range(20):
+                r=run_job([sys.executable,"-c","pass"],root/f"quick-{i}.log",30,512*1024**2,8)
+                self.assertEqual(r["returncode"],0)
+                self.assertEqual(r["orphaned_processes"],0)
+            # Intentionally leave a live descendant; the bounded accounting
+            # grace must not allow it to pass.
+            code="import subprocess,sys; subprocess.Popen([sys.executable,'-c','import time; time.sleep(60)'])"
+            r=run_job([sys.executable,"-c",code],root/"orphan.log",30,512*1024**2,8)
+            self.assertGreater(r["orphaned_processes"],0)
+
 if __name__=="__main__":unittest.main()

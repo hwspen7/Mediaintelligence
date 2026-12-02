@@ -22,7 +22,13 @@ struct Workspace{
 int main(){
     try{
         Workspace workspace;
-        const auto path=workspace.path/"graph.sqlite";
+        auto directory=workspace.path;
+#ifdef _WIN32
+        // Exercise a graph and its sidecars beyond MAX_PATH, including reopen.
+        while(directory.native().size()<290)
+            directory=media::create_private_workspace(directory/"nested-graph-qualification-0123456789");
+#endif
+        const auto path=directory/"graph.sqlite";
         const media::FeatureKey key{std::string(64,'a'),"persisted-fixture",16};
         std::vector<media::FeatureRecord> records;
         std::mt19937 rng(20261201);

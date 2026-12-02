@@ -61,9 +61,20 @@ def run_job(command,log,timeout,memory_bytes=8*1024**3,process_limit=64):
             actual=Extended();account=Accounting()
             check(query(job,9,C.byref(actual),C.sizeof(actual),None))
             check(query(job,1,C.byref(account),C.sizeof(account),None))
+            initial_active=account.active_processes
+            # Process handles can signal before Job Object accounting settles.
+            # Require actual zero active processes; never classify survivors
+            # as success merely because they can be forcibly terminated.
+            cleanup_start=time.monotonic()
+            deadline=cleanup_start+1.0
+            while account.active_processes and time.monotonic()<deadline:
+                time.sleep(.01)
+                check(query(job,1,C.byref(account),C.sizeof(account),None))
             orphaned=account.active_processes
             if orphaned:check(terminate(job,125))
+            cleanup_seconds=time.monotonic()-cleanup_start
         return {"returncode":code,"timed_out":timed_out,"orphaned_processes":orphaned,
+            "initial_active_processes":initial_active,"cleanup_seconds":cleanup_seconds,
             "seconds":time.monotonic()-start,"peak_job_commit_bytes":int(actual.peak_job_memory),
             "peak_process_commit_bytes":int(actual.peak_process_memory),"memory_limit_bytes":memory_bytes,
             "process_limit":process_limit,"total_processes":account.total_processes,"log":str(log)}

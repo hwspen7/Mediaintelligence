@@ -43,6 +43,22 @@ std::string utf8(const fs::path& path) {
     const auto bytes = path.u8string();
     return std::string(reinterpret_cast<const char*>(bytes.data()), bytes.size());
 }
+// SQLite's default Windows VFS is limited to legacy path lengths.
+struct DatabaseFilename {
+    std::string name;
+    const char* vfs{};
+};
+DatabaseFilename database_filename(const fs::path& path) {
+#ifdef _WIN32
+    // Reserve room for SQLite's journal/WAL/SHM suffixes.
+    if(path.native().size()>=240){
+        if(!sqlite3_vfs_find("win32-longpath"))
+            throw std::runtime_error("SQLite long-path VFS unavailable");
+        return {utf8(fs::path(win32_file_path(path))),"win32-longpath"};
+    }
+#endif
+    return {utf8(path),nullptr};
+}
 std::string identity_key(const FileIdentity& id) {
     constexpr char hex[] = "0123456789abcdef";
     std::string key = std::to_string(id.volume) + ":";
@@ -62,7 +78,12 @@ bool digest_valid(const std::string& value) {
 }
 bool existing_regular(const fs::path& path) {
     std::error_code ec;
-    const auto status = fs::symlink_status(path, ec);
+#ifdef _WIN32
+    const fs::path os_path(win32_file_path(path));
+#else
+    const auto& os_path=path;
+#endif
+    const auto status = fs::symlink_status(os_path, ec);
     if (ec && ec != std::errc::no_such_file_or_directory)
         throw std::system_error(ec, "Inspect database path");
     if (status.type() == fs::file_type::not_found || ec == std::errc::no_such_file_or_directory)
@@ -70,11 +91,11 @@ bool existing_regular(const fs::path& path) {
     if (!fs::is_regular_file(status) || fs::is_symlink(status))
         throw std::runtime_error("Database path is not an ordinary file");
 #ifdef _WIN32
-    const auto attrs = GetFileAttributesW(path.c_str());
+    const auto attrs = GetFileAttributesW(os_path.c_str());
     if (attrs == INVALID_FILE_ATTRIBUTES || (attrs & FILE_ATTRIBUTE_REPARSE_POINT))
         throw std::runtime_error("Database path is a reparse point or inaccessible");
 #endif
-    if (fs::hard_link_count(path) != 1)
+    if (fs::hard_link_count(os_path) != 1)
         throw std::runtime_error("Database or sidecar is a hardlink alias");
     return true;
 }
@@ -100,7 +121,7 @@ void require_owned_header(const fs::path& path,DatabaseOpenPolicy policy) {
             HANDLE value;
             ~Handle(){if(value!=INVALID_HANDLE_VALUE)CloseHandle(value);}
         };
-        Handle file{CreateFileW(path.c_str(),GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE,
+        Handle file{CreateFileW(win32_file_path(path).c_str(),GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE,
             nullptr,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT,nullptr)};
         if(file.value==INVALID_HANDLE_VALUE)
             throw std::system_error(static_cast<int>(GetLastError()),std::system_category(),"Open shared database header");
@@ -266,9 +287,9 @@ FingerprintCache::FingerprintCache(const fs::path& input,DatabaseOpenPolicy poli
     const bool has_journal = existing_regular(journal);
     if (!exists && (has_wal || has_shm || has_journal))
         throw std::runtime_error("Unexpected database sidecar");
-    const auto filename = utf8(database);
-    const auto status = sqlite3_open_v2(filename.c_str(), &state_->db,
-        SQLITE_OPEN_READWRITE | SQLITE_OPEN_FULLMUTEX | (exists ? 0 : SQLITE_OPEN_CREATE), nullptr);
+    const auto filename = database_filename(database);
+    const auto status = sqlite3_open_v2(filename.name.c_str(), &state_->db,
+        SQLITE_OPEN_READWRITE | SQLITE_OPEN_FULLMUTEX | (exists ? 0 : SQLITE_OPEN_CREATE), filename.vfs);
     if (status != SQLITE_OK)
         throw std::runtime_error(state_->db ? sqlite3_errmsg(state_->db) : "Open cache failed");
     auto* db = state_->db;
@@ -1380,9 +1401,11 @@ PersistentGraphIndex::PersistentGraphIndex(const fs::path& input,const FeatureKe
         auto sidecar=path;sidecar+=suffix;
         if(existing_regular(sidecar)&&!exists)throw std::runtime_error("Unexpected graph sidecar");
     }
-    const auto name=utf8(path);
-    if(sqlite3_open_v2(name.c_str(),&state_->db,SQLITE_OPEN_READWRITE|SQLITE_OPEN_FULLMUTEX|
-        (exists?0:SQLITE_OPEN_CREATE),nullptr)!=SQLITE_OK)throw std::runtime_error("Open graph database failed");
+    const auto filename=database_filename(path);
+    const auto result=sqlite3_open_v2(filename.name.c_str(),&state_->db,SQLITE_OPEN_READWRITE|SQLITE_OPEN_FULLMUTEX|
+        (exists?0:SQLITE_OPEN_CREATE),filename.vfs);
+    if(result!=SQLITE_OK)throw DatabaseError(result,std::string("Open graph database: ")+
+        (state_->db?sqlite3_errmsg(state_->db):"no database handle"));
     auto* db=state_->db;
     check(db,sqlite3_busy_timeout(db,5000),"Set graph timeout");
     execute(db,"PRAGMA trusted_schema=OFF");
