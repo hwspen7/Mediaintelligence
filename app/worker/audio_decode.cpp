@@ -101,6 +101,10 @@ std::size_t decode_audio_samples(std::span<const std::byte> request,std::span<st
     media::wire_write(response,4,rate);media::wire_write(response,8,channels);
     media::wire_write(response,12,static_cast<std::uint32_t>(observation.input_frames));
     media::wire_write(response,16,static_cast<std::uint32_t>(observation.input_frames>>32));
+    media::wire_write(response,20,static_cast<std::uint32_t>(observation.clipped_samples));
+    media::wire_write(response,24,static_cast<std::uint32_t>(observation.clipped_samples>>32));
+    media::wire_write(response,28,static_cast<std::uint32_t>(std::lround(observation.rms*1000000)));
+    media::wire_write(response,32,static_cast<std::uint32_t>(std::lround(observation.peak_amplitude*1000000)));
     for(std::size_t i=0;i<observation.frames.size();++i){
         const auto& frame=observation.frames[i];
         auto out=response.subspan(media::audio_wire_header+i*media::audio_wire_frame,media::audio_wire_frame);
