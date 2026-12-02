@@ -60,6 +60,18 @@ jobs:
         run: |
           & build/native/Release/media_video_intelligence_tests.exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Select fixed NTFS workspace parent
+        shell: pwsh
+        run: |
+          $parent = @($env:RUNNER_TEMP, $env:LOCALAPPDATA, $env:USERPROFILE) |
+            Where-Object {
+              if ($_ -and (Test-Path -LiteralPath $_ -PathType Container)) {
+                $drive = [System.IO.DriveInfo]::new([System.IO.Path]::GetPathRoot($_))
+                $drive.DriveType -eq [System.IO.DriveType]::Fixed -and $drive.DriveFormat -eq "NTFS"
+              }
+            } | Select-Object -First 1
+          if (-not $parent) { throw "No existing fixed NTFS workspace parent available" }
+          "MEDIA_CI_WORKSPACE_PARENT=$parent" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
       - name: Verify two-pass video CLI under both policies
         shell: pwsh
         run: |
@@ -68,7 +80,7 @@ jobs:
           $sha = (Get-FileHash $worker.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
           $fixture = (Resolve-Path tests/fixtures/native-video/colors.mp4).Path
           $before = (Get-FileHash $fixture -Algorithm SHA256).Hash
-          $workspace = Join-Path $env:RUNNER_TEMP ("media-cli-" + [guid]::NewGuid())
+          $workspace = Join-Path $env:MEDIA_CI_WORKSPACE_PARENT ("media-cli-" + [guid]::NewGuid())
           & $cli workspace-init $workspace
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           foreach ($command in @("video-compare", "video-compare-appcontainer")) {
@@ -87,7 +99,7 @@ jobs:
           $worker = Get-Item build/native/Release/media_video_worker.exe
           $sha = (Get-FileHash $worker.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
           $fixture = (Resolve-Path tests/fixtures/native-video/colors.mp4).Path
-          $workspace = Join-Path $env:RUNNER_TEMP ("media-review-" + [guid]::NewGuid())
+          $workspace = Join-Path $env:MEDIA_CI_WORKSPACE_PARENT ("media-review-" + [guid]::NewGuid())
           & $cli workspace-init $workspace
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           foreach ($command in @("video-review", "video-review-appcontainer")) {
