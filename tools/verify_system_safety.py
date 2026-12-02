@@ -24,7 +24,6 @@ import traceback
 import wave
 from system_job import run_job
 from release_package import REQUIRED,install,activate,digest,require
-from qualification_dependencies import inspect_dependencies
 
 def sparse_mp4(source,target,free_bytes):
     import msvcrt
@@ -151,8 +150,14 @@ def main():
         require(all(x.is_file() for x in binaries),"Missing native binaries")
         report["commit"]=subprocess.check_output(["git","-C",str(a.repo),"rev-parse","HEAD"],text=True).strip()
         report["binary_sha256"]={x.name:digest(x) for x in binaries}
-        report["dependencies"]=inspect_dependencies()
-        require(report["dependencies"]["passed"],"Qualification dependency preflight failed: "+json.dumps(report["dependencies"]["errors"]))
+        # Import heavy reference libraries in a short-lived process so
+        # PyTorch and its allocator do not persist in the test orchestrator.
+        preflight=subprocess.run([sys.executable,str(a.repo/"tools/qualification_dependencies.py")],
+            capture_output=True,text=True,encoding="utf-8",errors="replace",timeout=180)
+        report["dependencies"]=json.loads(preflight.stdout)
+        if preflight.stderr:report["dependencies"]["stderr"]=preflight.stderr[-4000:]
+        require(preflight.returncode==0 and report["dependencies"]["passed"],
+            "Qualification dependency preflight failed: "+json.dumps(report["dependencies"]["errors"]))
         return report["binary_sha256"]
     check("setup",setup)
     if not report["cases"]["setup"]["passed"]:
