@@ -6,6 +6,7 @@
 #include "media/image_intelligence.hpp"
 #include "media/video_intelligence.hpp"
 #include "media/video_review.hpp"
+#include "media/long_video_review.hpp"
 #include <iomanip>
 #include <charconv>
 #include <iostream>
@@ -80,6 +81,22 @@ int run(const std::vector<fs::path>& args) {
         std::cout<<"]}\n";
         return 0;
     }
+    if(args.size()==6&&(args[0]=="video-paged-summary"||args[0]=="video-paged-summary-appcontainer")){
+        const auto layout=media::open_workspace_layout(args[1]);
+        const media::ArtifactExpectation expected{unsigned_value(args[3]),args[4].string()};
+        media::WorkerLimits limits{256*1024*1024,120000};
+        if(args[0]=="video-paged-summary-appcontainer")limits.isolation=media::WorkerIsolation::app_container;
+        const auto result=media::observe_video_paged(args[2],expected,layout.temporary,args[5],1000,32768,limits);
+        std::cout<<"{\"samples\":"<<result.samples.size()<<",\"first_ms\":"<<result.samples.front().frame.milliseconds
+            <<",\"last_ms\":"<<result.samples.back().frame.milliseconds<<",\"pages\":[";
+        bool first=true;
+        for(std::size_t i=0;i<result.samples.size();i+=media::video_sample_limit){
+            if(!first)std::cout<<',';
+            first=false;
+            std::cout<<result.samples[i].frame.milliseconds;
+        }
+        std::cout<<"]}\n";return 0;
+    }
     if(args.size()==6&&(args[0]=="video-inspect"||args[0]=="video-inspect-appcontainer")){
         const auto layout=media::open_workspace_layout(args[1]);
         const media::ArtifactExpectation expected{unsigned_value(args[3]),args[4].string()};
@@ -114,8 +131,8 @@ int run(const std::vector<fs::path>& args) {
         const media::ArtifactExpectation expected{unsigned_value(args[3]),args[4].string()};
         media::WorkerLimits limits{256*1024*1024,120000};
         if(args[0]=="video-review-appcontainer")limits.isolation=media::WorkerIsolation::app_container;
-        auto a=media::observe_video(args[2],expected,layout.temporary,args[5],1000,limits);
-        auto b=media::observe_video(args[2],expected,layout.temporary,args[6],1000,limits);
+        auto a=media::observe_video_paged(args[2],expected,layout.temporary,args[5],1000,32768,limits);
+        auto b=media::observe_video_paged(args[2],expected,layout.temporary,args[6],1000,32768,limits);
         if(a.samples.size()<3||b.samples.size()<3){
             const auto dense_a=media::observe_video(args[2],expected,layout.temporary,args[5],250,limits);
             const auto dense_b=media::observe_video(args[2],expected,layout.temporary,args[6],250,limits);
@@ -123,7 +140,8 @@ int run(const std::vector<fs::path>& args) {
                 throw std::runtime_error("Video identity changed during short review");
             a=dense_a;b=dense_b;
         }
-        const auto result=media::review_video(a,b);
+        const auto result=a.samples.size()*b.samples.size()>262144?
+            media::review_long_video(a,b).review:media::review_video(a,b);
         std::cout<<std::setprecision(17)<<"{\"period_ms\":"<<result.period_ms
             <<",\"left_samples\":"<<a.samples.size()<<",\"right_samples\":"<<b.samples.size()
             <<",\"left_coverage\":"<<result.left_coverage<<",\"right_coverage\":"<<result.right_coverage
@@ -298,6 +316,8 @@ int run(const std::vector<fs::path>& args) {
     std::cerr << "Usage:\n  media_cli scan <directory>\n"
               << "  media_cli image-compare <workspace> <worker> <worker-bytes> <worker-sha256> <left> <right>\n"
               << "  media_cli image-compare-appcontainer <workspace> <worker> <worker-bytes> <worker-sha256> <left> <right>\n"
+              << "  media_cli video-paged-summary <workspace> <worker> <worker-bytes> <worker-sha256> <source>\n"
+              << "  media_cli video-paged-summary-appcontainer <workspace> <worker> <worker-bytes> <worker-sha256> <source>\n"
               << "  media_cli video-inspect <workspace> <worker> <worker-bytes> <worker-sha256> <source>\n"
               << "  media_cli video-inspect-appcontainer <workspace> <worker> <worker-bytes> <worker-sha256> <source>\n"
               << "  media_cli video-review <workspace> <worker> <worker-bytes> <worker-sha256> <left> <right>\n"
