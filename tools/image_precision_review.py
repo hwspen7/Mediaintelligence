@@ -84,7 +84,7 @@ def geometry(p,q,shape_a,shape_b):
     return H,inliers,{"matches":int(len(p)),"inliers":int(inliers.sum()),"source_area":ca,"target_area":cb,
         "symmetric_rms_px":float(np.sqrt(np.mean(error[inliers]**2)))}
 
-def pixel_support(a,b,H):
+def pixel_support(a,b,H,region=None):
     """Independent photometric evidence on warped overlap, excluding flat areas."""
     ga,gb=gray(a),gray(b);h,w=gb.shape
     scale=min(1.,1024/max(h,w));size=(max(1,round(w*scale)),max(1,round(h*scale)))
@@ -92,6 +92,10 @@ def pixel_support(a,b,H):
     left=cv2.warpPerspective(ga,M,size).astype(np.float32)
     right=cv2.resize(gb,size,interpolation=cv2.INTER_AREA).astype(np.float32)
     valid=cv2.warpPerspective(np.ones(ga.shape,np.uint8),M,size,flags=cv2.INTER_NEAREST)>0
+    if region is not None:
+        support=np.zeros((size[1],size[0]),np.uint8)
+        hull=cv2.convexHull(np.rint(region*np.array([size[0]/w,size[1]/h])).astype(np.int32))
+        cv2.fillConvexPoly(support,hull,1);valid &= support>0
     valid=cv2.erode(valid.astype(np.uint8),np.ones((9,9),np.uint8))>0
     if valid.sum()<500:return {"supported":False,"tiles":0}
     def grad(v):
@@ -109,6 +113,36 @@ def pixel_support(a,b,H):
         "tiles":len(scores),"good_tiles":good,"median_gradient_correlation":float(np.median(scores)) if scores else None,
         "overlap_fraction":float(valid.mean())}
 
+def dense_registration(a,b,H):
+    """Bounded bidirectional optical-flow evidence after global registration."""
+    ga,gb=gray(a),gray(b);h,w=gb.shape
+    scale=min(1.,768/max(h,w));size=(max(1,round(w*scale)),max(1,round(h*scale)))
+    S=np.diag([size[0]/w,size[1]/h,1.]);M=S@H
+    left=cv2.warpPerspective(ga,M,size);right=cv2.resize(gb,size,interpolation=cv2.INTER_AREA)
+    mask=cv2.warpPerspective(np.ones(ga.shape,np.uint8),M,size,flags=cv2.INTER_NEAREST)
+    mask=cv2.erode(mask,np.ones((17,17),np.uint8))>0
+    def flow(x,y):return cv2.calcOpticalFlowFarneback(x,y,None,.5,4,21,4,7,1.5,0)
+    f,g=flow(left,right),flow(right,left)
+    xx,yy=np.meshgrid(np.arange(size[0],dtype=np.float32),np.arange(size[1],dtype=np.float32))
+    rx,ry=xx+f[:,:,0],yy+f[:,:,1]
+    rev=cv2.remap(g,rx,ry,cv2.INTER_LINEAR,borderMode=cv2.BORDER_CONSTANT)
+    displaced=cv2.remap(right,rx,ry,cv2.INTER_LINEAR)
+    mag=np.linalg.norm(f,axis=2);fb=np.linalg.norm(f+rev,axis=2)
+    texture=cv2.cornerMinEigenVal(left,5)>1e-5
+    valid=mask&texture&(rx>=1)&(ry>=1)&(rx<size[0]-2)&(ry<size[1]-2)
+    dx=np.gradient(f[:,:,0],axis=1);dy=np.gradient(f[:,:,1],axis=0)
+    det=(1+dx)*(1+dy)-np.gradient(f[:,:,0],axis=0)*np.gradient(f[:,:,1],axis=1)
+    reliable=valid&(fb<=1.5)&(mag<=24)&(det>.4)&(det<2.5)
+    n=int(valid.sum());k=int(reliable.sum())
+    if not n or not k:return {"supported":False,"valid_pixels":n,"reliable_pixels":k}
+    before=np.abs(left.astype(float)-right)[reliable]
+    after=np.abs(left.astype(float)-displaced)[reliable]
+    return {"supported":k>=500 and k/n>=.65 and float(after.mean())<=float(before.mean())+.2,
+        "valid_pixels":n,"reliable_pixels":k,"reliable_fraction":k/n,
+        "before_mae":float(before.mean()),"after_mae":float(after.mean()),
+        "median_displacement_px":float(np.median(mag[reliable])),
+        "analysis_scale":scale,"independent_duplicate_proof":False}
+
 def compare(a,b):
     p,d=features(a);q,e=features(b);pairs=mutual(d,e)
     remaining=pairs.copy();regions=[]
@@ -116,8 +150,9 @@ def compare(a,b):
         if len(remaining)<12:break
         model=geometry(p[remaining[:,0]],q[remaining[:,1]],a.shape,b.shape)
         if model is None:break
-        H,inliers,ev=model;support=pixel_support(a,b,H)
+        H,inliers,ev=model;support=pixel_support(a,b,H,q[remaining[inliers,1]])
         ev.update(matrix=H.tolist(),pixel_support=support,verified=bool(support["supported"] and ev["inliers"]>=12))
+        if ev["verified"]:ev["dense_registration"]=dense_registration(a,b,H)
         regions.append(ev);remaining=remaining[~inliers]
     verified=[v for v in regions if v["verified"]]
     return {"source_features":len(p),"target_features":len(q),"mutual_matches":len(pairs),"regions":regions,
