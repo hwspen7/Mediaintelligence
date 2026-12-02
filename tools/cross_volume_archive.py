@@ -47,13 +47,14 @@ def main():
     plan=sub.add_parser("plan")
     for name in ("workspace","source","destination","quarantine","output"):
         plan.add_argument("--"+name,type=Path,required=True)
-    for command in ("copy","relocate-preview","relocate"):
+    for command in ("copy","relocate-preview","relocate","status"):
         s=sub.add_parser(command)
         s.add_argument("--plan",type=Path,required=True)
         s.add_argument("--plan-sha256",required=True)
         if command!="relocate-preview":
             s.add_argument("--anchor-count",type=int,required=True)
             s.add_argument("--anchor-tip",required=True)
+        if command in ("copy","relocate"):
             s.add_argument("--receipt",type=Path,required=True)
         if command=="relocate":
             s.add_argument("--approval-sha256",required=True)
@@ -68,7 +69,8 @@ def main():
                 src.stat().st_dev!=dest.parent.stat().st_dev and src.stat().st_dev==quarantine.stat().st_dev,
                 "Require a different destination volume and source-volume quarantine")
         require(not src.is_relative_to(quarantine) and not src.is_relative_to(ws) and
-                not dest.is_relative_to(ws),"Overlapping source or target")
+                not dest.is_relative_to(ws) and not ws.is_relative_to(quarantine) and not quarantine.is_relative_to(ws),
+                "Overlapping source or target")
         copy_id,move_id=secrets.token_hex(16),secrets.token_hex(16)
         pre=native(a.archive,["copy-preview",ws,src,dest,copy_id])
         require(pre["source_sha256"]==sha(src) and pre["mutation_authorized"] is False,"Invalid copy preview")
@@ -80,6 +82,21 @@ def main():
         return
     data=load_plan(a.plan,a.plan_sha256)
     src=Path(data["source"]);dest=Path(data["destination"]);ws=Path(data["workspace"]);quarantine=Path(data["quarantine"])
+    if a.command=="status":
+        anchor=anchored(a)
+        archived=quarantine/(data["move_id"]+src.suffix)
+        def state(path):
+            if not path.exists():
+                return "absent"
+            if not path.is_file() or path.is_symlink():
+                return "unexpected"
+            return "matching" if sha(path)==data["source_sha256"] else "changed"
+        status={"source":state(src),"destination":state(dest),"quarantine":state(archived),
+                "copy":native(a.archive,["operation-status",ws,data["copy_id"],*anchor]),
+                "relocate":native(a.archive,["operation-status",ws,data["move_id"],*anchor]),
+                "mutation_authorized":False}
+        print(json.dumps(status))
+        return
     require(src.is_file() and sha(src)==data["source_sha256"],"Original content changed or already relocated")
     if a.command=="copy":
         require(not a.receipt.exists() and not dest.exists(),"Copy evidence or destination already exists; reconcile")
