@@ -27,8 +27,8 @@ def coefficient_evidence(y,qt):
         q2=int(qt[u,v]);hypotheses=[]
         for q1 in range(q2+1,min(255,8*q2)+1):
             k=np.arange(1,int(65*q2/q1)+2)
-            # Include both nearest-integer tie conventions and tolerate
-            # +/- one dequantized DCT unit for integer codec differences.
+            # Include both nearest-integer tie conventions. Codec rounding
+            # and nonaligned re-encoding can violate this idealized model.
             v0=k*q1/q2
             allowed=set(np.floor(v0+.5).astype(int))|set(np.ceil(v0-.5).astype(int))
             possible=np.asarray([i in allowed for i in range(1,65)])

@@ -57,8 +57,77 @@ single forensic score cannot decide a winner. No automatic deletion.
 
 Python 3.12 with requirements-image-engineering.txt.
 Run tools/verify_image_precision.py --repo ... --scratch ... --output ...
-Nine focused cases. Previously added restoration tests remain in CI for
+Sixteen focused engineering cases. Previously added restoration tests remain in CI for
 regression but are excluded from the focused product qualification.
 New Python paths require an explicitly trusted corpus. Original native
 sandbox remains authoritative for unknown images. No model downloads,
 untrusted model execution, archive/delete authorization or release claim.
+
+
+## Spatial evidence maps and focused additional algorithms
+
+Run image_evidence_maps.py --source PATH --source-sha256 HASH
+--output NEW_DIRECTORY --trusted-images. Optional --reference and
+--reference-sha256 compare a second image; each verified geometric
+hypothesis is exported separately, bounded by its inlier polygon. Exact
+decoded identity gets a full-frame hypothesis even without texture.
+Optional --model/--model-sha256 and --manifest/--manifest-sha256 use the
+existing four-class classifier. Optional --binary-model uses a specific
+published binary classifier with the pinned file SHA256 in
+image_binary_forensics.py. The upstream model card is
+https://huggingface.co/TensorFold/detectra-v1 ; weights not shipped.
+Its published preprocessing (short edge 440, center crop 384,
+ImageNet normalize) is implemented. Actual pretrained inference on the
+project's CPU runtime has not yet been qualified. Binary detection does
+not distinguish editing, upscaling, or human art vs camera capture.
+
+Every overlay has its corresponding numeric NPZ values/valid grid and
+native-coordinate edge arrays. Fixed scales across images; gray means
+unsupported. Forensic patch scores do not establish pixel-level AI edit
+localization. image_localization.py accepts a separately approved ONNX
+mask-logits model ([1,3,T,T] -> [1,1,T,T]) with manifest schema=1,
+kind=manipulation_mask_logits, tile, mean, std, optional overlap.
+Overlapping tiles produce full-resolution sigmoid score maps, evaluated
+with independent masks using IoU/Dice/false-positive-area. Actual trained
+mask weights and independent annotations are still required.
+
+image_compression_forensics.py uses optional jpeglib (read_dct and
+get_component_qt) to measure exact stored luminance JPEG coefficients and
+coarse-to-fine aligned quantization compatibility. Does not determine
+exact compression count or unaligned/fine-to-coarse history. The
+coefficient fixture is engineering evidence, not a JPEG-history corpus.
+
+image_provenance.py uses optional c2pa-python with an explicit local
+certificate bundle, hash-bound input, certificate/timestamp trust enabled,
+remote manifest and OCSP fetching disabled. Only SDK Trusted state with
+an active manifest qualifies as trusted under the chosen local bundle;
+even trusted claims are not automatically true. SDK integration with real
+signed/tampered fixtures is pending. Upstream:
+https://github.com/contentauth/c2pa-python/blob/main/docs/context-settings.md
+
+image_color_precision.py now accepts actual registered, untagged RGB16 PNG
+files with separately declared transfer and gamut. Conflicting color
+metadata is refused, not silently ignored. Encoded HDR metadata, TIFF/RAW,
+HLG and physical display validation remain pending.
+
+image_version_review.py adds tested exact transform compatibility edges.
+These are not chronological source relationships; no inferred date or
+original-version proof. Qt Image heatmaps invokes the trusted Python path
+and displays digest-checked overlays by layer. Qt build/interactions and
+dense-localization viewer integration remain pending.
+
+verify_image_production.py --root CORPUS --manifest JSON
+--manifest-sha256 HASH --output NEW_JSON --trusted-corpus runs actual
+matching, learned matching, dense localization, binary AI, deep quality,
+keeper selection and million-index evaluation. Manifest schema=1,
+provenance and stages. Each stage declares provenance,
+independent_evidence_attested=true, rows and applicable model/manifest
+paths with digests. Asset entries are {path,sha256} relative to corpus.
+See stage functions for label schema and thresholds. Additional separate
+qualification is mandatory for four-class origin, AI upscale, compression
+history, encoded HDR/display, signed provenance and sandbox stress.
+Real corpus and pretrained weights are not supplied. The million-index
+stage requires actual one-million-file inventory, >=500k distinct feature
+records and independent pair precision/recall; current regional posting
+budget and rare-key retrieval have not been proven to scale to this target.
+No release authorization follows from engineering fixture success.

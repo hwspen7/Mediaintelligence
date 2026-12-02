@@ -8,6 +8,7 @@ import tempfile
 import time
 import traceback
 import numpy as np
+from PIL import Image
 from image_precision_review import read_image,compare
 from quality_reference_review import digest,require
 
@@ -21,7 +22,8 @@ def main():
     report={"commit":subprocess.check_output(["git","-C",str(a.repo),"rev-parse","HEAD"],text=True).strip(),
         "scope":"image_precision_quality_engineering","cases":{},"fixture_directory":str(base),
         "real_gates":{k:"not_supplied" for k in ("matching_corpus","learned_local_features","ai_origin_model_and_corpus",
-            "subjective_quality","high_bit_depth_color","large_library_precision","version_selection_corpus","verified_provenance")},"release_passed":False}
+            "subjective_quality","high_bit_depth_color","large_library_precision","version_selection_corpus","verified_provenance",
+            "localization_masks","binary_ai_generalization","ai_upscale","compression_history","sandbox_stress","desktop_interaction")},"release_passed":False}
     def save():
         temp=a.output.with_suffix(".tmp")
         temp.write_text(json.dumps(report,indent=2,allow_nan=False),encoding="utf-8");temp.replace(a.output)
@@ -43,7 +45,13 @@ def main():
         ("05_version_selection_and_abstention","test_image_version_review.py"),
         ("06_forensic_calibration","test_image_forensic_calibration.py"),
         ("07_high_depth_color_metrics","test_image_color_precision.py"),
-        ("08_learned_keypoint_runtime","test_image_learned_matching.py")):
+        ("08_learned_keypoint_runtime","test_image_learned_matching.py"),
+        ("10_spatial_heatmap_numeric_masks","test_image_evidence_maps.py"),
+        ("11_provenance_state_policy","test_image_provenance.py"),
+        ("12_binary_ai_runtime","test_image_binary_forensics.py"),
+        ("13_jpeg_quantization_hypotheses","test_image_compression_forensics.py"),
+        ("14_dense_localization_onnx","test_image_localization.py"),
+        ("15_independent_production_metrics","test_image_production.py")):
         check(name,lambda script=script:run([sys.executable,a.repo/"tools"/script,"-v"]))
     def crop():
         from test_image_precision_review import texture
@@ -51,7 +59,26 @@ def main():
         require(ev["verified_containment"] and not ev["whole_image_equivalence_proven"],"Crop evidence")
         return ev
     check("09_small_crop_precision_evidence",crop)
-    report["passed"]=len(report["cases"])==9 and all(x["passed"] for x in report["cases"].values());save()
+    def heatmap_roundtrip():
+        x=np.random.default_rng(36).integers(20,230,(256,256,3),dtype=np.uint8)
+        path=base/"source.png";Image.fromarray(x).save(path);sha=digest(path)
+        out=base/"evidence"
+        run([sys.executable,a.repo/"tools/image_evidence_maps.py","--source",path,"--source-sha256",sha,
+            "--reference",path,"--reference-sha256",sha,"--output",out,"--trusted-images"])
+        e=json.loads((out/"evidence.json").read_text(encoding="utf-8"))
+        require(e["complete"] and e["source_sha256"]==sha and e["reference_sha256"]==sha and
+            e["registration"]["identical_decoded_pixels"] and digest(path)==sha,"Heatmap source identity")
+        layers=list(e["quality"].values())+list(e["registered"][0].values())
+        for v in layers:
+            require(digest(out/v["numeric"])==v["numeric_sha256"] and digest(out/v["overlay"])==v["overlay_sha256"],"Heatmap output identity")
+            with np.load(out/v["numeric"],allow_pickle=False) as n:
+                require(n["values"].shape==n["valid"].shape and np.isfinite(n["values"]).all() and
+                    n["valid"].dtype==np.bool_ and n["y_edges"][-1]==256 and n["x_edges"][-1]==256,"Heatmap numeric geometry")
+        with np.load(out/e["registered"][0]["difference"]["numeric"],allow_pickle=False) as n:
+            require(n["valid"].all() and np.max(n["values"])==0,"Exact image difference")
+        return {"layers":len(layers),"output":str(out),"source_sha256":sha,"source_unchanged":True}
+    check("16_encoded_heatmap_roundtrip",heatmap_roundtrip)
+    report["passed"]=len(report["cases"])==16 and all(x["passed"] for x in report["cases"].values());save()
     print(json.dumps({"passed":report["passed"],"release_passed":False,"report":str(a.output)}))
     if not report["passed"]:raise SystemExit(1)
 if __name__=="__main__":main()

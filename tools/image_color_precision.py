@@ -105,7 +105,7 @@ def read_png16(path,encoding):
             f.seek(n+4,1)
             if kind==b"IEND":ended=True;break
         require(ended and f.tell()==end,"Incomplete PNG")
-    x=cv2.imread(str(path),cv2.IMREAD_UNCHANGED)
+    x=cv2.imdecode(np.fromfile(path,dtype=np.uint8),cv2.IMREAD_UNCHANGED)
     require(x is not None and x.dtype==np.uint16 and x.shape==(h,w,3),"Decoder did not preserve RGB16")
     require(digest(path)==identity,"PNG changed")
     return np.ascontiguousarray(x[:,:,::-1])
