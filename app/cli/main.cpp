@@ -429,31 +429,40 @@ int run(const std::vector<fs::path>& args) {
         }
         std::cout<<"]}\n";return 0;
     }
-    if(args.size()==7&&(args[0]=="video-review"||args[0]=="video-review-appcontainer"||args[0]=="video-variable-review-appcontainer"||args[0]=="video-review-with-audio-appcontainer")){
+    if((args.size()==7&&(args[0]=="video-review"||args[0]=="video-review-appcontainer"||args[0]=="video-variable-review-appcontainer"||args[0]=="video-review-with-audio-appcontainer"))||
+       (args.size()==9&&args[0]=="video-cross-rate-review-appcontainer")){
         const auto layout=media::open_workspace_layout(args[1]);
         const media::ArtifactExpectation expected{unsigned_value(args[3]),args[4].string()};
         media::WorkerLimits limits{256*1024*1024,120000};
         if(args[0]!="video-review")limits.isolation=media::WorkerIsolation::app_container;
-        auto a=media::observe_video_paged(args[2],expected,layout.temporary,args[5],1000,32768,limits);
-        auto b=media::observe_video_paged(args[2],expected,layout.temporary,args[6],1000,32768,limits);
-        if(a.samples.size()<3||b.samples.size()<3){
-            const auto dense_a=media::observe_video(args[2],expected,layout.temporary,args[5],250,limits);
-            const auto dense_b=media::observe_video(args[2],expected,layout.temporary,args[6],250,limits);
+        const bool cross_rate=args[0]=="video-cross-rate-review-appcontainer";
+        const auto period=[&](std::size_t index){
+            const auto value=unsigned_value(args[index]);
+            if(value>5000||!media::video_period_supported(static_cast<unsigned>(value)))
+                throw std::invalid_argument("Unsupported cross-rate sample period");
+            return static_cast<unsigned>(value);
+        };
+        auto a=media::observe_video_paged(args[2],expected,layout.temporary,args[5],cross_rate?period(7):1000,32768,limits);
+        auto b=media::observe_video_paged(args[2],expected,layout.temporary,args[6],cross_rate?period(8):1000,32768,limits);
+        if(!cross_rate&&(a.samples.size()<3||b.samples.size()<3)){
+            const auto dense_a=media::observe_video_paged(args[2],expected,layout.temporary,args[5],250,32768,limits);
+            const auto dense_b=media::observe_video_paged(args[2],expected,layout.temporary,args[6],250,32768,limits);
             if(a.identity!=dense_a.identity||b.identity!=dense_b.identity)
                 throw std::runtime_error("Video identity changed during short review");
             a=dense_a;b=dense_b;
         }
-        const bool variable_only=args[0]=="video-variable-review-appcontainer";
+        const bool variable_only=cross_rate||args[0]=="video-variable-review-appcontainer";
         media::VideoReview result;
         if(!variable_only)result=a.samples.size()*b.samples.size()>262144?
             media::review_long_video(a,b).review:media::review_video(a,b);
-        std::size_t variable_cells{};bool variable_attempted=false,variable_budget_exhausted=false;
+        std::size_t variable_cells{},variable_alignment_work{};bool variable_attempted=false,variable_budget_exhausted=false;
         std::size_t previous_matches{};for(const auto& segment:result.segments)previous_matches+=segment.matched;
-        if(variable_only||static_cast<double>(previous_matches)<.90*static_cast<double>(std::min(a.samples.size(),b.samples.size()))){
-            auto variable=media::review_variable_speed(a,b);
+        if(variable_only||result.segments.size()>=4||static_cast<double>(previous_matches)<.90*static_cast<double>(std::min(a.samples.size(),b.samples.size()))){
+            auto variable=media::review_variable_speed(a,b,cross_rate?1048576u:262144u);
                     std::size_t variable_matches{};
                     for(const auto& segment:variable.review.segments)variable_matches+=segment.matched;
-            variable_cells=variable.checked_cells;variable_attempted=variable.attempted;variable_budget_exhausted=variable.band_limited;
+            variable_cells=variable.checked_cells;variable_alignment_work=variable.alignment_work;
+            variable_attempted=variable.attempted;variable_budget_exhausted=variable.band_limited;
             if(variable_only||(!variable.review.segments.empty()&&variable_matches>previous_matches))
                 result=std::move(variable.review);
         }
@@ -477,14 +486,17 @@ int run(const std::vector<fs::path>& args) {
             first=false;
             std::cout<<"{\"left_start_ms\":"<<s.left_first*result.period_ms
                 <<",\"left_end_ms\":"<<s.left_last*result.period_ms
-                <<",\"right_start_ms\":"<<s.right_first*result.period_ms
-                <<",\"right_end_ms\":"<<s.right_last*result.period_ms
+                <<",\"right_start_ms\":"<<s.right_first*result.right_period()
+                <<",\"right_end_ms\":"<<s.right_last*result.right_period()
                 <<",\"matched\":"<<s.matched<<",\"mean_similarity\":"<<s.mean_similarity
                 <<",\"speed_ratio\":"<<s.speed_ratio<<",\"spatial_mode\":"<<static_cast<unsigned>(s.mode)<<'}';
         }
         std::cout<<"]";
         if(variable_only||variable_attempted)std::cout<<",\"variable_attempted\":"<<(variable_attempted?"true":"false")
-            <<",\"variable_budget_exhausted\":"<<(variable_budget_exhausted?"true":"false")<<",\"variable_cells\":"<<variable_cells;
+            <<",\"variable_budget_exhausted\":"<<(variable_budget_exhausted?"true":"false")<<",\"variable_cells\":"<<variable_cells
+            <<",\"variable_alignment_work\":"<<variable_alignment_work<<",\"variable_max_step\":"<<media::variable_max_step;
+        if(result.right_period_ms)std::cout<<",\"left_period_ms\":"<<result.period_ms<<",\"right_period_ms\":"<<result.right_period()
+            <<",\"left_verified_coverage\":"<<result.left_verified_coverage<<",\"right_verified_coverage\":"<<result.right_verified_coverage;
         if(args[0]=="video-review-with-audio-appcontainer"){
             std::cout<<",\"audio_status\":";json_string(audio_status);
             if(audio_support)std::cout<<",\"audio_support\":{\"verified\":"<<(audio_support->verified?"true":"false")
