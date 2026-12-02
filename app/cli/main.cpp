@@ -222,7 +222,7 @@ int run(const std::vector<fs::path>& args) {
                 std::cout<<std::lround(sample.frame.grid.values[k]*255.0f);
             }
             if(!sample.has_detail)throw std::runtime_error("Missing video detail evidence");
-            std::cout<<"],\"luma32\":[";
+            std::cout<<"],\"color_profile\":"<<sample.color_profile<<",\"luma32\":[";
             for(unsigned k=0;k<media::detail_side*media::detail_side;++k){
                 if(k)std::cout<<',';
                 std::cout<<std::lround(sample.detail.luma[k]*255.0f);
