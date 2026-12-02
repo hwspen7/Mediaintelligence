@@ -190,7 +190,11 @@ int main(){
             edit.target_verified_coverage==1.&&std::abs(edit.source_verified_coverage-.04)<1e-12,
             "Reverse edit and repeated source reuse");
         require(media::review_edits(left,reuse,1).incomplete,"Edit pair budget");
-        require(media::review_edits(left,reuse,262144,1).incomplete,"Edit transition budget");
+        for(std::size_t insufficient_budget:{0u,1u,2u}){
+            const auto limited_edit=media::review_edits(left,reuse,262144,insufficient_budget);
+            require(limited_edit.incomplete&&limited_edit.segments.empty()&&limited_edit.geometry_seed_checks==0&&
+                limited_edit.pair_checks==0&&limited_edit.transition_checks==0,"Edit transition budget fails before unusable retrieval");
+        }
         auto rotated=reuse;
         rotated.samples.resize(4);
         for(auto& sample:rotated.samples){

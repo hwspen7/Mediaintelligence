@@ -425,7 +425,9 @@ inline EditReview review_edits(const VideoObservation& a,const VideoObservation&
     if(pair_budget>1048576||transition_budget>33554432||geometry_budget>4096)throw std::invalid_argument("Edit review budget");
     EditReview out;const auto n=a.samples.size(),m=b.samples.size();
     if(n<4||m<4)return out;
-    if(pair_budget<7||!transition_budget){out.incomplete=true;return out;}
+    // Four anchors require at least three transitions. Avoid costly geometry
+    // retrieval when no segment can possibly satisfy the supplied budget.
+    if(pair_budget<7||transition_budget<3){out.incomplete=true;return out;}
     const bool dense=n<=16384/m&&n*m<=pair_budget/7;
     out.approximate_retrieval=!dense;
     std::vector<Anchor> anchors;
