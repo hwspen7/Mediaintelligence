@@ -10,6 +10,7 @@
 #include <QTimer>
 #include <QCloseEvent>
 #include <functional>
+#include <algorithm>
 
 class Window final : public QMainWindow {
     QWidget* panel_=new QWidget;
@@ -22,7 +23,11 @@ class Window final : public QMainWindow {
     QPlainTextEdit* log_=new QPlainTextEdit;
     QProcess process_;
     QByteArray output_;
-    QString database_;
+    QString database_,review_root_;
+    qint64 page_offset_{};
+    static constexpr int page_size_=200;
+    QPushButton *previous_=new QPushButton("Previous"),*next_=new QPushButton("Next");
+    QLabel* page_label_=new QLabel;
     std::function<void(const QByteArray&)> completed_;
     bool output_overflow_{};
     static QString path(QLineEdit* e){return QDir::cleanPath(e->text().trimmed());}
@@ -57,7 +62,7 @@ class Window final : public QMainWindow {
         return doc.object();
     }
     void load_groups(){
-        groups_->clear();
+        groups_->clear();previous_->setEnabled(false);next_->setEnabled(false);
         const QString name="review-"+QUuid::createUuid().toString(QUuid::WithoutBraces);
         {
             auto db=QSqlDatabase::addDatabase("QSQLITE",name);
@@ -68,20 +73,31 @@ class Window final : public QMainWindow {
                 if(!status.exec("SELECT value FROM metadata WHERE key='status'")||!status.next()||status.value(0).toString()!="complete")
                     append("Incomplete report: no archive selections enabled");
                 else{
+                    QSqlQuery origin(db);
+                    if(!origin.exec("SELECT value FROM metadata WHERE key='library'")||!origin.next()||
+                        QFileInfo(origin.value(0).toString()).canonicalFilePath()!=QFileInfo(review_root_).canonicalFilePath()){
+                        append("Review library identity does not match the selected root.");db.close();
+                    }else{
                     QSqlQuery query(db);
-                    if(!query.exec("SELECT g.category,g.representative,f.path,k.path,f.sha,k.sha FROM grouped g JOIN file f ON f.id=g.member JOIN file k ON k.id=g.representative WHERE g.member<>g.representative ORDER BY g.category,g.representative,g.member LIMIT 5001"))
+                    query.prepare("SELECT g.category,g.representative,f.path,k.path,f.sha,k.sha FROM grouped g JOIN file f ON f.id=g.member JOIN file k ON k.id=g.representative WHERE g.member<>g.representative ORDER BY g.category,g.representative,g.member LIMIT ? OFFSET ?");
+                    query.addBindValue(page_size_+1);query.addBindValue(page_offset_);
+                    if(!query.exec())
                         append(query.lastError().text());
                     else{
                         int n{};
                         while(query.next()){
-                            if(n++==5000){append("Showing first 5,000 review entries only; database retains the rest.");break;}
+                            if(n==page_size_){next_->setEnabled(true);break;}
+                            ++n;
                             auto* row=new QTreeWidgetItem(groups_,QStringList{query.value(0).toString(),query.value(1).toString(),
                                 query.value(2).toString(),query.value(3).toString()});
-                            row->setData(0,Qt::UserRole,QDir(path(library_)).filePath(query.value(2).toString()));
-                            row->setData(1,Qt::UserRole,QDir(path(library_)).filePath(query.value(3).toString()));
+                            row->setData(0,Qt::UserRole,QDir(review_root_).filePath(query.value(2).toString()));
+                            row->setData(1,Qt::UserRole,QDir(review_root_).filePath(query.value(3).toString()));
                             row->setData(2,Qt::UserRole,query.value(4).toString());row->setData(3,Qt::UserRole,query.value(5).toString());
                         }
+                        previous_->setEnabled(page_offset_>0);
+                        page_label_->setText(QString("Rows %1–%2").arg(n?page_offset_+1:0).arg(page_offset_+n));
                         append("Review entries loaded. Select an exact or near row; no automatic deletion.");
+                    }
                     }
                 }
                 db.close();
@@ -117,12 +133,18 @@ public:
         auto* init=new QPushButton("Initialize workspace");actions->addWidget(init);
         auto* init_quarantine=new QPushButton("Initialize quarantine");actions->addWidget(init_quarantine);
         auto* scan=new QPushButton("Scan and review");actions->addWidget(scan);
+        auto* reopen=new QPushButton("Open review database");actions->addWidget(reopen);
         auto* archive=new QPushButton("Review selected archive");actions->addWidget(archive);
         auto* undo=new QPushButton("Undo recorded archive");actions->addWidget(undo);
         groups_->setHeaderLabels({"Category","Group","Archive candidate","Keeper"});
         groups_->setSelectionMode(QAbstractItemView::SingleSelection);
         groups_->header()->setSectionResizeMode(QHeaderView::ResizeToContents);
-        root->addWidget(groups_,3);log_->setReadOnly(true);log_->setMaximumBlockCount(2000);root->addWidget(log_,1);
+        root->addWidget(groups_,3);
+        auto* pagination=new QHBoxLayout;pagination->addWidget(previous_);pagination->addWidget(page_label_);pagination->addWidget(next_);root->addLayout(pagination);
+        previous_->setEnabled(false);next_->setEnabled(false);
+        connect(previous_,&QPushButton::clicked,this,[this]{page_offset_=std::max<qint64>(0,page_offset_-page_size_);load_groups();});
+        connect(next_,&QPushButton::clicked,this,[this]{page_offset_+=page_size_;load_groups();});
+        log_->setReadOnly(true);log_->setMaximumBlockCount(2000);root->addWidget(log_,1);
         setCentralWidget(panel_);
         connect(&process_,&QProcess::readyReadStandardOutput,this,[this]{
             const auto bytes=process_.readAllStandardOutput();
@@ -157,7 +179,7 @@ public:
             if(!config()){QMessageBox::warning(this,"Configuration","Set paths and trusted model digest.");return;}
             const auto out=QFileDialog::getSaveFileName(this,"New review database",{},"SQLite (*.sqlite)");
             if(out.isEmpty()||QFileInfo::exists(out))return;
-            groups_->clear();database_=out;
+            groups_->clear();database_=out;review_root_=path(library_);page_offset_=0;previous_->setEnabled(false);next_->setEnabled(false);
             const auto script=QDir(path(repo_)).filePath("tools/scale_library_review.py");
             start(path(python_),{script,"--cli",exe("media_cli"),"--review",exe("media_library_review"),
                 "--image-worker",exe("media_bmp_worker"),"--video-worker",exe("media_video_worker"),
@@ -165,9 +187,16 @@ public:
                 "--model-sha256",sha_->text(),"--output",out,"--mode","sparse"},
                 [this](const QByteArray& b){if(json(b).value("complete").toBool())load_groups();});
         });
+        connect(reopen,&QPushButton::clicked,this,[this]{
+            if(library_->text().trimmed().isEmpty())return;
+            const auto selected=QFileDialog::getOpenFileName(this,"Open completed review",{},"SQLite (*.sqlite)");
+            if(selected.isEmpty())return;
+            database_=selected;review_root_=path(library_);page_offset_=0;load_groups();
+        });
         connect(archive,&QPushButton::clicked,this,[this]{
             auto* item=groups_->currentItem();
-            if(!item||!anchor()||quarantine_->text().trimmed().isEmpty())return;
+            if(!item||!anchor()||quarantine_->text().trimmed().isEmpty()||
+                QFileInfo(path(library_)).canonicalFilePath()!=QFileInfo(review_root_).canonicalFilePath())return;
             const auto src=item->data(0,Qt::UserRole).toString(),keep=item->data(1,Qt::UserRole).toString();
             const auto source_sha=item->data(2,Qt::UserRole).toString(),keeper_sha=item->data(3,Qt::UserRole).toString();
             const auto mode=item->text(0)=="exact"?QString("exact"):QString("visual-review");
