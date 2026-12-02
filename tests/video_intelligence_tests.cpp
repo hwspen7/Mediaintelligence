@@ -2,6 +2,7 @@
 #include "media/video_sampling_clock.hpp"
 #include "media/video_geometry.hpp"
 #include "media/video_rgb_surface.hpp"
+#include "media/video_yuv_surface.hpp"
 #include "media/video_review.hpp"
 #include "media/binary_protocol.hpp"
 #include <iostream>
@@ -36,6 +37,37 @@ int main(){
         const auto crop_grid=media::video_rgb_grid(media::VideoRgbSurface(top_down,7,40,8,8),
             media::video_geometry(8,8,media::VideoRect{2,2,4,4}));
         require(crop_grid[0]==std::byte{42},"Visible aperture excludes padding");
+        using media::VideoYuvMatrix;using media::VideoYuvRange;
+        constexpr media::VideoYuvColor limited601{VideoYuvMatrix::bt601,VideoYuvRange::limited};
+        constexpr media::VideoYuvColor limited709{VideoYuvMatrix::bt709,VideoYuvRange::limited};
+        constexpr media::VideoYuvColor full601{VideoYuvMatrix::bt601,VideoYuvRange::full};
+        require(media::video_yuv_rgb(16,128,128,limited601)==std::array<unsigned,3>{0,0,0},
+            "Limited range black");
+        require(media::video_yuv_rgb(235,128,128,limited601)==std::array<unsigned,3>{255,255,255},
+            "Limited range white");
+        require(media::video_yuv_rgb(16,128,128,full601)==std::array<unsigned,3>{16,16,16},
+            "Full range must not expand limited levels");
+        require(media::video_yuv_rgb(235,128,128,full601)==std::array<unsigned,3>{235,235,235},
+            "Full range white level");
+        const auto red601=media::video_yuv_rgb(81,90,240,limited601);
+        const auto red709=media::video_yuv_rgb(63,102,240,limited709);
+        require(red601[0]>=253&&red601[1]<=2&&red601[2]<=2,"BT.601 red");
+        require(red709[0]>=253&&red709[1]<=2&&red709[2]<=2,"BT.709 red");
+        require(media::video_yuv_rgb(81,90,240,limited709)!=red601,"Distinct color matrices");
+        std::vector<std::byte> nv12(12*8+12*4,std::byte{255});
+        for(unsigned y=0;y<8;++y)for(unsigned x=0;x<8;++x)
+            nv12[y*12+x]=std::byte{static_cast<unsigned char>(y<4?16:235)};
+        for(unsigned y=0;y<4;++y)for(unsigned x=0;x<8;++x)nv12[12*8+y*12+x]=std::byte{128};
+        const auto yuv_grid=media::video_nv12_grid(nv12,12,surface_geometry,limited601);
+        require(yuv_grid[0]==std::byte{0}&&yuv_grid[7*8*3]==std::byte{255},"Padded NV12 orientation");
+        const auto visible_yuv=media::video_nv12_grid(nv12,12,
+            media::video_geometry(8,8,media::VideoRect{0,4,8,4}),limited601);
+        for(const auto value:visible_yuv)require(value==std::byte{255},"NV12 aperture");
+        reject([&]{static_cast<void>(media::video_nv12_grid(std::span(nv12).first(nv12.size()-1),
+            12,surface_geometry,limited601));});
+        reject([&]{static_cast<void>(media::video_nv12_grid(nv12,7,surface_geometry,limited601));});
+        reject([&]{static_cast<void>(media::video_nv12_grid(nv12,12,
+            media::video_geometry(7,8),limited601));});
         const auto native_geometry=media::video_geometry(160,120);
         const auto padded=media::video_output_geometry(160,128,{},native_geometry);
         require(padded.visible==media::VideoRect{0,0,160,120},"H264 padded surface");
