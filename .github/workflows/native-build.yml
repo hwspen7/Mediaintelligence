@@ -108,7 +108,7 @@ jobs:
           build/quality-env/bin/python -m py_compile tools/quality_reference_review.py tools/quality_mos_calibration.py tools/quality_joint_recommendation.py tools/quality_keeper_review.py tools/quality_playback_trace.py tools/verify_perceptual_quality_gaps.py
           build/quality-env/bin/python tools/test_quality_reference.py
           build/quality-env/bin/python tools/test_quality_perception.py
-          build/quality-env/bin/python -m py_compile tools/audio_edit_review.py tools/audio_edit_index.py tools/audio_reference_quality.py tools/audio_visual_fusion.py
+          build/quality-env/bin/python -m py_compile tools/audio_edit_review.py tools/audio_edit_index.py tools/audio_reference_quality.py tools/audio_visual_fusion.py tools/verify_audio_intelligence_gaps.py tools/verify_audio_edit_corpus.py tools/hdr_display_color.py tools/verify_production_quality.py
           build/quality-env/bin/python tools/test_audio_intelligence.py
   sanitizers:
     runs-on: ubuntu-latest

@@ -113,6 +113,14 @@ def shifted_spectrum(s,pitch):
     mask=(centers>=0)&(centers<=31)
     return np.sqrt(np.maximum(result,0)),mask
 
+def common_bandwidth(x):
+    # Quantized 125 Hz bins cannot preserve sub-bin location under a pitch
+    # transform. Compare both signals at the same broadened energy bandwidth.
+    # The independently fitted spectral peak remains a strict constraint.
+    power=x*x
+    padded=np.pad(power,((0,0),(1,1)),mode="constant")
+    return np.sqrt(.25*padded[:,:-2]+.5*padded[:,1:-1]+.25*padded[:,2:])
+
 def verify_hypothesis(ap,af,bp,bf,votes,max_work):
     # Fit rate to landmark times only when sufficiently separated.
     v=np.asarray(votes,dtype=np.float64)
@@ -127,16 +135,16 @@ def verify_hypothesis(ap,af,bp,bf,votes,max_work):
     begin=max(0,math.ceil(-off/rate));end=min(len(bp),math.floor((len(ap)-1-off)/rate)+1)
     if end-begin<MIN_POINTS*STEP:return [],0
     j=np.arange(begin,end,STEP,dtype=np.int64);i=np.rint(rate*j+off).astype(np.int64)
-    work=len(j)*32*5
+    work=len(j)*32*5*4
     require(work<=max_work,"Audio spectral verification budget exceeded")
     # Peak correspondence is independent of the coarsely warped spectrum.
     # Pick a local +/- two-hop timing tolerance, never count a missing point.
     scores=np.zeros(len(j),dtype=np.float64);chosen=i.copy()
     for delta in (0,-1,1,-2,2):
         ii=np.clip(i+delta,0,len(ap)-1)
-        a,mask=shifted_spectrum(af[ii],pitch);b=bf[j][:,mask];a=a[:,mask]
+        a,mask=shifted_spectrum(af[ii],pitch);b=common_bandwidth(bf[j])[:,mask];a=common_bandwidth(a)[:,mask]
         norm=np.linalg.norm(a,axis=1)*np.linalg.norm(b,axis=1)
-        cosine=np.divide(np.sum(a*b,axis=1),norm,out=np.zeros(len(j)),where=norm>1e-9)
+        cosine=np.clip(np.divide(np.sum(a*b,axis=1),norm,out=np.zeros(len(j)),where=norm>1e-9),0,1)
         error=np.abs(ap[ii]*pitch-bp[j])
         score=np.where((ap[ii]>=12)&(bp[j]>=12)&(error<=np.maximum(3.,bp[j]*.018)),cosine,0)
         better=score>scores;scores[better]=score[better];chosen[better]=ii[better]
