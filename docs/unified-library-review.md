@@ -162,3 +162,57 @@ existing codec/colour case, retaining the .97 mean and 10/12 frame gates.
 The local and fine algorithms also have portable regression cases for
 geometric outliers, reflection, flat texture, absent detail and coarse
 collisions. These are fixture checks, not a population accuracy estimate.
+
+## Video deep candidates, long matching, sharded retrieval and quality
+
+Protocol v3 keeps the original coarse and fine luminance observations and
+also carries the actual decoded 32x32 RGB area means. The controller checks
+the luminance bytes against the RGB bytes before accepting the payload.
+The primary CPU model infers on at most eight selected anchors per video
+(up to 4096 per invocation); the thumbnail-specific feature key and pixel
+digest persist the normalized vectors in a separate SQLite cache. Two
+distinct query anchors voting at cosine >= .90 create a retrieval candidate.
+This does not replace the fine spatial or temporal acceptance gate.
+
+For pair matrices exceeding 262144 cells, the engine now proposes up to
+eight same-speed offsets from at most 16 anchor samples and verifies
+contiguous intervals with actual coarse and fine observations, without a
+quadratic alignment matrix. It is bounded by a global work budget. This is
+streaming *verification of already decoded samples*, not unbounded streaming
+decode, arbitrary speed matching, or edited long-video alignment. The
+existing 2048-sample worker limit remains. Both worker and controller must
+be rebuilt together for v3.
+
+The primary CNN path now constructs one HNSW shard of at most 512 records
+at a time, queries all shards and merges global top-k with exact cosine
+reranking. SQLite retains the embedding payloads; graph construction is
+repeated. This is a bounded-memory graph strategy, not persisted HNSW
+graph snapshots or million-file integrated retrieval. The 4096 media limit
+remains. A dedicated Windows CI job provisions the pinned ONNX SDK and
+HNSW revision, builds the integrated AI executable and executes ANN
+and portable algorithm regression tests.
+
+The local geometric fallback fits positive-determinant affine maps from
+up to 24 uniformly selected correspondence indices (three-point
+hypotheses), checks singular values and conditioning, and requires ten
+inliers, .75 inlier ratio, .04 spatial extent and .010 RMS. It never
+creates a whole-image group edge on its own. Projective transformations
+and robust real-world perspective acceptance are not implemented.
+Representative recommendations are review-only: decoded media first,
+pixel extent, image Laplacian energy, byte size for images, then stable
+ordinal. They do not establish provenance, compression quality or
+deletion permission.
+
+The optional SqueezeNet1.1 (512) and ConvNeXt-Tiny (768) exporter
+requires an independently trusted local checkpoint SHA-256, validates
+all tensors and compares CPU ONNX outputs against PyTorch. It preserves
+the current preprocessing profile and does not establish classifier
+accuracy. These checkpoints are not bundled or qualified by this change.
+
+Use the existing `verify_library_review.py` arguments plus
+`--dataset <root> --pairs <csv> --provenance <release>` to measure the
+independent labeled corpus. Add `--ablation` to compare primary-only
+and dual MobileNet. Optionally add `--extra-model <onnx> --extra-sha256
+<sha> --extra-dimensions 512|768` to compare an exported alternative
+secondary model. No thresholds are automatically modified. A fixture
+pass is not an independent corpus result.
