@@ -155,6 +155,8 @@ def build_library(db,root,max_postings=2_000_000,max_pairs=100_000):
     Explicitly trusted PCM WAV only. Unsupported geometry fails closed;
     non-WAV files remain covered by the original native index.
     """
+    root=Path(root).resolve(strict=True)
+    require(root.is_dir(),"Polyphonic library root must be a directory")
     db.executescript("""
     CREATE TABLE poly_feature(sha TEXT PRIMARY KEY,frames TEXT NOT NULL);
     CREATE TABLE poly_posting(key INTEGER NOT NULL,sha TEXT NOT NULL,ordinal INTEGER NOT NULL,PRIMARY KEY(key,sha,ordinal));

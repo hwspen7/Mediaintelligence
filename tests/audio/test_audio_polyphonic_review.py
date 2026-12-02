@@ -64,9 +64,29 @@ class PolyphonicTests(unittest.TestCase):
             for i,x in enumerate((a,a+.8*b,b),1):
                 p=root/f"{i}.wav";write_pcm24(p,x,RATE)
                 db.execute("INSERT INTO file VALUES(?,?,?)",(i,p.name,digest(p)))
-            result=build_library(db,root)
+            (root/"alias").mkdir()
+            result=build_library(db,root/"alias"/"..")
             self.assertEqual(result["trusted_pcm_files"],3)
             self.assertIsNotNone(db.execute("SELECT 1 FROM poly_edge WHERE a=1 AND b=2").fetchone())
             self.assertIsNone(db.execute("SELECT 1 FROM poly_edge WHERE a=1 AND b=3").fetchone())
             db.close()
+    def test_library_rejects_outside_path_and_changed_digest(self):
+        with tempfile.TemporaryDirectory() as temp:
+            parent=Path(temp)
+            root=parent/"library"
+            root.mkdir()
+            outside=parent/"outside.wav"
+            inside=root/"inside.wav"
+            write_pcm24(outside,music(4),RATE)
+            write_pcm24(inside,music(4),RATE)
+            for path,sha in (("../outside.wav",digest(outside)),("inside.wav","0"*64)):
+                with self.subTest(path=path):
+                    db=sqlite3.connect(":memory:")
+                    try:
+                        db.execute("CREATE TABLE file(id INTEGER PRIMARY KEY,path TEXT,sha TEXT)")
+                        db.execute("INSERT INTO file VALUES(?,?,?)",(1,path,sha))
+                        with self.assertRaisesRegex(ValueError,"Polyphonic source changed"):
+                            build_library(db,root)
+                    finally:
+                        db.close()
 if __name__=="__main__":unittest.main()
