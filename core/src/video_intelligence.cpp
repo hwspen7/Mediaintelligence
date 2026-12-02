@@ -19,6 +19,9 @@ std::vector<VideoSample> parse_video_samples(std::span<const std::byte> payload,
         VideoSample sample{{nominal,{w,h,{}}},actual};
         for(unsigned k=0;k<visual_dimensions;++k)
             sample.frame.grid.values[k]=static_cast<float>(std::to_integer<unsigned>(item[16+k]))/255.0f;
+        for(unsigned k=0;k<detail_side*detail_side;++k)
+            sample.detail.luma[k]=static_cast<float>(std::to_integer<unsigned>(item[video_detail_offset+k]))/255.0f;
+        sample.has_detail=true;
         result.push_back(sample);last=actual;
     }
     return result;
