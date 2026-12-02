@@ -663,7 +663,7 @@ int wmain(int argc,wchar_t** argv){
             }
         }
         const auto image_pairs=pairs.size();pairs.clear();
-        std::size_t video_anchor_count{},video_anchor_added_pairs{},video_cnn_count{},video_cnn_added_pairs{},video_cnn_cache_hits{},video_cnn_deferred{},variable_deferred{},variable_cells{},variable_alignment_work{},fixed_deferred{},fixed_work{},dense_frames{};
+        std::size_t video_anchor_count{},video_anchor_added_pairs{},video_cnn_count{},video_cnn_added_pairs{},video_cnn_cache_hits{},video_cnn_deferred{},variable_deferred{},variable_cells{},variable_alignment_work{},fixed_deferred{},fixed_work{},dense_frames{},adaptive_cross_rate_count{};
         if(frames){
             media::FeatureKey frame_key{std::string(64,'0'),"video-grid-candidate-v1",1+media::visual_dimensions};
             {
@@ -825,6 +825,31 @@ int wmain(int argc,wchar_t** argv){
                         review=std::move(variable.review);variable_only=true;
                     }
                 }
+                const bool left_short=left->samples.size()<=right->samples.size();
+                const auto short_count=std::min(left->samples.size(),right->samples.size()),long_count=std::max(left->samples.size(),right->samples.size());
+                const auto prior_coverage=left_short?review.left_coverage:review.right_coverage;
+                if(left->period_ms==1000&&right->period_ms==1000&&short_count<=12&&long_count>=4*short_count&&prior_coverage<.90){
+                    const auto cap=std::min<std::size_t>(64,65536-dense_frames);
+                    if(cap<4*short_count||cap<4)throw std::runtime_error("Adaptive short timeline budget exhausted");
+                    auto dense=media::observe_video_paged(vw,ve,layout.temporary,left_short?a.file.path:b.file.path,250,
+                        static_cast<unsigned>(cap),video_limits);
+                    if(dense.identity!=(left_short?a.identity:b.identity))throw std::runtime_error("Adaptive source identity mismatch");
+                    dense_frames+=dense.samples.size();
+                    const auto budget=std::min<std::size_t>(1048576,4000000-variable_cells);
+                    const auto alignment=std::min<std::size_t>(16777216,64000000-variable_alignment_work);
+                    if(!budget||!alignment)throw std::runtime_error("Adaptive alignment tile budget exhausted");
+                    if(dense.samples.size()>=4&&long_count>=4){
+                        auto refined=media::review_variable_speed(left_short?dense:*left,left_short?*right:dense,budget,{},alignment);
+                        variable_cells+=refined.checked_cells;variable_alignment_work+=refined.alignment_work;
+                        if(refined.band_limited)++variable_deferred;
+                        const auto new_coverage=left_short?refined.review.left_coverage:refined.review.right_coverage;
+                        if(!refined.review.segments.empty()&&new_coverage>prior_coverage+.02){
+                            if(left_short){short_a=std::move(dense);left=&*short_a;}
+                            else{short_b=std::move(dense);right=&*short_b;}
+                            review=std::move(refined.review);variable_only=true;++adaptive_cross_rate_count;
+                        }
+                    }
+                }
                 if(review.segments.empty())continue;
                 double best{};
                 for(const auto& segment:review.segments)best=std::max(best,segment.mean_similarity);
@@ -911,7 +936,7 @@ int wmain(int argc,wchar_t** argv){
             <<",\"video_cnn_cache_hits\":"<<video_cnn_cache_hits<<",\"video_cnn_deferred\":"<<video_cnn_deferred
             <<",\"variable_deferred\":"<<variable_deferred<<",\"variable_cells\":"<<variable_cells
             <<",\"variable_alignment_work\":"<<variable_alignment_work
-            <<",\"fixed_deferred\":"<<fixed_deferred<<",\"fixed_work\":"<<fixed_work<<",\"dense_frames\":"<<dense_frames
+            <<",\"fixed_deferred\":"<<fixed_deferred<<",\"fixed_work\":"<<fixed_work<<",\"dense_frames\":"<<dense_frames<<",\"adaptive_cross_rate_count\":"<<adaptive_cross_rate_count
             <<",\"issues\":"<<issues<<",\"files\":[";
         bool first=true;
         for(const auto& item:items){
