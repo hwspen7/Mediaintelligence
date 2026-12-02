@@ -26,6 +26,8 @@ def main():
         p.add_argument("--"+name,type=Path)
     for name in ("provenance","audio-provenance","quality-provenance"):
         p.add_argument("--"+name)
+    p.add_argument("--quality-calibration",type=Path)
+    p.add_argument("--quality-calibration-sha256")
     p.add_argument("--scale-min-files",type=int,default=100000)
     p.add_argument("--scale-min-rate",type=float)
     p.add_argument("--soak-hours",type=float,default=0)
@@ -36,6 +38,8 @@ def main():
     for trio in ((a.dataset,a.pairs,a.provenance),(a.audio_dataset,a.audio_pairs,a.audio_provenance),
                  (a.quality_dataset,a.quality_pairs,a.quality_provenance)):
         require(not any(trio) or all(trio),"Each independent dataset requires its labels and provenance")
+    require(bool(a.quality_calibration)==bool(a.quality_calibration_sha256),"Quality calibration needs artifact and digest")
+    require(not a.quality_calibration or a.quality_dataset,"Calibration needs independent quality acceptance data")
     require(10000<=a.scale_min_files<=1000000 and 0<=a.soak_hours<=168 and math.isfinite(a.soak_hours),"Invalid gate limits")
     out=a.output.resolve()
     require(not out.exists(),"Evidence already exists")
@@ -111,7 +115,7 @@ def main():
             ws=init_workspace("quality-workspace");result=evidence/"quality_preferences.json"
             stage("quality_preferences",[sys.executable,a.repo/"tools/verify_quality_corpus.py","--cli",cli,
                 "--workspace",ws,"--image-worker",iw,"--video-worker",vw,"--dataset",a.quality_dataset,
-                "--pairs",a.quality_pairs,"--provenance",a.quality_provenance,"--output",result],result,lambda r:r.get("passed"),86400)
+                "--pairs",a.quality_pairs,"--provenance",a.quality_provenance,"--output",result]+(["--calibration",a.quality_calibration,"--calibration-sha256",a.quality_calibration_sha256] if a.quality_calibration else []),result,lambda r:r.get("passed"),86400)
         except Exception as error:
             report["stages"]["quality_preferences"]={"status":"failed","error":str(error)};save()
     if a.soak_hours:
