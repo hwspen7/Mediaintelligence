@@ -256,14 +256,19 @@ int run(const std::vector<fs::path>& args) {
         const media::ArtifactExpectation expected{unsigned_value(args[3]),args[4].string()};
         media::WorkerLimits limits{256*1024*1024,120000};
         if(args[0]=="video-paged-summary-appcontainer")limits.isolation=media::WorkerIsolation::app_container;
-        const auto result=media::observe_video_paged(args[2],expected,layout.temporary,args[5],1000,32768,limits);
-        std::cout<<"{\"samples\":"<<result.samples.size()<<",\"first_ms\":"<<result.samples.front().frame.milliseconds
-            <<",\"last_ms\":"<<result.samples.back().frame.milliseconds<<",\"pages\":[";
+        std::vector<std::uint64_t> starts;
+        std::uint64_t last{};
+        const auto result=media::stream_video_pages(args[2],expected,layout.temporary,args[5],1000,
+            media::video_timeline_limit,static_cast<unsigned>(media::video_sample_limit),[&](std::span<const media::VideoSample> page){
+                starts.push_back(page.front().frame.milliseconds);last=page.back().frame.milliseconds;
+            },limits);
+        std::cout<<"{\"samples\":"<<result.samples<<",\"first_ms\":"<<starts.front()
+            <<",\"last_ms\":"<<last<<",\"pages\":[";
         bool first=true;
-        for(std::size_t i=0;i<result.samples.size();i+=media::video_sample_limit){
+        for(const auto ms:starts){
             if(!first)std::cout<<',';
             first=false;
-            std::cout<<result.samples[i].frame.milliseconds;
+            std::cout<<ms;
         }
         std::cout<<"]}\n";return 0;
     }
