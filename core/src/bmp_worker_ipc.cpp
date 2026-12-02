@@ -476,10 +476,11 @@ VideoPage observe_video_page(const std::filesystem::path& worker,const ArtifactE
     unsigned first,unsigned count,WorkerLimits limits,std::stop_token stop){
     return video_page_impl(worker,artifact,workspace,source,period,first,count,true,limits,stop);
 }
-VideoObservation observe_video_paged(const std::filesystem::path& worker,const ArtifactExpectation& artifact,
+VideoStreamSummary stream_video_pages(const std::filesystem::path& worker,const ArtifactExpectation& artifact,
     const std::filesystem::path& workspace,const std::filesystem::path& source,unsigned period,
-    unsigned total_budget,WorkerLimits limits,std::stop_token stop){
-    if(!total_budget||total_budget>video_timeline_limit)throw std::invalid_argument("Invalid timeline budget");
+    unsigned total_budget,unsigned page_capacity,const VideoPageVisitor& visitor,WorkerLimits limits,std::stop_token stop){
+    if(!total_budget||total_budget>video_timeline_limit||!page_capacity||page_capacity>video_sample_limit||!visitor)
+        throw std::invalid_argument("Invalid streaming policy");
 #ifdef _WIN32
     if(!video_period_supported(period))throw std::invalid_argument("Unsupported video sample period");
     FileReader reader(source);
@@ -487,25 +488,29 @@ VideoObservation observe_video_paged(const std::filesystem::path& worker,const A
     if(before.size<12||before.size>16ull*1024*1024*1024)throw std::invalid_argument("Video size exceeds policy");
     Handle held{reinterpret_cast<HANDLE>(reader.duplicate_worker_read_handle())};
     const auto value=static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(held.value));
-    const auto count=std::min(static_cast<unsigned>(video_sample_limit),total_budget);
+    const auto count=std::min(page_capacity,total_budget);
     std::array<std::byte,video_request_bytes> request{};
     wire_write(request,0,period);wire_write(request,4,count);
     wire_write(request,8,static_cast<std::uint32_t>(value));wire_write(request,12,static_cast<std::uint32_t>(value>>32));
     wire_write(request,16,static_cast<std::uint32_t>(before.size));wire_write(request,20,static_cast<std::uint32_t>(before.size>>32));
     wire_write(request,24,video_wire_version);wire_write(request,28,0);wire_write(request,32,2);
-    VideoObservation result{before,period,{}};
+    VideoStreamSummary result{before,0,0,period};
+    std::uint32_t last{};
     const auto append=[&](std::span<const std::byte> input,bool more){
         if(reader.identity()!=before)throw std::runtime_error("Video changed during continuous decoding");
         const auto header=wire_read(input,0),actual=header&~video_more_flag;
         if(((header&video_more_flag)!=0)!=more||!actual||actual>count||
-           (more&&actual!=count)||actual>total_budget-result.samples.size())
+           (more&&actual!=count)||actual>total_budget-result.samples)
             throw std::runtime_error("Invalid continuous page or timeline budget");
         std::vector<std::byte> payload(input.begin(),input.end());wire_write(payload,0,actual);
-        auto page=parse_video_samples(payload,period,static_cast<unsigned>(result.samples.size()));
-        if(!result.samples.empty()&&page.front().actual_milliseconds<=result.samples.back().actual_milliseconds)
+        auto page=parse_video_samples(payload,period,static_cast<unsigned>(result.samples));
+        if(result.samples&&page.front().actual_milliseconds<=last)
             throw std::runtime_error("Continuous timeline not monotone");
-        result.samples.insert(result.samples.end(),std::make_move_iterator(page.begin()),std::make_move_iterator(page.end()));
-        if(more&&result.samples.size()==total_budget)throw std::runtime_error("Timeline budget exhausted before EOF");
+        last=page.back().actual_milliseconds;
+        if(more&&result.samples+page.size()==total_budget)throw std::runtime_error("Timeline budget exhausted before EOF");
+        if(stop.stop_requested())throw Cancelled{};
+        visitor(page);
+        result.samples+=page.size();++result.pages;
     };
     const auto final=exchange_worker(worker,artifact,workspace,request,4+static_cast<std::size_t>(count)*video_sample_wire_bytes,
         limits,stop,video_request_kind,video_response_kind,reinterpret_cast<std::uintptr_t>(held.value),
@@ -517,6 +522,16 @@ VideoObservation observe_video_paged(const std::filesystem::path& worker,const A
     static_cast<void>(period);static_cast<void>(limits);static_cast<void>(stop);
     throw std::runtime_error("Native video decoding requires Windows");
 #endif
+}
+VideoObservation observe_video_paged(const std::filesystem::path& worker,const ArtifactExpectation& artifact,
+    const std::filesystem::path& workspace,const std::filesystem::path& source,unsigned period,
+    unsigned total_budget,WorkerLimits limits,std::stop_token stop){
+    VideoObservation result{{},period,{}};
+    const auto summary=stream_video_pages(worker,artifact,workspace,source,period,total_budget,
+        static_cast<unsigned>(video_sample_limit),[&](std::span<const VideoSample> page){
+            result.samples.insert(result.samples.end(),page.begin(),page.end());
+        },limits,stop);
+    result.identity=summary.identity;return result;
 }
 AudioObservation observe_audio(const std::filesystem::path& worker,const ArtifactExpectation& artifact,
     const std::filesystem::path& workspace,const std::filesystem::path& source,WorkerLimits limits,std::stop_token stop){
