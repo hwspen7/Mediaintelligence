@@ -43,9 +43,17 @@ int main(){
         require(std::abs(media::hdr_linear(1,VideoTransfer::pq)-10000)<.01&&
             std::abs(media::hdr_linear(1,VideoTransfer::hlg)-1000)<.01,"HDR transfer endpoints");
         const auto hdr=media::p010_proxy({.5,.5,.5},VideoYuvMatrix::bt2020,VideoTransfer::pq);
+        const auto dark=media::p010_linear({.1,.1,.1},VideoYuvMatrix::bt2020,VideoTransfer::pq);
+        const auto bright=media::p010_linear({.9,.9,.9},VideoYuvMatrix::bt2020,VideoTransfer::pq);
+        const auto middle=media::p010_linear({.5,.5,.5},VideoYuvMatrix::bt2020,VideoTransfer::pq);
+        require((dark[0]+bright[0])/2>middle[0]*5,"HDR transfer must precede linear averaging");
+        const auto scene=media::p010_linear({.7,.4,.2},VideoYuvMatrix::bt2020,VideoTransfer::hlg);
+        require(std::abs(scene[0]/scene[1]-media::hlg_scene(.7)/media::hlg_scene(.4))<1e-9,"HLG common luminance gain");
         require(hdr[0]==hdr[1]&&hdr[1]==hdr[2]&&hdr[0]>0&&hdr[0]<255,"HDR gray proxy");
         const auto raw=pcm(.6,false),gain=pcm(.25,false),different=pcm(.6,true);
         const auto a=audio(raw),b=audio(gain),c=audio(different);
+        require(a.total_samples==65536&&a.clipped_samples==0&&a.rms>.40&&a.rms<.45&&a.peak_amplitude>.59&&a.peak_amplitude<.61,
+            "Actual PCM amplitude statistics");
         const auto match=media::compare_audio(a,b);
         require(match.verified&&match.left_coverage>.95&&match.mean_similarity>.99,"Gain invariant audio");
         const auto cropped=audio(std::span(raw).subspan(2048*2));
@@ -81,6 +89,16 @@ int main(){
         require(warp.attempted&&!warp.review.segments.empty()&&
             warp.review.segments.front().matched==right.samples.size()&&warp.review.right_coverage==1.,
             "Variable speed alignment");
+        const auto tiny_budget=media::review_variable_speed(left,right,1);
+        require(tiny_budget.band_limited&&tiny_budget.checked_cells==1,"Alignment work exhaustion explicitly reported");
+        media::VideoObservation offset;offset.period_ms=1000;
+        for(unsigned i=21;i<100;i+=11){
+            auto sample=left.samples[i];const auto t=static_cast<unsigned>(offset.samples.size())*1000;
+            sample.frame.milliseconds=t;sample.actual_milliseconds=t;offset.samples.push_back(sample);
+        }
+        const auto sparse=media::review_variable_speed(left,offset);
+        require(!sparse.band_limited&&!sparse.review.segments.empty()&&sparse.review.segments.front().matched==offset.samples.size()&&
+            sparse.review.segments.front().left_first==21,"Off-origin high-rate partial match");
         for(auto& frame:right.samples)for(auto& v:frame.detail.luma)v=1-v;
         require(media::review_variable_speed(left,right).review.segments.empty(),"Variable detail rejection");
         std::cout<<"P1 P010, HDR transfer, spectral audio, image quality and variable speed regressions passed.\n";
