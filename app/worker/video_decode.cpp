@@ -187,6 +187,7 @@ void samples_from_p010(IMFSample* sample,IMFMediaType* native,IMFMediaType* curr
         const auto detail=media::video_p010_grid<32>(bytes,pitch,geometry,color,transfer);
         media::wire_write(item,8,geometry.visible.width);media::wire_write(item,12,geometry.visible.height);
         write_detail(item,detail);std::copy(grid.begin(),grid.end(),item.begin()+16);
+        media::wire_write(item,media::video_color_offset,transfer==VideoTransfer::pq?2u:transfer==VideoTransfer::hlg?3u:1u);
     };
     ComPtr<IMF2DBuffer> two_d;const auto query=buffer.As(&two_d);
     if(SUCCEEDED(query)){
@@ -381,6 +382,7 @@ std::size_t decode_video_samples(std::span<const std::byte> request,std::span<st
                 }
                 auto item=response.subspan(4+static_cast<std::size_t>(stored++)*media::video_sample_wire_bytes,media::video_sample_wire_bytes);
                 media::wire_write(item,0,point->nominal_ms);media::wire_write(item,4,point->actual_ms);
+                media::wire_write(item,media::video_color_offset,0);
                 if(high)samples_from_p010(sample.Get(),native.Get(),current.Get(),*geometry,item);
                 else if(explicit_yuv)samples_from_nv12(sample.Get(),native.Get(),current.Get(),*geometry,*vp9_color,item);
                 else samples_from_rgb(sample.Get(),current.Get(),*geometry,item);
