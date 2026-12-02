@@ -114,7 +114,8 @@ def ingest(db, report, expected, root, tile_i, tile_j, block):
         for a,b in itertools.combinations(g,2):
             edge(a,b,"exact",1,{"kind":"exact"})
     for p in report["pairs"]:
-        edge(p["left"],p["right"],p["kind"],p["visual"],p)
+        evidence=dict(p,catalog_left=ids[p["left"]],catalog_right=ids[p["right"]])
+        edge(p["left"],p["right"],p["kind"],p["visual"],evidence)
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
@@ -145,6 +146,7 @@ def main():
         pass
     with sqlite3.connect(a.output) as db:
         db.execute("PRAGMA temp_store=FILE")
+        db.execute("PRAGMA journal_mode=DELETE")
         db.execute("PRAGMA synchronous=FULL")
         log=a.output.with_suffix(".inventory.log")
         build_catalog(db,inventory(a.cli,a.library,log))
@@ -153,6 +155,8 @@ def main():
         total=blocks*(blocks+1)//2
         require(total<=a.max_tiles,"Tile budget exceeded; no complete report published")
         db.execute("INSERT INTO metadata VALUES('status','incomplete')")
+        db.execute("INSERT INTO metadata VALUES('library',?)",(str(a.library),))
+        db.execute("INSERT INTO metadata VALUES('primary_model_sha256',?)",(a.model_sha256,))
         db.commit()
         with tempfile.TemporaryDirectory(prefix="tile-review-",dir=a.workspace/"temporary") as temp:
             manifest=Path(temp)/"subset.txt"
