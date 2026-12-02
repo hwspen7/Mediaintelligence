@@ -7,6 +7,7 @@
 #include "media/private_workspace.hpp"
 #include "media/review_grouping.hpp"
 #include "media/video_review.hpp"
+#include "media/video_candidates.hpp"
 #include "media/workspace_index.hpp"
 #include <charconv>
 #include <iomanip>
@@ -278,8 +279,10 @@ int wmain(int argc,wchar_t** argv){
             }
         }
         const auto image_pairs=pairs.size();pairs.clear();
+        std::size_t video_anchor_count{},video_anchor_added_pairs{};
         if(frames){
             media::FeatureKey frame_key{std::string(64,'0'),"video-grid-candidate-v1",1+media::visual_dimensions};
+            {
             media::ApproximateFeatureIndex index(frame_key,frames,ann_budget);
             std::map<std::string,std::size_t> lookup;
             std::size_t id{};
@@ -293,6 +296,36 @@ int wmain(int argc,wchar_t** argv){
                         const auto j=lookup.at(hit.content_sha256);
                         if(hit.similarity>=.95&&eligible(i,j))add_pair(pairs,i,j);
                     }
+            }
+            const auto before_anchors=pairs.size();
+            {
+                std::vector<Pair> anchors;
+                for(std::size_t i=0;i<items.size();++i)if(items[i].video)
+                    for(auto j:media::select_video_anchors(*items[i].video))anchors.emplace_back(i,j);
+                video_anchor_count=anchors.size();
+                media::ApproximateFeatureIndex index(frame_key,anchors.size(),ann_budget);
+                std::map<std::string,Pair> lookup;
+                for(std::size_t k=0;k<anchors.size();++k){
+                    const auto [i,j]=anchors[k];
+                    auto key=label(k);
+                    index.add({key,frame_vector(items[i].video->samples[j].frame.grid)});
+                    lookup.emplace(std::move(key),anchors[k]);
+                }
+                for(const auto& [i,j]:anchors){
+                    const auto& grid=items[i].video->samples[j].frame.grid;
+                    for(bool crop:{false,true}){
+                        const auto query=crop?media::center_video_query(grid):grid;
+                        for(const auto& hit:index.search(frame_vector(query),128,256,512)){
+                            const auto [other,k]=lookup.at(hit.content_sha256);
+                            if(!eligible(i,other))continue;
+                            const auto& target=items[other].video->samples[k].frame.grid;
+                            const auto mode=crop?media::VideoSpatialMode::left_center_crop:media::VideoSpatialMode::full;
+                            if(media::review_detail::spatial_score(grid,target,mode)>=.97)add_pair(pairs,i,other);
+                        }
+                    }
+                }
+            }
+            video_anchor_added_pairs=pairs.size()-before_anchors;
             std::size_t cells{};
             for(const auto& p:pairs){
                 auto& a=items[p.first];auto& b=items[p.second];
@@ -321,8 +354,8 @@ int wmain(int argc,wchar_t** argv){
                     }
                     return texture&&motion;
                 };
-                const bool full=review.segments.size()==1&&review.left_coverage>=.95&&review.right_coverage>=.95&&
-                    review.segments.front().mode==media::VideoSpatialMode::full&&informative(*left)&&informative(*right);
+                const bool full=media::full_video_support(review,left->samples.size(),right->samples.size())&&
+                    informative(*left)&&informative(*right);
                 if(full)edges.push_back({p.first,p.second,best});
                 evidence.push_back({p,full?"video_full_candidate":"video_segment_candidate",0,best,0,0,0,0,0,std::move(review),0,{},{} });
             }
@@ -350,7 +383,9 @@ int wmain(int argc,wchar_t** argv){
             <<",\"hash_added_pairs\":"<<hash_added_pairs<<",\"registration_attempts\":"<<registration_attempts
             <<",\"registration_deferred\":"<<registration_deferred
             <<",\"image_pairs\":"<<image_pairs<<",\"cnn_pairs\":"<<cnn_pairs
-            <<",\"visual_added_pairs\":"<<visual_added_pairs<<",\"video_pairs\":"<<pairs.size()<<",\"issues\":"<<issues<<",\"files\":[";
+            <<",\"visual_added_pairs\":"<<visual_added_pairs<<",\"video_pairs\":"<<pairs.size()
+            <<",\"video_anchor_count\":"<<video_anchor_count<<",\"video_anchor_added_pairs\":"<<video_anchor_added_pairs
+            <<",\"issues\":"<<issues<<",\"files\":[";
         bool first=true;
         for(const auto& item:items){
             if(!first)std::cout<<',';
