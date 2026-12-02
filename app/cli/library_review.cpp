@@ -1,5 +1,6 @@
 #include "media/ann_index.hpp"
 #include "media/sharded_ann.hpp"
+#include "media/persistent_ann.hpp"
 #include "media/duplicates.hpp"
 #include "media/image_intelligence.hpp"
 #include "media/image_registration.hpp"
@@ -46,6 +47,13 @@ void write_json_string(std::string_view s){
         else std::cout<<static_cast<char>(c);
     }
     std::cout<<'"';
+}
+std::string stable_digest(std::string data){
+    return media::sha256_bytes(std::as_writable_bytes(std::span(data.data(),data.size())));
+}
+std::string path_text(const fs::path& p){
+    const auto s=p.generic_u8string();
+    return {reinterpret_cast<const char*>(s.data()),s.size()};
 }
 void path_json(const fs::path& p){
     const auto s=p.generic_u8string();
@@ -196,7 +204,8 @@ int wmain(int argc,wchar_t** argv){
                 !(exact_id[a]!=items.size()&&exact_id[a]==exact_id[b]);
         };
         std::size_t cnn_pairs{},visual_added_pairs{},secondary_added_pairs{},hash_added_pairs{},registration_attempts{},registration_deferred{};
-        std::size_t local_added_pairs{},local_index_points{},local_attempts{},local_deferred{},projective_attempts{},projective_deferred{},cnn_shards{},cnn_peak_shard{};
+        std::size_t local_added_pairs{},local_index_points{},local_attempts{},local_deferred{},projective_attempts{},projective_deferred{},cnn_shards{},cnn_peak_shard{},persistent_added_pairs{},persistent_nodes{};
+        media::PersistentGraphUpdate persistent_update;
         if(images){
             {
                 std::vector<media::FeatureRecord> records;
@@ -214,6 +223,27 @@ int wmain(int argc,wchar_t** argv){
                 }
             }
             cnn_pairs=pairs.size();
+            if(!issues){
+                // Stable content/path IDs, not invocation-local ordinals.
+                // No graph mutation on an incomplete decode scan.
+                const auto scope=stable_digest(path_text(library)+":"+model_key.model_sha256+":"+model_key.preprocessing);
+                media::PersistentGraphIndex graph(layout.cache/("ann-"+scope+".sqlite"),model_key);
+                std::vector<media::FeatureRecord> records;
+                std::vector<std::size_t> owners;
+                std::map<std::string,std::size_t> lookup;
+                for(std::size_t i=0;i<items.size();++i)if(items[i].embedding){
+                    const auto id=stable_digest(path_text(items[i].file.path)+":"+items[i].embedding->source_sha256);
+                    records.push_back({id,items[i].embedding->values});owners.push_back(i);lookup.emplace(id,i);
+                }
+                persistent_update=graph.synchronize(records);
+                persistent_nodes=static_cast<std::size_t>(graph.size());
+                for(std::size_t k=0;k<records.size();++k)
+                    for(const auto& hit:graph.search(records[k].values,33,64)){
+                        const auto j=lookup.at(hit.content_sha256),i=owners[k];
+                        if(hit.similarity>=cnn_candidate&&eligible(i,j))add_pair(pairs,i,j);
+                    }
+                persistent_added_pairs=pairs.size()-cnn_pairs;
+            }
             if(secondary){
                 media::ApproximateFeatureIndex index(secondary->rgb_feature_key(),images,ann_budget);
                 std::map<std::string,std::size_t> lookup;
@@ -226,7 +256,7 @@ int wmain(int argc,wchar_t** argv){
                         if(hit.similarity>=cnn_candidate&&eligible(i,j))add_pair(pairs,i,j);
                     }
             }
-            secondary_added_pairs=pairs.size()-cnn_pairs;
+            secondary_added_pairs=pairs.size()-cnn_pairs-persistent_added_pairs;
             {
                 // Independent candidate channel: full grids are indexed once;
                 // rotated full/region queries are checked with spatial geometry.
@@ -248,7 +278,7 @@ int wmain(int argc,wchar_t** argv){
                                     add_pair(pairs,i,j);
                             }
             }
-            visual_added_pairs=pairs.size()-cnn_pairs-secondary_added_pairs;
+            visual_added_pairs=pairs.size()-cnn_pairs-secondary_added_pairs-persistent_added_pairs;
             {
                 std::size_t informative{};
                 for(const auto& item:items)if(item.embedding&&item.embedding->perceptual.informative)++informative;
@@ -269,7 +299,7 @@ int wmain(int argc,wchar_t** argv){
                             }
                 }
             }
-            hash_added_pairs=pairs.size()-cnn_pairs-secondary_added_pairs-visual_added_pairs;
+            hash_added_pairs=pairs.size()-cnn_pairs-secondary_added_pairs-visual_added_pairs-persistent_added_pairs;
             const auto before_local=pairs.size();
             std::map<Pair,unsigned> local_votes;
             {
@@ -490,8 +520,8 @@ int wmain(int argc,wchar_t** argv){
                 std::optional<media::LongVideoReview> long_result;
                 media::VideoReview review;
                 if(n>262144){
-                    const auto work=16*right->samples.size()+8*std::min(left->samples.size(),right->samples.size());
-                    if(work>2000000u-long_work)throw std::runtime_error("Long video alignment work budget exceeded");
+                    const auto work=media::long_anchor_limit*right->samples.size()+media::long_hypothesis_limit*std::min(left->samples.size(),right->samples.size());
+                    if(work>8000000u-long_work)throw std::runtime_error("Long video alignment work budget exceeded");
                     long_work+=work;
                     long_result=media::review_long_video(*left,*right);
                     review=std::move(long_result->review);
@@ -573,6 +603,9 @@ int wmain(int argc,wchar_t** argv){
             <<",\"registration_deferred\":"<<registration_deferred
             <<",\"image_pairs\":"<<image_pairs<<",\"cnn_pairs\":"<<cnn_pairs
             <<",\"cnn_shards\":"<<cnn_shards<<",\"cnn_peak_shard\":"<<cnn_peak_shard
+            <<",\"persistent_graph_nodes\":"<<persistent_nodes<<",\"persistent_added_pairs\":"<<persistent_added_pairs
+            <<",\"persistent_inserted\":"<<persistent_update.inserted<<",\"persistent_retained\":"<<persistent_update.retained
+            <<",\"persistent_removed\":"<<persistent_update.removed
             <<",\"visual_added_pairs\":"<<visual_added_pairs<<",\"video_pairs\":"<<pairs.size()
             <<",\"video_anchor_count\":"<<video_anchor_count<<",\"video_anchor_added_pairs\":"<<video_anchor_added_pairs
             <<",\"video_cnn_count\":"<<video_cnn_count<<",\"video_cnn_added_pairs\":"<<video_cnn_added_pairs
