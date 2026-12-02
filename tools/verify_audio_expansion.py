@@ -97,15 +97,41 @@ def main():
         require(hashes=={v.name:digest(v) for v in root.iterdir()},"Library mutated")
         return summary
     check("07_native_library_integration",native_library)
+    check("08_long_stream_restoration",lambda:tests("test_audio_stream_restore.py"))
+    check("09_long_neural_blocks_and_onnx",lambda:tests("test_audio_neural_processing.py"))
+    check("10_clipping_and_reverberation",lambda:tests("test_audio_quality_recovery.py"))
+    check("11_independent_production_metrics",lambda:tests("test_audio_production.py"))
+    check("12_waveform_spectrogram_preview",lambda:tests("test_audio_preview.py"))
+    def compressed_long():
+        from audio_stream_restore import restore_file
+        rate=8000;t=np.arange(rate*135)/rate
+        clean=.15*np.sin(2*np.pi*437*t)
+        x=clean+.07*np.sin(2*np.pi*60*t)+.03
+        source=base/"stream-input.wav";compressed=base/"stream-input.flac";out=base/"stream-output.wav"
+        with wave.open(str(source),"wb") as f:
+            f.setnchannels(1);f.setsampwidth(2);f.setframerate(rate)
+            f.writeframes(np.rint(x*32767).astype("<i2").tobytes())
+        run([a.ffmpeg,"-v","error","-nostdin","-i",source,"-c:a","flac",compressed])
+        ffprobe=a.ffmpeg.with_name("ffprobe.exe")
+        sha=digest(compressed)
+        result=restore_file(compressed,out,a.ffmpeg,ffprobe,base,sha,max_seconds=150,dc=True,hum=60)
+        require(result["frames"]==len(x) and digest(compressed)==sha,"Compressed long audio identity")
+        with wave.open(str(out),"rb") as f:
+            raw=f.readframes(f.getnframes())
+            b=np.frombuffer(raw,dtype=np.uint8).reshape(-1,3).astype(np.int32)
+            y=(b[:,0]|b[:,1]<<8|b[:,2]<<16);y=((y^0x800000)-0x800000)/8388608
+        require(np.mean((y-clean)**2)<1e-7,"Long compressed restoration reference error")
+        result["reference_mse"]=float(np.mean((y-clean)**2));return result
+    check("13_long_compressed_audio_roundtrip",compressed_long)
     desktop=exe/"media_desktop.exe"
     if desktop.is_file():
         def qt():
             env=os.environ.copy();env["QT_QPA_PLATFORM"]="offscreen"
             run([desktop,"--self-test"],120,env)
             return {"scope":"Qt database and pagination self-test"}
-        check("08_desktop_audio_review",qt)
+        check("14_desktop_audio_review",qt)
     else:report["desktop_status"]="not_built"
-    report["passed"]=len(report["cases"])>=7 and all(x["passed"] for x in report["cases"].values())
+    report["passed"]=len(report["cases"])>=13 and all(x["passed"] for x in report["cases"].values())
     save();print(json.dumps({"passed":report["passed"],"desktop_status":report.get("desktop_status","tested"),
         "release_passed":False,"report":str(a.output)}))
     if not report["passed"]:raise SystemExit(1)

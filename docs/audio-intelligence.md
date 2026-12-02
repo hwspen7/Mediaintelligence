@@ -100,3 +100,81 @@ The actual human MOS, real-world polyphonic retrieval, ASR WER,
 classification precision/recall, source separation SI-SDR, restoration
 listening tests, real large-scale corpus and full desktop interaction
 are separate unqualified release gates. No synthetic score replaces them.
+
+
+## Extended processing and independent production acceptance
+
+The engineering requirements are tools/requirements-audio-engineering.txt
+(Python 3.12). No model downloads during engineering CI.
+
+- audio_stream_restore.py: trusted FFmpeg/ffprobe digest-bound decoding of
+  supported input containers into bounded disk PCM, global DC/hum regression,
+  halo-based local repair, continuous overlap-add spectral denoising, optional
+  measured LUFS and true peak. Up to 4h subject to 8 GiB decoded input and
+  RIFF output constraints. Output is PCM24 with original sample rate and
+  channel count; codec/container metadata is not retained.
+- audio_enhancement.py --estimate-clipping LEVEL estimates clipped regions
+  with constrained sparse DCT; --dereverb uses regularized delayed prediction
+  for late reflections. These are bounded estimates, not original recovery.
+- audio_neural_processing.py: --method dpdfnet (16 kHz mono speech),
+  hdemucs (44.1 kHz mono/stereo, local torchaudio 2.7.1 checkpoint) or waveform
+  (approved fixed-shape ONNX). Arguments --source/--source-sha256,
+  --model/--model-sha256, --ffmpeg/--ffmpeg-sha256, --ffprobe/--ffprobe-sha256,
+  --scratch, --output, --trusted-corpus; waveform also needs
+  --manifest/--manifest-sha256, JSON rate/channels/block_samples/outputs.
+  Bounded overlap processing and disk spools; one PCM24 file per component,
+  explicit unexplained residual for multi-output models. This is offline
+  block processing, not a real-time streaming model state guarantee.
+  DPDFNet needs compatible sherpa-onnx with OfflineSpeechDenoiser bindings.
+  Hybrid Demucs training-only upstream checkpoint:
+  https://download.pytorch.org/torchaudio/models/hdemucs_high_musdbhq_only.pt
+  (verify upstream and digest before approval).
+- audio_model_assets.py: explicit --approve-network-download, --kind
+  speech/events/genre, --revision immutable upstream commit SHA, --directory,
+  --manifest. Only selected safetensors/config/tokenizer assets copied and
+  checked against upstream metadata. Inference remains offline. Optional
+  dependencies transformers, huggingface_hub, PyTorch, SciPy; real weights not
+  included or silently downloaded. Model licenses and training overlap
+  must be reviewed separately.
+- Polyphonic PCM fingerprinting now reads fixed windows with resampling
+  context up to 30 minutes, bounded landmark construction and verification.
+- Optional Qt Multimedia enables A/B trusted WAV audition with waveform,
+  spectrogram, volume, play/pause/stop and seek. Display position estimates
+  the PCM buffer cursor, not a hardware presentation timestamp. This is
+  bounded PCM audition, not arbitrary codec playback.
+- verify_audio_expansion.py now runs 13 mandatory engineering cases plus
+  optional Qt self-test. The waveform model test executes an actual small
+  ONNX fixture, not a pretrained quality model.
+
+verify_audio_production.py --root <authorized corpus root> --manifest <JSON>
+--manifest-sha256 <digest> --trusted-corpus --output <new JSON outside root>
+requires schema=1, provenance and stages. Each supplied stage has
+independent_evidence_attested=true and provenance. Any missing stage remains
+not_supplied and fails the aggregate. All source, label and evidence file
+objects are {path,sha256}, with paths relative to corpus root. External
+model locations and native workspace/binaries are separately specified.
+
+- asr: model, model_manifest, model_manifest_sha256, unit=word or character,
+  rows [{source,content_id,transcript,unit}]. Actual offline model inference,
+  >=100 samples/30 groups, error <=15%, grouped upper 95% <=20%.
+- events/genre: same model fields, rows [{source,content_id,labels}].
+  Actual inference, >=100 samples/30 groups, macro F1 >=0.80, >=10 per class.
+- separation: model_sha256, stem_names, rows [{mixture,content_id,
+  processing_report,stems:{name:{reference,estimate}}}]. >=30 independent
+  groups, per-stem SI-SDRi >=4 dB and positive grouped lower 95% bound.
+- restoration: rows [{clean,degraded,restored,processing_report,content_id,
+  listener_votes}], votes restored/degraded/tie, >=5 per item, >=50 items/
+  30 groups, mean SI-SDRi >=3 dB and listener lower 95% >=65%.
+- polyphonic: database, rows [{source,target,content_id,segments}];
+  segments source/target arrays of [start,end] seconds. >=200 positive and
+  200 negative, >=50 groups, pair P/R/F1 >=95%, retrieval >=98% and
+  localization P/R/F1 >=90%.
+- scale: database, verified actual indexed source hashes, >=100k files,
+  >=50k distinct contents and 3 formats. Throughput qualification separate.
+- mos: labels CSV as existing audio_mos_calibration.py, cli/cli_sha256,
+  worker/worker_sha256, private workspace outside corpus, rating_protocol.
+  Actual native feature measurement and content-disjoint fitting, all
+  three audio domains required.
+
+These are initial explicit acceptance thresholds, not measured achievements.
+The real corpora and pretrained inference still require independent execution.

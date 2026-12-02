@@ -225,13 +225,28 @@ def scale(root,stage):
 def mos(root,stage):
     # Reuse the existing calibrated model trainer instead of accepting
     # externally supplied accuracy numbers.
-    from audio_mos_calibration import fit,FEATURES,DOMAINS
-    artifact=checked(root,stage["measurements"])
-    data=json.loads(artifact.read_text(encoding="utf-8"))
-    require(data["evidence_kind"]=="subjective_audio_corpus_user_attested" and data["features"]==list(FEATURES),"Wrong MOS measurements")
-    for row in data["rows"]:
-        checked(root,{"path":row["path"],"sha256":row["sha256"]})
-    models=fit(data["rows"])
+    from audio_mos_calibration import fit,measure_one,DOMAINS
+    import csv
+    artifact=checked(root,stage["labels"])
+    cli=Path(stage["cli"]).resolve(strict=True);worker=Path(stage["worker"]).resolve(strict=True)
+    ws=Path(stage["workspace"]).resolve(strict=True)
+    require(not ws.is_relative_to(root) and not root.is_relative_to(ws) and
+        digest(cli)==stage["cli_sha256"] and digest(worker)==stage["worker_sha256"] and
+        stage["rating_protocol"].strip(),"MOS native asset identity and protocol")
+    rows=[]
+    with artifact.open(encoding="utf-8-sig",newline="") as stream:
+        reader=csv.DictReader(stream)
+        require(set(reader.fieldnames or [])=={"path","sha256","domain","content_id","split","mos","rating_count","stratum"},"Invalid MOS labels")
+        for row in reader:
+            require(len(rows)<100000,"MOS corpus budget")
+            source=checked(root,row)
+            feature=measure_one(cli,worker,ws,source)
+            require(digest(source)==row["sha256"],"MOS input changed")
+            rows.append({k:row[k] for k in ("sha256","domain","content_id","split","stratum")}|
+                {"mos":float(row["mos"]),"rating_count":int(row["rating_count"]),"features":feature.tolist()})
+    models=fit(rows)
+    require(digest(artifact)==stage["labels"]["sha256"] and digest(cli)==stage["cli_sha256"] and
+        digest(worker)==stage["worker_sha256"],"MOS dependencies changed")
     return {"passed":set(models)==set(DOMAINS) and all(v["qualified"] for v in models.values()),"domains":models}
 
 STAGES={"asr":lambda root,s:semantic(root,s,"asr"),"events":lambda root,s:semantic(root,s,"classification"),

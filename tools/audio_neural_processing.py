@@ -47,6 +47,26 @@ def dpdfnet(model,rate,channels):
         return v[None,:,None]
     return ["enhanced_speech"],rate*10,predict
 
+def hdemucs(checkpoint,rate,channels):
+    import torch
+    from torchaudio.models import hdemucs_high
+    require(rate==44100 and channels in (1,2),"Hybrid Demucs requires 44.1 kHz mono/stereo")
+    names=["drums","bass","other","vocals"]
+    torch.set_num_threads(2)
+    model=hdemucs_high(sources=names).eval()
+    model.load_state_dict(torch.load(checkpoint,map_location="cpu",weights_only=True),strict=True)
+    def predict(x):
+        stereo=np.repeat(x,2,axis=1) if channels==1 else x
+        ref=stereo.mean(1);mean=float(ref.mean());std=float(ref.std())
+        if np.max(np.abs(stereo))<1e-6:return np.zeros((4,len(x),channels))
+        require(std>=1e-5 and std>=.1*np.sqrt(np.mean(stereo**2)),"Cancelling Demucs block")
+        with torch.inference_mode():
+            y=model(torch.from_numpy(((stereo-mean)/std).T[None].copy())).cpu().numpy()
+        require(y.shape==(1,4,2,len(x)) and np.isfinite(y).all(),"Invalid Demucs output")
+        y=y[0].transpose(0,2,1)*std
+        return y.mean(2,keepdims=True) if channels==1 else y
+    return names,rate*6,predict
+
 def waveform(model,rate,channels,manifest):
     import onnx
     import onnxruntime as ort
@@ -83,7 +103,10 @@ def process(source,output,scratch,ffmpeg,ffprobe,model,expected,model_sha,method
         model.stat().st_size<=2*1024**3 and 1<=max_seconds<=14400,"Trusted model/source policy")
     artifacts=[source,ffmpeg,ffprobe,model];before=[digest(p) for p in artifacts]
     rate,channels,layout=probe_audio(ffprobe,source,120)
-    names,block,predict=dpdfnet(model,rate,channels) if method=="dpdfnet" else waveform(model,rate,channels,manifest)
+    if method=="dpdfnet":names,block,predict=dpdfnet(model,rate,channels)
+    elif method=="hdemucs":names,block,predict=hdemucs(model,rate,channels)
+    elif method=="waveform":names,block,predict=waveform(model,rate,channels,manifest)
+    else:raise ValueError("Unknown model method")
     require(rate<=96000,"Model rate policy")
     with tempfile.TemporaryDirectory(prefix="audio-neural-",dir=scratch) as tmp:
         root=Path(tmp);raw=root/"source.raw"
@@ -117,7 +140,7 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     for k in ("source","output","scratch","ffmpeg","ffprobe","model"):p.add_argument("--"+k,type=Path,required=True)
     for k in ("source-sha256","model-sha256","ffmpeg-sha256","ffprobe-sha256"):p.add_argument("--"+k,required=True)
-    p.add_argument("--method",choices=("dpdfnet","waveform"),required=True);p.add_argument("--manifest",type=Path)
+    p.add_argument("--method",choices=("dpdfnet","waveform","hdemucs"),required=True);p.add_argument("--manifest",type=Path)
     p.add_argument("--manifest-sha256");p.add_argument("--max-seconds",type=int,default=3600)
     p.add_argument("--trusted-corpus",action="store_true",required=True)
     a=p.parse_args()
