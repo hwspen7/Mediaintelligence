@@ -34,6 +34,10 @@ int wmain(int argc,wchar_t** argv){
             const auto& sample=dense.samples[i];
             require(sample.frame.milliseconds==i*1000&&sample.actual_milliseconds==i*1000,"Sample timestamp");
             require(sample.frame.grid.width==64&&sample.frame.grid.height==48,"Decoded geometry");
+            require(sample.has_detail,"Missing independently sampled fine video structure");
+            const auto y=(77.*expected[i][0]+150.*expected[i][1]+29.*expected[i][2])/256.;
+            for(const auto value:sample.detail.luma)
+                require(std::abs(static_cast<double>(value)*255-y)<=20,"Independent luminance color oracle");
             for(unsigned c=0;c<media::visual_dimensions;++c)
                 require(std::abs(static_cast<double>(sample.frame.grid.values[c])*255-expected[i][c%3])<=20,
                     "Independent RGB color oracle mismatch");
