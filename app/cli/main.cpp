@@ -257,7 +257,26 @@ int run(const std::vector<fs::path>& args) {
         }
         if(args[0]=="audio-quality-appcontainer"){
             const auto audio=media::observe_audio(args[2],expected,layout.temporary,args[5],limits);
-            std::cout<<"{\"review_only\":true,\"audio\":";print_audio(media::analyze_audio(audio));std::cout<<"}\n";return 0;
+            std::cout<<"{\"review_only\":true,\"audio\":";print_audio(media::analyze_audio(audio));
+            const auto& cq=audio.channel_quality;
+            std::cout<<",\"channel_quality\":{\"scope\":\"decoded_pcm16_diagnostics_not_subjective_mos\",\"frames\":"<<cq.frames
+                <<",\"downmix_rms\":"<<cq.downmix_rms<<",\"cancellation_ratio\":"<<cq.cancellation_ratio<<",\"channels\":[";
+            for(unsigned j=0;j<cq.channels;++j){
+                if(j)std::cout<<',';
+                const auto& ch=cq.channel[j];
+                std::cout<<"{\"index\":"<<j<<",\"rms\":"<<ch.rms<<",\"peak\":"<<ch.peak<<",\"dc\":"<<ch.dc
+                    <<",\"difference_rms\":"<<ch.difference_rms<<",\"quiet_fraction\":"<<ch.quiet_fraction
+                    <<",\"clipped_fraction\":"<<ch.clipped_fraction<<",\"block_rms_min\":"<<ch.block_rms_min
+                    <<",\"block_rms_max\":"<<ch.block_rms_max<<",\"crest_factor\":"<<(ch.rms>0?ch.peak/ch.rms:0.)<<'}';
+            }
+            std::cout<<"],\"correlation\":[";
+            for(unsigned j=0;j<cq.channels;++j){
+                if(j)std::cout<<',';
+                std::cout<<'[';
+                for(unsigned k=0;k<cq.channels;++k){if(k)std::cout<<',';std::cout<<cq.correlation[j*media::audio_channel_limit+k];}
+                std::cout<<']';
+            }
+            std::cout<<"]}}\n";return 0;
         }
         double lap{},clipped{},noise{},edge{},block{},block_excess{},luma{},contrast{};
         std::size_t noise_frames{},block_frames{},blur_frames{},robust_noise_frames{};

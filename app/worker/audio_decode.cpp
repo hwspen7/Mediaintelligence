@@ -18,11 +18,11 @@ std::uint64_t read64(std::span<const std::byte> r,std::size_t offset){
 }
 }
 std::size_t decode_audio_samples(std::span<const std::byte> request,std::span<std::byte> response){
-    if(request.size()!=media::video_request_bytes||media::wire_read(request,24)!=media::video_wire_version||
+    if(request.size()!=media::video_request_bytes||media::wire_read(request,24)!=media::audio_wire_version||
        media::wire_read(request,32)!=media::audio_request_mode||media::wire_read(request,0)||media::wire_read(request,28))
         throw std::invalid_argument("Invalid audio request");
     const auto limit=media::wire_read(request,4);
-    if(!limit||limit>media::audio_frame_limit||response.size()<media::audio_wire_header+limit*media::audio_wire_frame)
+    if(!limit||limit>media::audio_frame_limit||response.size()<media::audio_wire_header+limit*media::audio_wire_frame+media::audio_quality_bytes)
         throw std::invalid_argument("Invalid audio response budget");
     const auto handle_value=read64(request,8),length=read64(request,16);
     if(!handle_value||handle_value>std::numeric_limits<std::uintptr_t>::max()||length<12||length>16ull*1024*1024*1024)
@@ -112,5 +112,18 @@ std::size_t decode_audio_samples(std::span<const std::byte> request,std::span<st
         out[1]=static_cast<std::byte>(frame.peak&255u);out[2]=static_cast<std::byte>(frame.peak>>8);
         for(unsigned j=0;j<media::audio_bands;++j)out[j+3]=static_cast<std::byte>(frame.bands[j]);
     }
-    return media::audio_wire_header+observation.frames.size()*media::audio_wire_frame;
+    const auto offset=media::audio_wire_header+observation.frames.size()*media::audio_wire_frame;
+    auto quality=response.subspan(offset,media::audio_quality_bytes);
+    const auto put=[&](std::size_t index,double value,bool signed_value=false){
+        media::wire_write(quality,index*4,static_cast<std::uint32_t>(std::llround((value+(signed_value?1.:0.))*1000000)));
+    };
+    const auto& cq=observation.channel_quality;
+    put(0,cq.downmix_rms);put(1,cq.cancellation_ratio);
+    for(unsigned j=0;j<media::audio_channel_limit;++j){
+        const auto& c=cq.channel[j];const auto k=2+8*j;
+        put(k,c.rms);put(k+1,c.peak);put(k+2,c.dc,true);put(k+3,c.difference_rms);
+        put(k+4,c.quiet_fraction);put(k+5,c.clipped_fraction);put(k+6,c.block_rms_min);put(k+7,c.block_rms_max);
+    }
+    for(std::size_t j=0;j<cq.correlation.size();++j)put(2+8*media::audio_channel_limit+j,cq.correlation[j],true);
+    return offset+media::audio_quality_bytes;
 }

@@ -73,6 +73,15 @@ int main(){
         const auto a=audio(raw),b=audio(gain),c=audio(different);
         require(a.total_samples==65536&&a.clipped_samples==0&&a.rms>.40&&a.rms<.45&&a.peak_amplitude>.59&&a.peak_amplitude<.61,
             "Actual PCM amplitude statistics");
+        media::ChannelQualityBuilder channel_test(8000,2);
+        for(unsigned frame=0;frame<8000;++frame){
+            const auto value=frame%2?.5:-.5;
+            channel_test.append({value,-value});
+        }
+        const auto channel_evidence=channel_test.finish();
+        require(channel_evidence.channels==2&&channel_evidence.frames==8000&&channel_evidence.downmix_rms==0&&
+            channel_evidence.correlation[1]==-1&&channel_evidence.channel[0].rms==.5&&
+            channel_evidence.channel[1].difference_rms==1,"Antiphase channel diagnostics without downmix loss");
         const auto match=media::compare_audio(a,b);
         require(match.verified&&match.left_coverage>.95&&match.mean_similarity>.99,"Gain invariant audio");
         const auto cropped=audio(std::span(raw).subspan(2048*2));

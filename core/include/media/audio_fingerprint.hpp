@@ -1,5 +1,6 @@
 #pragma once
 #include "media/file_reader.hpp"
+#include "media/audio_channel_quality.hpp"
 #include <algorithm>
 #include <cmath>
 #include <complex>
@@ -19,6 +20,7 @@ struct AudioObservation {
     std::vector<AudioFrame> frames;
     std::uint64_t clipped_samples{},total_samples{};
     double rms{},peak_amplitude{};
+    ChannelQualityEvidence channel_quality{};
 };
 class AudioFingerprintBuilder {
     unsigned rate_,channels_;
@@ -29,6 +31,7 @@ class AudioFingerprintBuilder {
     double square_sum_{},peak_amplitude_{};
     std::vector<double> window_;
     std::vector<AudioFrame> frames_;
+    ChannelQualityBuilder channel_quality_;
     void emit(){
         std::array<std::complex<double>,audio_window> spectrum{};
         double energy{};
@@ -70,7 +73,7 @@ class AudioFingerprintBuilder {
         window_.erase(window_.begin(),window_.begin()+audio_hop);
     }
 public:
-    AudioFingerprintBuilder(unsigned rate,unsigned channels,std::size_t limit=audio_frame_limit):rate_(rate),channels_(channels),limit_(limit){
+    AudioFingerprintBuilder(unsigned rate,unsigned channels,std::size_t limit=audio_frame_limit):rate_(rate),channels_(channels),limit_(limit),channel_quality_(rate,channels){
         if(rate<audio_rate||rate>192000||!channels||channels>8||!limit||limit>audio_frame_limit)
             throw std::invalid_argument("Unsupported PCM geometry or budget");
         window_.reserve(audio_window);
@@ -82,15 +85,16 @@ public:
         if(pcm.size()%stride)throw std::invalid_argument("Misaligned PCM");
         for(std::size_t i=0;i<pcm.size();i+=stride){
             if((i&4095u)==0&&stop.stop_requested())throw Cancelled{};
-            double mono{};
+            double mono{};std::array<double,audio_channel_limit> values{};
             for(unsigned c=0;c<channels_;++c){
                 const auto raw=std::to_integer<unsigned>(pcm[i+2*c])|(std::to_integer<unsigned>(pcm[i+2*c+1])<<8);
                 const auto signed_value=raw>=32768?static_cast<int>(raw)-65536:static_cast<int>(raw);
                 const auto value=signed_value/32768.;
-                mono+=value;square_sum_+=value*value;
+                values[c]=value;mono+=value;square_sum_+=value*value;
                 peak_amplitude_=std::max(peak_amplitude_,std::abs(value));
                 if(std::abs(signed_value)>=32760)++clipped_;
             }
+            channel_quality_.append(values);
             ++input_;accum_+=mono/channels_;++accum_count_;phase_+=audio_rate;
             if(phase_>=rate_){
                 phase_-=rate_;window_.push_back(accum_/accum_count_);accum_=0;accum_count_=0;
@@ -102,7 +106,7 @@ public:
         if(!input_||frames_.empty())throw std::runtime_error("Insufficient audio samples");
         const auto total=input_*channels_;
         return {{},rate_,channels_,input_,std::move(frames_),clipped_,total,
-            std::sqrt(square_sum_/static_cast<double>(total)),peak_amplitude_};
+            std::sqrt(square_sum_/static_cast<double>(total)),peak_amplitude_,channel_quality_.finish()};
     }
 };
 inline double audio_similarity(const AudioFrame& a,const AudioFrame& b){

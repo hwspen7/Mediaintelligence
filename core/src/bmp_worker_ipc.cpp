@@ -552,8 +552,8 @@ AudioObservation observe_audio(const std::filesystem::path& worker,const Artifac
     wire_write(request,4,static_cast<std::uint32_t>(audio_frame_limit));
     wire_write(request,8,static_cast<std::uint32_t>(value));wire_write(request,12,static_cast<std::uint32_t>(value>>32));
     wire_write(request,16,static_cast<std::uint32_t>(before.size));wire_write(request,20,static_cast<std::uint32_t>(before.size>>32));
-    wire_write(request,24,video_wire_version);wire_write(request,32,audio_request_mode);
-    const auto payload=exchange_worker(worker,artifact,workspace,request,audio_wire_header+audio_frame_limit*audio_wire_frame,
+    wire_write(request,24,audio_wire_version);wire_write(request,32,audio_request_mode);
+    const auto payload=exchange_worker(worker,artifact,workspace,request,audio_wire_header+audio_frame_limit*audio_wire_frame+audio_quality_bytes,
         limits,stop,video_request_kind,video_response_kind,reinterpret_cast<std::uintptr_t>(held.value));
     auto result=parse_audio_samples(payload);
     if(reader.identity()!=before)throw std::runtime_error("Audio source changed during decoding");
