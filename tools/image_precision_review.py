@@ -160,8 +160,8 @@ def dense_registration(a,b,H):
         "median_displacement_px":float(np.median(mag[reliable])),
         "analysis_scale":scale,"independent_duplicate_proof":False}
 
-def compare(a,b):
-    p,d=features(a);q,e=features(b);pairs=mutual(d,e)
+def compare_features(a,b,p,d,q,e):
+    pairs=mutual(d,e)
     remaining=pairs.copy();regions=[]
     for _ in range(4):
         if len(remaining)<12:break
@@ -175,6 +175,24 @@ def compare(a,b):
     return {"source_features":len(p),"target_features":len(q),"mutual_matches":len(pairs),"regions":regions,
         "verified_containment":bool(verified),"whole_image_equivalence_proven":False,
         "review_only":True,"mutation_authorized":False}
+
+def compare(a,b):
+    p,d=features(a);q,e=features(b)
+    result=compare_features(a,b,p,d,q,e)
+    if result["verified_containment"]:
+        result["reflection_checked"]=False
+        return result
+    flipped=np.ascontiguousarray(b[:,::-1]);q,e=features(flipped)
+    other=compare_features(a,flipped,p,d,q,e)
+    transform=np.array([[-1.,0.,b.shape[1]-1],[0.,1.,0.],[0.,0.,1.]])
+    for region in other["regions"]:
+        region["matrix"]=(transform@np.asarray(region["matrix"])).tolist()
+        region["reflection"]=True
+    if other["verified_containment"]:
+        other["reflection_checked"]=True
+        return other
+    result["reflection_checked"]=True
+    return result
 
 def feature_keys(d):
     # Deterministic independent descriptor projections. Only candidate

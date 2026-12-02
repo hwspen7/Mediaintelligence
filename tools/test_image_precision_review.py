@@ -48,6 +48,11 @@ class PrecisionTests(unittest.TestCase):
                 self.assertIsNotNone(db.execute("SELECT 1 FROM image_precision_edge WHERE a=1 AND b=2").fetchone())
                 self.assertIsNone(db.execute("SELECT 1 FROM image_precision_edge WHERE a=1 AND b=3").fetchone())
             finally:db.close()
+    def test_reflection_and_overlay(self):
+        a=texture(9);b=np.ascontiguousarray(a[:,::-1])
+        self.assertTrue(compare(a,b)["verified_containment"])
+        overlay=a.copy();overlay[:240,:320]=texture(42)[:240,:320]
+        self.assertTrue(compare(a,overlay)["verified_containment"])
     def test_blank_and_repeat(self):
         a=np.zeros((128,128,3),np.uint8);self.assertEqual(len(features(a)[0]),0)
         self.assertFalse(compare(a,a)["verified_containment"])
