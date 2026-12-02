@@ -457,7 +457,7 @@ int run(const std::vector<fs::path>& args) {
             media::review_long_video(a,b).review:media::review_video(a,b);
         std::size_t variable_cells{},variable_alignment_work{};bool variable_attempted=false,variable_budget_exhausted=false;
         std::size_t previous_matches{};for(const auto& segment:result.segments)previous_matches+=segment.matched;
-        if(variable_only||result.segments.size()>=4||static_cast<double>(previous_matches)<.90*static_cast<double>(std::min(a.samples.size(),b.samples.size()))){
+        if(variable_only||result.search_incomplete||result.segments.size()>=4||static_cast<double>(previous_matches)<.90*static_cast<double>(std::min(a.samples.size(),b.samples.size()))){
             auto variable=media::review_variable_speed(a,b,cross_rate?1048576u:262144u);
                     std::size_t variable_matches{};
                     for(const auto& segment:variable.review.segments)variable_matches+=segment.matched;
@@ -491,7 +491,7 @@ int run(const std::vector<fs::path>& args) {
                 <<",\"matched\":"<<s.matched<<",\"mean_similarity\":"<<s.mean_similarity
                 <<",\"speed_ratio\":"<<s.speed_ratio<<",\"spatial_mode\":"<<static_cast<unsigned>(s.mode)<<'}';
         }
-        std::cout<<"]";
+        std::cout<<"],\"search_incomplete\":"<<(result.search_incomplete?"true":"false")<<",\"search_work\":"<<result.search_work;
         if(variable_only||variable_attempted)std::cout<<",\"variable_attempted\":"<<(variable_attempted?"true":"false")
             <<",\"variable_budget_exhausted\":"<<(variable_budget_exhausted?"true":"false")<<",\"variable_cells\":"<<variable_cells
             <<",\"variable_alignment_work\":"<<variable_alignment_work<<",\"variable_max_step\":"<<media::variable_max_step;
