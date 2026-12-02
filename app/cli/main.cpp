@@ -401,8 +401,10 @@ int run(const std::vector<fs::path>& args) {
         std::size_t previous_matches{};for(const auto& segment:result.segments)previous_matches+=segment.matched;
         if(variable_only||static_cast<double>(previous_matches)<.90*static_cast<double>(std::min(a.samples.size(),b.samples.size()))){
             auto variable=media::review_variable_speed(a,b);
+                    std::size_t variable_matches{};
+                    for(const auto& segment:variable.review.segments)variable_matches+=segment.matched;
             variable_cells=variable.checked_cells;variable_attempted=variable.attempted;variable_budget_exhausted=variable.band_limited;
-            if(variable_only||(!variable.review.segments.empty()&&variable.review.segments.front().matched>previous_matches))
+            if(variable_only||(!variable.review.segments.empty()&&variable_matches>previous_matches))
                 result=std::move(variable.review);
         }
         std::optional<media::AudioMatch> audio_support;
