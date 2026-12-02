@@ -166,7 +166,8 @@ int stream_images(const media::WorkspaceLayout& layout,const fs::path& library,
         std::cout<<",\"source_sha256\":";write_json_string(source.sha256);
         std::cout<<",\"candidates\":[";bool first=true;
         for(const auto& hit:hits)if(hit.content_sha256!=id&&hit.similarity>=cnn_candidate){
-            if(!first)std::cout<<',';first=false;
+            if(!first)std::cout<<',';
+            first=false;
             std::cout<<"{\"id\":";write_json_string(hit.content_sha256);std::cout<<",\"cosine\":"<<hit.similarity<<'}';
         }
         std::cout<<"]}\n";++queried;return true;
