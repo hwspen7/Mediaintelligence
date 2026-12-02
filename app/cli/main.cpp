@@ -125,6 +125,44 @@ int run(const std::vector<fs::path>& args) {
         std::cout<<"]}\n";
         return 0;
     }
+    if(args.size()==6&&(args[0]=="image-preview-appcontainer"||args[0]=="video-preview-appcontainer")){
+        const auto layout=media::open_workspace_layout(args[1]);
+        const media::ArtifactExpectation expected{unsigned_value(args[3]),args[4].string()};
+        const media::WorkerLimits limits{256*1024*1024,120000,media::WorkerIsolation::app_container};
+        const auto before=media::fingerprint(args[5]);
+        std::vector<std::byte> rgb;unsigned w{},h{};
+        if(args[0]=="image-preview-appcontainer"){
+            media::visit_image_pixels(layout.root,args[5],args[2],expected,
+                [&](media::RgbView image,const std::string& sha,const std::string&){
+                    if(sha!=before.sha256)throw std::runtime_error("Preview source changed");
+                    const auto largest=std::max(image.width,image.height);
+                    w=std::max(1u,std::min(image.width,192u*image.width/largest));
+                    h=std::max(1u,std::min(image.height,192u*image.height/largest));
+                    rgb.resize(static_cast<std::size_t>(w)*h*3);
+                    for(unsigned y=0;y<h;++y)for(unsigned x=0;x<w;++x){
+                        const auto x0=x*image.width/w,x1=(x+1)*image.width/w;
+                        const auto y0=y*image.height/h,y1=(y+1)*image.height/h;
+                        std::array<std::uint64_t,3> sums{};
+                        for(auto yy=y0;yy<y1;++yy)for(auto xx=x0;xx<x1;++xx)
+                            for(unsigned c=0;c<3;++c)sums[c]+=std::to_integer<unsigned>(image.pixels[(static_cast<std::size_t>(yy)*image.width+xx)*3+c]);
+                        const auto n=static_cast<std::uint64_t>(x1-x0)*(y1-y0);
+                        for(unsigned c=0;c<3;++c)rgb[(static_cast<std::size_t>(y)*w+x)*3+c]=static_cast<std::byte>((sums[c]+n/2)/n);
+                    }
+                },{},limits);
+        }else{
+            // A one-page preview does not claim complete video coverage.
+            const auto page=media::observe_video_page(args[2],expected,layout.temporary,args[5],1000,0,1,limits);
+            if(page.identity!=before.identity)throw std::runtime_error("Preview video changed");
+            w=h=media::detail_side;
+            rgb.assign(page.samples.front().rgb_detail.begin(),page.samples.front().rgb_detail.end());
+        }
+        if(media::FileReader(args[5]).identity()!=before.identity)throw std::runtime_error("Preview identity changed");
+        std::cout<<"{\"review_only\":true,\"width\":"<<w<<",\"height\":"<<h<<",\"source_sha256\":";
+        json_string(before.sha256);std::cout<<",\"rgb_hex\":\"";
+        constexpr char hex[]="0123456789abcdef";
+        for(const auto b:rgb){const auto v=std::to_integer<unsigned>(b);std::cout<<hex[v>>4]<<hex[v&15];}
+        std::cout<<"\"}\n";return 0;
+    }
     if(args.size()==6&&(args[0]=="image-quality-appcontainer"||args[0]=="video-quality-appcontainer"||
         args[0]=="video-quality-with-audio-appcontainer"||args[0]=="audio-quality-appcontainer")){
         const auto layout=media::open_workspace_layout(args[1]);
