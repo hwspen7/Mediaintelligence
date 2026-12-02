@@ -59,7 +59,7 @@ class QualityReferenceTests(unittest.TestCase):
             subprocess.run(common+["-f","rawvideo","-pix_fmt","rgb24","-s","192x192","-r","25","-i","-",
                 "-vf","scale=out_color_matrix=bt709,format=yuv420p,setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709",
                 "-pix_fmt","yuv420p","-c:v","ffv1",*tags,str(original)],input=raw,check=True,timeout=60)
-            subprocess.run(common+["-i",str(original),"-vf","select=not(between(n\\,5\\,6))","-vsync","0",
+            subprocess.run(common+["-i",str(original),"-vf","select=not(between(n\\,5\\,6))","-fps_mode","passthrough",
                 "-c:v","ffv1","-pix_fmt","yuv420p",*tags,str(drop)],check=True,timeout=60)
             subprocess.run(common+["-i",str(original),"-c:v","libx264","-crf","38","-pix_fmt","yuv420p",
                 *tags,str(compressed)],check=True,timeout=60)

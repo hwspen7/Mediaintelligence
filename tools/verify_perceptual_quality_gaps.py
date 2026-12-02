@@ -159,7 +159,7 @@ def main():
     def cadence():
         held=list(frames)
         for i in range(10,14):held[i]=held[9]
-        path=encode("cadence",held,["-vf","select=not(between(n\\,22\\,23))","-vsync","0","-pix_fmt","yuv420p",
+        path=encode("cadence",held,["-vf","select=not(between(n\\,22\\,23))","-fps_mode","passthrough","-pix_fmt","yuv420p",
             "-crf","12","-preset","ultrafast","-g","1","-bf","0"])
         x=native_video(path)["frame_cadence"]
         _,pts=probe(a.ffprobe,path,128,120)
@@ -229,7 +229,7 @@ def main():
         return {"native":exact,"lower_resolution":low,"upsampled":large}
     check("07_cross_resolution_detail",resolution)
     def full_reference():
-        missing=transcode("missing",ref,["-vf","select=not(between(n\\,5\\,6))","-vsync","0","-pix_fmt","yuv420p"])
+        missing=transcode("missing",ref,["-vf","select=not(between(n\\,5\\,6))","-fps_mode","passthrough","-pix_fmt","yuv420p"])
         exact=comparison(ref,ref);loss=comparison(ref,missing)
         require(exact["matched_frames"]==12 and exact["temporal_pairs"]==11 and
                 exact["metrics"]["motion_mse"]["mean"]==0 and exact["metrics"]["ms_ssim"]["mean"]>.99999 and

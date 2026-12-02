@@ -165,7 +165,12 @@ def bounded_json(command,timeout,cap=32*1024*1024):
         try:
             payload=proc.stdout.read(cap+1)
             require(len(payload)<=cap,"Probe output budget exceeded")
-            require(proc.wait(timeout=5)==0,"Probe failed or timed out")
+            code=proc.wait(timeout=5)
+            if code!=0:
+                err.seek(0,2)
+                err.seek(max(0,err.tell()-8192))
+                detail=err.read(8192).decode("utf-8",errors="replace").strip()
+                raise ValueError(f"FFprobe exit {code}: {detail or 'no stderr'}")
             return json.loads(payload)
         finally:
             timer.cancel()
@@ -193,17 +198,32 @@ def decoded(ffmpeg,path,meta,count,timeout):
     with tempfile.TemporaryFile() as err:
         proc=subprocess.Popen([str(ffmpeg),"-v","error","-nostdin","-xerror","-err_detect","explode",
             "-threads","1","-filter_threads","1","-protocol_whitelist","file,pipe","-noautorotate",
-            "-i",str(path),"-map","0:v:0","-an","-sn","-dn","-vsync","0","-frames:v",str(count+1),
+            "-i",str(path),"-map","0:v:0","-an","-sn","-dn","-fps_mode","passthrough","-frames:v",str(count+1),
             "-pix_fmt","rgb48le","-threads:v","1","-f","rawvideo","-"],stdout=subprocess.PIPE,stderr=err)
         timer=threading.Timer(timeout,proc.kill);timer.daemon=True;timer.start()
         try:
+            def decoder_error(message):
+                # The worker may have failed before writing a single byte.
+                # Preserve its real exit code and diagnostic instead of masking
+                # an invalid FFmpeg argument as a truncated frame.
+                try:
+                    code=proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    code=proc.wait()
+                err.seek(0,2)
+                err.seek(max(0,err.tell()-8192))
+                detail=err.read(8192).decode("utf-8",errors="replace").strip()
+                return ValueError(f"{message}; FFmpeg exit {code}; {detail or 'no stderr'}")
             def frames():
-                for _ in range(count):
+                for index in range(count):
                     payload=proc.stdout.read(size)
-                    require(len(payload)==size,"Truncated independent decoded frame")
+                    if len(payload)!=size:
+                        raise decoder_error(f"Truncated independent decoded frame {index+1}/{count}: {len(payload)}/{size} bytes")
                     yield np.frombuffer(payload,dtype="<u2").reshape(h,w,3).astype(np.float32)/65535.
                 require(not proc.stdout.read(1),"Decoder returned extra frames")
-                require(proc.wait(timeout=5)==0,"Independent decoder failed or timed out")
+                if proc.wait(timeout=5)!=0:
+                    raise decoder_error("Independent decoder failed")
             yield frames()
         finally:
             timer.cancel()
