@@ -65,9 +65,21 @@ struct Evidence {
     unsigned left_region{},right_region{},rotation{};
     std::optional<media::VideoReview> video;
 };
-std::vector<float> frame_vector(const media::VisualGrid& g){
+std::vector<float> frame_vector(const media::VisualGrid& g,unsigned turn=0){
     std::vector<float> result;result.reserve(1+media::visual_dimensions);
-    result.push_back(1.f);result.insert(result.end(),g.values.begin(),g.values.end());return result;
+    result.push_back(1.f);
+    constexpr auto side=media::visual_grid_side;
+    for(unsigned y=0;y<side;++y)for(unsigned x=0;x<side;++x){
+        unsigned bx=x,by=y;
+        switch(turn){
+            case 1:bx=y;by=side-1-x;break;
+            case 2:bx=side-1-x;by=side-1-y;break;
+            case 3:bx=side-1-y;by=x;break;
+            default:break;
+        }
+        for(unsigned c=0;c<3;++c)result.push_back(g.values[(by*side+bx)*3+c]);
+    }
+    return result;
 }
 void add_pair(std::set<Pair>& pairs,std::size_t a,std::size_t b){
     if(a==b)return;
@@ -158,7 +170,9 @@ int wmain(int argc,wchar_t** argv){
             return a!=b&&!items[a].identity.same_object(items[b].identity)&&
                 !(exact_id[a]!=items.size()&&exact_id[a]==exact_id[b]);
         };
+        std::size_t cnn_pairs{},visual_added_pairs{};
         if(images){
+            {
             media::ApproximateFeatureIndex index(model_key,images,ann_budget);
             std::map<std::string,std::size_t> lookup;
             for(std::size_t i=0;i<items.size();++i)if(items[i].embedding){
@@ -169,13 +183,37 @@ int wmain(int argc,wchar_t** argv){
                     const auto j=lookup.at(hit.content_sha256);
                     if(hit.similarity>=cnn_candidate&&eligible(i,j))add_pair(pairs,i,j);
                 }
+            }
+            cnn_pairs=pairs.size();
+            {
+                // Independent candidate channel: full grids are indexed once;
+                // rotated full/region queries are checked with spatial geometry.
+                // Reverse queries recover containment in either direction.
+                media::FeatureKey key{std::string(64,'0'),"image-grid-candidate-v1",1+media::visual_dimensions};
+                media::ApproximateFeatureIndex index(key,images,ann_budget);
+                std::map<std::string,std::size_t> lookup;
+                for(std::size_t i=0;i<items.size();++i)if(items[i].embedding){
+                    auto id=label(i);
+                    index.add({id,frame_vector(items[i].embedding->spatial.regions[0])});
+                    lookup.emplace(std::move(id),i);
+                }
+                for(std::size_t i=0;i<items.size();++i)if(items[i].embedding)
+                    for(const auto& region:items[i].embedding->spatial.regions)
+                        for(unsigned turn=0;turn<4;++turn)
+                            for(const auto& hit:index.search(frame_vector(region,turn),32,64,128)){
+                                const auto j=lookup.at(hit.content_sha256);
+                                if(eligible(i,j)&&media::compare_grids(items[j].embedding->spatial.regions[0],region,turn)>=visual_review)
+                                    add_pair(pairs,i,j);
+                            }
+            }
+            visual_added_pairs=pairs.size()-cnn_pairs;
             for(const auto& p:pairs){
                 const auto& a=items[p.first];const auto& b=items[p.second];
                 const auto cnn=media::cosine_similarity(a.embedding->values,b.embedding->values);
                 const auto full=media::compare_images(a.embedding->spatial,b.embedding->spatial,false);
                 const auto any=media::compare_images(a.embedding->spatial,b.embedding->spatial,true);
                 const auto detail=media::compare_detail(a.embedding->detail,b.embedding->detail,full.quarter_turns);
-                std::string kind="semantic_candidate";
+                std::string kind=cnn>=cnn_candidate?"semantic_candidate":"visual_candidate";
                 if(cnn>=cnn_review&&full.similarity>=visual_review&&detail.informative&&
                    detail.luma_similarity>=.94&&detail.gradient_cosine>=.90){
                     kind="image_full_candidate";edges.push_back({p.first,p.second,full.similarity});
@@ -251,7 +289,8 @@ int wmain(int argc,wchar_t** argv){
             <<(issues?"false":"true")<<",\"model_sha256\":";
         quoted(model_key.model_sha256);
         std::cout<<",\"images\":"<<images<<",\"videos\":"<<videos<<",\"embedding_cache_hits\":"<<cache_hits
-            <<",\"image_pairs\":"<<image_pairs<<",\"video_pairs\":"<<pairs.size()<<",\"issues\":"<<issues<<",\"files\":[";
+            <<",\"image_pairs\":"<<image_pairs<<",\"cnn_pairs\":"<<cnn_pairs
+            <<",\"visual_added_pairs\":"<<visual_added_pairs<<",\"video_pairs\":"<<pairs.size()<<",\"issues\":"<<issues<<",\"files\":[";
         bool first=true;
         for(const auto& item:items){
             if(!first)std::cout<<',';first=false;
