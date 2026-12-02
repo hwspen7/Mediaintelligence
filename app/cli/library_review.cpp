@@ -1,0 +1,285 @@
+#include "media/ann_index.hpp"
+#include "media/duplicates.hpp"
+#include "media/image_intelligence.hpp"
+#include "media/onnx_inference.hpp"
+#include "media/path_policy.hpp"
+#include "media/private_workspace.hpp"
+#include "media/review_grouping.hpp"
+#include "media/video_review.hpp"
+#include "media/workspace_index.hpp"
+#include <charconv>
+#include <iomanip>
+#include <iostream>
+#include <map>
+#include <set>
+#include <sstream>
+namespace fs=std::filesystem;
+namespace {
+constexpr std::size_t max_media=4096,max_frames=32768,max_pairs=65536;
+constexpr std::size_t ann_budget=256u*1024u*1024u;
+constexpr double cnn_candidate=.80,cnn_review=.90,visual_review=.97;
+using Pair=std::pair<std::size_t,std::size_t>;
+unsigned number(const fs::path& p){
+    const auto s=p.string();unsigned n{};
+    const auto result=std::from_chars(s.data(),s.data()+s.size(),n);
+    if(result.ec!=std::errc{}||result.ptr!=s.data()+s.size())throw std::invalid_argument("Invalid integer");
+    return n;
+}
+std::string label(std::size_t n){
+    std::ostringstream out;out<<std::hex<<std::setw(64)<<std::setfill('0')<<n;return out.str();
+}
+void quoted(std::string_view s){
+    std::cout<<'"';
+    constexpr char hex[]="0123456789abcdef";
+    for(unsigned char c:s){
+        if(c=='"'||c=='\\')std::cout<<'\\'<<static_cast<char>(c);
+        else if(c<32)std::cout<<"\\u00"<<hex[c>>4]<<hex[c&15];
+        else std::cout<<static_cast<char>(c);
+    }
+    std::cout<<'"';
+}
+void path_json(const fs::path& p){
+    const auto s=p.generic_u8string();
+    quoted({reinterpret_cast<const char*>(s.data()),s.size()});
+}
+bool contains(const fs::path& parent,fs::path child){
+    for(;;){
+        if(fs::equivalent(parent,child))return true;
+        auto next=child.parent_path();
+        if(next.empty()||next==child)return false;
+        child=std::move(next);
+    }
+}
+struct Item {
+    media::MediaFile file;
+    media::FileIdentity identity;
+    std::optional<media::ImageObservation> image;
+    std::optional<media::EmbeddingObservation> embedding;
+    std::optional<media::VideoObservation> video;
+    std::string issue;
+};
+struct Evidence {
+    Pair pair;
+    std::string kind;
+    double cnn{},visual{};
+    unsigned left_region{},right_region{},rotation{};
+    std::optional<media::VideoReview> video;
+};
+std::vector<float> frame_vector(const media::VisualGrid& g){
+    std::vector<float> result;result.reserve(1+media::visual_dimensions);
+    result.push_back(1.f);result.insert(result.end(),g.values.begin(),g.values.end());return result;
+}
+void add_pair(std::set<Pair>& pairs,std::size_t a,std::size_t b){
+    if(a==b)return;
+    if(a>b)std::swap(a,b);
+    pairs.emplace(a,b);
+    if(pairs.size()>max_pairs)throw std::runtime_error("Candidate pair budget exceeded");
+}
+void ids(std::span<const std::size_t> members){
+    std::cout<<'[';bool first=true;
+    for(auto n:members){if(!first)std::cout<<',';first=false;std::cout<<n;}
+    std::cout<<']';
+}
+void require_identity(const Item& item){
+    if(media::FileReader(item.file.path).identity()!=item.identity)
+        throw std::runtime_error("Media identity changed during review");
+}
+}
+int wmain(int argc,wchar_t** argv){
+    try{
+        if(argc!=13)throw std::invalid_argument("Usage: media_library_review <workspace> <library> <model> <model-bytes> <model-sha256> <dimensions> <threads> <image-worker> <image-bytes> <image-sha256> <video-worker> <video-bytes:sha256>");
+        const auto layout=media::open_workspace_layout(argv[1]);
+        const auto library=media::checked_absolute_path(argv[2]);
+        media::require_real_directory_chain(library);
+        if(contains(layout.root,library)||contains(library,layout.root))
+            throw std::invalid_argument("Workspace and library overlap");
+        const fs::path iw=argv[8],vw=argv[11];
+        const media::ArtifactExpectation ie{number(argv[9]),fs::path(argv[10]).string()};
+        const auto video_spec=fs::path(argv[12]).string();
+        const auto sep=video_spec.find(':');
+        if(sep==std::string::npos)throw std::invalid_argument("Missing video worker evidence");
+        const media::ArtifactExpectation ve{number(fs::path(video_spec.substr(0,sep))),video_spec.substr(sep+1)};
+        static_cast<void>(media::verify_artifact(iw,ie));static_cast<void>(media::verify_artifact(vw,ve));
+        media::CpuEmbeddingModel model(argv[3],{number(argv[4]),fs::path(argv[5]).string()},number(argv[6]),number(argv[7]));
+        const auto model_key=model.rgb_feature_key();
+        const auto settings=media::load_workspace_settings(layout.root).value;
+        media::Inventory inventory;
+        const auto scanned=media::scan_stream(library,[&](const media::MediaFile& f){
+            if(f.kind!=media::MediaKind::other){
+                if(inventory.files.size()>=max_media)throw std::runtime_error("Media library review exceeds bounded preview capacity");
+                inventory.files.push_back(f);
+            }
+            return true;
+        });
+        if(!scanned.complete())throw std::runtime_error("Incomplete media discovery");
+        std::ranges::sort(inventory.files,{},&media::MediaFile::path);
+        std::vector<Item> items;items.reserve(inventory.files.size());
+        std::map<fs::path,std::size_t> path_ids;
+        for(const auto& f:inventory.files){
+            const auto identity=media::FileReader(f.path).identity();
+            if(identity.size!=f.size)throw std::runtime_error("Media size changed after scan");
+            path_ids.emplace(f.path,items.size());items.push_back({f,identity,{},{},{},{}});
+        }
+        const auto exact=media::find_exact_duplicates(inventory,settings.workers);
+        if(!exact.complete())throw std::runtime_error("Exact verification incomplete");
+        std::vector<std::vector<std::size_t>> exact_groups;
+        std::vector<std::size_t> exact_id(items.size(),items.size());
+        for(const auto& g:exact.groups){
+            std::vector<std::size_t> members;
+            for(const auto& f:g.files){
+                const auto id=path_ids.at(f.path);
+                if(f.fingerprint.identity!=items[id].identity)throw std::runtime_error("Exact identity mismatch");
+                exact_id[id]=exact_groups.size();members.push_back(id);
+            }
+            exact_groups.push_back(std::move(members));
+        }
+        media::WorkerLimits image_limits{256u*1024u*1024u,30000,media::WorkerIsolation::app_container};
+        media::WorkerLimits video_limits{256u*1024u*1024u,120000,media::WorkerIsolation::app_container};
+        std::size_t images{},frames{},videos{},issues{},cache_hits{};
+        for(auto& item:items){
+            require_identity(item);
+            try{
+                if(item.file.kind==media::MediaKind::image){
+                    item.image=media::observe_image(layout.root,item.file.path,iw,ie,{},image_limits);
+                    item.embedding=media::observe_embedding(model,layout.root,item.file.path,iw,ie,{},image_limits);
+                    if(item.image->source_sha256!=item.embedding->source_sha256||item.embedding->key!=model_key)
+                        throw std::runtime_error("Image/embedding evidence mismatch");
+                    ++images;if(item.embedding->cache_hit)++cache_hits;
+                }else{
+                    item.video=media::observe_video(vw,ve,layout.temporary,item.file.path,1000,video_limits);
+                    if(item.video->identity!=item.identity)throw std::runtime_error("Video identity mismatch");
+                    if(item.video->samples.size()>max_frames-frames)throw std::runtime_error("Video frame budget exceeded");
+                    frames+=item.video->samples.size();++videos;
+                }
+            }catch(const std::bad_alloc&){throw;}
+            catch(const std::exception& e){item.image.reset();item.embedding.reset();item.video.reset();item.issue=e.what();++issues;}
+            require_identity(item);
+        }
+        std::set<Pair> pairs;
+        std::vector<Evidence> evidence;
+        std::vector<media::ReviewEdge> edges;
+        const auto eligible=[&](std::size_t a,std::size_t b){
+            return a!=b&&!items[a].identity.same_object(items[b].identity)&&
+                !(exact_id[a]!=items.size()&&exact_id[a]==exact_id[b]);
+        };
+        if(images){
+            media::ApproximateFeatureIndex index(model_key,images,ann_budget);
+            std::map<std::string,std::size_t> lookup;
+            for(std::size_t i=0;i<items.size();++i)if(items[i].embedding){
+                auto key=label(i);index.add({key,items[i].embedding->values});lookup.emplace(std::move(key),i);
+            }
+            for(std::size_t i=0;i<items.size();++i)if(items[i].embedding)
+                for(const auto& hit:index.search(items[i].embedding->values,32,64,128)){
+                    const auto j=lookup.at(hit.content_sha256);
+                    if(hit.similarity>=cnn_candidate&&eligible(i,j))add_pair(pairs,i,j);
+                }
+            for(const auto& p:pairs){
+                const auto& a=items[p.first];const auto& b=items[p.second];
+                const auto cnn=media::cosine_similarity(a.embedding->values,b.embedding->values);
+                const auto full=media::compare_images(a.image->signature,b.image->signature,false);
+                const auto any=media::compare_images(a.image->signature,b.image->signature,true);
+                std::string kind="semantic_candidate";
+                if(cnn>=cnn_review&&full.similarity>=visual_review){
+                    kind="image_full_candidate";edges.push_back({p.first,p.second,full.similarity});
+                }else if(any.similarity>=visual_review)kind="image_region_candidate";
+                const auto match=kind=="image_full_candidate"?full:any;
+                evidence.push_back({p,std::move(kind),cnn,match.similarity,match.left_region,match.right_region,match.quarter_turns,{}});
+            }
+        }
+        const auto image_pairs=pairs.size();pairs.clear();
+        if(frames){
+            media::FeatureKey frame_key{std::string(64,'0'),"video-grid-candidate-v1",1+media::visual_dimensions};
+            media::ApproximateFeatureIndex index(frame_key,frames,ann_budget);
+            std::map<std::string,std::size_t> lookup;
+            std::size_t id{};
+            for(std::size_t i=0;i<items.size();++i)if(items[i].video)
+                for(const auto& sample:items[i].video->samples){
+                    auto key=label(id++);index.add({key,frame_vector(sample.frame.grid)});lookup.emplace(std::move(key),i);
+                }
+            for(std::size_t i=0;i<items.size();++i)if(items[i].video)
+                for(const auto& sample:items[i].video->samples)
+                    for(const auto& hit:index.search(frame_vector(sample.frame.grid),32,64,128)){
+                        const auto j=lookup.at(hit.content_sha256);
+                        if(hit.similarity>=.95&&eligible(i,j))add_pair(pairs,i,j);
+                    }
+            std::size_t cells{};
+            for(const auto& p:pairs){
+                auto& a=items[p.first];auto& b=items[p.second];
+                std::optional<media::VideoObservation> short_a,short_b;
+                const auto* left=&*a.video;const auto* right=&*b.video;
+                if(left->samples.size()<3||right->samples.size()<3){
+                    short_a=media::observe_video(vw,ve,layout.temporary,a.file.path,250,video_limits);
+                    short_b=media::observe_video(vw,ve,layout.temporary,b.file.path,250,video_limits);
+                    if(short_a->identity!=a.identity||short_b->identity!=b.identity)
+                        throw std::runtime_error("Short review identity mismatch");
+                    left=&*short_a;right=&*short_b;
+                }
+                const auto n=left->samples.size()*right->samples.size();
+                if(n>262144||n>4000000u-cells)throw std::runtime_error("Video alignment budget exceeded");
+                cells+=n;
+                auto review=media::review_video(*left,*right);
+                if(review.segments.empty())continue;
+                double best{};
+                for(const auto& segment:review.segments)best=std::max(best,segment.mean_similarity);
+                const bool full=review.segments.size()==1&&review.left_coverage>=.95&&review.right_coverage>=.95&&
+                    review.segments.front().mode==media::VideoSpatialMode::full;
+                if(full)edges.push_back({p.first,p.second,best});
+                evidence.push_back({p,full?"video_full_candidate":"video_segment_candidate",0,best,0,0,0,std::move(review)});
+            }
+        }
+        if(evidence.size()>max_pairs)throw std::runtime_error("Combined evidence budget exceeded");
+        const auto groups=media::review_cliques(items.size(),edges);
+        for(const auto& item:items)require_identity(item);
+        // Verify membership again; an inventory is not an OS snapshot.
+        std::size_t observed{};
+        const auto final_scan=media::scan_stream(library,[&](const media::MediaFile& f){
+            if(f.kind!=media::MediaKind::other){
+                if(!path_ids.contains(f.path))throw std::runtime_error("Media namespace changed");
+                require_identity(items[path_ids.at(f.path)]);++observed;
+            }
+            return true;
+        });
+        if(!final_scan.complete()||observed!=items.size())throw std::runtime_error("Media namespace changed");
+        std::cout<<std::setprecision(17)<<"{\"review_only\":true,\"mutation_authorized\":false,\"exhaustive_near_search\":false,\"complete\":"
+            <<(issues?"false":"true")<<",\"model_sha256\":";
+        quoted(model_key.model_sha256);
+        std::cout<<",\"images\":"<<images<<",\"videos\":"<<videos<<",\"embedding_cache_hits\":"<<cache_hits
+            <<",\"image_pairs\":"<<image_pairs<<",\"video_pairs\":"<<pairs.size()<<",\"issues\":"<<issues<<",\"files\":[";
+        bool first=true;
+        for(const auto& item:items){
+            if(!first)std::cout<<',';first=false;
+            std::cout<<"{\"path\":";path_json(item.file.path);std::cout<<",\"issue\":";
+            if(item.issue.empty())std::cout<<"null";else quoted(item.issue);
+            std::cout<<'}';
+        }
+        const auto group_list=[&](const auto& list){
+            bool initial=true;
+            for(const auto& group:list){if(!initial)std::cout<<',';initial=false;ids(group);}
+        };
+        std::cout<<"],\"exact_groups\":[";group_list(exact_groups);
+        std::cout<<"],\"review_groups\":[";group_list(groups);
+        std::cout<<"],\"pairs\":[";first=true;
+        for(const auto& e:evidence){
+            if(!first)std::cout<<',';first=false;
+            std::cout<<"{\"left\":"<<e.pair.first<<",\"right\":"<<e.pair.second<<",\"kind\":";quoted(e.kind);
+            std::cout<<",\"cnn\":"<<e.cnn<<",\"visual\":"<<e.visual<<",\"left_region\":"<<e.left_region
+                <<",\"right_region\":"<<e.right_region<<",\"quarter_turns\":"<<e.rotation;
+            if(e.video){
+                const auto& v=*e.video;
+                std::cout<<",\"left_coverage\":"<<v.left_coverage<<",\"right_coverage\":"<<v.right_coverage
+                    <<",\"period_ms\":"<<v.period_ms<<",\"segments\":[";
+                bool initial=true;
+                for(const auto& s:v.segments){
+                    if(!initial)std::cout<<',';initial=false;
+                    std::cout<<"{\"left_first\":"<<s.left_first<<",\"left_last\":"<<s.left_last
+                        <<",\"right_first\":"<<s.right_first<<",\"right_last\":"<<s.right_last
+                        <<",\"matched\":"<<s.matched<<",\"score\":"<<s.mean_similarity
+                        <<",\"speed_ratio\":"<<s.speed_ratio<<",\"spatial_mode\":"<<static_cast<unsigned>(s.mode)<<'}';
+                }
+                std::cout<<']';
+            }
+            std::cout<<'}';
+        }
+        std::cout<<"]}\n";return issues?2:0;
+    }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
+}
