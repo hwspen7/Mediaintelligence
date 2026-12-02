@@ -278,6 +278,11 @@ def main():
         for group_key,rep_key in (("exact_groups","exact_representatives"),("review_groups","review_representatives")):
             require(len(first[group_key])==len(first[rep_key]) and all(r in g for g,r in zip(first[group_key],first[rep_key])),
                     "Invalid representative suggestion")
+        require(first["persistent_graph_nodes"]==first["images"] and first["persistent_inserted"]==first["images"] and
+                second["persistent_inserted"]==0 and second["persistent_retained"]==second["images"],"Persistent graph not reused")
+        for field in ("persistent_inserted","persistent_retained","persistent_removed"):
+            first.pop(field)
+            second.pop(field)
         first.pop("video_cnn_cache_hits")
         second.pop("video_cnn_cache_hits")
         first.pop("secondary_cache_hits")
@@ -285,8 +290,22 @@ def main():
         first.pop("embedding_cache_hits")
         second.pop("embedding_cache_hits")
         require(first==second,"Cold/warm review outputs differ")
+        stream_ws=base/"stream-workspace"
+        run(args.cli,["workspace-init",stream_ws])
+        def streamed():
+            rows=[json.loads(line) for line in run(args.review,[stream_ws,library,*common[:-4],"--stream-images"],1800).splitlines()]
+            require(rows[0]["scope"]=="image_candidates" and rows[-1]["complete"],"Stream completion")
+            require(rows[-1]["images"]==first["images"],"Stream image count")
+            nodes={r["id"]:r for r in rows[1:-1]}
+            require(len(nodes)==first["images"] and all(c["id"] in nodes and c["id"]!=r["id"] for r in nodes.values() for c in r["candidates"]),"Stream membership")
+            return rows
+        cold_stream=streamed()
+        warm_stream=streamed()
+        require(cold_stream[-1]["inserted"]==first["images"] and warm_stream[-1]["retained"]==first["images"] and warm_stream[-1]["inserted"]==0,
+                "Stream persistent reuse")
+        require(cold_stream[:-1]==warm_stream[:-1],"Stream cold/warm parity")
         require(all(digest(p)==d for p,d in before.items()),"Source media changed")
-        report={"fixture_passed":True,"fixture":first,"model_source_sha256":source_digest,
+        report={"fixture_passed":True,"fixture":first,"stream_fixture":warm_stream[-1],"model_source_sha256":source_digest,
                 "model_onnx_sha256":digest(model_path),"secondary_source_sha256":second_source_digest,
                 "secondary_onnx_sha256":digest(second_path),"corpus":{"status":"not_run"}}
         if args.dataset:
