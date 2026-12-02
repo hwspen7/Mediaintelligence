@@ -99,6 +99,8 @@ jobs:
         env:
           MEDIA_QUALITY_REQUIRE_FFMPEG: "1"
         run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg
           python3 -m venv build/quality-env
           build/quality-env/bin/python -m pip install numpy==2.3.5
           ffmpeg -version
