@@ -14,6 +14,7 @@
 #include "media/video_candidates.hpp"
 #include "media/video_detail_review.hpp"
 #include "media/long_video_review.hpp"
+#include "media/variable_speed_review.hpp"
 #include "media/workspace_index.hpp"
 #include <charconv>
 #include <iomanip>
@@ -769,7 +770,7 @@ int wmain(int argc,wchar_t** argv){
             video_cnn_added_pairs=pairs.size()-before_cnn;
             if(force_subset)for(std::size_t i=0;i<items.size();++i)if(items[i].video)
                 for(std::size_t j=i+1;j<items.size();++j)if(items[j].video&&eligible(i,j))add_pair(pairs,i,j);
-            std::size_t cells{},long_work{};
+            std::size_t cells{},long_work{},variable_work{};
             for(const auto& p:pairs){
                 auto& a=items[p.first];auto& b=items[p.second];
                 std::optional<media::VideoObservation> short_a,short_b;
@@ -795,6 +796,15 @@ int wmain(int argc,wchar_t** argv){
                     cells+=n;
                     review=media::review_video(*left,*right);
                 }
+                bool variable_only=false;
+                if(review.segments.empty()&&variable_work<4000000){
+                    const auto budget=std::min<std::size_t>(262144,4000000-variable_work);
+                    auto variable=media::review_variable_speed(*left,*right,budget);
+                    variable_work+=variable.checked_cells;
+                    if(!variable.review.segments.empty()){
+                        review=std::move(variable.review);variable_only=true;
+                    }
+                }
                 if(review.segments.empty())continue;
                 double best{};
                 for(const auto& segment:review.segments)best=std::max(best,segment.mean_similarity);
@@ -807,13 +817,14 @@ int wmain(int argc,wchar_t** argv){
                     }
                     return texture&&motion;
                 };
-                const bool proposed_full=media::full_video_support(review,left->samples.size(),right->samples.size())&&
+                const bool proposed_full=!variable_only&&media::full_video_support(review,left->samples.size(),right->samples.size())&&
                     informative(*left)&&informative(*right);
                 std::optional<media::VideoDetailEvidence> fine;
                 // Test the independent full-frame hypothesis even when an
                 // interior/crop hypothesis narrowly won the coarse score.
                 // This provides negative evidence without promoting a crop.
-                if(long_result)fine=long_result->fine;
+                if(variable_only){} // Already verified per-frame; never promote variable alignment to a whole-copy edge.
+                else if(long_result)fine=long_result->fine;
                 else if(review.segments.size()==1){
                     auto hypothesis=review;
                     hypothesis.segments.front().mode=media::VideoSpatialMode::full;
