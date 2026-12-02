@@ -799,7 +799,7 @@ int wmain(int argc,wchar_t** argv){
                 bool variable_only=false;
                 std::size_t previous_matches{};
                 for(const auto& segment:review.segments)previous_matches+=segment.matched;
-                if(previous_matches<.90*static_cast<double>(std::min(left->samples.size(),right->samples.size()))&&variable_work<4000000){
+                if(static_cast<double>(previous_matches)<.90*static_cast<double>(std::min(left->samples.size(),right->samples.size()))&&variable_work<4000000){
                     const auto budget=std::min<std::size_t>(262144,4000000-variable_work);
                     auto variable=media::review_variable_speed(*left,*right,budget);
                     variable_work+=variable.checked_cells;
