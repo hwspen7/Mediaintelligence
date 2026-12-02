@@ -7,8 +7,10 @@
 #include <numbers>
 #include <stdexcept>
 namespace media {
-inline constexpr unsigned audio_rate=8000,audio_window=1024,audio_hop=512,audio_bands=32;
-inline constexpr std::size_t audio_frame_limit=100000;
+inline constexpr unsigned audio_rate=8000,audio_window=1024,audio_hop=256,audio_bands=32;
+inline constexpr std::size_t audio_frame_limit=200000;
+inline constexpr unsigned audio_hop_ms=1000*audio_hop/audio_rate;
+inline constexpr std::size_t audio_min_matches=1024/audio_hop_ms;
 struct AudioFrame {std::array<std::uint8_t,audio_bands> bands{};std::uint16_t peak{};bool informative{};};
 struct AudioObservation {
     FileIdentity identity;
@@ -158,17 +160,26 @@ inline AudioMatch compare_audio(const AudioObservation& a,const AudioObservation
         if(vote<2)continue;
         const auto ia=static_cast<std::size_t>(std::max(0,-offset)),ib=static_cast<std::size_t>(std::max(0,offset));
         if(ia>=n||ib>=m)continue;
-        std::size_t run{},begin{};double sum{};
+        std::size_t run{},begin{},gap{};double sum{};
         std::array<bool,audio_bands> occupied{};
         for(std::size_t k=0;k<std::min(n-ia,m-ib);++k){
             if(stop.stop_requested())throw Cancelled{};
             const auto score=audio_similarity(a.frames[ia+k],b.frames[ib+k]);
-            if(score<.95){run=0;sum=0;occupied.fill(false);continue;}
+            // Compression priming and sub-hop phase errors may perturb
+            // windows straddling a spectral transition. Bridge at most two
+            // consecutive failures, but never count them as matches.
+            if(score<.95){
+                if(++gap>2){run=0;sum=0;occupied.fill(false);gap=0;}
+                continue;
+            }
             if(!run)begin=k;
+            gap=0;
             ++run;sum+=score;
             const auto& f=a.frames[ia+k].bands;
             occupied[static_cast<std::size_t>(std::max_element(f.begin(),f.end())-f.begin())]=true;
-            if(run<16||std::count(occupied.begin(),occupied.end(),true)<3||run<=best.matched)continue;
+            const auto span=k-begin+1;
+            if(run<audio_min_matches||run*10<span*9||
+               std::count(occupied.begin(),occupied.end(),true)<3||run<=best.matched)continue;
             best={ia+begin,ib+begin,run,sum/static_cast<double>(run),static_cast<double>(run)/static_cast<double>(n),
                 static_cast<double>(run)/static_cast<double>(m),true};
         }
