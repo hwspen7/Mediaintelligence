@@ -46,7 +46,7 @@ inline double spatial_score(const VisualGrid& a,const VisualGrid& b,VideoSpatial
     return std::clamp(score,0.,1.);
 }
 inline void validate(const VideoObservation& v){
-    if(!video_period_supported(v.period_ms)||v.samples.empty()||v.samples.size()>video_sample_limit)
+    if(!video_period_supported(v.period_ms)||v.samples.empty()||v.samples.size()>video_timeline_limit)
         throw std::invalid_argument("Invalid review timeline");
     std::uint32_t last{};
     for(std::size_t i=0;i<v.samples.size();++i){
