@@ -79,7 +79,7 @@ void recover_profiles(const std::filesystem::path& work){
         const auto name=filename.substr(0,filename.size()-marker_suffix.size());
         if(!valid_profile_name(name))continue;
         if(++checked>256)throw std::runtime_error("Decoder profile recovery budget exhausted");
-        Handle lease{CreateFileW(entry.path().c_str(),GENERIC_READ|DELETE,0,nullptr,OPEN_EXISTING,
+        Handle lease{CreateFileW(win32_file_path(entry.path()).c_str(),GENERIC_READ|DELETE,0,nullptr,OPEN_EXISTING,
             FILE_FLAG_OPEN_REPARSE_POINT,nullptr)};
         if(lease.value==INVALID_HANDLE_VALUE){
             const auto error=GetLastError();
@@ -120,7 +120,7 @@ struct ContainerProfile {
             name.push_back(digits[n>>4]);name.push_back(digits[n&15]);
         }
         const auto path_name=workspace/(name+std::wstring(marker_suffix));
-        lease.value=CreateFileW(path_name.c_str(),GENERIC_READ|GENERIC_WRITE|DELETE,0,nullptr,
+        lease.value=CreateFileW(win32_file_path(path_name).c_str(),GENERIC_READ|GENERIC_WRITE|DELETE,0,nullptr,
             CREATE_NEW,FILE_ATTRIBUTE_NORMAL|FILE_FLAG_WRITE_THROUGH|FILE_FLAG_OPEN_REPARSE_POINT,nullptr);
         if(lease.value==INVALID_HANDLE_VALUE)fail("Create decoder recovery lease");
         if(!FlushFileBuffers(lease.value))fail("Flush decoder recovery lease");
@@ -223,7 +223,7 @@ std::vector<std::byte> exchange_worker(const std::filesystem::path& executable,
         profile.create(nonce,work);
         launch_work=profile.directory;
         launch_exe=launch_work/L"media-decoder.exe";
-        if(!CopyFileW(exe.c_str(),launch_exe.c_str(),TRUE))fail("Stage isolated decoder");
+        if(!CopyFileW(win32_file_path(exe).c_str(),win32_file_path(launch_exe).c_str(),TRUE))fail("Stage isolated decoder");
         staged_reader=std::make_unique<FileReader>(launch_exe);
         const auto stage=verify_artifact(launch_exe,expected,stop);
         if(staged_reader->identity()!=stage.identity)throw std::runtime_error("Staged decoder changed");

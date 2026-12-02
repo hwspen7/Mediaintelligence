@@ -30,7 +30,7 @@ void check_directory(const fs::path& path) {
     if (fs::is_symlink(status) || !fs::is_directory(status))
         throw std::runtime_error("Directory chain contains a link or non-directory");
 #ifdef _WIN32
-    const auto attributes = GetFileAttributesW(path.c_str());
+    const auto attributes = GetFileAttributesW(win32_file_path(path).c_str());
     if (attributes == INVALID_FILE_ATTRIBUTES)
         throw std::system_error(static_cast<int>(GetLastError()), std::system_category(), "Inspect directory");
     if (attributes & FILE_ATTRIBUTE_REPARSE_POINT)
@@ -59,6 +59,15 @@ fs::path checked_absolute_path(const fs::path& input) {
     if (!path.has_filename() && path != path.root_path()) path = path.parent_path();
     return path;
 }
+#ifdef _WIN32
+std::wstring win32_file_path(const fs::path& input) {
+    auto path=checked_absolute_path(input);
+    path.make_preferred();
+    const auto& native=path.native();
+    if(native.size()>32760)throw std::invalid_argument("Windows filesystem path exceeds extended limit");
+    return L"\\\\?\\"+native;
+}
+#endif
 void require_real_directory_chain(const fs::path& directory) {
     const auto path = checked_absolute_path(directory);
     auto current = path.root_path();

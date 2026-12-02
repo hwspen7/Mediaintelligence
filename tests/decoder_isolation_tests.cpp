@@ -207,6 +207,17 @@ int wmain(int argc,wchar_t** argv){
         std::cout<<"[strict] production BMP decoder"<<std::endl;
         const auto decoded=media::decode_bmp_in_worker(normal,artifact(normal),workspace.path,bmp,3,limits);
         require(decoded.rgb==std::vector<std::byte>{std::byte{255},std::byte{0},std::byte{0}},"Isolated real decoder failed");
+        // Reproduce a real recovery lease longer than MAX_PATH without
+        // registry changes, shortened scratch paths, or disabling isolation.
+        auto deep=workspace.path;
+        while(deep.native().size()<290){
+            deep/=L"nested-qualification-directory-0123456789";
+            deep=media::create_private_workspace(deep);
+        }
+        require(deep.native().size()>260,"Long workspace fixture");
+        require(media::decode_bmp_in_worker(normal,artifact(normal),deep,bmp,3,limits).rgb==decoded.rgb,
+            "Extended workspace isolated decoder failed");
+        require(leases(deep)==0,"Extended workspace profile lease leaked");
         std::cout<<"[strict] intentional worker crash"<<std::endl;
         const std::array crash_request{std::byte{4}};
         bool crashed=false;
