@@ -32,9 +32,12 @@ inline LongVideoReview review_long_video(const VideoObservation& a,const VideoOb
         }
         if(votes.size()>524288)throw std::runtime_error("Long timeline hypothesis budget");
     };
-    for(auto i:select_video_anchors(a,long_anchor_limit)){
+    const auto left_anchors=select_video_anchors(a,long_anchor_limit);
+    std::vector<bool> voted_left(n);
+    for(auto i:left_anchors){
         if(stop.stop_requested())throw Cancelled{};
         if(!review_detail::textured(a.samples[i].frame.grid))continue;
+        voted_left[i]=true;
         for(std::size_t j=0;j<m;++j){
             if((j&255u)==0&&stop.stop_requested())throw Cancelled{};
             propose(i,j);
@@ -47,7 +50,7 @@ inline LongVideoReview review_long_video(const VideoObservation& a,const VideoOb
         if(!review_detail::textured(b.samples[j].frame.grid))continue;
         for(std::size_t i=0;i<n;++i){
             if((i&255u)==0&&stop.stop_requested())throw Cancelled{};
-            propose(i,j);
+            if(!voted_left[i])propose(i,j);
         }
     }
     std::vector<std::pair<Hypothesis,unsigned>> hypotheses;
