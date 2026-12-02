@@ -46,7 +46,42 @@ void print_settings(const media::SettingsSnapshot& s){
         <<"\nGlobal I/O: "<<s.value.io_global<<"\nPer-volume I/O: "<<s.value.io_per_volume
         <<"\nDatabase pages: "<<s.value.database_pages<<'\n';
 }
+void json_string(std::string_view value){
+    std::cout<<'"';
+    constexpr char hex[]="0123456789abcdef";
+    for(char raw:value){
+        const auto c=static_cast<unsigned char>(raw);
+        if(c=='"'||c=='\\')std::cout<<'\\'<<static_cast<char>(c);
+        else if(c<32)std::cout<<"\\u00"<<hex[c>>4]<<hex[c&15];
+        else std::cout<<static_cast<char>(c);
+    }
+    std::cout<<'"';
+}
 int run(const std::vector<fs::path>& args) {
+    if(args.size()==2&&args[0]=="inventory-jsonl"){
+        const auto root=fs::absolute(args[1]).lexically_normal();
+        std::size_t count{};
+        const auto result=media::scan_stream(root,[&](const media::MediaFile& file){
+            if(file.kind==media::MediaKind::other)return true;
+            const auto fp=media::fingerprint(file.path);
+            if(fp.identity.size!=file.size)throw std::runtime_error("Discovery identity changed");
+            const auto relative=file.path.lexically_relative(root).generic_u8string();
+            std::cout<<"{\"kind\":\"file\",\"path\":";
+            json_string({reinterpret_cast<const char*>(relative.data()),relative.size()});
+            std::cout<<",\"media\":\""<<(file.kind==media::MediaKind::image?"image":"video")<<"\",\"sha256\":";
+            json_string(fp.sha256);
+            std::cout<<",\"identity\":\""<<fp.identity.volume<<':';
+            constexpr char hex[]="0123456789abcdef";
+            for(auto b:fp.identity.object)std::cout<<hex[b>>4]<<hex[b&15];
+            std::cout<<':'<<fp.identity.size<<':'<<fp.identity.modified<<':'<<fp.identity.modified_fraction
+                <<':'<<fp.identity.changed<<':'<<fp.identity.changed_fraction<<"\"}\n";
+            ++count;return true;
+        });
+        if(!result.complete()){issues(result.issues);return 1;}
+        std::cout<<"{\"kind\":\"footer\",\"complete\":true,\"files\":"<<count
+            <<",\"skipped_links\":"<<result.skipped_links<<"}\n";
+        return 0;
+    }
     if(args.size()==2&&args[0]=="verify-migration-fixture"){
         const auto layout=media::open_workspace_layout(args[1]);
         const auto fixture=layout.cache/"migration-fixture.sqlite";
