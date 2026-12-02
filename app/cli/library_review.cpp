@@ -179,7 +179,7 @@ int wmain(int argc,wchar_t** argv){
                 if(cnn>=cnn_review&&full.similarity>=visual_review&&detail.informative&&
                    detail.luma_similarity>=.94&&detail.gradient_cosine>=.90){
                     kind="image_full_candidate";edges.push_back({p.first,p.second,full.similarity});
-                }else if(any.similarity>=visual_review)kind="image_region_candidate";
+                }else if(any.similarity>=visual_review&&(any.left_region||any.right_region))kind="image_region_candidate";
                 const auto match=kind=="image_full_candidate"?full:any;
                 evidence.push_back({p,std::move(kind),cnn,match.similarity,detail.luma_similarity,detail.gradient_cosine,match.left_region,match.right_region,match.quarter_turns,{}});
             }
