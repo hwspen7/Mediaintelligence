@@ -29,10 +29,11 @@ unsigned number(const fs::path& p){
 std::string label(std::size_t n){
     std::ostringstream out;out<<std::hex<<std::setw(64)<<std::setfill('0')<<n;return out.str();
 }
-void quoted(std::string_view s){
+void write_json_string(std::string_view s){
     std::cout<<'"';
     constexpr char hex[]="0123456789abcdef";
-    for(unsigned char c:s){
+    for(char raw:s){
+        const auto c=static_cast<unsigned char>(raw);
         if(c=='"'||c=='\\')std::cout<<'\\'<<static_cast<char>(c);
         else if(c<32)std::cout<<"\\u00"<<hex[c>>4]<<hex[c&15];
         else std::cout<<static_cast<char>(c);
@@ -41,7 +42,7 @@ void quoted(std::string_view s){
 }
 void path_json(const fs::path& p){
     const auto s=p.generic_u8string();
-    quoted({reinterpret_cast<const char*>(s.data()),s.size()});
+    write_json_string({reinterpret_cast<const char*>(s.data()),s.size()});
 }
 bool contains(const fs::path& parent,fs::path child){
     for(;;){
@@ -89,7 +90,8 @@ void add_pair(std::set<Pair>& pairs,std::size_t a,std::size_t b){
 }
 void ids(std::span<const std::size_t> members){
     std::cout<<'[';bool first=true;
-    for(auto n:members){if(!first)std::cout<<',';first=false;std::cout<<n;}
+    for(auto n:members){if(!first)std::cout<<',';
+            first=false;std::cout<<n;}
     std::cout<<']';
 }
 void require_identity(const Item& item){
@@ -287,27 +289,30 @@ int wmain(int argc,wchar_t** argv){
         if(!final_scan.complete()||observed!=items.size())throw std::runtime_error("Media namespace changed");
         std::cout<<std::setprecision(17)<<"{\"review_only\":true,\"mutation_authorized\":false,\"exhaustive_near_search\":false,\"complete\":"
             <<(issues?"false":"true")<<",\"model_sha256\":";
-        quoted(model_key.model_sha256);
+        write_json_string(model_key.model_sha256);
         std::cout<<",\"images\":"<<images<<",\"videos\":"<<videos<<",\"embedding_cache_hits\":"<<cache_hits
             <<",\"image_pairs\":"<<image_pairs<<",\"cnn_pairs\":"<<cnn_pairs
             <<",\"visual_added_pairs\":"<<visual_added_pairs<<",\"video_pairs\":"<<pairs.size()<<",\"issues\":"<<issues<<",\"files\":[";
         bool first=true;
         for(const auto& item:items){
-            if(!first)std::cout<<',';first=false;
+            if(!first)std::cout<<',';
+            first=false;
             std::cout<<"{\"path\":";path_json(item.file.path);std::cout<<",\"issue\":";
-            if(item.issue.empty())std::cout<<"null";else quoted(item.issue);
+            if(item.issue.empty())std::cout<<"null";else write_json_string(item.issue);
             std::cout<<'}';
         }
         const auto group_list=[&](const auto& list){
             bool initial=true;
-            for(const auto& group:list){if(!initial)std::cout<<',';initial=false;ids(group);}
+            for(const auto& group:list){if(!initial)std::cout<<',';
+                    initial=false;ids(group);}
         };
         std::cout<<"],\"exact_groups\":[";group_list(exact_groups);
         std::cout<<"],\"review_groups\":[";group_list(groups);
         std::cout<<"],\"pairs\":[";first=true;
         for(const auto& e:evidence){
-            if(!first)std::cout<<',';first=false;
-            std::cout<<"{\"left\":"<<e.pair.first<<",\"right\":"<<e.pair.second<<",\"kind\":";quoted(e.kind);
+            if(!first)std::cout<<',';
+            first=false;
+            std::cout<<"{\"left\":"<<e.pair.first<<",\"right\":"<<e.pair.second<<",\"kind\":";write_json_string(e.kind);
             std::cout<<",\"cnn\":"<<e.cnn<<",\"visual\":"<<e.visual<<",\"detail_luma\":"<<e.detail_luma<<",\"detail_gradient\":"<<e.detail_gradient<<",\"left_region\":"<<e.left_region
                 <<",\"right_region\":"<<e.right_region<<",\"quarter_turns\":"<<e.rotation;
             if(e.video){
@@ -316,7 +321,8 @@ int wmain(int argc,wchar_t** argv){
                     <<",\"period_ms\":"<<v.period_ms<<",\"segments\":[";
                 bool initial=true;
                 for(const auto& s:v.segments){
-                    if(!initial)std::cout<<',';initial=false;
+                    if(!initial)std::cout<<',';
+                    initial=false;
                     std::cout<<"{\"left_first\":"<<s.left_first<<",\"left_last\":"<<s.left_last
                         <<",\"right_first\":"<<s.right_first<<",\"right_last\":"<<s.right_last
                         <<",\"matched\":"<<s.matched<<",\"score\":"<<s.mean_similarity
