@@ -2,17 +2,18 @@
 #include "media/video_candidates.hpp"
 #include "media/video_detail_review.hpp"
 #include <map>
+#include <iterator>
 #include <tuple>
 namespace media {
-inline constexpr std::size_t long_anchor_limit=48,long_hypothesis_limit=12;
+inline constexpr std::size_t long_anchor_limit=48,long_hypothesis_limit=48;
 struct LongVideoReview {
     VideoReview review;
     VideoDetailEvidence fine;
     std::size_t anchor_checks{},frame_checks{};
 };
 // Piecewise fixed-rate hypotheses (1:1, 1:2, 2:1). The coarse anchor vote
-// only proposes timing; actual decoded fine structure must agree. Up to
-// four disjoint intervals can survive, including reordered edits.
+// only proposes timing; actual decoded fine structure must agree. Retain
+// disjoint supported intervals without a fixed count cutoff.
 inline LongVideoReview review_long_video(const VideoObservation& a,const VideoObservation& b,
     std::stop_token stop={}){
     review_detail::validate(a);review_detail::validate(b);
@@ -22,18 +23,31 @@ inline LongVideoReview review_long_video(const VideoObservation& a,const VideoOb
     constexpr std::array<std::pair<int,int>,3> rates{{{1,1},{1,2},{2,1}}};
     using Hypothesis=std::tuple<int,int,int>; // left step, right step, intercept
     std::map<Hypothesis,unsigned> votes;
+    const auto propose=[&](std::size_t i,std::size_t j){
+        ++out.anchor_checks;
+        if(compare_grids(a.samples[i].frame.grid,b.samples[j].frame.grid)<.97)return;
+        for(const auto& [da,db]:rates){
+            const int offset=da*static_cast<int>(j)-db*static_cast<int>(i);
+            ++votes[{da,db,offset}];
+        }
+        if(votes.size()>524288)throw std::runtime_error("Long timeline hypothesis budget");
+    };
     for(auto i:select_video_anchors(a,long_anchor_limit)){
         if(stop.stop_requested())throw Cancelled{};
         if(!review_detail::textured(a.samples[i].frame.grid))continue;
         for(std::size_t j=0;j<m;++j){
             if((j&255u)==0&&stop.stop_requested())throw Cancelled{};
-            ++out.anchor_checks;
-            if(compare_grids(a.samples[i].frame.grid,b.samples[j].frame.grid)<.97)continue;
-            for(const auto& [da,db]:rates){
-                const int offset=da*static_cast<int>(j)-db*static_cast<int>(i);
-                ++votes[{da,db,offset}];
-            }
-            if(votes.size()>524288)throw std::runtime_error("Long timeline hypothesis budget");
+            propose(i,j);
+        }
+    }
+    // Query the other direction as well: sparse anchors in a long
+    // original must not be the only way to discover a short excerpt.
+    for(auto j:select_video_anchors(b,long_anchor_limit)){
+        if(stop.stop_requested())throw Cancelled{};
+        if(!review_detail::textured(b.samples[j].frame.grid))continue;
+        for(std::size_t i=0;i<n;++i){
+            if((i&255u)==0&&stop.stop_requested())throw Cancelled{};
+            propose(i,j);
         }
     }
     std::vector<std::pair<Hypothesis,unsigned>> hypotheses;
@@ -76,10 +90,7 @@ inline LongVideoReview review_long_video(const VideoObservation& a,const VideoOb
                 runs.push_back({{begin_a,last_a,begin_b,last_b,run,sum/count,
                     static_cast<double>(da)/db,VideoSpatialMode::full},
                     {run,texture,0,1.,luma/count,gradient/textured,true}});
-                if(runs.size()>1024){
-                    std::sort(runs.begin(),runs.end(),better);
-                    runs.resize(512);
-                }
+                if(runs.size()>262144)throw std::runtime_error("Long timeline interval budget");
             }
             run=texture=0;sum=luma=gradient=0;
         };
@@ -100,21 +111,22 @@ inline LongVideoReview review_long_video(const VideoObservation& a,const VideoOb
     }
     std::sort(runs.begin(),runs.end(),better);
     double luma{},gradient{};
+    std::map<std::size_t,std::size_t> used_left,used_right;
+    const auto intersects=[](const auto& intervals,std::size_t lo,std::size_t hi){
+        const auto it=intervals.upper_bound(hi);
+        return it!=intervals.begin()&&std::prev(it)->second>=lo;
+    };
     for(const auto& run:runs){
         if(stop.stop_requested())throw Cancelled{};
         const auto& s=run.segment;
-        bool conflict=false;
-        for(const auto& old:out.review.segments)
-            if(!(s.left_last<old.left_first||old.left_last<s.left_first)||
-               !(s.right_last<old.right_first||old.right_last<s.right_first)){conflict=true;break;}
-        if(conflict)continue;
+        if(intersects(used_left,s.left_first,s.left_last)||intersects(used_right,s.right_first,s.right_last))continue;
+        used_left.emplace(s.left_first,s.left_last);used_right.emplace(s.right_first,s.right_last);
         out.review.segments.push_back(s);
         out.review.left_coverage+=static_cast<double>(s.left_last-s.left_first+1)/static_cast<double>(n);
         out.review.right_coverage+=static_cast<double>(s.right_last-s.right_first+1)/static_cast<double>(m);
         out.fine.matched+=run.detail.matched;out.fine.textured_matches+=run.detail.textured_matches;
         luma+=run.detail.mean_luma*static_cast<double>(run.detail.matched);
         gradient+=run.detail.mean_gradient*static_cast<double>(run.detail.textured_matches);
-        if(out.review.segments.size()==4)break;
     }
     if(out.fine.matched){
         out.fine.coverage=static_cast<double>(out.fine.matched)/static_cast<double>(std::min(n,m));
@@ -122,6 +134,7 @@ inline LongVideoReview review_long_video(const VideoObservation& a,const VideoOb
         out.fine.mean_gradient=gradient/static_cast<double>(out.fine.textured_matches);
         out.fine.verified=true;
     }
+    out.review.search_work=out.anchor_checks+out.frame_checks;
     out.fine.checked_cells=out.frame_checks;
     return out;
 }
