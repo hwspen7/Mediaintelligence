@@ -206,7 +206,8 @@ void samples_from_rgb(IMFSample* sample,IMFMediaType* type,const media::VideoGeo
 }
 }
 std::size_t decode_video_samples(std::span<const std::byte> request,std::span<std::byte> response){
-    if(request.size()!=media::video_request_bytes)throw std::invalid_argument("Invalid video request");
+    if(request.size()!=media::video_request_bytes||media::wire_read(request,24)!=media::video_wire_version)
+        throw std::invalid_argument("Invalid video request or protocol version");
     const auto period=media::wire_read(request,0),limit=media::wire_read(request,4);
     if(!media::video_period_supported(period)||!limit||limit>media::video_sample_limit||
        response.size()<4+static_cast<std::size_t>(limit)*media::video_sample_wire_bytes)
