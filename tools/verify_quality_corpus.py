@@ -9,6 +9,7 @@ import csv
 import json
 from pathlib import Path
 import subprocess
+import numpy as np
 from quality_keeper_review import assess, choose
 from quality_calibration import LabelIdentity, load_model
 from scale_library_review import digest, require
@@ -28,6 +29,24 @@ def evaluate(rows):
     answered=counts["correct"]+counts["wrong"]
     return dict(counts,precision=counts["correct"]/max(1,answered),
         coverage=answered/max(1,counts["decisive"]),tie_false_preference=counts["tie_wrong"]/max(1,counts["ties"]))
+
+def grouped_intervals(group_rows,replicates=400):
+    """Cluster bootstrap over independently labeled content groups."""
+    if len(group_rows)<2:return None
+    values=[]
+    for rows in group_rows.values():
+        c=evaluate(rows)
+        values.append([c["correct"],c["wrong"],c["abstained"],c["ties"],c["tie_wrong"]])
+    data=np.asarray(values,dtype=np.int64)
+    rng=np.random.default_rng(20261202)
+    results=[]
+    for _ in range(replicates):
+        correct,wrong,abstained,ties,tie_wrong=data[rng.integers(len(data),size=len(data))].sum(axis=0)
+        answered=correct+wrong
+        results.append((correct/max(1,answered),answered/max(1,answered+abstained),tie_wrong/max(1,ties)))
+    lower,upper=np.quantile(results,[.025,.975],axis=0)
+    return {k:{"lower":float(lo),"upper":float(hi)} for k,lo,hi in
+            zip(("precision","coverage","tie_false_preference"),lower,upper)}
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
@@ -54,7 +73,7 @@ def main():
     development_digests=set(model["development_digests"]) if model else set()
     measured=[]
     seen=set();identity=LabelIdentity();observations={};labels={"image":[],"video":[]};strata={}
-    groups={"image":set(),"video":set()}
+    groups={"image":set(),"video":set()};group_rows={"image":{},"video":{}}
     with a.pairs.open(encoding="utf-8-sig",newline="") as stream:
         reader=csv.DictReader(stream)
         columns={"left","right","left_sha256","right_sha256","media","preferred","stratum"}
@@ -93,6 +112,7 @@ def main():
             if a.measurements:measured.append({**{k:row[k] for k in ("content_id","media","preferred","left_sha256","right_sha256")},
                 "left":measurements[0]["quality"],"right":measurements[1]["quality"]})
             labels[media].append(result)
+            if row.get("content_id"):group_rows[media].setdefault(row["content_id"],[]).append(result)
             strata.setdefault((media,row["stratum"]),[]).append(result)
     results={m:evaluate(rows) for m,rows in labels.items()}
     for m,r in results.items():
@@ -101,6 +121,9 @@ def main():
         r["distinct_content_groups"]=len(groups[m]) if model or a.measurements else None
         r["passed"]=bool(unique>=200 and (not (model or a.measurements) or len(groups[m])>=100) and r["decisive"]>=200 and r["ties"]>=50 and r["precision"]>=.95
                          and r["coverage"]>=.80 and r["tie_false_preference"]<=.05)
+        ci=grouped_intervals(group_rows[m]);r["group_bootstrap_95"]=ci
+        if model:r["passed"]=bool(r["passed"] and ci and ci["precision"]["lower"]>=.90 and
+            ci["coverage"]["lower"]>=.70 and ci["tie_false_preference"]["upper"]<=.10)
     require(digest(a.pairs)==manifest and all(digest(p)==sha for (p,_),(sha,_) in observations.items()),"Quality evidence changed")
     require(digest(cli)==cli_sha and all(digest(w)==sha for w,sha in workers.values()),"CLI or worker changed")
     if a.calibration:require(digest(a.calibration)==a.calibration_sha256,"Calibration changed")

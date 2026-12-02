@@ -137,6 +137,8 @@ def main():
         report["algorithms"]={"passed":True};save()
         invoke(sys.executable,[a.repo/"tools/test_quality_calibration.py"])
         report["quality_calibration_mechanism"]={"passed":True,"scope":"synthetic_mechanism_not_real_accuracy"};save()
+        invoke(sys.executable,[a.repo/"tools/test_edit_corpus.py"])
+        report["edit_oracle_mechanism"]={"passed":True};save()
         ws=base/"workspace"
         invoke(cli,["workspace-init",ws])
         common=[ws,worker,worker.stat().st_size,digest(worker)]
@@ -196,6 +198,17 @@ def main():
                 len(rate["segments"])==1 and rate["segments"][0]["matched"]==4 and
                 rate["segments"][0]["speed_ratio"]==100 and rate["right_verified_coverage"]==1,
                 "Encoded cross-clock 100x rate oracle")
+        print("Running encoded reverse and reuse edit fixture",flush=True)
+        reuse_raw=base/"reverse-reuse.rgb"
+        reuse_raw.write_bytes(b"".join(frames[j] for j in (5,6,7,8,8,7,6,5,5,6,7,8)))
+        reuse=base/"reverse-reuse.mp4"
+        encode("-f","rawvideo","-pixel_format","rgb24","-video_size","64x64","-framerate","1","-i",reuse_raw,
+               "-an","-c:v","libx264","-crf","12","-g","1","-pix_fmt","yuv420p",reuse)
+        edit=media("video-edit-review-appcontainer",videos[0],reuse,1000,1000)
+        report["reverse_reuse"]=edit;save()
+        require(not edit["search_incomplete"] and edit["target_verified_coverage"]==1 and
+                abs(edit["source_verified_coverage"]-.04)<1e-9 and len(edit["segments"])==3 and
+                edit["segments"][1]["reverse"],"Encoded reverse/reuse oracle")
         print("Running native 10-bit/HDR fixtures",flush=True)
         report["p010"]={}
         for name,trc,matrix,primaries,profile in (("sdr10","bt709","bt709","bt709",1),
@@ -310,6 +323,13 @@ def main():
                 "Normalized block diagnostic bounds")
         require(iq["quality"]["perceptual"]["weak_grid"]==0,"Strong stripe must not be weak block evidence")
         require(quality["color_profile"]==0 and "p90_blur" in quality["temporal_quality"],"Video temporal quality evidence")
+        dense=media("video-quality-dense-appcontainer",movie)
+        report["dense_quality"]=dense;save()
+        require(dense["sample_count"]==32 and dense["sampled_pixels"]==32*64*64 and
+                dense["temporal_quality"]["sample_period_ms"]==250 and
+                dense["temporal_quality"]["sample_transitions"]==31,"Dense temporal clock oracle")
+        for q in (iq,quality,dense):
+            require(len(q["natural_statistics"])==6 and all(0<=v<=1 for v in q["natural_statistics"]),"Natural statistic bounds")
         print("Running independent reference-quality oracle",flush=True)
         import numpy as np
         from skimage import data

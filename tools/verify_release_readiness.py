@@ -22,9 +22,9 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     for name in ("build","repo","scratch","ffmpeg","output"):
         p.add_argument("--"+name,type=Path,required=True)
-    for name in ("dataset","pairs","scale-dataset","audio-dataset","audio-pairs","quality-dataset","quality-pairs","second-volume"):
+    for name in ("dataset","pairs","scale-dataset","audio-dataset","audio-pairs","quality-dataset","quality-pairs","edit-dataset","edit-manifest","second-volume"):
         p.add_argument("--"+name,type=Path)
-    for name in ("provenance","audio-provenance","quality-provenance"):
+    for name in ("provenance","audio-provenance","quality-provenance","edit-provenance"):
         p.add_argument("--"+name)
     p.add_argument("--quality-calibration",type=Path)
     p.add_argument("--quality-calibration-sha256")
@@ -36,14 +36,14 @@ def main():
     for name in ("build","repo","scratch","ffmpeg"):
         setattr(a,name,getattr(a,name).resolve(strict=True))
     for trio in ((a.dataset,a.pairs,a.provenance),(a.audio_dataset,a.audio_pairs,a.audio_provenance),
-                 (a.quality_dataset,a.quality_pairs,a.quality_provenance)):
+                 (a.quality_dataset,a.quality_pairs,a.quality_provenance),(a.edit_dataset,a.edit_manifest,a.edit_provenance)):
         require(not any(trio) or all(trio),"Each independent dataset requires its labels and provenance")
     require(bool(a.quality_calibration)==bool(a.quality_calibration_sha256),"Quality calibration needs artifact and digest")
     require(not a.quality_calibration or a.quality_dataset,"Calibration needs independent quality acceptance data")
     require(10000<=a.scale_min_files<=1000000 and 0<=a.soak_hours<=168 and math.isfinite(a.soak_hours),"Invalid gate limits")
     out=a.output.resolve()
     require(not out.exists(),"Evidence already exists")
-    for root in (a.dataset,a.audio_dataset,a.quality_dataset,a.scale_dataset):
+    for root in (a.dataset,a.audio_dataset,a.quality_dataset,a.edit_dataset,a.scale_dataset):
         if root:
             root=root.resolve(strict=True)
             require(not out.is_relative_to(root) and not a.scratch.is_relative_to(root) and not root.is_relative_to(a.scratch),"Scratch/output overlaps source library")
@@ -51,7 +51,7 @@ def main():
     evidence.mkdir()
     exe=a.build/"Release"
     cli,iw,vw=(exe/x for x in ("media_cli.exe","media_bmp_worker.exe","media_video_worker.exe"))
-    names=("p0_baseline","p1_native","image_video_accuracy","mixed_scale","audio_accuracy","quality_preferences","resident_soak")
+    names=("p0_baseline","p1_native","image_video_accuracy","mixed_scale","audio_accuracy","quality_preferences","complex_edit_accuracy","resident_soak")
     report={"schema":1,"stages":{n:{"status":"not_run"} for n in names},"release_passed":False,
             "remaining_design_limits":["full isolated continuous playback","complete Qt interaction and recovery UX",
                 "arbitrary multi-edit and extreme-rate recall beyond bounded segment model",
@@ -115,9 +115,17 @@ def main():
             ws=init_workspace("quality-workspace");result=evidence/"quality_preferences.json"
             stage("quality_preferences",[sys.executable,a.repo/"tools/verify_quality_corpus.py","--cli",cli,
                 "--workspace",ws,"--image-worker",iw,"--video-worker",vw,"--dataset",a.quality_dataset,
-                "--pairs",a.quality_pairs,"--provenance",a.quality_provenance,"--output",result]+(["--calibration",a.quality_calibration,"--calibration-sha256",a.quality_calibration_sha256] if a.quality_calibration else []),result,lambda r:r.get("passed"),86400)
+                "--pairs",a.quality_pairs,"--provenance",a.quality_provenance,"--output",result]+(["--calibration",a.quality_calibration,"--calibration-sha256",a.quality_calibration_sha256] if a.quality_calibration else []),result,lambda r:r.get("passed") and r.get("calibration_sha256") is not None,86400)
         except Exception as error:
             report["stages"]["quality_preferences"]={"status":"failed","error":str(error)};save()
+    if a.edit_dataset:
+        try:
+            ws=init_workspace("edit-workspace");result=evidence/"complex_edit_accuracy.json"
+            stage("complex_edit_accuracy",[sys.executable,a.repo/"tools/verify_edit_corpus.py","--cli",cli,
+                "--worker",vw,"--workspace",ws,"--dataset",a.edit_dataset,"--manifest",a.edit_manifest,
+                "--provenance",a.edit_provenance,"--output",result],result,lambda r:r.get("passed"),172800)
+        except Exception as error:
+            report["stages"]["complex_edit_accuracy"]={"status":"failed","error":str(error)};save()
     if a.soak_hours:
         # This existing core resident soak exercises streaming inventory,
         # scheduler, exact grouping and SQLite; not the entire desktop.
