@@ -70,6 +70,7 @@ struct Evidence {
     double secondary_cnn{};
     media::HashEvidence hash;
     std::optional<media::ImageRegistration> registration;
+    std::optional<media::LocalGeometry> local;
 };
 std::vector<float> frame_vector(const media::VisualGrid& g,unsigned turn=0){
     std::vector<float> result;result.reserve(1+media::visual_dimensions);
@@ -86,6 +87,9 @@ std::vector<float> frame_vector(const media::VisualGrid& g,unsigned turn=0){
         for(unsigned c=0;c<3;++c)result.push_back(g.values[(by*side+bx)*3+c]);
     }
     return result;
+}
+std::vector<float> local_vector(const media::LocalPoint& p){
+    return {p.descriptor.begin(),p.descriptor.end()};
 }
 void add_pair(std::set<Pair>& pairs,std::size_t a,std::size_t b){
     if(a==b)return;
@@ -182,6 +186,7 @@ int wmain(int argc,wchar_t** argv){
                 !(exact_id[a]!=items.size()&&exact_id[a]==exact_id[b]);
         };
         std::size_t cnn_pairs{},visual_added_pairs{},secondary_added_pairs{},hash_added_pairs{},registration_attempts{},registration_deferred{};
+        std::size_t local_added_pairs{},local_index_points{},local_attempts{},local_deferred{};
         if(images){
             {
             media::ApproximateFeatureIndex index(model_key,images,ann_budget);
@@ -252,7 +257,61 @@ int wmain(int argc,wchar_t** argv){
                 }
             }
             hash_added_pairs=pairs.size()-cnn_pairs-secondary_added_pairs-visual_added_pairs;
-            for(const auto& p:pairs){
+            const auto before_local=pairs.size();
+            std::map<Pair,unsigned> local_votes;
+            {
+                std::vector<Pair> points;
+                for(std::size_t i=0;i<items.size();++i)if(items[i].embedding){
+                    const auto& features=items[i].embedding->local.points;
+                    const auto n=std::min<std::size_t>(12,features.size());
+                    for(std::size_t j=0;j<n;++j)points.emplace_back(i,j*features.size()/n);
+                }
+                local_index_points=points.size();
+                if(!points.empty()){
+                    media::FeatureKey key{std::string(64,'0'),"local-patch-v1",64};
+                    media::ApproximateFeatureIndex index(key,points.size(),ann_budget);
+                    std::map<std::string,Pair> lookup;
+                    for(std::size_t k=0;k<points.size();++k){
+                        const auto [i,j]=points[k];
+                        auto id=label(k);
+                        index.add({id,local_vector(items[i].embedding->local.points[j])});
+                        lookup.emplace(std::move(id),points[k]);
+                    }
+                    for(std::size_t i=0;i<items.size();++i)if(items[i].embedding){
+                        const auto& features=items[i].embedding->local.points;
+                        const auto n=std::min<std::size_t>(24,features.size());
+                        std::map<std::size_t,unsigned> votes;
+                        for(std::size_t j=0;j<n;++j){
+                            const auto& p=features[j*features.size()/n];
+                            std::set<std::size_t> seen;
+                            for(const auto& hit:index.search(local_vector(p),32,64,128)){
+                                const auto [other,k]=lookup.at(hit.content_sha256);
+                                if(hit.similarity>=.93&&eligible(i,other)&&
+                                    media::local_detail::distance(p,items[other].embedding->local.points[k])<=1200)
+                                    seen.insert(other);
+                            }
+                            for(auto other:seen)++votes[other];
+                        }
+                        for(const auto& [other,count]:votes)if(count>=3){
+                            const Pair key{std::min(i,other),std::max(i,other)};
+                            local_votes[key]=std::max(local_votes[key],count);
+                            add_pair(pairs,i,other);
+                        }
+                    }
+                }
+            }
+            local_added_pairs=pairs.size()-before_local;
+            // Run independent local verification before the lower-priority
+            // fallback candidates. The global work cap is reported, not hidden.
+            std::vector<Pair> ordered(pairs.begin(),pairs.end());
+            std::sort(ordered.begin(),ordered.end(),[&](const Pair& a,const Pair& b){
+                const auto votes=[&](const Pair& p){
+                    const auto it=local_votes.find(p);return it==local_votes.end()?0u:it->second;
+                };
+                const auto av=votes(a),bv=votes(b);
+                return av!=bv?av>bv:a<b;
+            });
+            for(const auto& p:ordered){
                 const auto& a=items[p.first];const auto& b=items[p.second];
                 const auto cnn=media::cosine_similarity(a.embedding->values,b.embedding->values);
                 const auto full=media::compare_images(a.embedding->spatial,b.embedding->spatial,false);
@@ -274,8 +333,17 @@ int wmain(int argc,wchar_t** argv){
                         if(registration->verified)kind=registration->area==1?"image_photometric_candidate":"image_registered_region_candidate";
                     }else ++registration_deferred;
                 }
+                std::optional<media::LocalGeometry> local;
+                if(a.embedding->local.points.size()>=8&&b.embedding->local.points.size()>=8){
+                    if(local_attempts<512){
+                        ++local_attempts;
+                        local=media::verify_local(a.embedding->local,b.embedding->local);
+                        if(local->verified&&(kind=="semantic_candidate"||kind=="visual_candidate"||kind=="image_region_candidate"))
+                            kind="image_local_geometry_candidate";
+                    }else ++local_deferred;
+                }
                 const auto match=kind=="image_full_candidate"?full:any;
-                evidence.push_back({p,std::move(kind),cnn,match.similarity,detail.luma_similarity,detail.gradient_cosine,match.left_region,match.right_region,match.quarter_turns,{},cnn2,h,std::move(registration)});
+                evidence.push_back({p,std::move(kind),cnn,match.similarity,detail.luma_similarity,detail.gradient_cosine,match.left_region,match.right_region,match.quarter_turns,{},cnn2,h,std::move(registration),std::move(local)});
             }
         }
         const auto image_pairs=pairs.size();pairs.clear();
@@ -357,7 +425,7 @@ int wmain(int argc,wchar_t** argv){
                 const bool full=media::full_video_support(review,left->samples.size(),right->samples.size())&&
                     informative(*left)&&informative(*right);
                 if(full)edges.push_back({p.first,p.second,best});
-                evidence.push_back({p,full?"video_full_candidate":"video_segment_candidate",0,best,0,0,0,0,0,std::move(review),0,{},{} });
+                evidence.push_back({p,full?"video_full_candidate":"video_segment_candidate",0,best,0,0,0,0,0,std::move(review),0,{},{},{} });
             }
         }
         if(evidence.size()>max_pairs)throw std::runtime_error("Combined evidence budget exceeded");
@@ -380,6 +448,8 @@ int wmain(int argc,wchar_t** argv){
         if(secondary)write_json_string(secondary->rgb_feature_key().model_sha256);else std::cout<<"null";
         std::cout<<",\"images\":"<<images<<",\"videos\":"<<videos<<",\"embedding_cache_hits\":"<<cache_hits
             <<",\"secondary_cache_hits\":"<<secondary_hits<<",\"secondary_added_pairs\":"<<secondary_added_pairs
+            <<",\"local_added_pairs\":"<<local_added_pairs<<",\"local_index_points\":"<<local_index_points
+            <<",\"local_attempts\":"<<local_attempts<<",\"local_deferred\":"<<local_deferred
             <<",\"hash_added_pairs\":"<<hash_added_pairs<<",\"registration_attempts\":"<<registration_attempts
             <<",\"registration_deferred\":"<<registration_deferred
             <<",\"image_pairs\":"<<image_pairs<<",\"cnn_pairs\":"<<cnn_pairs
@@ -412,6 +482,13 @@ int wmain(int argc,wchar_t** argv){
                 std::cout<<",\"secondary_cnn\":"<<e.secondary_cnn<<",\"phash_distance\":"<<e.hash.p_distance
                     <<",\"dhash_distance\":"<<e.hash.d_distance<<",\"hash_turn\":"<<e.hash.turn
                     <<",\"hash_informative\":"<<(e.hash.informative?"true":"false");
+                if(e.local){
+                    const auto& g=*e.local;
+                    std::cout<<",\"local_geometry\":{\"verified\":"<<(g.verified?"true":"false")
+                        <<",\"matches\":"<<g.matches<<",\"inliers\":"<<g.inliers<<",\"inlier_ratio\":"<<g.inlier_ratio
+                        <<",\"scale\":"<<g.scale<<",\"rotation_degrees\":"<<g.rotation_degrees<<",\"rms\":"<<g.rms
+                        <<",\"left_extent\":"<<g.left_extent<<",\"right_extent\":"<<g.right_extent<<"}";
+                }
                 if(e.registration){
                     const auto& r=*e.registration;
                     std::cout<<",\"registration\":{\"verified\":"<<(r.verified?"true":"false")
