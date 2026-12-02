@@ -1,4 +1,5 @@
 #include "media/transfer.hpp"
+#include "media/batch_rename.hpp"
 #include "media/recovery_request.hpp"
 #include "media/private_workspace.hpp"
 #include "media/path_policy.hpp"
@@ -86,6 +87,45 @@ int wmain(int argc,wchar_t** argv){
         const fs::path command=argv[1];
         if(command=="init"&&argc==3){
             static_cast<void>(media::create_private_workspace(argv[2]));return 0;
+        }
+        if(command=="rename-preview"||command=="rename-apply"){
+            const bool apply=command=="rename-apply";
+            const int first=apply?7:4;
+            if(argc<first+2||(argc-first)%2||(argc-first)/2>64)throw std::invalid_argument("Expected 1 to 64 source/name pairs");
+            const auto layout=media::open_workspace_layout(argv[2]);
+            const auto id=ascii(argv[3]);
+            if(!hex(id,32))throw std::invalid_argument("Invalid rename request ID");
+            std::vector<media::RenameRequest> requests;
+            for(int i=first;i<argc;i+=2)requests.push_back({media::checked_absolute_path(argv[i]),fs::path(argv[i+1])});
+            const auto journal=requests.front().source.parent_path()/(id+".media-batch");
+            const auto plan=media::plan_batch_rename(requests,journal);
+            if(!plan.valid())throw std::runtime_error(plan.issues.empty()?"Invalid rename plan":plan.issues.front().message);
+            const auto sha=media::batch_rename_plan_digest(plan);
+            if(!apply){
+                std::cout<<"{\"approval_sha256\":\""<<sha<<"\",\"files\":"<<plan.entries.size()
+                    <<",\"mutation_authorized\":false}\n";return 0;
+            }
+            const media::EvidenceAnchor anchor{integer(argv[5]),ascii(argv[6])};
+            if(!hex(anchor.tip,64)||ascii(argv[4])!=sha)throw std::runtime_error("Stale rename approval");
+            result(media::execute_recorded_batch_rename(plan,
+                {layout.receipts,id,sha,media::RecoveryAction::batch_execute},anchor));return 0;
+        }
+        if((command=="rename-undo-preview"&&argc==5)||(command=="rename-undo"&&argc==8)){
+            const auto layout=media::open_workspace_layout(argv[2]);
+            const auto id=ascii(argv[4]);
+            if(!hex(id,32)||!hex(ascii(argv[3]),32))throw std::invalid_argument("Invalid rename undo ID");
+            const auto evidence=media::inspect_operation_evidence(layout.receipts,ascii(argv[3]));
+            if(evidence.state!=media::RecoveryReceiptState::completed||evidence.action!="batch-execute"||
+               media::inspect_batch_rename(evidence.journal)!=media::BatchState::applied)
+                throw std::runtime_error("No completed rename batch to undo");
+            const auto sha=media::fingerprint(evidence.journal).sha256;
+            if(command=="rename-undo-preview"){
+                std::cout<<"{\"journal_sha256\":\""<<sha<<"\",\"mutation_authorized\":false}\n";return 0;
+            }
+            const media::EvidenceAnchor anchor{integer(argv[6]),ascii(argv[7])};
+            if(!hex(anchor.tip,64)||ascii(argv[5])!=sha)throw std::runtime_error("Stale rename undo approval");
+            result(media::recover_recorded_batch_rename(evidence.journal,media::BatchGoal::undo,
+                {layout.receipts,id,sha,media::RecoveryAction::batch_undo},anchor));return 0;
         }
         if((command=="copy-preview"&&argc==6)||(command=="copy-apply"&&argc==9)){
             const auto layout=media::open_workspace_layout(argv[2]);
