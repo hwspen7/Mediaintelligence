@@ -164,7 +164,7 @@ int main(){
         }
         const auto flat_pyramid=media::analyze_quality_pyramid(65,63,[](unsigned,unsigned){return .4;});
         const auto checker_pyramid=media::analyze_quality_pyramid(65,63,[](unsigned x,unsigned y){
-            return ((x/4+y/4)&1u)?.8:.2;
+            return ((x/8+y/8)&1u)?.8:.2;
         });
         require(flat_pyramid[0].edge==0&&flat_pyramid[1].edge==0&&
             checker_pyramid[0].edge>0&&checker_pyramid[1].edge>0,"Native odd-extent quality pyramid");
