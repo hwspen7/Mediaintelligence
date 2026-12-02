@@ -103,7 +103,7 @@ def fuse(images):
     return srgb(np.median(np.stack([linear(x) for x in images]),axis=0))
 
 def main():
-    from PIL import Image
+    from PIL import Image,ImageCms
     p=argparse.ArgumentParser(description=__doc__)
     for k in ("source","output","report"):p.add_argument("--"+k,type=Path,required=True)
     p.add_argument("--trusted-images",action="store_true",required=True);p.add_argument("--source-sha256",required=True)
@@ -123,7 +123,9 @@ def main():
     y,e=restore(x,noise=a.noise,blur_sigma=a.blur_sigma,motion_angle=a.motion_angle,
         exposure=a.exposure,white=a.white,jpeg=a.jpeg,stripe=a.stripe,sharpen=a.sharpen,scale=a.scale,mask=mask)
     require(digest(a.source)==a.source_sha256 and (not a.mask or digest(a.mask)==a.mask_sha256),"Input changed")
-    with a.output.open("xb") as f:Image.fromarray(y).save(f,format="PNG")
+    profile=ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
+    with a.output.open("xb") as f:Image.fromarray(y).save(f,format="PNG",icc_profile=profile)
+    e["output_color_space"]="sRGB IEC 61966-2-1 (embedded ICC)"
     require(np.array_equal(read_image(a.output),y) and digest(a.source)==a.source_sha256,"Output parity")
     e.update(complete=True,source_sha256=a.source_sha256,output_sha256=digest(a.output),review_only=True,mutation_authorized=False)
     with a.report.open("x",encoding="utf-8") as f:json.dump(e,f,indent=2,allow_nan=False)

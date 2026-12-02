@@ -9,12 +9,26 @@ from quality_reference_review import digest,require
 MAX_PIXELS=24_000_000
 
 def read_image(path):
-    from PIL import Image,ImageOps
+    from PIL import Image,ImageOps,ImageCms
+    from io import BytesIO
     with Image.open(path) as im:
         require(im.width*im.height<=MAX_PIXELS and min(im.size)>=32 and getattr(im,"n_frames",1)==1,
             "Image extent or animation policy")
         require(im.mode in ("RGB","L"),"Explicit color conversion required for non-RGB/L source")
-        return np.asarray(ImageOps.exif_transpose(im).convert("RGB")).copy()
+        profile=im.info.get("icc_profile")
+        oriented=ImageOps.exif_transpose(im)
+        if profile:
+            require(len(profile)<=4*1024*1024,"ICC budget")
+            oriented=ImageCms.profileToProfile(oriented,ImageCms.ImageCmsProfile(BytesIO(profile)),
+                ImageCms.createProfile("sRGB"),renderingIntent=1,outputMode="RGB")
+        else:
+            # Only untagged conventional RGB/L is assumed sRGB; conflicting
+            # explicit transfer/primaries are not silently treated as sRGB.
+            gamma=im.info.get("gamma")
+            require(gamma is None or abs(float(gamma)-.45455)<.025,"Explicit non-sRGB transfer unsupported")
+            require("chromaticity" not in im.info or "srgb" in im.info,"Untagged chromaticities require ICC")
+            oriented=oriented.convert("RGB")
+        return np.asarray(oriented).copy()
 
 def gray(x):
     require(x.ndim==3 and x.shape[2]==3 and x.dtype==np.uint8 and x.shape[0]*x.shape[1]<=MAX_PIXELS
