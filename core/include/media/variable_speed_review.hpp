@@ -1,6 +1,7 @@
 #pragma once
 #include "media/video_review.hpp"
 #include <map>
+#include <tuple>
 namespace media {
 struct VariableSpeedReview {
     VideoReview review;
@@ -45,7 +46,8 @@ inline VariableSpeedReview review_variable_speed(const VideoObservation& a,const
         bool motion{};
     };
     std::array<std::map<std::size_t,Cell>,max_step+1> rows;
-    Cell best;std::size_t bi{},bj{};
+    struct Endpoint {Cell chain;std::size_t i{},j{};};
+    std::vector<Endpoint> endpoints;
     const auto better=[](const Cell& l,const Cell& r){
         return l.count!=r.count?l.count>r.count:l.sum>r.sum;
     };
@@ -97,18 +99,42 @@ inline VariableSpeedReview review_variable_speed(const VideoObservation& a,const
             for(std::size_t di=2;di<=4;++di)for(std::size_t dj=2;dj<=4;++dj)extend(di,dj);
             row.emplace(j,c);
             const auto sa=i-c.start_i+1,sb=j-c.start_j+1;
-            if(c.count>=4&&c.texture>=3&&c.motion&&c.count*2>=std::min(sa,sb)&&better(c,best)){
-                best=c;bi=i;bj=j;
-            }
+            if(c.count>=4&&c.texture>=3&&c.motion&&c.count*2>=std::min(sa,sb))
+                endpoints.push_back({c,i,j});
         }
     }
-    if(best.count){
-        const auto sa=bi-best.start_i+1,sb=bj-best.start_j+1;
-        out.review.segments.push_back({best.start_i,bi,best.start_j,bj,best.count,
-            best.sum/static_cast<double>(best.count),static_cast<double>(sa-1)/static_cast<double>(sb-1),VideoSpatialMode::full});
-        out.review.left_coverage=static_cast<double>(sa)/static_cast<double>(n);
-        out.review.right_coverage=static_cast<double>(sb)/static_cast<double>(m);
+    // Prefer strongest independently supported chains. Disjoint intervals
+    // on both timelines prevent double counting, including reordered edits.
+    // This is greedy extraction, not a globally optimal edit decomposition.
+    std::sort(endpoints.begin(),endpoints.end(),[&](const Endpoint& x,const Endpoint& y){
+        if(better(x.chain,y.chain))return true;
+        if(better(y.chain,x.chain))return false;
+        return std::tie(x.chain.start_i,x.chain.start_j,x.i,x.j)<
+            std::tie(y.chain.start_i,y.chain.start_j,y.i,y.j);
+    });
+    std::size_t covered_left{},covered_right{};
+    for(const auto& e:endpoints){
+        if(stop.stop_requested())throw Cancelled{};
+        const auto& c=e.chain;
+        bool overlaps=false;
+        for(const auto& segment:out.review.segments){
+            if((c.start_i<=segment.left_last&&segment.left_first<=e.i)||
+               (c.start_j<=segment.right_last&&segment.right_first<=e.j)){
+                overlaps=true;break;
+            }
+        }
+        if(overlaps)continue;
+        const auto sa=e.i-c.start_i+1,sb=e.j-c.start_j+1;
+        out.review.segments.push_back({c.start_i,e.i,c.start_j,e.j,c.count,
+            c.sum/static_cast<double>(c.count),static_cast<double>(sa-1)/static_cast<double>(sb-1),VideoSpatialMode::full});
+        covered_left+=sa;covered_right+=sb;
+        if(out.review.segments.size()==4)break;
     }
+    std::sort(out.review.segments.begin(),out.review.segments.end(),[](const auto& x,const auto& y){
+        return x.left_first<y.left_first;
+    });
+    out.review.left_coverage=static_cast<double>(covered_left)/static_cast<double>(n);
+    out.review.right_coverage=static_cast<double>(covered_right)/static_cast<double>(m);
     return out;
 }
 }
