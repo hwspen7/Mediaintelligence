@@ -70,12 +70,15 @@ def main():
                         for s in data["segments"]),"Invalid segment score")
             return data
         def check_case(name,fn,predicate,required=True):
+            data=None
             try:
                 data=fn()
                 require(predicate(data),name+" oracle failed: "+json.dumps(data))
                 cases[name]={"status":"passed","result":data,"required":required}
             except Exception as error:
                 cases[name]={"status":"failed","error":str(error),"required":required}
+                if data is not None:
+                    cases[name]["result"]=data
             print(name+": "+json.dumps(cases[name],allow_nan=False),flush=True)
         check_case("speed_2x",lambda:review(original,speed),
                    lambda d:any(s["matched"]>=5 and 1.5<=s["speed_ratio"]<=2.1 for s in d["segments"]))
@@ -107,6 +110,7 @@ def main():
             require(native["period_ms"]==1000 and len(native["samples"])==12,
                     "Unexpected native pixel oracle extent")
             scores={"direct":[],"vertical_flip_diagnostic":[],"red_blue_swap_diagnostic":[]}
+            channel_bias=[0.,0.,0.]
             timestamps=[]
             for i,sample in enumerate(native["samples"]):
                 require(sample["nominal_ms"]==i*1000 and sample["width"]==w and
@@ -128,6 +132,8 @@ def main():
                 def similarity(values):
                     return 1-math.sqrt(sum((a-b)**2 for a,b in zip(grid,values))/192)/255
                 scores["direct"].append(similarity(observed))
+                for c in range(3):
+                    channel_bias[c]+=sum(observed[k]-grid[k] for k in range(c,192,3))/64
                 flipped=[v for y in reversed(range(8)) for v in observed[y*24:(y+1)*24]]
                 swapped=[observed[k+c] for k in range(0,192,3) for c in (2,1,0)]
                 scores["vertical_flip_diagnostic"].append(similarity(flipped))
@@ -137,6 +143,7 @@ def main():
                 "frames_at_097":sum(v>=.97 for v in direct),"actual_ms":timestamps,
                 "diagnostics":{k:sum(v)/len(v) for k,v in scores.items()},
                 "per_frame_similarity":direct,
+                "rgb_mean_signed_error_8bit":[v/len(direct) for v in channel_bias],
                 "passed":sum(direct)/len(direct)>=.97 and sum(v>=.97 for v in direct)>=10}
         original_pixels=pixel_oracle(original)
         print("h264_reference_pixels: "+json.dumps(original_pixels,allow_nan=False),flush=True)
@@ -160,12 +167,27 @@ def main():
                        d["self"]["mean_similarity"]==1 and d["cross"]["dense_frames"]>=10 and
                        d["cross"]["mean_similarity"]>=.97 and d["reference_pixels"]["passed"] and
                        d["source_reference_pixels"]["passed"],required=args.require_codecs)
+        # Explicitly labeled color transforms exercise both nominal ranges
+        # and a second transfer matrix, not only the unspecified SD fixture.
+        for label,range_tag in (("vp9_bt709_limited","tv"),("vp9_bt709_full","pc")):
+            target=root/(label+".webm")
+            def color_check():
+                encode("-i",original,"-vf",
+                       "scale=in_color_matrix=bt601:out_color_matrix=bt709:in_range=tv:out_range="+range_tag,
+                       target,codec="libvpx-vp9",extra=("-deadline","good","-cpu-used","4",
+                       "-crf","18","-b:v","0","-colorspace","bt709","-color_range",range_tag,
+                       "-color_primaries","bt709","-color_trc","bt709"))
+                before[target]=digest(target)
+                pixels=pixel_oracle(target)
+                return {"reference_pixels":pixels}
+            check_case(label,color_check,lambda d:d["reference_pixels"]["passed"],required=args.require_codecs)
         require(all(digest(p)==h for p,h in before.items()),"Source fixture changed")
         require(artifacts=={p.name:digest(p) for p in (cli,worker,ffmpeg)},"Artifact changed")
     passed=all(c["status"]=="passed" for c in cases.values() if c["required"])
     report={"isolation":args.isolation,"cases":cases,"passed":passed,
             "all_codecs_passed":all(cases[k]["status"]=="passed" for k in
-                ("hevc","vp9","av1","h264_mkv","vp9_webm","av1_webm")),
+                ("hevc","vp9","av1","h264_mkv","vp9_webm","av1_webm",
+                 "vp9_bt709_limited","vp9_bt709_full")),
             "artifacts":artifacts,"elapsed_seconds":time.monotonic()-started}
     with output.open("x",encoding="utf-8") as stream:
         json.dump(report,stream,indent=2,allow_nan=False)
