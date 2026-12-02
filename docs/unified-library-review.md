@@ -216,3 +216,52 @@ and dual MobileNet. Optionally add `--extra-model <onnx> --extra-sha256
 <sha> --extra-dimensions 512|768` to compare an exported alternative
 secondary model. No thresholds are automatically modified. A fixture
 pass is not an independent corpus result.
+
+## Remaining-algorithm qualification
+
+Protocol v4 adds an explicit sample-page ordinal and mode. Each IPC response
+still holds at most 2048 observations. A page advertises continuation only
+after observing a subsequent valid sample; the controller verifies the
+source identity, nominal sample order and actual monotonic timestamps before
+appending. The unified preview uses the paged observer within the global
+32768 sample budget. The standalone summary and review also support paged
+timelines. Reopening and replaying from the beginning avoids ambiguous
+container seek origins but is less efficient than a continuous decoder.
+Read-count, size, timeout and total-sample limits remain explicit; this is
+not an unbounded streaming decoder.
+
+Long matching now votes for 1:1, 1:2 and 2:1 timing hypotheses from up to
+48 anchors, verifies up to 12 fixed-rate hypotheses, and selects at most
+four non-overlapping intervals in both clips. It can recover reordered edits
+and supported rate changes but not arbitrary continuous speed ramps.
+The projective fallback uses four-point hypotheses, positive orientation,
+bounded domain Jacobians and symmetric transfer error, with >=12 inliers,
+>=.80 inlier ratio and <=.010 normalized RMS. Local descriptors still have
+a bounded resolution; real projective photo recall remains to be measured.
+
+The portable persisted ANN graph stores validated float vectors and
+bounded directed adjacency rows in a separate app-owned SQLite database.
+It uses transactional insert/delete/snapshot refresh and bounded best-first
+search with exact cosine reranking. This is a custom approximate graph,
+not a serialization of HNSW. Deletion can reduce graph connectivity.
+No production recall or large-scale throughput claim is implied.
+The unified preview adds a persistent graph retrieval channel; its existing
+HNSW, geometric and temporal gates are unchanged. The opt-in
+`media_library_review ... --stream-images` mode stages membership on disk,
+reuses content/path-bound features, and emits JSONL candidate records.
+Only a successful footer certifies the scan completed. It permits up to
+one million image records subject to the configured database page budget,
+not a measured one-million-file result. It does not perform the complete
+multi-feature image/video grouping pipeline at that scale.
+
+`tools/qualify_remaining_algorithms.py` combines CTest, unified fixtures,
+both isolation/advanced codec gates, a real 2052-sample native H.264
+paging/self-review fixture, actual TorchVision SqueezeNet and ConvNeXt
+weight export/native inference parity, and an optional independent corpus
+with ablation. Publisher HTTPS and the publisher filename hash prefix
+are checked, and full downloaded SHA-256 values are recorded. This is not
+a publisher-signed full-digest validation. Use separately trusted full
+digests with `export_extra_embedding.py` for stronger provenance.
+Without independently labeled corpus inputs the combined report deliberately
+keeps `release_passed=false`. Its fixture gate is distinct from statistical
+production acceptance.
