@@ -57,6 +57,7 @@ class QualityReferenceTests(unittest.TestCase):
             common=[ffmpeg,"-v","error","-nostdin","-threads","1","-filter_threads","1"]
             tags=["-colorspace","bt709","-color_primaries","bt709","-color_trc","bt709","-color_range","tv"]
             subprocess.run(common+["-f","rawvideo","-pix_fmt","rgb24","-s","192x192","-r","25","-i","-",
+                "-vf","scale=out_color_matrix=bt709,format=yuv420p,setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709",
                 "-pix_fmt","yuv420p","-c:v","ffv1",*tags,str(original)],input=raw,check=True,timeout=60)
             subprocess.run(common+["-i",str(original),"-vf","select=not(between(n\\,5\\,6))","-vsync","0",
                 "-c:v","ffv1","-pix_fmt","yuv420p",*tags,str(drop)],check=True,timeout=60)

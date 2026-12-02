@@ -76,16 +76,28 @@ def main():
     def native_video(path):return native("video-quality-all-frames-appcontainer",path)
     tags=["-colorspace","bt709","-color_primaries","bt709","-color_trc","bt709","-color_range","tv"]
     common=["-v","error","-nostdin","-n","-threads","1","-filter_threads","1"]
+    def with_filter(options,chain):
+        options=list(options)
+        if "-vf" in options:
+            i=options.index("-vf")+1;options[i]=options[i]+","+chain
+        else:options.extend(["-vf",chain])
+        return options
     def encode(name,frames,options=(),codec="libx264",rate=25,size=192,suffix=".mp4",color=None):
         path=base/(name+suffix)
         raw=np.asarray(frames,dtype=np.uint8)
         require(raw.ndim==4 and raw.shape[1:]==(size,size,3),"Invalid encoded fixture")
+        if color is None:
+            chain="scale=out_color_matrix=bt709,format=yuv420p,setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709"
+        else:
+            transfer=color[color.index("-color_trc")+1]
+            chain="scale=out_color_matrix=bt2020,format=yuv420p10le,setparams=range=limited:color_primaries=bt2020:color_trc="+transfer+":colorspace=bt2020nc"
         invoke(a.ffmpeg,[*common,"-f","rawvideo","-pix_fmt","rgb24","-s",f"{size}x{size}","-r",rate,"-i","-",
-            "-c:v",codec,*options,*(tags if color is None else color),path],timeout=300,stdin=raw.tobytes())
+            "-c:v",codec,*with_filter(options,chain),*(tags if color is None else color),path],timeout=300,stdin=raw.tobytes())
         return path
     def transcode(name,source,options,codec="ffv1",suffix=".mkv"):
         target=base/(name+suffix)
-        invoke(a.ffmpeg,[*common,"-i",source,"-c:v",codec,*options,*tags,target],timeout=300)
+        chain="format=yuv420p,setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709"
+        invoke(a.ffmpeg,[*common,"-i",source,"-c:v",codec,*with_filter(options,chain),*tags,target],timeout=300)
         return target
     def comparison(ref,target,profile=None):
         result=compare_media(a.ffmpeg,a.ffprobe,ref,target,128,600,profile=profile)
@@ -172,7 +184,7 @@ def main():
         evidence={}
         for transfer,expected in (("smpte2084",2),("arib-std-b67",3)):
             path=encode(transfer,frames[:8],["-pix_fmt","yuv420p10le","-preset","ultrafast","-crf","18",
-                "-tag:v","hvc1","-x265-params","pools=1:frame-threads=1:log-level=error"],
+                "-tag:v","hvc1","-x265-params","pools=1:frame-threads=1:log-level=error:colorprim=bt2020:transfer="+transfer+":colormatrix=bt2020nc"],
                 codec="libx265",rate=8,color=["-colorspace","bt2020nc","-color_primaries","bt2020","-color_trc",transfer,"-color_range","tv"])
             x=native_video(path);require(x["color_profile"]==expected and x["sample_count"]==8,"Native HDR transfer/coverage")
             y=comparison(path,path,profile)
