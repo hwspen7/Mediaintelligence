@@ -46,7 +46,7 @@ inline VisualGrid center_video_query(const VisualGrid& input){
     return out;
 }
 inline bool full_video_support(const VideoReview& review,std::size_t left_count,std::size_t right_count){
-    if(!left_count||!right_count||review.segments.size()!=1||review.left_coverage<.95||review.right_coverage<.95)
+    if(review.search_incomplete||review.right_period()!=review.period_ms||!left_count||!right_count||review.segments.size()!=1||review.left_coverage<.95||review.right_coverage<.95)
         return false;
     const auto& s=review.segments.front();
     if(s.mode!=VideoSpatialMode::full||s.left_last>=left_count||s.right_last>=right_count||
