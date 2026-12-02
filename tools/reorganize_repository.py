@@ -140,6 +140,18 @@ for p,v in moves.items():
         (root/v).parent.mkdir(parents=True,exist_ok=True)
         git("mv","--",p,v)
 for p,data in rewritten.items():(root/p).write_bytes(data)
+# The Windows native mutation gate is global across processes. Serialize only
+# CTest jobs that exercise it; preserve contention inside process_gate.
+cmake=root/"CMakeLists.txt"
+cmake_text=cmake.read_text(encoding="utf-8")
+anchor="    set_tests_properties(${test} PROPERTIES TIMEOUT 90)\n  endforeach()\n"
+assert cmake_text.count(anchor)==1
+cmake_text=cmake_text.replace(anchor,anchor+"""  if(WIN32)
+    set_tests_properties(transaction batch transfer recovery_catalog process_gate
+      PROPERTIES RESOURCE_LOCK media_native_mutation)
+  endif()
+""")
+cmake.write_text(cmake_text,encoding="utf-8")
 packages={"tools","tests","tests/python","legacy"}
 packages.update(str(PurePosixPath(p).parent) for p in moves.values() if p.endswith(".py") and p.startswith(("tools/","legacy/","tests/python/")))
 for p in packages:

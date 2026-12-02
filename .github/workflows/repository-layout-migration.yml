@@ -3,7 +3,7 @@ on:
   push:
     branches: [automation/repository-layout-migration]
 permissions:
-  contents: write
+  contents: read
 jobs:
   migrate:
     runs-on: ubuntu-24.04
@@ -12,6 +12,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           fetch-depth: 0
+          persist-credentials: false
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065b
         with:
           python-version: '3.12'
@@ -32,6 +33,10 @@ jobs:
           MEDIA_QUALITY_REQUIRE_FFMPEG=1 python -m unittest discover -s tests/python -p 'test_*.py'
           cmake -S . -B "$RUNNER_TEMP/media-build" -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
           cmake --build "$RUNNER_TEMP/media-build" --parallel 4
-          ctest --test-dir "$RUNNER_TEMP/media-build" --output-on-failure
-          git -c user.name=github-actions -c user.email=41898282+github-actions[bot]@users.noreply.github.com commit -m "Standardize repository architecture"
-          git push origin HEAD:refs/heads/feature/repository-layout-review
+          ctest --test-dir "$RUNNER_TEMP/media-build" --output-on-failure --no-tests=error --parallel 8 --repeat until-fail:3
+          git diff --cached --binary --full-index > "$RUNNER_TEMP/repository-layout.patch"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: repository-layout-patch
+          path: ${{ runner.temp }}/repository-layout.patch
+          if-no-files-found: error
