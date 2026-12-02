@@ -58,6 +58,8 @@ def cross_gate(cli,archive,base,target_parent):
         copy=invoke(archive,["copy-apply",*args,pre["approval_sha256"],0,"0"*64])
         require(copy["enrolled"] and copy["anchor_count"]==1 and digest(dest)==sha and digest(source)==sha,"Verified copy failed")
         require(invoke(archive,["copy-status",ws,"d"*32])["matching_copy"],"Copy receipt mismatch")
+        status=invoke(archive,["operation-status",ws,"d"*32,copy["anchor_count"],copy["anchor_tip"]])
+        require(status["receipt"]=="completed" and status["transfer"]=="matching_copy" and not status["requires_review"],"Copy recovery evidence")
         invoke(archive,["copy-apply",*args,pre["approval_sha256"],0,"0"*64],False)
         different=source.stat().st_dev!=dest.stat().st_dev
         move=[ws,source,dest,quarantine,"e"*32,"exact"]
@@ -67,6 +69,8 @@ def cross_gate(cli,archive,base,target_parent):
         undo=invoke(archive,["undo-preview",ws,"e"*32,"f"*32])
         restored=invoke(archive,["undo",ws,"e"*32,"f"*32,undo["journal_sha256"],moved["anchor_count"],moved["anchor_tip"]])
         require(restored["enrolled"] and digest(source)==sha and digest(dest)==sha,"Cross-volume restoration failed")
+        restored_status=invoke(archive,["operation-status",ws,"e"*32,restored["anchor_count"],restored["anchor_tip"]])
+        require(restored_status["receipt"]=="completed" and restored_status["transfer"]=="original" and not restored_status["requires_review"],"Restored state evidence")
         return {"passed":True,"different_volumes":different,"original_restored":True,"destination_retained":True}
     finally:
         # Only this newly created disposable target directory is eligible.
@@ -172,7 +176,9 @@ def main():
         compressed=media("audio-compare-appcontainer",original,mp3)
         require(compressed["verified"] and compressed["left_coverage"]>=.75,"MP3 correspondence")
         quality=media("video-quality-with-audio-appcontainer",movie)
-        require(quality["sample_count"]==8 and quality["audio"]["decoded_seconds"]>=7.8 and quality["audio"]["informative_fraction"]>.95,
+        require(quality["sample_count"]==8 and quality["sampled_pixels"]==8*64*64 and quality["quality_scope"]=="sampled_full_visible_frames" and
+                quality["audio"]["decoded_seconds"]>=7.8 and quality["audio"]["informative_fraction"]>.95 and
+                quality["audio"]["pcm_rms"]>0 and quality["audio"]["pcm_clipped_fraction"]<.01,
                 "Audio quality and video coverage")
         from PIL import Image
         image=base/"quality.png"
@@ -190,8 +196,19 @@ def main():
                 not any("negative.wav" in pair for pair in edges),"Audio library candidate gate")
         assisted=media("video-review-with-audio-appcontainer",movie,movie)
         require(assisted["audio_status"]=="observed" and assisted["audio_support"]["verified"],"Audio assisted visual review")
+        disk=base/"audio-disk.sqlite"
+        disk_result=invoke(sys.executable,[a.repo/"tools/scale_audio_review.py","--cli",cli,"--worker",worker,
+            "--worker-sha256",digest(worker),"--workspace",ws,"--library",audio_library,"--output",disk])
+        require(disk_result["complete"] and disk_result["files"]==4 and disk_result["verified_pairs"]>=2,
+                "Disk audio library verification gate")
+        from contextlib import closing
+        import sqlite3
+        with closing(sqlite3.connect(disk.as_uri()+"?mode=ro",uri=True)) as db:
+            names={frozenset((x,y)) for x,y in db.execute("SELECT l.path,r.path FROM edge e JOIN file l ON l.id=e.a JOIN file r ON r.id=e.b")}
+            require(frozenset(("audio.wav","gain.wav")) in names and not any("negative.wav" in pair for pair in names),
+                    "Disk audio false-negative or false-positive gate")
         report["audio"]={"gain":positive,"negative":unrelated,"video_track":same_track,"mp3":compressed,
-                         "library":batch,"assisted":assisted}
+                         "library":batch,"disk_library":disk_result,"assisted":assisted}
         report["quality"]={"image":iq,"video":quality};save()
         print("Running verified copy and rollback",flush=True)
         report["copy_and_restore"]=cross_gate(cli,archive,base,second or base)
