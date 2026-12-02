@@ -39,7 +39,7 @@ public:
 template<unsigned side=8>
 inline std::array<std::byte,side*side*3> video_rgb_grid(const VideoRgbSurface& surface,const VideoGeometry& geometry){
     const auto& r=geometry.visible;
-    static_assert(side==8||side==32);
+    static_assert(side==8||side==32||side==96);
     std::array<std::byte,side*side*3> grid{};
     for(unsigned gy=0;gy<side;++gy)for(unsigned gx=0;gx<side;++gx){
         const auto x0=r.x+gx*r.width/side;

@@ -25,6 +25,7 @@ struct EditReview {
     bool approximate_retrieval{},ambiguous{};
     std::size_t retrieval_work{},anchors{},geometry_checks{},geometry_postings{};
     bool geometry_approximate{},geometry_incomplete{};
+    std::size_t source_native_geometry_samples{},target_native_geometry_samples{};
 };
 namespace edit_detail {
 inline std::pair<unsigned,unsigned> rotate(unsigned x,unsigned y,unsigned side,unsigned turn){
@@ -282,6 +283,8 @@ inline void geometry_anchors(const VideoObservation& a,const VideoObservation& b
     EditReview& out,std::size_t pair_budget,std::stop_token stop,std::size_t geometry_budget){
     using namespace video_geometry;
     out.geometry_approximate=true;
+    out.source_native_geometry_samples=static_cast<std::size_t>(std::count_if(a.samples.begin(),a.samples.end(),[](const auto& s){return s.geometry.has_value();}));
+    out.target_native_geometry_samples=static_cast<std::size_t>(std::count_if(b.samples.begin(),b.samples.end(),[](const auto& s){return s.geometry.has_value();}));
     // Protect memory and CPU independently from the ordinary anchor budget.
     const auto fail=[&](){out.geometry_incomplete=true;out.incomplete=true;};
     if(out.incomplete){out.geometry_incomplete=true;return;}
@@ -296,7 +299,7 @@ inline void geometry_anchors(const VideoObservation& a,const VideoObservation& b
     for(std::size_t j=0;j<b.samples.size();++j){
         if(stop.stop_requested())throw Cancelled{};
         if(!b.samples[j].has_detail)continue;
-        auto fb=features(b.samples[j].detail,stop);
+        auto fb=features(b.samples[j],stop);
         std::map<std::size_t,GeoVote> votes;
         const auto visit=[&](std::uint32_t key,unsigned id,bool tile){
             const auto it=index.postings.find(key);if(it==index.postings.end())return true;

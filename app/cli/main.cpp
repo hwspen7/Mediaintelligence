@@ -475,8 +475,8 @@ int run(const std::vector<fs::path>& args) {
             if(value>5000||!media::video_period_supported(static_cast<unsigned>(value)))throw std::invalid_argument("Edit sampling period");
             return static_cast<unsigned>(value);
         };
-        const auto a=media::observe_video_paged(args[2],expected,layout.temporary,args[5],period(7),32768,limits);
-        const auto b=media::observe_video_paged(args[2],expected,layout.temporary,args[6],period(8),32768,limits);
+        const auto a=media::observe_video_paged(args[2],expected,layout.temporary,args[5],period(7),32768,limits,{},true);
+        const auto b=media::observe_video_paged(args[2],expected,layout.temporary,args[6],period(8),32768,limits,{},true);
         const auto result=media::review_edits(a,b,1048576,33554432);
         std::cout<<std::setprecision(17)<<"{\"review_only\":true,\"mutation_authorized\":false,\"search_incomplete\":"<<(result.incomplete?"true":"false")
             <<",\"source_period_ms\":"<<a.period_ms<<",\"target_period_ms\":"<<b.period_ms
@@ -486,6 +486,7 @@ int run(const std::vector<fs::path>& args) {
             <<",\"approximate_retrieval\":"<<(result.approximate_retrieval?"true":"false")<<",\"ambiguous\":"<<(result.ambiguous?"true":"false")
             <<",\"geometry_approximate\":"<<(result.geometry_approximate?"true":"false")<<",\"geometry_incomplete\":"<<(result.geometry_incomplete?"true":"false")
             <<",\"geometry_checks\":"<<result.geometry_checks<<",\"geometry_postings\":"<<result.geometry_postings
+            <<",\"source_native_geometry_samples\":"<<result.source_native_geometry_samples<<",\"target_native_geometry_samples\":"<<result.target_native_geometry_samples
             <<",\"source_verified_coverage\":"<<result.source_verified_coverage
             <<",\"target_verified_coverage\":"<<result.target_verified_coverage<<",\"source_interval_coverage\":"<<result.source_interval_coverage
             <<",\"target_interval_coverage\":"<<result.target_interval_coverage<<",\"segments\":[";

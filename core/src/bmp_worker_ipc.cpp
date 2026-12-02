@@ -478,7 +478,8 @@ VideoPage observe_video_page(const std::filesystem::path& worker,const ArtifactE
 }
 VideoStreamSummary stream_video_pages(const std::filesystem::path& worker,const ArtifactExpectation& artifact,
     const std::filesystem::path& workspace,const std::filesystem::path& source,unsigned period,
-    unsigned total_budget,unsigned page_capacity,const VideoPageVisitor& visitor,WorkerLimits limits,std::stop_token stop,bool full_quality){
+    unsigned total_budget,unsigned page_capacity,const VideoPageVisitor& visitor,WorkerLimits limits,std::stop_token stop,bool full_quality,bool full_geometry){
+    if(full_quality&&full_geometry)throw std::invalid_argument("Conflicting video stream modes");
     if(!total_budget||total_budget>video_timeline_limit||!page_capacity||page_capacity>video_sample_limit||!visitor)
         throw std::invalid_argument("Invalid streaming policy");
 #ifdef _WIN32
@@ -493,7 +494,8 @@ VideoStreamSummary stream_video_pages(const std::filesystem::path& worker,const 
     wire_write(request,0,period);wire_write(request,4,count);
     wire_write(request,8,static_cast<std::uint32_t>(value));wire_write(request,12,static_cast<std::uint32_t>(value>>32));
     wire_write(request,16,static_cast<std::uint32_t>(before.size));wire_write(request,20,static_cast<std::uint32_t>(before.size>>32));
-    wire_write(request,24,video_wire_version);wire_write(request,28,0);wire_write(request,32,full_quality?4u:2u);
+    wire_write(request,24,video_wire_version);wire_write(request,28,0);wire_write(request,32,full_geometry?6u:full_quality?4u:2u);
+    const auto stride=full_geometry?video_geometry_sample_wire_bytes:video_sample_wire_bytes;
     VideoStreamSummary result{before,0,0,period};
     std::uint32_t last{};
     const auto append=[&](std::span<const std::byte> input,bool more){
@@ -503,36 +505,36 @@ VideoStreamSummary stream_video_pages(const std::filesystem::path& worker,const 
            (more&&actual!=count)||actual>total_budget-result.samples)
             throw std::runtime_error("Invalid continuous page or timeline budget");
         std::vector<std::byte> payload(input.begin(),input.end());wire_write(payload,0,actual);
-        auto page=parse_video_samples(payload,period,static_cast<unsigned>(result.samples));
+        auto page=parse_video_samples(payload,period,static_cast<unsigned>(result.samples),full_geometry);
         if(result.samples&&page.front().actual_milliseconds<=last)
             throw std::runtime_error("Continuous timeline not monotone");
         last=page.back().actual_milliseconds;
-        for(const auto& sample:page)if(sample.pixel_quality.has_value()!=full_quality)
+        for(const auto& sample:page)if(sample.pixel_quality.has_value()!=full_quality||sample.geometry.has_value()!=full_geometry)
             throw std::runtime_error("Unexpected quality evidence");
         if(more&&result.samples+page.size()==total_budget)throw std::runtime_error("Timeline budget exhausted before EOF");
         if(stop.stop_requested())throw Cancelled{};
         visitor(page);
         result.samples+=page.size();++result.pages;
     };
-    const auto final=exchange_worker(worker,artifact,workspace,request,4+static_cast<std::size_t>(count)*video_sample_wire_bytes,
+    const auto final=exchange_worker(worker,artifact,workspace,request,4+static_cast<std::size_t>(count)*stride,
         limits,stop,video_request_kind,video_response_kind,reinterpret_cast<std::uintptr_t>(held.value),
         [&](std::span<const std::byte> page){append(page,true);});
     append(final,false);
     return result;
 #else
     static_cast<void>(worker);static_cast<void>(artifact);static_cast<void>(workspace);static_cast<void>(source);
-    static_cast<void>(period);static_cast<void>(limits);static_cast<void>(stop);static_cast<void>(full_quality);
+    static_cast<void>(period);static_cast<void>(limits);static_cast<void>(stop);static_cast<void>(full_quality);static_cast<void>(full_geometry);
     throw std::runtime_error("Native video decoding requires Windows");
 #endif
 }
 VideoObservation observe_video_paged(const std::filesystem::path& worker,const ArtifactExpectation& artifact,
     const std::filesystem::path& workspace,const std::filesystem::path& source,unsigned period,
-    unsigned total_budget,WorkerLimits limits,std::stop_token stop){
+    unsigned total_budget,WorkerLimits limits,std::stop_token stop,bool full_geometry){
     VideoObservation result{{},period,{}};
     const auto summary=stream_video_pages(worker,artifact,workspace,source,period,total_budget,
-        static_cast<unsigned>(video_sample_limit),[&](std::span<const VideoSample> page){
+        full_geometry?64u:static_cast<unsigned>(video_sample_limit),[&](std::span<const VideoSample> page){
             result.samples.insert(result.samples.end(),page.begin(),page.end());
-        },limits,stop);
+        },limits,stop,false,full_geometry);
     result.identity=summary.identity;return result;
 }
 AudioObservation observe_audio(const std::filesystem::path& worker,const ArtifactExpectation& artifact,

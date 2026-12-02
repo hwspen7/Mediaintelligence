@@ -194,6 +194,23 @@ int main(){
                 item[media::video_rgb_detail_offset+c]=static_cast<std::byte>((c/3+i)%256);
         }
         auto samples=media::parse_video_samples(bytes,1000);
+        std::vector<std::byte> geo_packet(4+media::video_geometry_sample_wire_bytes);
+        media::wire_write(geo_packet,0,1);
+        std::copy_n(bytes.begin()+4,media::video_sample_wire_bytes,geo_packet.begin()+4);
+        const auto geo_offset=4+media::video_geometry_offset;
+        media::wire_write(geo_packet,geo_offset,1);
+        media::wire_write(geo_packet,geo_offset+4,250000);
+        media::wire_write(geo_packet,geo_offset+8,750000);
+        media::wire_write(geo_packet,geo_offset+12,10417);
+        std::fill_n(geo_packet.begin()+static_cast<std::ptrdiff_t>(geo_offset+16),64,std::byte{140});
+        const auto geo_samples=media::parse_video_samples(geo_packet,1000,0,true);
+        require(geo_samples.size()==1&&geo_samples.front().geometry&&geo_samples.front().geometry->points.size()==1&&
+                geo_samples.front().geometry->points.front().descriptor[0]==12,"Geometry wire round trip");
+        reject([&]{static_cast<void>(media::parse_video_samples(geo_packet,1000));});
+        auto geo_corrupt=geo_packet;geo_corrupt.back()=std::byte{1};
+        reject([&]{static_cast<void>(media::parse_video_samples(geo_corrupt,1000,0,true));});
+        geo_corrupt=geo_packet;media::wire_write(geo_corrupt,geo_offset,49);
+        reject([&]{static_cast<void>(media::parse_video_samples(geo_corrupt,1000,0,true));});
         auto shifted=bytes;
         for(unsigned i=0;i<3;++i){
             auto item=std::span(shifted).subspan(4+i*media::video_sample_wire_bytes,media::video_sample_wire_bytes);

@@ -3,16 +3,17 @@
 #include <stdexcept>
 #include <algorithm>
 namespace media {
-std::vector<VideoSample> parse_video_samples(std::span<const std::byte> payload,unsigned period,unsigned first){
+std::vector<VideoSample> parse_video_samples(std::span<const std::byte> payload,unsigned period,unsigned first,bool full_geometry){
+    const auto stride=full_geometry?video_geometry_sample_wire_bytes:video_sample_wire_bytes;
     if(!video_period_supported(period))throw std::invalid_argument("Unsupported video sample period");
     if(payload.size()<4)throw std::invalid_argument("Missing video sample count");
     const auto count=wire_read(payload,0);
-    if(first>=video_timeline_limit||!count||count>video_sample_limit||count>video_timeline_limit-first||payload.size()!=4+static_cast<std::size_t>(count)*video_sample_wire_bytes)
+    if(first>=video_timeline_limit||!count||count>video_sample_limit||count>video_timeline_limit-first||payload.size()!=4+static_cast<std::size_t>(count)*stride)
         throw std::invalid_argument("Invalid video sample extent");
     std::vector<VideoSample> result;result.reserve(count);
     std::uint32_t last{};
     for(std::uint32_t i=0;i<count;++i){
-        const auto item=payload.subspan(4+static_cast<std::size_t>(i)*video_sample_wire_bytes,video_sample_wire_bytes);
+        const auto item=payload.subspan(4+static_cast<std::size_t>(i)*stride,stride);
         const auto nominal=wire_read(item,0),actual=wire_read(item,4),w=wire_read(item,8),h=wire_read(item,12);
         if(nominal!=(first+i)*period||actual<nominal||actual-nominal>period/2||(i&&actual<=last)||
             !w||!h||w>8192||h>8192)
@@ -58,6 +59,30 @@ std::vector<VideoSample> parse_video_samples(std::span<const std::byte> payload,
             sample.pixel_quality=q;
         }else for(unsigned k=1;k<17;++k)
             if(wire_read(item,video_quality_offset+k*4))throw std::invalid_argument("Unexpected quality payload");
+        if(full_geometry){
+            const auto points=wire_read(item,video_geometry_offset);
+            if(points>video_geometry_point_limit)throw std::invalid_argument("Invalid geometry point count");
+            LocalFeatures geometry{video_geometry_side,video_geometry_side,{}};
+            geometry.points.reserve(points);
+            for(std::size_t k=0;k<points;++k){
+                const auto offset=video_geometry_offset+4+k*video_geometry_point_bytes;
+                const auto x=wire_read(item,offset),y=wire_read(item,offset+4),scale=wire_read(item,offset+8);
+                if(x>1000000||y>1000000||!scale||scale>1000000)throw std::invalid_argument("Invalid geometry point coordinates");
+                LocalPoint point{static_cast<float>(x)/1000000.f,static_cast<float>(y)/1000000.f,static_cast<float>(scale)/1000000.f,{}};
+                unsigned energy{};
+                for(std::size_t d=0;d<point.descriptor.size();++d){
+                    const auto value=static_cast<int>(std::to_integer<unsigned>(item[offset+12+d]))-128;
+                    if(value==-128)throw std::invalid_argument("Invalid geometry descriptor");
+                    point.descriptor[d]=static_cast<std::int8_t>(value);energy+=static_cast<unsigned>(value*value);
+                }
+                if(energy<4000||energy>16000)throw std::invalid_argument("Invalid geometry descriptor energy");
+                geometry.points.push_back(point);
+            }
+            const auto used=video_geometry_offset+4+static_cast<std::size_t>(points)*video_geometry_point_bytes;
+            if(std::any_of(item.begin()+static_cast<std::ptrdiff_t>(used),item.end(),[](std::byte x){return x!=std::byte{0};}))
+                throw std::invalid_argument("Unexpected geometry padding");
+            local_detail::validate(geometry);sample.geometry=std::move(geometry);
+        }
         sample.has_detail=true;
         result.push_back(sample);last=actual;
     }

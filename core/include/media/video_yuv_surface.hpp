@@ -47,7 +47,7 @@ inline std::array<std::byte,side*side*3> video_nv12_grid(std::span<const std::by
         throw std::runtime_error("Invalid NV12 geometry or pitch");
     const auto ysize=pitch*h,required=ysize+pitch*(h/2u);
     if(bytes.size()!=required)throw std::runtime_error("Ambiguous or truncated NV12 surface extent");
-    static_assert(side==8||side==32);
+    static_assert(side==8||side==32||side==96);
     std::array<std::byte,side*side*3> result{};
     for(unsigned gy=0;gy<side;++gy)for(unsigned gx=0;gx<side;++gx){
         const auto x0=r.x+gx*r.width/side,x1=r.x+std::max(gx*r.width/side+1,(gx+1)*r.width/side);

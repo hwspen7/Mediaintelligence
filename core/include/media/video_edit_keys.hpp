@@ -16,7 +16,7 @@ inline std::vector<std::uint32_t> video_edit_keys(const VideoSample& sample,std:
                 keys.push_back(key|0x20000000u);
     }
     for(unsigned t=0;t<16;++t)if(auto key=video_geometry::tile_key(sample.detail,t))keys.push_back(*key|0x30000000u);
-    const auto local=video_geometry::features(sample.detail,stop);
+    const auto local=video_geometry::features(sample,stop);
     for(const auto& p:local.points)for(auto key:video_geometry::local_keys(p))keys.push_back(key);
     std::sort(keys.begin(),keys.end());keys.erase(std::unique(keys.begin(),keys.end()),keys.end());
     return keys;

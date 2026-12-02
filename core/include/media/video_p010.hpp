@@ -100,7 +100,7 @@ inline std::array<std::byte,side*side*3> video_p010_grid(std::span<const std::by
         if(v&63u)throw std::invalid_argument("Nonzero P010 padding");
         return v>>6;
     };
-    static_assert(side==8||side==32);
+    static_assert(side==8||side==32||side==96);
     std::array<std::byte,side*side*3> out{};
     for(unsigned gy=0;gy<side;++gy)for(unsigned gx=0;gx<side;++gx){
         const auto x0=r.x+gx*r.width/side,x1=r.x+std::max(gx*r.width/side+1,(gx+1)*r.width/side);

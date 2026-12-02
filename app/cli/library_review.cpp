@@ -370,7 +370,7 @@ int stream_edit_keys(const media::WorkspaceLayout& layout,const fs::path& librar
                         for(auto key:values){if(!first)std::cout<<',';first=false;std::cout<<key;}
                         std::cout<<"]}\n";++samples;keys+=values.size();
                     }
-                },limits);
+                },limits,{},false,true);
             if(summary.identity!=source.identity||summary.samples!=i)throw std::runtime_error("Edit key stream identity or count");
             return i;
         };
@@ -393,7 +393,8 @@ void print_edit(const media::EditReview& v,unsigned source_period,unsigned targe
         <<",\"source_period_ms\":"<<source_period<<",\"target_period_ms\":"<<target_period
         <<",\"source_verified_coverage\":"<<v.source_verified_coverage<<",\"target_verified_coverage\":"<<v.target_verified_coverage
         <<",\"pair_checks\":"<<v.pair_checks<<",\"transition_checks\":"<<v.transition_checks
-        <<",\"geometry_checks\":"<<v.geometry_checks<<",\"segments\":[";
+        <<",\"geometry_checks\":"<<v.geometry_checks<<",\"source_native_geometry_samples\":"<<v.source_native_geometry_samples
+        <<",\"target_native_geometry_samples\":"<<v.target_native_geometry_samples<<",\"segments\":[";
     bool first=true;
     for(const auto& s:v.segments){
         if(!first)std::cout<<',';
@@ -868,7 +869,7 @@ int wmain(int argc,wchar_t** argv){
             for(const auto& p:pairs){
                 auto& a=items[p.first];auto& b=items[p.second];
                 std::optional<media::VideoObservation> short_a,short_b;
-                const auto* left=&*a.video;const auto* right=&*b.video;
+                auto* left=&*a.video;auto* right=&*b.video;
                 if(left->samples.size()<3||right->samples.size()<3){
                     // The old single-response path could not compare a
                     // sub-three-second excerpt with a long original.
@@ -973,6 +974,23 @@ int wmain(int argc,wchar_t** argv){
                 const bool full=proposed_full&&fine&&fine->verified;
                 std::optional<media::EditReview> forward,backward;
                 if(!full&&std::min(left->samples.size(),right->samples.size())>=4){
+                    const auto ensure_geometry=[&](media::VideoObservation& observation,const fs::path& path){
+                        if(std::all_of(observation.samples.begin(),observation.samples.end(),[](const auto& sample){return sample.geometry.has_value();}))return;
+                        std::size_t pos{};
+                        const auto summary=media::stream_video_pages(vw,ve,layout.temporary,path,observation.period_ms,
+                            static_cast<unsigned>(observation.samples.size()),64,[&](std::span<const media::VideoSample> page){
+                                for(const auto& sample:page){
+                                    auto& old=observation.samples.at(pos++);
+                                    if(sample.frame.milliseconds!=old.frame.milliseconds||sample.actual_milliseconds!=old.actual_milliseconds||
+                                       sample.rgb_detail!=old.rgb_detail||sample.color_profile!=old.color_profile||!sample.geometry)
+                                        throw std::runtime_error("Geometry re-decode evidence mismatch");
+                                    old.geometry=sample.geometry;
+                                }
+                            },video_limits,{},false,true);
+                        if(summary.identity!=observation.identity||pos!=observation.samples.size())
+                            throw std::runtime_error("Geometry re-decode incomplete");
+                    };
+                    ensure_geometry(*left,a.file.path);ensure_geometry(*right,b.file.path);
                     const auto run_edit=[&](const auto& x,const auto& y){
                         const auto pair_budget=std::min<std::size_t>(1048576,8000000-edit_pair_work);
                         const auto transition_budget=std::min<std::size_t>(33554432,64000000-edit_transition_work);

@@ -113,13 +113,39 @@ media::VideoYuvColor yuv_color(IMFMediaType* native,IMFMediaType* current,const 
     return {m,header.range};
 }
 void write_detail(std::span<std::byte> item,const std::array<std::byte,32*32*3>& rgb){
-    if(item.size()!=media::video_sample_wire_bytes)throw std::runtime_error("Invalid video detail wire extent");
+    if(item.size()!=media::video_sample_wire_bytes&&item.size()!=media::video_geometry_sample_wire_bytes)throw std::runtime_error("Invalid video detail wire extent");
     std::copy(rgb.begin(),rgb.end(),item.begin()+media::video_rgb_detail_offset);
     for(unsigned i=0;i<32*32;++i){
         const auto p=3*i;
         const auto value=77u*std::to_integer<unsigned>(rgb[p])+150u*std::to_integer<unsigned>(rgb[p+1])+
             29u*std::to_integer<unsigned>(rgb[p+2]);
         item[media::video_detail_offset+i]=static_cast<std::byte>((value+128)/256);
+    }
+}
+void write_geometry(std::span<std::byte> item,const std::array<std::byte,media::video_geometry_side*media::video_geometry_side*3>& rgb){
+    if(item.size()!=media::video_geometry_sample_wire_bytes)throw std::runtime_error("Invalid geometry packet extent");
+    const auto features=media::describe_local({media::video_geometry_side,media::video_geometry_side,rgb});
+    std::array<unsigned,3> per_scale{};
+    std::vector<std::size_t> selected;
+    std::vector<bool> used(features.points.size());
+    for(std::size_t i=0;i<features.points.size();++i){
+        const auto step=std::clamp(std::lround(features.points[i].scale*media::video_geometry_side),1l,3l);
+        auto& count=per_scale[static_cast<std::size_t>(step-1)];
+        if(count>=16)continue;
+        ++count;selected.push_back(i);used[i]=true;
+    }
+    for(std::size_t i=0;i<features.points.size()&&selected.size()<media::video_geometry_point_limit;++i)
+        if(!used[i])selected.push_back(i);
+    if(selected.size()>media::video_geometry_point_limit)throw std::runtime_error("Geometry feature budget");
+    media::wire_write(item,media::video_geometry_offset,static_cast<std::uint32_t>(selected.size()));
+    for(std::size_t k=0;k<selected.size();++k){
+        const auto& point=features.points[selected[k]];
+        const auto offset=media::video_geometry_offset+4+k*media::video_geometry_point_bytes;
+        media::wire_write(item,offset,static_cast<std::uint32_t>(std::lround(point.x*1000000)));
+        media::wire_write(item,offset+4,static_cast<std::uint32_t>(std::lround(point.y*1000000)));
+        media::wire_write(item,offset+8,static_cast<std::uint32_t>(std::lround(point.scale*1000000)));
+        for(std::size_t d=0;d<point.descriptor.size();++d)
+            item[offset+12+d]=static_cast<std::byte>(static_cast<unsigned>(static_cast<int>(point.descriptor[d])+128));
     }
 }
 template<class Sample>
@@ -149,6 +175,8 @@ void samples_from_nv12(IMFSample* sample,IMFMediaType* native,IMFMediaType* curr
     const auto emit=[&](std::span<const std::byte> bytes,std::size_t pitch){
         const auto grid=media::video_nv12_grid(bytes,pitch,geometry,color);
         const auto detail=media::video_nv12_grid<32>(bytes,pitch,geometry,color);
+        if(item.size()==media::video_geometry_sample_wire_bytes)
+            write_geometry(item,media::video_nv12_grid<media::video_geometry_side>(bytes,pitch,geometry,color));
         if(quality)write_quality(item,geometry,[&](unsigned x,unsigned y){
             const auto l=std::to_integer<unsigned>(bytes[y*pitch+x]);
             return std::clamp((static_cast<double>(l)-(color.range==media::VideoYuvRange::limited?16:0))/(color.range==media::VideoYuvRange::limited?219:255),0.,1.);
@@ -231,6 +259,8 @@ void samples_from_p010(IMFSample* sample,IMFMediaType* native,IMFMediaType* curr
     const auto emit=[&](std::span<const std::byte> bytes,std::size_t pitch){
         const auto grid=media::video_p010_grid(bytes,pitch,geometry,color,transfer);
         const auto detail=media::video_p010_grid<32>(bytes,pitch,geometry,color,transfer);
+        if(item.size()==media::video_geometry_sample_wire_bytes)
+            write_geometry(item,media::video_p010_grid<media::video_geometry_side>(bytes,pitch,geometry,color,transfer));
         if(quality)write_quality(item,geometry,[&](unsigned x,unsigned y){
             const auto i=y*pitch+2u*x;
             const auto l=(std::to_integer<unsigned>(bytes[i])|(std::to_integer<unsigned>(bytes[i+1])<<8))>>6;
@@ -268,6 +298,8 @@ void samples_from_rgb(IMFSample* sample,IMFMediaType* type,const media::VideoGeo
         media::wire_write(item,8,visible.width);media::wire_write(item,12,visible.height);
         const auto grid=media::video_rgb_grid(surface,geometry);
         const auto detail=media::video_rgb_grid<32>(surface,geometry);
+        if(item.size()==media::video_geometry_sample_wire_bytes)
+            write_geometry(item,media::video_rgb_grid<media::video_geometry_side>(surface,geometry));
         if(quality)write_quality(item,geometry,[&](unsigned x,unsigned y){
             const auto row=surface.row(y);const auto i=static_cast<std::size_t>(x)*4;
             return (77.*std::to_integer<unsigned>(row[i+2])+150.*std::to_integer<unsigned>(row[i+1])+29.*std::to_integer<unsigned>(row[i]))/(256*255);
@@ -316,11 +348,13 @@ std::size_t decode_video_samples(std::span<const std::byte> request,std::span<st
     const auto period=media::wire_read(request,0),limit=media::wire_read(request,4);
     const auto first=media::wire_read(request,28),paged=media::wire_read(request,32);
     const bool quality=paged==4;
-    const bool streaming=paged==2||quality;
-    if((paged>2&&!quality)||streaming!=static_cast<bool>(publish_page)||(streaming&&first)||(!paged&&first)||first>=media::video_timeline_limit||limit>media::video_timeline_limit-first)
+    const bool geometric=paged==6;
+    const bool streaming=paged==2||quality||geometric;
+    const auto stride=geometric?media::video_geometry_sample_wire_bytes:media::video_sample_wire_bytes;
+    if((paged>2&&!quality&&!geometric)||streaming!=static_cast<bool>(publish_page)||(streaming&&first)||(!paged&&first)||first>=media::video_timeline_limit||limit>media::video_timeline_limit-first)
         throw std::invalid_argument("Invalid video page request");
     if(!media::video_period_supported(period)||!limit||limit>media::video_sample_limit||
-       response.size()<4+static_cast<std::size_t>(limit)*media::video_sample_wire_bytes)
+       response.size()<4+static_cast<std::size_t>(limit)*stride)
         throw std::invalid_argument("Invalid sampling limits");
     const auto handle_value=read64(request,8),length=read64(request,16);
     if(!handle_value||handle_value>std::numeric_limits<std::uintptr_t>::max()||length<12||length>16ull*1024*1024*1024)
@@ -448,10 +482,10 @@ std::size_t decode_video_samples(std::span<const std::byte> request,std::span<st
                 if(stored==limit){
                     if(!publish_page){more=true;break;}
                     media::wire_write(response,0,stored|media::video_more_flag);
-                    publish_page(4+static_cast<std::size_t>(stored)*media::video_sample_wire_bytes);
+                    publish_page(4+static_cast<std::size_t>(stored)*stride);
                     stored=0;
                 }
-                auto item=response.subspan(4+static_cast<std::size_t>(stored++)*media::video_sample_wire_bytes,media::video_sample_wire_bytes);
+                auto item=response.subspan(4+static_cast<std::size_t>(stored++)*stride,stride);
                 media::wire_write(item,0,point->nominal_ms);media::wire_write(item,4,point->actual_ms);
                 media::wire_write(item,media::video_color_offset,0);
                 std::fill(item.begin()+media::video_quality_offset,item.end(),std::byte{0});
@@ -465,5 +499,5 @@ std::size_t decode_video_samples(std::span<const std::byte> request,std::span<st
     }
     if((!ended&&!more)||!stored||(!paged&&more))throw std::runtime_error("Video decode did not complete");
     media::wire_write(response,0,stored|(more?media::video_more_flag:0u));
-    return 4+static_cast<std::size_t>(stored)*media::video_sample_wire_bytes;
+    return 4+static_cast<std::size_t>(stored)*stride;
 }

@@ -85,6 +85,10 @@ inline LocalFeatures features(const ImageDetail& d,std::stop_token stop){
     }
     return describe_local({32,32,bytes},stop);
 }
+inline LocalFeatures features(const VideoSample& sample,std::stop_token stop){
+    if(sample.geometry){local_detail::validate(*sample.geometry);return *sample.geometry;}
+    return features(sample.detail,stop);
+}
 inline std::array<std::uint32_t,4> local_keys(const LocalPoint& p){
     std::array<std::uint32_t,4> keys{};
     for(unsigned k=0;k<4;++k){
@@ -162,7 +166,7 @@ inline bool index_source(const VideoObservation& a,GeoIndex& index,std::size_t p
     for(std::size_t i=0;i<a.samples.size();++i){
         if(stop.stop_requested())throw Cancelled{};
         if(!a.samples[i].has_detail)continue;
-        auto& f=index.local[i];f=features(a.samples[i].detail,stop);
+        auto& f=index.local[i];f=features(a.samples[i],stop);
         std::vector<std::uint32_t> keys;
         for(const auto& point:f.points)for(auto key:local_keys(point))keys.push_back(key);
         for(unsigned t=0;t<16;++t)if(auto key=tile_key(a.samples[i].detail,t))keys.push_back(*key);

@@ -1,6 +1,7 @@
 #pragma once
 #include "media/visual_features.hpp"
 #include "media/image_detail.hpp"
+#include "media/local_geometry.hpp"
 #include "media/quality_analysis.hpp"
 #include <functional>
 #include <optional>
@@ -17,7 +18,13 @@ inline constexpr std::size_t video_color_offset=video_rgb_detail_offset+detail_s
 inline constexpr std::size_t video_quality_offset=video_color_offset+4;
 inline constexpr std::size_t video_sample_wire_bytes=video_quality_offset+68;
 // Versioned worker request: stale workers cannot silently produce the old wire shape.
-inline constexpr std::uint32_t video_wire_version=10;
+inline constexpr std::uint32_t video_wire_version=11;
+inline constexpr unsigned video_geometry_side=96;
+inline constexpr std::size_t video_geometry_point_limit=48;
+inline constexpr std::size_t video_geometry_point_bytes=76;
+inline constexpr std::size_t video_geometry_offset=video_sample_wire_bytes;
+inline constexpr std::size_t video_geometry_sample_wire_bytes=video_geometry_offset+4+video_geometry_point_limit*video_geometry_point_bytes;
+static_assert(4+video_sample_limit*video_geometry_sample_wire_bytes<=bmp_ipc_limit);
 inline constexpr std::size_t video_request_bytes=36;
 struct VideoSample {
     FrameSignature frame; // nominal uniform sample grid
@@ -27,6 +34,7 @@ struct VideoSample {
     std::array<std::byte,detail_side*detail_side*3> rgb_detail{};
     unsigned color_profile{}; // 0 SDR8, 1 P010 SDR, 2 P010 PQ, 3 P010 HLG
     std::optional<PixelQuality> pixel_quality{};
+    std::optional<LocalFeatures> geometry{};
 };
 struct VideoObservation {
     FileIdentity identity;
@@ -59,14 +67,14 @@ using VideoPageVisitor=std::function<void(std::span<const VideoSample>)>;
     const ArtifactExpectation& artifact,const std::filesystem::path& workspace,
     const std::filesystem::path& source,unsigned period_ms,unsigned total_budget,
     unsigned page_capacity,const VideoPageVisitor& visitor,
-    WorkerLimits limits={256*1024*1024,120000},std::stop_token stop={},bool full_quality=false);
+    WorkerLimits limits={256*1024*1024,120000},std::stop_token stop={},bool full_quality=false,bool full_geometry=false);
 // Compatibility collector with explicit total memory budget.
 [[nodiscard]] VideoObservation observe_video_paged(const std::filesystem::path& worker,
     const ArtifactExpectation& artifact,const std::filesystem::path& workspace,
     const std::filesystem::path& source,unsigned period_ms,unsigned total_budget,
-    WorkerLimits limits={256*1024*1024,120000},std::stop_token stop={});
+    WorkerLimits limits={256*1024*1024,120000},std::stop_token stop={},bool full_geometry=false);
 // Validate wire payload independently of the worker. No partial output accepted.
-[[nodiscard]] std::vector<VideoSample> parse_video_samples(std::span<const std::byte> payload,unsigned period_ms,unsigned first=0);
+[[nodiscard]] std::vector<VideoSample> parse_video_samples(std::span<const std::byte> payload,unsigned period_ms,unsigned first=0,bool full_geometry=false);
 [[nodiscard]] VideoMatch compare_video(const VideoObservation& left,const VideoObservation& right,
     double threshold,std::size_t minimum_frames,std::stop_token stop={});
 }

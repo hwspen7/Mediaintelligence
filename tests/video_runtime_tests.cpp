@@ -79,6 +79,11 @@ int wmain(int argc,wchar_t** argv){
             [](std::span<const media::VideoSample> page){for(const auto& frame:page)require(frame.pixel_quality.has_value()&&
                 frame.pixel_quality->pixels==64*48,"Native full-pixel quality evidence");},limits,{},true);
         require(quality.pages==3&&quality.samples==6,"Quality stream coverage");
+        const auto geometric=media::observe_video_paged(worker,artifact,workspace.path,source,1000,6,limits,{},true);
+        require(geometric.samples.size()==dense.samples.size(),"Geometry stream sample coverage");
+        for(std::size_t i=0;i<geometric.samples.size();++i)
+            require(geometric.samples[i].geometry.has_value()&&geometric.samples[i].rgb_detail==dense.samples[i].rgb_detail&&
+                geometric.samples[i].geometry->points.size()<=media::video_geometry_point_limit,"Geometry stream parity");
         const auto repeat=media::observe_video(worker,artifact,workspace.path,source,1000,limits);
         require(media::compare_video(dense,repeat,.99,6).alignment.frames==6,"Repeated video mismatch");
         const auto bad=workspace.path/"malformed.mp4";

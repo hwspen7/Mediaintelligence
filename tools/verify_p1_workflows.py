@@ -206,6 +206,8 @@ def main():
                "-an","-c:v","libx264","-crf","12","-g","1","-pix_fmt","yuv420p",reuse)
         edit=media("video-edit-review-appcontainer",videos[0],reuse,1000,1000)
         report["reverse_reuse"]=edit;save()
+        require(edit["source_native_geometry_samples"]==100 and edit["target_native_geometry_samples"]==12,
+                "Isolated high-resolution geometry evidence")
         require(not edit["search_incomplete"] and edit["target_verified_coverage"]==1 and
                 abs(edit["source_verified_coverage"]-.04)<1e-9 and len(edit["segments"])==3 and
                 edit["segments"][1]["reverse"],"Encoded reverse/reuse oracle")
