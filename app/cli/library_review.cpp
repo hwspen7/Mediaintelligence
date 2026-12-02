@@ -3,6 +3,7 @@
 #include "media/duplicates.hpp"
 #include "media/image_intelligence.hpp"
 #include "media/image_registration.hpp"
+#include "media/projective_geometry.hpp"
 #include "media/onnx_inference.hpp"
 #include "media/path_policy.hpp"
 #include "media/private_workspace.hpp"
@@ -76,6 +77,7 @@ struct Evidence {
     std::optional<media::ImageRegistration> registration;
     std::optional<media::LocalGeometry> local;
     std::optional<media::VideoDetailEvidence> fine_video;
+    std::optional<media::ProjectiveEvidence> projective;
 };
 std::vector<float> frame_vector(const media::VisualGrid& g,unsigned turn=0){
     std::vector<float> result;result.reserve(1+media::visual_dimensions);
@@ -194,7 +196,7 @@ int wmain(int argc,wchar_t** argv){
                 !(exact_id[a]!=items.size()&&exact_id[a]==exact_id[b]);
         };
         std::size_t cnn_pairs{},visual_added_pairs{},secondary_added_pairs{},hash_added_pairs{},registration_attempts{},registration_deferred{};
-        std::size_t local_added_pairs{},local_index_points{},local_attempts{},local_deferred{},cnn_shards{},cnn_peak_shard{};
+        std::size_t local_added_pairs{},local_index_points{},local_attempts{},local_deferred{},projective_attempts{},projective_deferred{},cnn_shards{},cnn_peak_shard{};
         if(images){
             {
                 std::vector<media::FeatureRecord> records;
@@ -353,8 +355,17 @@ int wmain(int argc,wchar_t** argv){
                             kind="image_local_geometry_candidate";
                     }else ++local_deferred;
                 }
+                std::optional<media::ProjectiveEvidence> projective;
+                if(local&&!local->verified&&local->matches>=12&&kind!="image_full_candidate"){
+                    if(projective_attempts<128){
+                        ++projective_attempts;
+                        projective=media::verify_projective(a.embedding->local,b.embedding->local);
+                        if(projective->verified&&(kind=="semantic_candidate"||kind=="visual_candidate"||kind=="image_region_candidate"))
+                            kind="image_projective_candidate";
+                    }else ++projective_deferred;
+                }
                 const auto match=kind=="image_full_candidate"?full:any;
-                evidence.push_back({p,std::move(kind),cnn,match.similarity,detail.luma_similarity,detail.gradient_cosine,match.left_region,match.right_region,match.quarter_turns,{},cnn2,h,std::move(registration),std::move(local),{}});
+                evidence.push_back({p,std::move(kind),cnn,match.similarity,detail.luma_similarity,detail.gradient_cosine,match.left_region,match.right_region,match.quarter_turns,{},cnn2,h,std::move(registration),std::move(local),{},std::move(projective)});
             }
         }
         const auto image_pairs=pairs.size();pairs.clear();
@@ -518,7 +529,7 @@ int wmain(int argc,wchar_t** argv){
                 const bool full=proposed_full&&fine&&fine->verified;
                 if(full)edges.push_back({p.first,p.second,best});
                 evidence.push_back({p,full?"video_full_candidate":proposed_full?"video_detail_unconfirmed":"video_segment_candidate",
-                    0,best,0,0,0,0,0,std::move(review),0,{},{},{},std::move(fine)});
+                    0,best,0,0,0,0,0,std::move(review),0,{},{},{},std::move(fine),{}});
             }
         }
         if(evidence.size()>max_pairs)throw std::runtime_error("Combined evidence budget exceeded");
@@ -557,6 +568,7 @@ int wmain(int argc,wchar_t** argv){
             <<",\"secondary_cache_hits\":"<<secondary_hits<<",\"secondary_added_pairs\":"<<secondary_added_pairs
             <<",\"local_added_pairs\":"<<local_added_pairs<<",\"local_index_points\":"<<local_index_points
             <<",\"local_attempts\":"<<local_attempts<<",\"local_deferred\":"<<local_deferred
+            <<",\"projective_attempts\":"<<projective_attempts<<",\"projective_deferred\":"<<projective_deferred
             <<",\"hash_added_pairs\":"<<hash_added_pairs<<",\"registration_attempts\":"<<registration_attempts
             <<",\"registration_deferred\":"<<registration_deferred
             <<",\"image_pairs\":"<<image_pairs<<",\"cnn_pairs\":"<<cnn_pairs
@@ -610,6 +622,14 @@ int wmain(int argc,wchar_t** argv){
                         <<",\"left_extent\":"<<g.left_extent<<",\"right_extent\":"<<g.right_extent
                         <<",\"affine\":"<<(g.affine?"true":"false")<<",\"transform\":[";
                     for(std::size_t k=0;k<g.transform.size();++k){if(k)std::cout<<',';std::cout<<g.transform[k];}
+                    std::cout<<"]}";
+                }
+                if(e.projective){
+                    const auto& g=*e.projective;
+                    std::cout<<",\"projective\":{\"verified\":"<<(g.verified?"true":"false")
+                        <<",\"matches\":"<<g.matches<<",\"inliers\":"<<g.inliers<<",\"inlier_ratio\":"<<g.ratio
+                        <<",\"rms\":"<<g.rms<<",\"left_extent\":"<<g.left_extent<<",\"right_extent\":"<<g.right_extent<<",\"homography\":[";
+                    for(std::size_t k=0;k<g.homography.size();++k){if(k)std::cout<<',';std::cout<<g.homography[k];}
                     std::cout<<"]}";
                 }
                 if(e.registration){
