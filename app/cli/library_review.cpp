@@ -25,6 +25,7 @@ unsigned number(const fs::path& p){
     if(result.ec!=std::errc{}||result.ptr!=s.data()+s.size())throw std::invalid_argument("Invalid integer");
     return n;
 }
+// Ephemeral ordinal labels, NOT content fingerprints or persisted evidence.
 std::string label(std::size_t n){
     std::ostringstream out;out<<std::hex<<std::setw(64)<<std::setfill('0')<<n;return out.str();
 }
@@ -87,7 +88,7 @@ void require_identity(const Item& item){
 }
 int wmain(int argc,wchar_t** argv){
     try{
-        if(argc!=13)throw std::invalid_argument("Usage: media_library_review <workspace> <library> <model> <model-bytes> <model-sha256> <dimensions> <threads> <image-worker> <image-bytes> <image-sha256> <video-worker> <video-bytes:sha256>");
+        if(argc!=14)throw std::invalid_argument("Usage: media_library_review <workspace> <library> <model> <model-bytes> <model-sha256> <dimensions> <threads> <image-worker> <image-bytes> <image-sha256> <video-worker> <video-bytes> <video-sha256>");
         const auto layout=media::open_workspace_layout(argv[1]);
         const auto library=media::checked_absolute_path(argv[2]);
         media::require_real_directory_chain(library);
@@ -95,10 +96,7 @@ int wmain(int argc,wchar_t** argv){
             throw std::invalid_argument("Workspace and library overlap");
         const fs::path iw=argv[8],vw=argv[11];
         const media::ArtifactExpectation ie{number(argv[9]),fs::path(argv[10]).string()};
-        const auto video_spec=fs::path(argv[12]).string();
-        const auto sep=video_spec.find(':');
-        if(sep==std::string::npos)throw std::invalid_argument("Missing video worker evidence");
-        const media::ArtifactExpectation ve{number(fs::path(video_spec.substr(0,sep))),video_spec.substr(sep+1)};
+        const media::ArtifactExpectation ve{number(argv[12]),fs::path(argv[13]).string()};
         static_cast<void>(media::verify_artifact(iw,ie));static_cast<void>(media::verify_artifact(vw,ve));
         media::CpuEmbeddingModel model(argv[3],{number(argv[4]),fs::path(argv[5]).string()},number(argv[6]),number(argv[7]));
         const auto model_key=model.rgb_feature_key();
@@ -179,7 +177,9 @@ int wmain(int argc,wchar_t** argv){
                 const auto full=media::compare_images(a.image->signature,b.image->signature,false);
                 const auto any=media::compare_images(a.image->signature,b.image->signature,true);
                 std::string kind="semantic_candidate";
-                if(cnn>=cnn_review&&full.similarity>=visual_review){
+                if(cnn>=cnn_review&&full.similarity>=visual_review&&
+                   media::review_detail::textured(a.image->signature.regions[0])&&
+                   media::review_detail::textured(b.image->signature.regions[0])){
                     kind="image_full_candidate";edges.push_back({p.first,p.second,full.similarity});
                 }else if(any.similarity>=visual_review)kind="image_region_candidate";
                 const auto match=kind=="image_full_candidate"?full:any;
@@ -221,8 +221,17 @@ int wmain(int argc,wchar_t** argv){
                 if(review.segments.empty())continue;
                 double best{};
                 for(const auto& segment:review.segments)best=std::max(best,segment.mean_similarity);
+                const auto informative=[](const media::VideoObservation& observation){
+                    const auto& first=observation.samples.front().frame.grid;
+                    bool texture=false,motion=false;
+                    for(const auto& sample:observation.samples){
+                        texture=texture||media::review_detail::textured(sample.frame.grid);
+                        motion=motion||media::compare_grids(first,sample.frame.grid)<.995;
+                    }
+                    return texture&&motion;
+                };
                 const bool full=review.segments.size()==1&&review.left_coverage>=.95&&review.right_coverage>=.95&&
-                    review.segments.front().mode==media::VideoSpatialMode::full;
+                    review.segments.front().mode==media::VideoSpatialMode::full&&informative(*left)&&informative(*right);
                 if(full)edges.push_back({p.first,p.second,best});
                 evidence.push_back({p,full?"video_full_candidate":"video_segment_candidate",0,best,0,0,0,std::move(review)});
             }
