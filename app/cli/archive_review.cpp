@@ -123,6 +123,31 @@ int wmain(int argc,wchar_t** argv){
                 <<",\"requires_review\":"<<(pending.requires_review()?"true":"false")
                 <<",\"mutation_authorized\":false}\n";return 0;
         }
+        if((command=="enroll-preview"&&argc==6)||(command=="enroll-pending"&&argc==7)){
+            const auto layout=media::open_workspace_layout(argv[2]);
+            const auto id=ascii(argv[3]);const media::EvidenceAnchor previous{integer(argv[4]),ascii(argv[5])};
+            if(!hex(id,32)||!hex(previous.tip,64))throw std::invalid_argument("Invalid enrollment request");
+            const auto pending=media::pending_operation_evidence(layout.receipts,previous);
+            const media::OperationEvidence* selected=nullptr;
+            for(const auto& row:pending)if(row.request_id==id)selected=&row;
+            if(!selected||selected->state!=media::RecoveryReceiptState::completed)
+                throw std::runtime_error("No authenticated completed pending receipt");
+            const auto sha=media::fingerprint(selected->journal).sha256;
+            const auto state=media::inspect_transfer(selected->journal);
+            if((selected->action=="transfer-copy"&&state!=media::TransferState::matching_copy)||
+               (selected->action=="transfer-relocate"&&state!=media::TransferState::relocated)||
+               (selected->action=="transfer-undo"&&state!=media::TransferState::original)||
+               (selected->action!="transfer-copy"&&selected->action!="transfer-relocate"&&selected->action!="transfer-undo"))
+                throw std::runtime_error("Pending receipt state requires manual reconciliation");
+            const auto approval=digest("MEDIA_PENDING_ENROLL_V1\n"+id+"\n"+sha+"\n"+selected->digest+"\n"+
+                std::to_string(previous.count)+"\n"+previous.tip);
+            if(command=="enroll-preview"){
+                std::cout<<"{\"approval_sha256\":\""<<approval<<"\",\"mutation_authorized\":false}\n";return 0;
+            }
+            if(ascii(argv[6])!=approval)throw std::runtime_error("Pending enrollment approval mismatch");
+            const auto next=media::append_operation_evidence(layout.receipts,previous,id);
+            std::cout<<"{\"anchor_count\":"<<next.count<<",\"anchor_tip\":\""<<next.tip<<"\",\"mutation_authorized\":false}\n";return 0;
+        }
         if(command=="reconcile-tail"&&argc==6){
             const auto layout=media::open_workspace_layout(argv[2]);
             const auto id=ascii(argv[3]);const media::EvidenceAnchor previous{integer(argv[4]),ascii(argv[5])};
