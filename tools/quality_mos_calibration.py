@@ -56,20 +56,20 @@ def feature_vector(report,media):
     require(x.shape==(len(FEATURES),) and np.all(np.isfinite(x)) and np.all((x>=0)&(x<=100)),"Invalid MOS features")
     return domain,x
 
-def labels(rows):
+def labels(rows,features=FEATURES,domains=DOMAINS):
     seen=set();groups={}
     for r in rows:
         sha=r["sha256"];group=r["content_id"];split=r["split"];domain=r["domain"]
         require(isinstance(sha,str) and len(sha)==64 and not set(sha)-set("0123456789abcdef") and sha not in seen,
                 "Duplicate or invalid media identity")
-        require(isinstance(group,str) and group.strip()==group and group and split in SPLITS and domain in DOMAINS,
+        require(isinstance(group,str) and group.strip()==group and group and split in SPLITS and domain in domains,
                 "Invalid content split")
         require(groups.get(group,split)==split,"Content leakage across splits")
         groups[group]=split;seen.add(sha)
         require(type(r["rating_count"]) is int and r["rating_count"]>=5 and
                 math.isfinite(r["mos"]) and 0<=r["mos"]<=100 and str(r["stratum"]).strip(),"Invalid subjective label")
         x=np.asarray(r["features"],dtype=np.float64)
-        require(x.shape==(len(FEATURES),) and np.all(np.isfinite(x)) and np.all((x>=0)&(x<=100)),"Invalid feature row")
+        require(x.shape==(len(features),) and np.all(np.isfinite(x)) and np.all((x>=0)&(x<=100)),"Invalid feature row")
     return groups
 
 def rank(x):
@@ -111,12 +111,12 @@ def matrix(rows):
 def design(z):
     return np.column_stack((np.ones(len(z)),z,np.tanh(z)))
 
-def scores(x,model):
+def scores(x,model,features=FEATURES):
     mu=np.asarray(model["mean"]);scale=np.asarray(model["scale"]);low=np.asarray(model["support_low"]);high=np.asarray(model["support_high"])
-    require(all(a.shape==(len(FEATURES),) and np.all(np.isfinite(a)) for a in (mu,scale,low,high)) and
+    require(all(a.shape==(len(features),) and np.all(np.isfinite(a)) for a in (mu,scale,low,high)) and
             np.all(scale>0) and np.all(low<=high),"Invalid model support")
     w=np.asarray(model["weights"]);px=np.asarray(model["isotonic_x"]);py=np.asarray(model["isotonic_y"])
-    require(w.shape==(1+2*len(FEATURES),) and np.all(np.isfinite(w)) and px.ndim==py.ndim==1 and
+    require(w.shape==(1+2*len(features),) and np.all(np.isfinite(w)) and px.ndim==py.ndim==1 and
             len(px)==len(py) and len(px)>=2 and np.all(np.isfinite(px)) and np.all(np.isfinite(py)) and
             np.all(np.diff(px)>0) and np.all(np.diff(py)>=0) and np.min(py)>=0 and np.max(py)<=100,"Invalid calibrated model")
     valid=np.all((x>=low)&(x<=high),axis=1)
@@ -139,8 +139,8 @@ def grouped_bootstrap(rows,y,p,valid,radius):
     return {key:[float(np.quantile([r[key] for r in values],.025)),
                  float(np.quantile([r[key] for r in values],.975))] for key in values[0]}
 
-def fit_domain(rows):
-    labels(rows)
+def fit_domain(rows,features=FEATURES,domains=DOMAINS):
+    labels(rows,features,domains)
     subsets={s:[r for r in rows if r["split"]==s] for s in SPLITS}
     for split,n,g in (("train",200,30),("calibration",200,40),("test",200,30)):
         subset=subsets[split]
@@ -177,7 +177,7 @@ def fit_domain(rows):
     model={"mean":mu.tolist(),"scale":scale.tolist(),"support_low":low.tolist(),"support_high":high.tolist(),
            "weights":weights.tolist(),"isotonic_x":px.tolist(),"isotonic_y":py.tolist(),"radius":radius,
            "curve_content_groups":sorted(curve_groups),"interval_content_groups":sorted(residual)}
-    result,valid=scores(u,model);m=metrics(t,result,valid,radius)
+    result,valid=scores(u,model,features);m=metrics(t,result,valid,radius)
     ci=grouped_bootstrap(test,t,result,valid,radius)
     strata={}
     for s in sorted({r["stratum"] for r in test}):
