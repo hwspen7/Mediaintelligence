@@ -119,8 +119,10 @@ def fit(train,calibration):
                 best[1]["coverage"],best[1]["precision"],-best[1]["tie_false_preference"],best[0]):
                 best=(float(threshold),result)
     require(best is not None,"Calibration failed precision/coverage/tie gate")
-    require(best[1]==evaluate(scores,v,best[0]),"Calibration threshold oracle mismatch")
-    return {"weights":weights.tolist(),"scale":scale.tolist(),"threshold":best[0],"calibration":best[1]}
+    lower=float(np.max(np.abs(scores)[np.abs(scores)<best[0]],initial=0.))
+    threshold=max(1e-6,(lower+best[0])/2)
+    require(best[1]==evaluate(scores,v,threshold),"Calibration threshold oracle mismatch")
+    return {"weights":weights.tolist(),"scale":scale.tolist(),"threshold":threshold,"calibration":best[1]}
 
 def read_measurements(path):
     require(path.stat().st_size<=128*1024*1024,"Measurement budget")
