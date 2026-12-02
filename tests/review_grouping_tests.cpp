@@ -2,6 +2,8 @@
 #include "media/image_detail.hpp"
 #include "media/image_registration.hpp"
 #include "media/video_candidates.hpp"
+#include "media/local_geometry.hpp"
+#include "media/video_detail_review.hpp"
 #include <iostream>
 #include <array>
 namespace {
@@ -102,6 +104,45 @@ int main(){
         require(!media::full_video_support(sparse,10,10),"Sparse interval cannot establish whole video");
         sparse.segments[0].matched=10;
         require(media::full_video_support(sparse,10,10),"Dense interval evidence");
+        // Known geometric transform with independently constructed unique
+        // descriptors and three descriptor-correct but spatially wrong points.
+        media::LocalFeatures local_a{192,192,{}},local_b{192,192,{}};
+        std::uint32_t random=17;
+        for(unsigned i=0;i<16;++i){
+            media::LocalPoint p;
+            p.x=.16f+.18f*static_cast<float>(i%4);
+            p.y=.16f+.18f*static_cast<float>(i/4);p.scale=.01f;
+            for(auto& v:p.descriptor){
+                random=random*1664525u+1013904223u;
+                v=(random&0x80000000u)?std::int8_t{12}:std::int8_t{-12};
+            }
+            local_a.points.push_back(p);
+            auto q=p;
+            q.x=.8f*(.8660254f*p.x-.5f*p.y)+.3f;
+            q.y=.8f*(.5f*p.x+.8660254f*p.y)+.1f;
+            if(i>=13){q.x=.02f+.02f*static_cast<float>(i-13);q.y=.95f;}
+            local_b.points.push_back(q);
+        }
+        const auto consensus=media::verify_local(local_a,local_b);
+        require(consensus.verified&&consensus.matches==16&&consensus.inliers==13&&
+            std::abs(consensus.scale-.8)<.001&&std::abs(consensus.rotation_degrees-30)<.01,
+            "Similarity consensus with geometric outliers");
+        auto reflection=local_a;
+        for(auto& p:reflection.points)p.x=1-p.x;
+        require(!media::verify_local(local_a,reflection).verified,"Reject reflected geometry");
+        require(media::describe_local({32,32,flat}).points.empty(),"Reject flat local features");
+        auto malformed=local_a;malformed.points.front().x=2;
+        reject([&]{static_cast<void>(media::verify_local(malformed,local_b));});
+        auto fine_a=timeline;fine_a.samples.resize(10);
+        auto fine_b=fine_a;
+        for(auto& sample:fine_a.samples){sample.detail=da;sample.has_detail=true;}
+        for(auto& sample:fine_b.samples){sample.detail=db;sample.has_detail=true;}
+        const auto fine_segment=sparse.segments[0];
+        require(media::verify_video_detail(fine_a,fine_a,fine_segment).verified,"Native detail timeline parity");
+        require(!media::verify_video_detail(fine_a,fine_b,fine_segment).verified,
+            "Equal coarse video colors but different fine structures");
+        fine_b=fine_a;fine_b.samples.front().has_detail=false;
+        require(!media::verify_video_detail(fine_a,fine_b,fine_segment).verified,"Missing detail fails closed");
         std::stop_source source;source.request_stop();
         reject([&]{static_cast<void>(media::review_cliques(3,chain,source.get_token()));});
         std::cout<<"Direct review grouping passed.\n";return 0;
