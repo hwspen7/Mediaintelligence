@@ -90,7 +90,25 @@ def assessment(scores=None):
         "ai_origin_proven":False,"human_origin_proven":False,
         "mutation_authorized":False}
 
-def analyze(source,model=None,model_sha=None,manifest=None,manifest_sha=None):
+def calibrated_assessment(scores,calibration,model_sha,manifest_sha,domain):
+    require(calibration["schema"]==1 and calibration["qualified"] is True and
+        calibration["independent_evidence_attested"] is True and calibration["model_sha256"]==model_sha and
+        calibration["manifest_sha256"]==manifest_sha and calibration["domain"]==domain and domain.strip(),
+        "Calibration identity/domain mismatch")
+    thresholds=calibration["thresholds"]
+    require(len(thresholds)==4 and all(isinstance(v,(float,int)) and .5<=v<=.99 for v in thresholds),"Invalid selective thresholds")
+    require(set(calibration["heldout"]["classes"])==set(CLASSES) and
+        all(v["precision_lower95"]>=.90 and v["group_recall"]>=.60 for v in calibration["heldout"]["classes"].values()),
+        "Held-out qualification insufficient")
+    from image_forensic_calibration import decision
+    result=assessment(scores)
+    label=decision({"scores":scores["mean_scores"],"view_disagreement":scores["view_disagreement"]},thresholds)
+    result.update(conclusion="model_indicates_"+label if label else "undetermined",
+        reason="domain_attested_selective_classifier" if label else "low_score_or_view_disagreement",
+        calibration_domain=domain,domain_membership_independently_verified=False)
+    return result
+
+def analyze(source,model=None,model_sha=None,manifest=None,manifest_sha=None,calibration=None,calibration_sha=None,domain=None):
     sha=digest(source);x=read_image(source)
     out={"source_sha256":sha,"metadata":metadata(source),"diagnostics":diagnose(x),
         "residual_evidence":residual_evidence(x),"provenance_signature_verified":False}
@@ -103,7 +121,14 @@ def analyze(source,model=None,model_sha=None,manifest=None,manifest_sha=None):
         require(digest(model)==model_sha and digest(manifest)==manifest_sha,"Classifier asset changed")
         out.update(model_sha256=model_sha,manifest_sha256=manifest_sha)
     require(digest(source)==sha,"Source changed")
-    out.update(assessment(scores),complete=True,review_only=True)
+    result=assessment(scores)
+    if calibration is not None:
+        require(scores and domain and calibration_sha and calibration.stat().st_size<=1024**2 and
+            digest(calibration)==calibration_sha,"Calibration identity")
+        result=calibrated_assessment(scores,json.loads(calibration.read_text(encoding="utf-8")),model_sha,manifest_sha,domain)
+        require(digest(calibration)==calibration_sha,"Calibration changed")
+        out["calibration_sha256"]=calibration_sha
+    out.update(result,complete=True,review_only=True)
     return out
 
 def main():
@@ -111,12 +136,14 @@ def main():
     for k in ("source","output"):p.add_argument("--"+k,type=Path,required=True)
     for k in ("model","manifest"):p.add_argument("--"+k,type=Path)
     for k in ("source-sha256","model-sha256","manifest-sha256"):p.add_argument("--"+k,required=k=="source-sha256")
+    p.add_argument("--calibration",type=Path);p.add_argument("--calibration-sha256");p.add_argument("--domain")
     p.add_argument("--trusted-images",action="store_true",required=True)
     a=p.parse_args()
     require(not a.output.exists() and digest(a.source)==a.source_sha256,"Source identity/output")
     require(all((a.model,a.model_sha256,a.manifest,a.manifest_sha256)) or
         not any((a.model,a.model_sha256,a.manifest,a.manifest_sha256)),"Complete model identity required")
-    out=analyze(a.source,a.model,a.model_sha256,a.manifest,a.manifest_sha256)
+    require(all((a.calibration,a.calibration_sha256,a.domain)) or not any((a.calibration,a.calibration_sha256,a.domain)),"Complete calibration identity required")
+    out=analyze(a.source,a.model,a.model_sha256,a.manifest,a.manifest_sha256,a.calibration,a.calibration_sha256,a.domain)
     require(out["source_sha256"]==a.source_sha256,"Source changed")
     with a.output.open("x",encoding="utf-8") as f:json.dump(out,f,indent=2,allow_nan=False)
     print(json.dumps(out))
