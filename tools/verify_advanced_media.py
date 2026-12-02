@@ -111,6 +111,7 @@ def main():
                     "Unexpected native pixel oracle extent")
             scores={"direct":[],"vertical_flip_diagnostic":[],"red_blue_swap_diagnostic":[]}
             channel_bias=[0.,0.,0.]
+            detail_scores=[]
             timestamps=[]
             for i,sample in enumerate(native["samples"]):
                 require(sample["nominal_ms"]==i*1000 and sample["width"]==w and
@@ -129,6 +130,23 @@ def main():
                         for c in range(3):
                             total=sum(sum(frame[(y*w+x0)*3+c:(y*w+x1)*3:3]) for y in range(y0,y1))
                             grid.append((total+n//2)//n)
+                # Independent finer-scale reference uses original decoded
+                # RGB samples, not interpolation of the coarse signature.
+                detail=sample["luma32"]
+                require(len(detail)==1024 and all(type(v) is int and 0<=v<=255 for v in detail),
+                    "Invalid native detail evidence")
+                expected=[]
+                for gy in range(32):
+                    for gx in range(32):
+                        x0,x1=gx*w//32,(gx+1)*w//32
+                        y0,y1=gy*h//32,(gy+1)*h//32
+                        n=(x1-x0)*(y1-y0)
+                        means=[]
+                        for c in range(3):
+                            total=sum(sum(frame[(y*w+x0)*3+c:(y*w+x1)*3:3]) for y in range(y0,y1))
+                            means.append((total+n//2)//n)
+                        expected.append((77*means[0]+150*means[1]+29*means[2]+128)//256)
+                detail_scores.append(1-math.sqrt(sum((a-b)**2 for a,b in zip(expected,detail))/1024)/255)
                 def similarity(values):
                     return 1-math.sqrt(sum((a-b)**2 for a,b in zip(grid,values))/192)/255
                 scores["direct"].append(similarity(observed))
@@ -143,8 +161,12 @@ def main():
                 "frames_at_097":sum(v>=.97 for v in direct),"actual_ms":timestamps,
                 "diagnostics":{k:sum(v)/len(v) for k,v in scores.items()},
                 "per_frame_similarity":direct,
+                "detail_mean_similarity":sum(detail_scores)/len(detail_scores),
+                "detail_min_similarity":min(detail_scores),
+                "detail_frames_at_097":sum(v>=.97 for v in detail_scores),
                 "rgb_mean_signed_error_8bit":[v/len(direct) for v in channel_bias],
-                "passed":sum(direct)/len(direct)>=.97 and sum(v>=.97 for v in direct)>=10}
+                "passed":sum(direct)/len(direct)>=.97 and sum(v>=.97 for v in direct)>=10
+                    and sum(detail_scores)/len(detail_scores)>=.97 and sum(v>=.97 for v in detail_scores)>=10}
         original_pixels=pixel_oracle(original)
         print("h264_reference_pixels: "+json.dumps(original_pixels,allow_nan=False),flush=True)
         for label,codec,extension,extra in (
