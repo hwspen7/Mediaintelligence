@@ -30,6 +30,13 @@ class PolyphonicTests(unittest.TestCase):
         r=compare(peaks(source,RATE),peaks(target,RATE))
         self.assertTrue(r["verified"],r)
         self.assertAlmostEqual(r["segments"][0]["offset_hops"],16,delta=4)
+    def test_cd_rate(self):
+        from scipy.signal import resample_poly
+        source=music(4)
+        cd=resample_poly(source,441,80,axis=0)
+        result=compare(peaks(source,RATE),peaks(cd,44100))
+        self.assertTrue(result["verified"],result)
+        self.assertGreater(result["verified_target_fraction"],.8)
     def test_disk_library(self):
         with tempfile.TemporaryDirectory() as temp:
             root=Path(temp);db=sqlite3.connect(":memory:")

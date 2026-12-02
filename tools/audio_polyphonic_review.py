@@ -18,11 +18,12 @@ MAX_WORK=3_000_000
 
 def resample(x,rate):
     x=geometry(x,rate)
-    require(rate%RATE==0,"Constellation rate must be an integer multiple of 8 kHz")
-    # Box prefilter; usable band restricted below 3 kHz.
-    factor=rate//RATE
-    x=x[:len(x)//factor*factor].reshape(-1,factor,x.shape[1]).mean(1)
-    return x
+    # Anti-aliased rational resampling also accepts ordinary 44.1 kHz music.
+    if rate==RATE:return x
+    import math
+    from scipy.signal import resample_poly
+    g=math.gcd(rate,RATE)
+    return resample_poly(x,RATE//g,rate//g,axis=0)
 
 def peaks(x,rate):
     x=resample(x,rate);win=np.hanning(N)
