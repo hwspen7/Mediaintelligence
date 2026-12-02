@@ -257,7 +257,7 @@ int run(const std::vector<fs::path>& args) {
                 if(audio)throw;
                 ++unavailable;print_path(std::cerr,file.path);std::cerr<<": "<<error.what()<<'\n';return true;
             }
-            if(observation->identity.size!=file.size||observation->frames.size()>400000-frames)
+            if(observation->identity.size!=file.size||observation->frames.size()>800000-frames)
                 throw std::runtime_error("Audio library identity or frame budget");
             frames+=observation->frames.size();entries.push_back({file.path,std::move(*observation)});
             return true;
