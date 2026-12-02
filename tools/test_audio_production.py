@@ -4,7 +4,7 @@ from verify_audio_production import edit_distance,tokens,macro_classification,si
 class MetricsTests(unittest.TestCase):
     def test_transcript(self):
         self.assertEqual(edit_distance(tokens("Hello, world!", "word"),tokens("hello there world","word")),1)
-        self.assertEqual(edit_distance(tokens("你好世界","character"),tokens("你好","character")),2)
+        self.assertEqual(edit_distance(tokens("\u4f60\u597d\u4e16\u754c","character"),tokens("\u4f60\u597d","character")),2)
     def test_classification(self):
         r=macro_classification([({"a"},{"a"}),({"b"},{"b"}),({"a"},{"a","b"})])
         self.assertAlmostEqual(r["per_class"]["b"]["f1"],2/3)
