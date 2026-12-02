@@ -30,6 +30,8 @@ std::vector<VideoSample> parse_video_samples(std::span<const std::byte> payload,
             if(expected!=std::to_integer<unsigned>(item[video_detail_offset+k]))
                 throw std::invalid_argument("Inconsistent video detail channels");
         }
+        sample.color_profile=wire_read(item,video_color_offset);
+        if(sample.color_profile>3)throw std::invalid_argument("Invalid video color profile");
         sample.has_detail=true;
         result.push_back(sample);last=actual;
     }
