@@ -3,6 +3,11 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QProcess>
+#include <QRegularExpression>
+#include <QDir>
+#include <QFileInfo>
+#include <QUuid>
+#include <QTimer>
 #include <QCloseEvent>
 #include <functional>
 
