@@ -8,6 +8,12 @@
 #include "video_processing/video_p010.hpp"
 #include "video_processing/hevc_mp4_color.hpp"
 #include "video_processing/vp9_color_header.hpp"
+#ifdef MEDIA_PROFESSIONAL_CODECS
+#include "professional_media/av_decode.hpp"
+extern "C" {
+#include <libswscale/swscale.h>
+}
+#endif
 #include <mferror.h>
 #include <string>
 #include "execution_runtime/binary_protocol.hpp"
@@ -303,11 +309,9 @@ void samples_from_p010(IMFSample* sample,IMFMediaType* native,IMFMediaType* curr
     if(stride<=0)throw std::runtime_error("Invalid P010 stride");
     emit({reinterpret_cast<const std::byte*>(data),length},static_cast<std::size_t>(stride));
 }
-void samples_from_rgb(IMFSample* sample,IMFMediaType* type,const media::VideoGeometry& geometry,std::span<std::byte> item,bool quality){
-    const auto w=geometry.width,h=geometry.height;
+void emit_rgb_surface(const media::VideoRgbSurface& surface,const media::VideoGeometry& geometry,
+    std::span<std::byte> item,bool quality){
     const auto& visible=geometry.visible;
-    ComPtr<IMFMediaBuffer> buffer;check(sample->ConvertToContiguousBuffer(buffer.GetAddressOf()),"Video frame buffer");
-    const auto emit=[&](const media::VideoRgbSurface& surface){
         media::wire_write(item,8,visible.width);media::wire_write(item,12,visible.height);
         const auto grid=media::video_rgb_grid(surface,geometry);
         const auto detail=media::video_rgb_grid<32>(surface,geometry);
@@ -319,7 +323,11 @@ void samples_from_rgb(IMFSample* sample,IMFMediaType* type,const media::VideoGeo
         });
         write_detail(item,detail);
         std::copy(grid.begin(),grid.end(),item.begin()+16);
-    };
+}
+void samples_from_rgb(IMFSample* sample,IMFMediaType* type,const media::VideoGeometry& geometry,std::span<std::byte> item,bool quality){
+    const auto w=geometry.width,h=geometry.height;
+    ComPtr<IMFMediaBuffer> buffer;check(sample->ConvertToContiguousBuffer(buffer.GetAddressOf()),"Video frame buffer");
+    const auto emit=[&](const media::VideoRgbSurface& surface){emit_rgb_surface(surface,geometry,item,quality);};
     // Prefer the actual physical layout of the individual decoded buffer.
     // The media-type default stride describes a packed representation and
     // can differ in sign or pitch from the decoder's allocated surface.
@@ -354,6 +362,93 @@ void samples_from_rgb(IMFSample* sample,IMFMediaType* type,const media::VideoGeo
     emit(media::VideoRgbSurface({reinterpret_cast<const std::byte*>(data),length},
         static_cast<std::size_t>(top),signed_stride,w,h));
 }
+#ifdef MEDIA_PROFESSIONAL_CODECS
+std::size_t decode_professional_video(media::professional_av::Input& input,int index,
+    unsigned period,unsigned limit,unsigned first,unsigned paged,std::size_t stride,bool quality,
+    std::span<std::byte> response,const std::function<void(std::size_t)>& publish_page){
+    namespace av=media::professional_av;
+    const auto& params=input.parameters(index);
+    if(!av::video_codec(params.codec_id))throw std::runtime_error("Professional video codec outside policy");
+    if(params.width<=0||params.height<=0)throw std::runtime_error("Professional video header geometry");
+    static_cast<void>(media::video_geometry(static_cast<unsigned>(params.width),static_cast<unsigned>(params.height)));
+    const auto tb=input.time_base(index);
+    if(tb.num<=0||tb.den<=0)throw std::runtime_error("Professional video time base");
+    constexpr AVRational ticks{1,10000000};
+    const auto d=input.duration(index);
+    const auto duration=d>0?av_rescale_q(d,tb,ticks):0;
+    media::VideoSamplingClock clock(period,paged?media::video_timeline_limit:limit,duration>0?static_cast<std::uint64_t>(duration):0);
+    media::VideoGeometryGuard guard;
+    std::optional<std::int64_t> origin;
+    unsigned stored=0;
+    SwsContext* scaler=nullptr;
+    struct ScaleGuard{SwsContext*& p;~ScaleGuard(){if(p)sws_freeContext(p);}} scale_guard{scaler};
+    std::vector<std::byte> rgb;
+    const bool ended=input.decode(index,[&](const AVFrame& frame){
+        if(frame.width<=0||frame.height<=0||frame.crop_left||frame.crop_top||frame.crop_right||frame.crop_bottom)
+            throw std::runtime_error("Unqualified professional video crop");
+        const auto w=static_cast<unsigned>(frame.width),h=static_cast<unsigned>(frame.height);
+        const auto geometry=media::video_geometry(w,h);guard.observe(geometry);
+        const auto transfer=frame.color_trc==AVCOL_TRC_UNSPECIFIED?params.color_trc:frame.color_trc;
+        if(transfer==AVCOL_TRC_SMPTE2084||transfer==AVCOL_TRC_ARIB_STD_B67)
+            throw std::runtime_error("Professional AV HDR requires native high-depth color path");
+        const auto pts=frame.best_effort_timestamp;
+        if(pts==AV_NOPTS_VALUE)throw std::runtime_error("Professional video timestamp absent");
+        const auto t=av_rescale_q(pts,tb,ticks);
+        if(!origin)origin=t;
+        if(t<*origin||(*origin<0&&t>std::numeric_limits<std::int64_t>::max()+*origin))
+            throw std::runtime_error("Professional video timestamp extent");
+        const auto point=clock.observe(t-*origin);
+        if(!point||clock.count()-1<first)return true;
+        if(stored==limit){
+            if(!publish_page)return false;
+            media::wire_write(response,0,stored|media::video_more_flag);
+            publish_page(4+static_cast<std::size_t>(stored)*stride);stored=0;
+        }
+        const auto format=static_cast<AVPixelFormat>(frame.format);
+        const auto* desc=av_pix_fmt_desc_get(format);
+        if(!desc||(desc->flags&(AV_PIX_FMT_FLAG_HWACCEL|AV_PIX_FMT_FLAG_BAYER))||desc->nb_components<1)
+            throw std::runtime_error("Unsupported professional video sample layout");
+        // Preserve existing HDR/P010 path; this backend is explicitly an
+        // SDR display projection (including high-depth SDR ProRes/DNxHR).
+        scaler=sws_getCachedContext(scaler,frame.width,frame.height,format,
+            frame.width,frame.height,AV_PIX_FMT_BGRA,SWS_BILINEAR|SWS_ACCURATE_RND,nullptr,nullptr,nullptr);
+        if(!scaler)throw std::runtime_error("Professional video RGB scaler");
+        if(!(desc->flags&AV_PIX_FMT_FLAG_RGB)){
+            const auto space=frame.colorspace==AVCOL_SPC_UNSPECIFIED?params.color_space:frame.colorspace;
+            int matrix=SWS_CS_ITU601;
+            switch(space){
+            case AVCOL_SPC_BT709:matrix=SWS_CS_ITU709;break;
+            case AVCOL_SPC_FCC:matrix=SWS_CS_FCC;break;
+            case AVCOL_SPC_BT470BG:case AVCOL_SPC_SMPTE170M:matrix=SWS_CS_ITU601;break;
+            case AVCOL_SPC_SMPTE240M:matrix=SWS_CS_SMPTE240M;break;
+            case AVCOL_SPC_BT2020_NCL:matrix=SWS_CS_BT2020;break;
+            case AVCOL_SPC_UNSPECIFIED:matrix=h>=720?SWS_CS_ITU709:SWS_CS_ITU601;break;
+            default:throw std::runtime_error("Unqualified professional video matrix");
+            }
+            const auto range=frame.color_range==AVCOL_RANGE_UNSPECIFIED?params.color_range:frame.color_range;
+            const bool full=range==AVCOL_RANGE_JPEG||format==AV_PIX_FMT_YUVJ420P||
+                format==AV_PIX_FMT_YUVJ422P||format==AV_PIX_FMT_YUVJ444P||format==AV_PIX_FMT_YUVJ440P;
+            const auto* coefficients=sws_getCoefficients(matrix);
+            av::check(sws_setColorspaceDetails(scaler,coefficients,full?1:0,coefficients,1,0,65536,65536),
+                "Set professional video matrix");
+        }
+        rgb.resize(static_cast<std::size_t>(w)*h*4);
+        std::array<std::uint8_t*,4> out{reinterpret_cast<std::uint8_t*>(rgb.data()),nullptr,nullptr,nullptr};
+        std::array<int,4> pitches{static_cast<int>(w*4),0,0,0};
+        if(sws_scale(scaler,frame.data,frame.linesize,0,frame.height,out.data(),pitches.data())!=frame.height)
+            throw std::runtime_error("Incomplete professional video RGB conversion");
+        auto item=response.subspan(4+static_cast<std::size_t>(stored++)*stride,stride);
+        media::wire_write(item,0,point->nominal_ms);media::wire_write(item,4,point->actual_ms);
+        media::wire_write(item,media::video_color_offset,0);
+        std::fill(item.begin()+media::video_quality_offset,item.end(),std::byte{0});
+        emit_rgb_surface(media::VideoRgbSurface(rgb,0,static_cast<std::int64_t>(w)*4,w,h),geometry,item,quality);
+        return true;
+    });
+    if(!stored||(!paged&&!ended))throw std::runtime_error("Incomplete professional video timeline");
+    media::wire_write(response,0,stored|(!ended?media::video_more_flag:0u));
+    return 4+static_cast<std::size_t>(stored)*stride;
+}
+#endif
 }
 std::size_t decode_video_samples(std::span<const std::byte> request,std::span<std::byte> response,const std::function<void(std::size_t)>& publish_page){
     if(request.size()!=media::video_request_bytes||media::wire_read(request,24)!=media::video_wire_version)
@@ -387,6 +482,20 @@ std::size_t decode_video_samples(std::span<const std::byte> request,std::span<st
     const bool ebml=static_cast<unsigned char>(header[0])==0x1a&&
         static_cast<unsigned char>(header[1])==0x45&&static_cast<unsigned char>(header[2])==0xdf&&
         static_cast<unsigned char>(header[3])==0xa3;
+#ifdef MEDIA_PROFESSIONAL_CODECS
+    {
+        namespace av=media::professional_av;
+        av::Input input(length,[&](std::uint64_t offset,std::span<std::byte> bytes){
+            LARGE_INTEGER position{};position.QuadPart=static_cast<LONGLONG>(offset);
+            check(stream->Seek(position,STREAM_SEEK_SET,nullptr),"Seek professional video");
+            ULONG actual{};check(stream->Read(bytes.data(),static_cast<ULONG>(bytes.size()),&actual),"Read professional video");
+            if(actual!=bytes.size())throw std::runtime_error("Incomplete professional video read");
+        });
+        const auto index=input.stream(AVMEDIA_TYPE_VIDEO);
+        if((!iso&&!ebml)||!av::existing_mf_video(input.parameters(index).codec_id))
+            return decode_professional_video(input,index,period,limit,first,paged,stride,quality,response,publish_page);
+    }
+#endif
     if(!iso&&!ebml)throw std::invalid_argument("Only ISO BMFF and EBML video containers are allowed");
     stream.Reset();
     ComPtr<IMFAttributes> attributes;check(MFCreateAttributes(attributes.GetAddressOf(),4),"Video reader attributes");

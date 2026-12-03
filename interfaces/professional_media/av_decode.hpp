@@ -1,6 +1,8 @@
 #pragma once
 #include <algorithm>
 #include <cerrno>
+#include <cstdio>
+#include <utility>
 #include <cstdint>
 #include <cstring>
 #include <functional>
@@ -15,6 +17,8 @@ extern "C" {
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
 #include <libavutil/error.h>
+#include <libavutil/mem.h>
+#include <libavutil/dict.h>
 #include <libavutil/pixdesc.h>
 #include <libavutil/samplefmt.h>
 #include <libavutil/mathematics.h>

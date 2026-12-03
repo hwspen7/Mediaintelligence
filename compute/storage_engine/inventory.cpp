@@ -48,9 +48,10 @@ MediaKind classify(const fs::path& path) {
     for (auto& ch : extension)
         if (ch >= u8'A' && ch <= u8'Z')
             ch = static_cast<char8_t>(ch - u8'A' + u8'a');
-    constexpr std::array<std::u8string_view, 12> videos{
+    constexpr std::array<std::u8string_view, 17> videos{
         u8".mp4", u8".mov", u8".mkv", u8".avi", u8".webm", u8".wmv",
-        u8".m4v", u8".mpg", u8".mpeg", u8".mts", u8".m2ts", u8".3gp"};
+        u8".m4v", u8".mpg", u8".mpeg", u8".mts", u8".m2ts", u8".3gp",
+        u8".ts",u8".flv",u8".asf",u8".ogv",u8".m2v"};
     if (std::ranges::find(videos, extension) != videos.end()) return MediaKind::video;
     return MediaKind::other;
 }
