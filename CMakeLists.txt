@@ -348,11 +348,14 @@ if(MEDIA_BUILD_QT)
     target_compile_definitions(media_desktop PRIVATE MEDIA_AUDIO_PLAYBACK=1)
   endif()
   media_warnings(media_desktop)
+  media_deploy_desktop_runtime(media_desktop)
   add_dependencies(media_desktop media_cli media_library_review media_archive_review)
   if(BUILD_TESTING)
     add_test(NAME desktop_smoke COMMAND media_desktop --smoke)
     add_test(NAME desktop_review_self_test COMMAND media_desktop --self-test)
-    set_tests_properties(desktop_smoke desktop_review_self_test PROPERTIES TIMEOUT 60 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    set_tests_properties(desktop_smoke desktop_review_self_test PROPERTIES
+      TIMEOUT 60
+      ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_PLUGIN_PATH=$<TARGET_FILE_DIR:media_desktop>/qt-plugins;QT_QPA_PLATFORM_PLUGIN_PATH=$<TARGET_FILE_DIR:media_desktop>/qt-plugins/platforms")
   endif()
 endif()
 

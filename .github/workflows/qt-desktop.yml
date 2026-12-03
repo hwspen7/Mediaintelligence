@@ -40,13 +40,14 @@ jobs:
       - name: Exercise Qt workspace
         shell: pwsh
         run: |
-          $qtRoot = Join-Path $env:RUNNER_TEMP 'Qt\6.8.3\msvc2022_64'
-          $env:PATH = "$qtRoot\bin;$env:PATH"
-          $env:QT_PLUGIN_PATH = Join-Path $qtRoot 'plugins'
+          Remove-Item Env:QT_PLUGIN_PATH -ErrorAction SilentlyContinue
+          Remove-Item Env:QT_QPA_PLATFORM_PLUGIN_PATH -ErrorAction SilentlyContinue
           $env:QT_QPA_PLATFORM = 'offscreen'
           $env:MEDIA_DESKTOP_SNAPSHOT = Join-Path (Get-Location).Path 'build\desktop-ui\workspace.png'
           $env:MEDIA_DESKTOP_TEST_REPORT = Join-Path (Get-Location).Path 'build\desktop-ui\self-test.txt'
           $binary = (Resolve-Path 'build/desktop-ui/Release/media_desktop_ui.exe').Path
+          $smoke = Start-Process -FilePath $binary -ArgumentList '--smoke' -WorkingDirectory (Get-Location).Path -Wait -PassThru
+          if ($smoke.ExitCode -ne 0) { exit $smoke.ExitCode }
           $process = Start-Process -FilePath $binary -ArgumentList '--self-test' -WorkingDirectory (Get-Location).Path -Wait -PassThru
           if (Test-Path $env:MEDIA_DESKTOP_TEST_REPORT) { Get-Content $env:MEDIA_DESKTOP_TEST_REPORT }
           if ($process.ExitCode -ne 0) { exit $process.ExitCode }
