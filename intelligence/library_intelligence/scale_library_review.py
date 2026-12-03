@@ -169,6 +169,7 @@ def sparse_candidates(db, review, common, root, log, budget,edit_postings=200000
                 pending=frame_index=frame_nodes=0
                 last_source_index=-1
                 db.execute("CREATE TEMP TABLE seen_stream(file_id INTEGER PRIMARY KEY)")
+                db.execute("CREATE TEMP TABLE seen_frame(node_id TEXT PRIMARY KEY)")
                 for raw in proc.stdout:
                     require(not footer and len(raw)<=262144,"Invalid streaming response")
                     row=json.loads(raw)
@@ -189,6 +190,8 @@ def sparse_candidates(db, review, common, root, log, budget,edit_postings=200000
                         source_index=row.get("source_index",row["index"])
                         require(type(source_index) is int and source_index>last_source_index,"Frame source index order")
                         last_source_index=source_index
+                        require(row["id"]!=owner,"Frame aliases its file owner")
+                        db.execute("INSERT INTO seen_frame VALUES(?)",(row["id"],))
                         node(row["id"],owner_record,row["candidates"])
                         pending-=1
                         frame_index+=1
@@ -238,6 +241,7 @@ def sparse_candidates(db, review, common, root, log, budget,edit_postings=200000
                     raise ValueError(f"Graph stream {flag} failed: exit={code} (0x{code & 0xffffffff:08x}), "
                         f"header={header}, footer={footer}, records={count}/{expected}; native stderr: {tail}")
                 db.execute("DROP TABLE seen_stream")
+                db.execute("DROP TABLE seen_frame")
             finally:
                 if proc.poll() is None:
                     proc.kill()

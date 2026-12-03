@@ -143,8 +143,8 @@ int stream_images(const media::WorkspaceLayout& layout,const fs::path& library,
     media::CpuEmbeddingModel& model,const fs::path& worker,const media::ArtifactExpectation& artifact,
     const media::RuntimeSettings& settings){
     auto key=model.rgb_feature_key();
-    key.preprocessing+="-all-frame-retrieval-v4-"+artifact.sha256;
-    const auto scope=stable_digest(path_text(library)+":"+key.model_sha256+":"+key.preprocessing);
+    key.preprocessing+="-all-frame-retrieval-v4";
+    const auto scope=stable_digest(path_text(library)+":"+key.model_sha256+":"+key.preprocessing+":"+artifact.sha256);
     media::PersistentGraphIndex graph(layout.cache/("stream-ann-"+scope+".sqlite"),key,settings.database_pages);
     const auto limits=media::large_image_limits();
     std::size_t indexed{},indexed_frames{};
@@ -991,7 +991,7 @@ int wmain(int argc,wchar_t** argv){
                 }
             };
             if(!subset&&!issues){
-                const auto scope=stable_digest(path_text(library)+":"+key->model_sha256+":"+key->preprocessing);
+                const auto scope=stable_digest(path_text(library)+":"+key->model_sha256+":"+key->preprocessing+":"+ie.sha256);
                 media::PersistentGraphIndex graph(layout.cache/("sequence-ann-"+scope+".sqlite"),*key,settings.database_pages);
                 sequence_update=graph.synchronize(records);
                 sequence_nodes=static_cast<std::size_t>(graph.size());
