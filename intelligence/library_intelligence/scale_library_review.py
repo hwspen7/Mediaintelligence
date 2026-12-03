@@ -157,6 +157,10 @@ def sparse_candidates(db, review, common, root, log, budget,edit_postings=200000
             try:
                 header=footer=False
                 count=0
+                frame_schema=False
+                owner=None
+                owner_record=None
+                pending=frame_index=frame_nodes=0
                 db.execute("CREATE TEMP TABLE seen_stream(file_id INTEGER PRIMARY KEY)")
                 for raw in proc.stdout:
                     require(not footer and len(raw)<=262144,"Invalid streaming response")
@@ -164,12 +168,22 @@ def sparse_candidates(db, review, common, root, log, budget,edit_postings=200000
                     if row["kind"]=="header":
                         require(not header and row["scope"]==media+"_candidates" and row["review_only"] and
                                 not row["mutation_authorized"],"Wrong graph stream")
+                        frame_schema=flag=="--stream-images" and row.get("frame_index_schema")==2
                         header=True
                     elif row["kind"]=="footer":
-                        require(header and row["complete"] and row[media+"s"]==count,"Incomplete graph stream")
+                        require(header and not pending and row["complete"] and row[media+"s"]==count,"Incomplete graph stream")
+                        if frame_schema:
+                            require(row["frame_nodes"]==frame_nodes,"Incomplete frame node coverage")
                         footer=True
+                    elif row["kind"]=="image_frame":
+                        require(header and frame_schema and pending>0 and row["owner"]==owner and
+                                row["index"]==frame_index,"Unexpected image frame record")
+                        node(row["id"],owner_record,row["candidates"])
+                        pending-=1
+                        frame_index+=1
+                        frame_nodes+=1
                     else:
-                        require(header and row["kind"]==media,"Unexpected graph record")
+                        require(header and not pending and row["kind"]==media,"Unexpected graph record")
                         path=Path(row["path"]).resolve().relative_to(root).as_posix()
                         record=db.execute("SELECT id FROM file WHERE path=? AND media=? AND sha=?",
                                           (path,media,row["source_sha256"])).fetchone()
@@ -177,6 +191,14 @@ def sparse_candidates(db, review, common, root, log, budget,edit_postings=200000
                         db.execute("INSERT INTO seen_stream VALUES(?)",record)
                         if media=="image":
                             node(row["id"],record[0],row["candidates"])
+                            if frame_schema:
+                                pending=row["sequence_frames"]
+                                require(type(pending) is int and 0<=pending<=4096,"Invalid sequence frame count")
+                                owner,owner_record,frame_index=row["id"],record[0],0
+                                if pending:
+                                    require(not row["candidates"],"Sequence owner must not masquerade as a still node")
+                                else:
+                                    frame_nodes+=1
                         else:
                             for anchor in row["anchors"]:
                                 node(anchor["id"],record[0],anchor["candidates"])

@@ -90,6 +90,21 @@ def main():
         second=json.loads(run(*scan))
         require(second["sequence_retained"]==6 and second["sequence_inserted"]==0,
                 "Persistent sequence index not reused")
+        # Exercise the actual scalable retrieval protocol, including every
+        # frame node and owner association, not the bounded review alone.
+        for flag in ("--stream-images","--stream-image-grid","--stream-image-hash"):
+            stream=[json.loads(line) for line in run(*scan,flag).splitlines()]
+            require(stream[0]["kind"]=="header" and stream[-1]["complete"] and stream[-1]["images"]==3,
+                    "Streaming sequence review coverage")
+            if flag=="--stream-images":
+                owners={row["id"] for row in stream if row["kind"]=="image"}
+                frames=[row for row in stream if row["kind"]=="image_frame"]
+                require(len(owners)==3 and len(frames)==6 and stream[-1]["frame_nodes"]==6 and
+                        len({row["id"] for row in frames})==6 and
+                        all(row["owner"] in owners for row in frames),"Missing sequence frame graph nodes")
+                node_ids={row["id"] for row in frames}
+                require(all(h["id"] in node_ids for row in frames for h in row["candidates"]),
+                        "Frame candidate lacks graph owner")
         left.write_bytes(left.read_bytes()[:-1]);run(*common,right,good=False)
         report={"passed":True,"scope":"synthetic_onnx_execution_not_semantic_model_accuracy",
                 "model_sha256":model_sha,"worker_sha256":worker_sha,"identical":same[-1],"changed":other[-1],"library_sequences":first["sequences"],

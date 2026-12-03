@@ -135,67 +135,84 @@ int stream_images(const media::WorkspaceLayout& layout,const fs::path& library,
     media::CpuEmbeddingModel& model,const fs::path& worker,const media::ArtifactExpectation& artifact,
     const media::RuntimeSettings& settings){
     auto key=model.rgb_feature_key();
-    key.preprocessing+="-all-frame-centroid-candidate-v1";
+    key.preprocessing+="-all-frame-retrieval-v2";
     const auto scope=stable_digest(path_text(library)+":"+key.model_sha256+":"+key.preprocessing);
     media::PersistentGraphIndex graph(layout.cache/("stream-ann-"+scope+".sqlite"),key,settings.database_pages);
-    const media::WorkerLimits limits{256u*1024u*1024u,30000,media::WorkerIsolation::app_container};
-    std::size_t indexed{};
+    const media::WorkerLimits limits{256u*1024u*1024u,600000,media::WorkerIsolation::app_container};
+    std::size_t indexed{},indexed_frames{};
     const auto stable_id=[&](const fs::path& path,const std::string& sha){return stable_digest(path_text(path)+":"+sha);};
-    const auto update=graph.synchronize_stream([&](const media::PersistentGraphIndex::Emitter& emit){
+    const auto frame_id=[&](const std::string& id,std::size_t i){return stable_digest("frame:"+id+":"+std::to_string(i));};
+    // Use a complete source observation on both passes. A single still node
+    // retains its ordinary file ID; every actual sequence frame has its own
+    // node. No centroid or first frame can hide the rest of a sequence.
+    const auto visit=[&](const auto& consumer){
         const auto scan=media::scan_stream(library,[&](const media::MediaFile& file){
             if(file.kind!=media::MediaKind::image)return true;
             const auto source=media::fingerprint(file.path);
             if(source.identity.size!=file.size)throw std::runtime_error("Image changed after discovery");
             const auto id=stable_id(file.path,source.sha256);
-            emit(id,[&]{
-                std::vector<double> sum(key.dimensions);std::size_t count=0;
-                static_cast<void>(media::visit_review_frames(layout.root,file.path,worker,artifact,
-                    [&](media::RgbView view,std::size_t index,const std::string& sha){
-                        if(sha!=source.sha256||index!=count)throw std::runtime_error("Image frame identity");
-                        const auto v=media::normalize_feature(model.infer_rgb(view));
-                        if(v.size()!=sum.size())throw std::runtime_error("Frame feature dimension");
-                        for(std::size_t i=0;i<v.size();++i)sum[i]+=v[i];
-                        ++count;
-                    },{},limits));
-                if(!count)throw std::runtime_error("Missing image frames");
-                std::vector<float> result(sum.size());
-                for(std::size_t i=0;i<sum.size();++i)result[i]=static_cast<float>(sum[i]/static_cast<double>(count));
-                // A centroid is solely a retrieval hint; exact ordered
-                // sequence verification remains mandatory for candidates.
-                return media::normalize_feature(result);
-            });
-            if(media::FileReader(file.path).identity()!=source.identity)throw std::runtime_error("Image changed during graph update");
-            ++indexed;return true;
+            consumer(file,source,id);
+            if(media::FileReader(file.path).identity()!=source.identity)throw std::runtime_error("Image identity changed");
+            return true;
         });
         if(!scan.complete())throw std::runtime_error("Incomplete streaming image discovery");
+    };
+    const auto update=graph.synchronize_stream([&](const media::PersistentGraphIndex::Emitter& emit){
+        visit([&](const media::MediaFile& file,const media::Fingerprint& source,const std::string& id){
+            std::size_t frames=0;
+            const auto seq=media::visit_review_frames(layout.root,file.path,worker,artifact,
+                [&](media::RgbView view,std::size_t index,const std::string& sha){
+                    if(sha!=source.sha256||index!=frames)throw std::runtime_error("Image frame identity");
+                    const auto node=view.sample_domain=="rgba16_white_review_rgb8"?frame_id(id,index):id;
+                    emit(node,[&]{return media::normalize_feature(model.infer_rgb(view));});
+                    ++frames;
+                },{},limits);
+            if(!frames||(!seq&&frames!=1)||(seq&&frames!=seq->frames.size()))
+                throw std::runtime_error("Image frame coverage");
+            ++indexed;indexed_frames+=frames;
+        });
     });
-    if(graph.size()!=indexed)throw std::runtime_error("Streaming graph membership mismatch");
+    if(graph.size()!=indexed_frames)throw std::runtime_error("Streaming frame graph membership mismatch");
     const auto version=graph.data_version();
-    std::cout<<std::setprecision(17)<<"{\"kind\":\"header\",\"review_only\":true,\"mutation_authorized\":false,\"scope\":\"image_candidates\",\"exhaustive\":false}\n";
-    std::size_t queried{};
-    const auto scan=media::scan_stream(library,[&](const media::MediaFile& file){
-        if(file.kind!=media::MediaKind::image)return true;
-        const auto source=media::fingerprint(file.path);
-        if(source.identity.size!=file.size)throw std::runtime_error("Image changed after discovery");
-        const auto id=stable_id(file.path,source.sha256);
+    std::cout<<std::setprecision(17)<<"{\"kind\":\"header\",\"review_only\":true,\"mutation_authorized\":false,\"scope\":\"image_candidates\",\"exhaustive\":false,\"frame_index_schema\":2}\n";
+    std::size_t queried{},queried_frames{};
+    const auto hits_for=[&](const std::string& id){
         const auto values=graph.load(id);
-        if(!values)throw std::runtime_error("Image membership changed during query");
+        if(!values)throw std::runtime_error("Image frame membership changed during query");
         const auto hits=graph.search(*values,33,64);
-        if(media::FileReader(file.path).identity()!=source.identity)throw std::runtime_error("Image changed during query");
-        std::cout<<"{\"kind\":\"image\",\"id\":";write_json_string(id);
-        std::cout<<",\"path\":";path_json(file.path);
-        std::cout<<",\"source_sha256\":";write_json_string(source.sha256);
-        std::cout<<",\"candidates\":[";bool first=true;
+        std::cout<<'[';bool first=true;
         for(const auto& hit:hits)if(hit.content_sha256!=id&&hit.similarity>=cnn_candidate){
             if(!first)std::cout<<',';
             first=false;
             std::cout<<"{\"id\":";write_json_string(hit.content_sha256);std::cout<<",\"cosine\":"<<hit.similarity<<'}';
         }
-        std::cout<<"]}\n";++queried;return true;
+        std::cout<<']';
+    };
+    visit([&](const media::MediaFile& file,const media::Fingerprint& source,const std::string& id){
+        std::vector<std::string> nodes;
+        const auto seq=media::visit_review_frames(layout.root,file.path,worker,artifact,
+            [&](media::RgbView view,std::size_t index,const std::string& sha){
+                if(sha!=source.sha256||index!=nodes.size())throw std::runtime_error("Image query frame identity");
+                nodes.push_back(view.sample_domain=="rgba16_white_review_rgb8"?frame_id(id,index):id);
+            },{},limits);
+        if(nodes.empty()||(!seq&&nodes.size()!=1)||(seq&&nodes.size()!=seq->frames.size()))
+            throw std::runtime_error("Incomplete image query frames");
+        std::cout<<"{\"kind\":\"image\",\"id\":";write_json_string(id);
+        std::cout<<",\"path\":";path_json(file.path);
+        std::cout<<",\"source_sha256\":";write_json_string(source.sha256);
+        std::cout<<",\"sequence_frames\":"<<(seq?nodes.size():0)<<",\"candidates\":";
+        if(seq)std::cout<<"[]";else hits_for(id);
+        std::cout<<"}\n";
+        if(seq)for(std::size_t i=0;i<nodes.size();++i){
+            std::cout<<"{\"kind\":\"image_frame\",\"owner\":";write_json_string(id);
+            std::cout<<",\"index\":"<<i<<",\"id\":";write_json_string(nodes[i]);
+            std::cout<<",\"candidates\":";hits_for(nodes[i]);std::cout<<"}\n";
+        }
+        ++queried;queried_frames+=nodes.size();
     });
-    if(!scan.complete()||queried!=indexed||graph.size()!=indexed||graph.data_version()!=version)
-        throw std::runtime_error("Incomplete or changed streaming graph query");
-    std::cout<<"{\"kind\":\"footer\",\"complete\":true,\"images\":"<<queried
+    if(queried!=indexed||queried_frames!=indexed_frames||graph.size()!=indexed_frames||graph.data_version()!=version)
+        throw std::runtime_error("Incomplete or changed streaming frame graph query");
+    std::cout<<"{\"kind\":\"footer\",\"complete\":true,\"images\":"<<queried<<",\"frame_nodes\":"<<queried_frames
         <<",\"inserted\":"<<update.inserted<<",\"retained\":"<<update.retained<<",\"removed\":"<<update.removed<<"}\n";
     return 0;
 }
