@@ -157,7 +157,8 @@ void Window::inspect_image_precision(){
         QMessageBox::warning(this,"Native pixel precision","The isolated image decoder is unavailable.");return;
     }
     const QFileInfo original(source);
-    const auto size=original.size(),modified=original.lastModified().toMSecsSinceEpoch(),sha=evidence_hash(source,4ll*1024*1024*1024);
+    const auto size=original.size(),modified=original.lastModified().toMSecsSinceEpoch();
+    const auto sha=evidence_hash(source,4ll*1024*1024*1024);
     if(sha.isEmpty())return;
     args[0]="image-precision-appcontainer";
     start(exe("media_cli"),args,[this,source,size,modified,sha](const QByteArray& bytes){
@@ -220,7 +221,7 @@ void Window::inspect_video_contact(const QString& selected,int first){
         for(int i=0;i<page.frames.size();++i){
             const auto& frame=page.frames[i];
             auto* button=new QPushButton(QString::number(frame.time_ms/1000.0,'f',1)+" s");
-            button->setIcon(QPixmap::fromImage(frame.image).scaled(76,76,Qt::KeepAspectRatio,Qt::FastTransformation));
+            button->setIcon(QIcon(QPixmap::fromImage(frame.image).scaled(76,76,Qt::KeepAspectRatio,Qt::FastTransformation)));
             button->setIconSize(QSize(76,76));button->setMinimumHeight(83);
             grid->addWidget(button,i/4,i%4);
             connect(button,&QPushButton::clicked,&dialog,[slider,i]{slider->setValue(i);});

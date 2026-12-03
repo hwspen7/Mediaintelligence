@@ -70,7 +70,7 @@ inline QPixmap render(const Clip& clip,int width=800,int height=260){
 class AudioPlot final : public QWidget {
 public:
     explicit AudioPlot(QWidget* parent=nullptr):QWidget(parent){setMinimumHeight(260);setCursor(Qt::PointingHandCursor);}
-    void set_clip(const Clip& clip){plot_=render(clip);update();}
+    void set_clip(const Clip& clip){plot_=audio_preview::render(clip);update();}
     void set_progress(double fraction){fraction_=std::clamp(fraction,0.,1.);update();}
     std::function<void(double)> seek;
 protected:
