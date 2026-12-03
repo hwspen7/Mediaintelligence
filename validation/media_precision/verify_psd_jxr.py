@@ -18,10 +18,11 @@ def run(*args,good=True):
     return p.stdout
 
 
-def psd(w,h,bits,codec,version):
+def psd(w,h,bits,codec,version,values=None):
     # Independent planar composite writer, one repeated value per row/channel.
     sample_fmt={8:"B",16:"H",32:"f"}[bits]
-    values=(3,67,131) if bits==8 else (257,16385,65533) if bits==16 else (-.5,1.25,4.5)
+    if values is None:
+        values=(3,67,131) if bits==8 else (257,16385,65533) if bits==16 else (-.5,1.25,4.5)
     rows=[]
     for c in range(3):
         for _ in range(h):
@@ -41,6 +42,20 @@ def psd(w,h,bits,codec,version):
     table=struct.pack(">"+("H" if version==1 else "I")*len(rows),*map(len,rows)) if codec==1 else b""
     data=b"".join(rows)
     return header+table+(zlib.compress(data) if codec>=2 else data),values
+
+
+def check_native_quality(cli,common,page,footer):
+    report=json.loads(run(cli,"image-quality-appcontainer",*common))
+    evidence=report["native_precision"]
+    if not report["complete"] or not evidence["complete"] or evidence["sample_domain"]!=footer["sample_domain"]:
+        raise RuntimeError("Standard image quality did not retain native evidence")
+    if report["source_sha256"]!=footer["source_sha256"] or len(evidence["pages"])!=1:
+        raise RuntimeError("Standard quality source identity or page coverage")
+    actual=evidence["pages"][0]
+    for key in ("index","width","height","channels","bits","sample_format","orientation","photometric","pixels","native_bytes","statistics"):
+        if actual[key]!=page[key]:
+            raise RuntimeError(f"Standard quality changed native {key}")
+    return report
 
 
 def main():
@@ -71,6 +86,7 @@ def main():
                     for s,value in zip(page["statistics"],values):
                         if s["finite"]!=w*h or s["min"]!=value or s["max"]!=value or s["mean"]!=value or s["variance"]!=0:
                             raise RuntimeError("PSD native sample oracle")
+                    check_native_quality(cli,common,page,footer)
                     if bits!=32:
                         head,rgb=run(cli,"image-rgb-appcontainer",*common).split(b"\n",1)
                         meta=json.loads(head)
@@ -79,6 +95,20 @@ def main():
                             raise RuntimeError("PSD normal scan projection")
                     path.write_bytes(source[:-1]);run(*native,good=False)
                     cases.append({"format":"PSD","bits":bits,"compression":codec,"version":version})
+        # The two source images quantize to identical RGB8, but their original
+        # 16-bit codes differ. The default quality command must distinguish them.
+        projected=[];native_means=[]
+        for index,values in enumerate(((257,16385,65533),(258,16386,65534))):
+            source,_=psd(w,h,16,0,1,values)
+            path=root/f"sub-rgb8-{index}.psd";path.write_bytes(source)
+            common=(workspace,worker,worker.stat().st_size,digest,path)
+            page,footer=[json.loads(line) for line in run(cli,"image-native-psd-jsonl-appcontainer",*common).splitlines()]
+            report=check_native_quality(cli,common,page,footer)
+            native_means.append(tuple(q["mean"] for q in report["native_precision"]["pages"][0]["statistics"]))
+            projected.append(run(cli,"image-rgb-appcontainer",*common).split(b"\n",1)[1])
+        if projected[0]!=projected[1] or native_means[0]==native_means[1]:
+            raise RuntimeError("Sub-RGB8 precision acceptance failed")
+        cases.append({"format":"PSD","bits":16,"sub_rgb8_precision":True})
         # WPF invokes the OS JPEG XR encoder to create a real lossless image.
         # The known original RGB bytes are the pixel oracle; this does not
         # constitute independent implementation of the WIC codec itself.
@@ -119,6 +149,7 @@ try { $encoder.Save($stream) } finally { $stream.Dispose() }
             for s,value in zip(page["statistics"],values):
                 if s["finite"]!=w*h or s["min"]!=value or s["max"]!=value or s["mean"]!=value or s["variance"]!=0:
                     raise RuntimeError("JPEG XR native sample oracle")
+            check_native_quality(cli,(workspace,worker,worker.stat().st_size,digest,native),page,footer)
             cases.append({"format":"JPEG XR","bits":16,"channels":len(values),"lossless":True})
     a.output.parent.mkdir(parents=True,exist_ok=True)
     with a.output.open("x",encoding="utf-8") as stream:
