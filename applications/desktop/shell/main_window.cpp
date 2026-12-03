@@ -1,4 +1,7 @@
 #include "main_window.hpp"
+#include "window_frame.hpp"
+#include <QShowEvent>
+#include <QResizeEvent>
 #include "../components/title_bar.hpp"
 #ifdef Q_OS_WIN
 #ifndef NOMINMAX
@@ -150,8 +153,19 @@ Window::Window(){
         bind_transaction_actions();
 }
 
+void Window::showEvent(QShowEvent* event){
+    QMainWindow::showEvent(event);
+    desktop_frame::apply(*this);
+}
+
+void Window::resizeEvent(QResizeEvent* event){
+    QMainWindow::resizeEvent(event);
+    desktop_frame::resize(*this);
+}
+
 void Window::changeEvent(QEvent* event){
         QMainWindow::changeEvent(event);
+        if(event->type()==QEvent::WindowStateChange&&isVisible())desktop_frame::apply(*this);
         if(event->type()==QEvent::WindowStateChange&&maximize_button_){
             const bool maximized=isMaximized();
             maximize_button_->setText(maximized?"❐":"□");

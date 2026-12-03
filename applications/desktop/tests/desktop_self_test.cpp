@@ -1,4 +1,5 @@
 #include "../shell/main_window.hpp"
+#include "../shell/window_frame.hpp"
 #include "../components/ribbon_button.hpp"
 #include <QEnterEvent>
 #include <QEventLoop>
@@ -19,6 +20,19 @@ bool Window::self_test(){
         }
         return false;
     };
+        if(!desktop_frame::rounded_state(Qt::WindowNoState)||
+            desktop_frame::rounded_state(Qt::WindowMaximized)||
+            desktop_frame::rounded_state(Qt::WindowFullScreen))return fail(__LINE__,"window corner state policy");
+        for(const QSize& dimensions:{QSize(1000,650),QSize(1280,760),QSize(1920,1080)}){
+            const auto shape=desktop_frame::rounded_region(dimensions);
+            const int right=dimensions.width()-1,bottom=dimensions.height()-1;
+            if(shape.isEmpty()||shape.contains(QPoint(0,0))||shape.contains(QPoint(right,0))||
+                shape.contains(QPoint(0,bottom))||shape.contains(QPoint(right,bottom))||
+                !shape.contains(QPoint(dimensions.width()/2,0))||
+                !shape.contains(QPoint(0,dimensions.height()/2))||
+                !shape.contains(QPoint(dimensions.width()/2,dimensions.height()/2)))
+                return fail(__LINE__,"rounded window fallback geometry");
+        }
         auto* navigation=findChild<QListWidget*>("desktopNavigation");
         auto* pages=findChild<QStackedWidget*>("desktopPages");
         if(!navigation||!pages||navigation->count()!=6||pages->count()!=6||pages->currentIndex()!=0)return fail(__LINE__, "startup navigation");

@@ -112,6 +112,8 @@ public:
     Window();
     bool self_test();
 protected:
+    void showEvent(QShowEvent* event) override;
+    void resizeEvent(QResizeEvent* event) override;
     void changeEvent(QEvent* event) override;
 #ifdef Q_OS_WIN
     bool nativeEvent(const QByteArray& event_type,void* message,qintptr* result) override;
