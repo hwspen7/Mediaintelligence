@@ -134,6 +134,9 @@ Window::Window(){
         build_file_operations();
         build_settings();
         build_library();
+        folder_layout->addWidget(library_view_->footer());
+        connect(pages,&QStackedWidget::currentChanged,this,[this](int index){library_view_->footer()->setVisible(index==6);});
+        library_view_->footer()->setVisible(pages->currentIndex()==6);
         connect_navigation(folders,folder_title);
         build_ribbon(ribbon_layout);
         pages->setCurrentIndex(6);

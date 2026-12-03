@@ -37,9 +37,8 @@ void Window::build_ribbon(QHBoxLayout* ribbon_layout){
             ribbon_layout->addWidget(line);
         };
 
-        auto* library_menu=popup(command("Library","commandLibrary",DesktopGlyph::Folder,"Media library"));
-        entry(library_menu,"Select library...",6,"librarySelect");
-        entry(library_menu,"Library workspace",6,QString());
+        auto* library_command=command("Library","commandLibrary",DesktopGlyph::Folder,"Open a folder or file");
+        connect(library_command,&QToolButton::clicked,this,[this]{choose_library_source();});
         auto* scan_menu=popup(command("Scan","commandScan",DesktopGlyph::Scan,"Start a media analysis"));
         entry(scan_menu,"Library scan...",1,"scanLibrary");
         entry(scan_menu,"Audio similarity scan...",3,"scanAudioLibrary");

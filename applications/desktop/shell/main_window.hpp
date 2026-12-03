@@ -67,6 +67,7 @@ class Window final : public QMainWindow {
     QStackedWidget* pages_=nullptr;
     LibraryView* library_view_=nullptr;
     void build_library();
+    void choose_library_source();
     void refresh_library_index();
     QPushButton* required_control(const QString& key) const;
     QVBoxLayout* create_page(const QString& name,const QString& key,DesktopGlyph glyph);

@@ -43,7 +43,7 @@ bool Window::self_test(){
             {"scanAudioLibrary","openAudioEvidence","audioQuality"},
             {"batchRename","undoRename","undoArchive","recoveryStatus","crossVolumePlan","crossVolumeOperation"},
             {"initializeWorkspace","initializeQuarantine","openDiagnostics"},
-            {"librarySelect","libraryUp"}
+            {"libraryUp"}
         };
         for(int i=0;i<page_names.size();++i){
             pages->setCurrentIndex(i);
@@ -92,8 +92,8 @@ bool Window::self_test(){
             auto* button=commands[i];
             if(button->text()!=command_names[i]||button->icon().isNull()||button->iconSize()!=QSize(26,26))return fail(__LINE__, "ribbon label and icon");
             if(!dynamic_cast<RibbonButton*>(button)||button->size()!=QSize(80,66)||button->focusPolicy()!=Qt::StrongFocus)return fail(__LINE__,"rounded ribbon component");
-            if(i!=3&&i!=8&&(!button->menu()||button->menu()->actions().isEmpty()||button->popupMode()!=QToolButton::InstantPopup))return fail(__LINE__, "ribbon popup contents");
-            if((i==3||i==8)&&button->menu())return fail(__LINE__,"direct command behavior");
+            if(i!=0&&i!=3&&i!=8&&(!button->menu()||button->menu()->actions().isEmpty()||button->popupMode()!=QToolButton::InstantPopup))return fail(__LINE__, "ribbon popup contents");
+            if((i==0||i==3||i==8)&&button->menu())return fail(__LINE__,"direct command behavior");
         }
         auto* hover_button=dynamic_cast<RibbonButton*>(commands.first());
         const auto settle_hover=[]{
@@ -122,8 +122,17 @@ bool Window::self_test(){
         if(!archive_selected_action||!archive_exact_action||!video_compare_action||!keeper_advice_action||
             compare_button->isEnabled()||archive_selected_action->isEnabled()||
             archive_exact_action->isEnabled()||video_compare_action->isEnabled()||keeper_advice_action->isEnabled())return fail(__LINE__, "empty review action states");
-        findChild<QToolButton*>("commandLibrary")->menu()->actions().at(1)->trigger();
-        if(pages->currentIndex()!=6)return fail(__LINE__,"library ribbon navigation");
+        bool picker_opened=false;
+        QTimer::singleShot(0,this,[&picker_opened]{
+            for(auto* top:QApplication::topLevelWidgets()){
+                if(top->objectName()=="libraryPicker"){
+                    picker_opened=true;
+                    if(auto* picker=qobject_cast<QDialog*>(top))picker->reject();
+                }
+            }
+        });
+        findChild<QToolButton*>("commandLibrary")->click();
+        if(pages->currentIndex()!=6||!picker_opened)return fail(__LINE__,"direct library picker");
         findChild<QToolButton*>("commandReview")->menu()->actions().first()->trigger();
         if(pages->currentIndex()!=1)return fail(__LINE__, "review navigation");
         findChild<QToolButton*>("commandImage")->menu()->actions().first()->trigger();
@@ -185,7 +194,7 @@ bool Window::self_test(){
             return visible_names()==expected;
         };
         library_view_->select_mode(LibraryView::Mode::All);
-        if(!expect_names({"nested","sample.png","sample.mp4","sample.wav"}))return fail(__LINE__,"all media listing");
+        if(!expect_names({"nested","notes.txt","sample.png","sample.mp4","sample.wav"}))return fail(__LINE__,"all media listing");
         library_view_->select_mode(LibraryView::Mode::Images);
         if(!expect_names({"nested","sample.png"}))return fail(__LINE__,"image listing");
         library_view_->select_mode(LibraryView::Mode::Videos);
@@ -198,6 +207,33 @@ bool Window::self_test(){
         file_types->setCurrentIndex(file_types->findText("PNG"));
         if(!expect_names({"nested","sample.png"}))return fail(__LINE__,"extension listing");
         library_view_->select_mode(LibraryView::Mode::All);
+        if(!expect_names({"nested","notes.txt","sample.png","sample.mp4","sample.wav"}))return fail(__LINE__,"restore all files");
+        auto* details=library_view_->findChild<QFrame*>("libraryDetails");
+        auto* arrangement=findChild<QComboBox*>("libraryArrangement");
+        auto* listing=library_view_->findChild<QStackedWidget*>("libraryArrangements");
+        auto* current_path=findChild<QLabel*>("libraryCurrentPath");
+        if(!details||!details->isHidden()||!arrangement||!listing||!current_path||
+            current_path->text()!=QDir::toNativeSeparators(QFileInfo(temp.path()).canonicalFilePath()))return fail(__LINE__,"library footer and hidden details");
+        library_view_->select_file(temp.filePath("sample.png"));
+        if(details->isHidden()||library_view_->findChild<QLabel*>("libraryDetailName")->text()!="sample.png")return fail(__LINE__,"selected file details");
+        arrangement->setCurrentIndex(2);
+        if(listing->currentIndex()!=1||details->isHidden())return fail(__LINE__,"icon arrangement selection");
+        auto* items=library_view_->findChild<QListView*>("libraryItems");
+        if(!items||items->selectionModel()!=browser->selectionModel())return fail(__LINE__,"shared library selection");
+        QModelIndex audio_entry;
+        for(int row=0;row<browser->model()->rowCount(browser->rootIndex());++row){
+            const auto candidate_entry=browser->model()->index(row,0,browser->rootIndex());
+            if(candidate_entry.data().toString()=="sample.wav")audio_entry=candidate_entry;
+        }
+        if(!audio_entry.isValid())return fail(__LINE__,"audio listing index");
+        items->selectionModel()->setCurrentIndex(audio_entry,QItemSelectionModel::ClearAndSelect);
+        if(details->isHidden()||library_view_->findChild<QLabel*>("libraryDetailName")->text()!="sample.wav")return fail(__LINE__,"icon view selection details");
+        arrangement->setCurrentIndex(1);
+        if(items->viewMode()!=QListView::ListMode)return fail(__LINE__,"list arrangement");
+        arrangement->setCurrentIndex(0);
+        if(listing->currentIndex()!=0)return fail(__LINE__,"details arrangement");
+        browser->selectionModel()->clearSelection();
+        if(!details->isHidden())return fail(__LINE__,"clear selection hides details");
         library_view_->set_library({});
         const auto fixture_path=temp.filePath("fixture.sqlite");
         const auto connection=QUuid::createUuid().toString(QUuid::Id128);
