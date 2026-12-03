@@ -300,7 +300,8 @@ class Window final : public QMainWindow {
         const auto source=QDir(review_root_).filePath(selected.path);
         const auto root=QFileInfo(review_root_).canonicalFilePath();
         const auto canonical=QFileInfo(source).canonicalFilePath();
-        if(root.isEmpty()||canonical.isEmpty()||!canonical.startsWith(root+"/",Qt::CaseInsensitive)){
+        const auto prefix=root.endsWith('/')?root:root+"/";
+        if(root.isEmpty()||canonical.isEmpty()||!canonical.startsWith(prefix,Qt::CaseInsensitive)){
             append("Catalog source unavailable or outside the library");return;
         }
         inspect_quality(source,selected.sha);
