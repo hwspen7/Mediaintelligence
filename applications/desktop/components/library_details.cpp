@@ -109,8 +109,7 @@ LibraryDetails::LibraryDetails(QWidget* parent):QFrame(parent){
     analysis_layout->addStretch(0);
     metrics_->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(metrics_,&QLabel::customContextMenuRequested,this,[this](const QPoint& point){
-        const auto key=page_keys_.value(page_number_->property("index").toInt());
-        const auto report=results_.value(key).report;
+        const auto report=exact_report();
         if(report.isEmpty())return;
         QMenu menu(this);auto* copy=menu.addAction("Copy exact values");
         if(menu.exec(metrics_->mapToGlobal(point))==copy)QApplication::clipboard()->setText(report);
@@ -165,6 +164,10 @@ void LibraryDetails::set_preview_cache(PreviewLookup lookup,PreviewStore store,P
     lookup_=std::move(lookup);store_=std::move(store);busy_=std::move(busy);reserve_=std::move(reserve);
 }
 void LibraryDetails::set_analysis_command(AnalysisCommand command){analysis_command_=std::move(command);}
+QString LibraryDetails::exact_report() const{
+    const auto it=results_.constFind(page_keys_.value(page_number_->property("index").toInt()));
+    return it==results_.cend()?QString():it->report;
+}
 
 void LibraryDetails::showEvent(QShowEvent* event){
     QFrame::showEvent(event);
@@ -320,11 +323,7 @@ void LibraryDetails::paginate(const QString& report){
         const auto split=paragraph.indexOf(':');
         const auto key=split<0?paragraph:paragraph.left(split+1);
         const auto raw=split<0?QString():paragraph.mid(split+1).trimmed();
-        auto value=raw;
-        bool numeric=false;
-        const double number=raw.toDouble(&numeric);
-        if(numeric&&(raw.contains('.')||raw.contains('e',Qt::CaseInsensitive)))value=QString::number(number,'g',7);
-        if(raw=="null")value=QString::fromUtf8("\xE2\x80\x94");
+        const auto& value=raw;
         const auto keys=wrap(key,left);
         const auto values=wrap(value,right);
         const auto group_rows=qMax(keys.size(),values.size());
@@ -357,7 +356,7 @@ void LibraryDetails::refresh_page(){
         metrics_->setVisible(has_report);
         if(has_report){
             if(paginated_kind_!=key||paginated_size_!=pages_->contentsRect().size()){
-                paginate(it->report);
+                paginate(it->display_report.isEmpty()?it->report:it->display_report);
                 paginated_kind_=key;paginated_size_=pages_->contentsRect().size();
             }
             metrics_->setText(report_pages_.value(report_index_));
@@ -464,7 +463,7 @@ void LibraryDetails::show_analysis(const QString& source,const QString& kind,con
     if(!page_keys_.contains(kind))return;
     // Present every field returned by the native engine, including metadata,
     // booleans and array elements. Keep exact JSON scalar representations.
-    QString report;
+    QString report,display_report;
     const auto label=[](QString key){
         key.replace('_',' ');
         if(!key.isEmpty())key[0]=key.at(0).toUpper();
@@ -472,23 +471,31 @@ void LibraryDetails::show_analysis(const QString& source,const QString& kind,con
     };
     std::function<void(const QString&,const QJsonValue&,int)> append;
     append=[&](const QString& key,const QJsonValue& value,int depth){
-        report+=QString(qMin(depth,4)*2,QChar(' '))+key+":";
+        const auto prefix=QString(qMin(depth,4)*2,QChar(' '))+key+":";
+        report+=prefix;display_report+=prefix;
         if(depth<8&&value.isObject()&&!value.toObject().isEmpty()){
-            report+='\n';const auto object=value.toObject();
+            report+='\n';display_report+='\n';const auto object=value.toObject();
             for(auto it=object.begin();it!=object.end();++it)append(label(it.key()),it.value(),depth+1);
         }else if(depth<8&&value.isArray()&&!value.toArray().isEmpty()){
-            report+='\n';const auto array=value.toArray();
+            report+='\n';display_report+='\n';const auto array=value.toArray();
             for(qsizetype i=0;i<array.size();++i)append(QString("[%1]").arg(i+1),array.at(i),depth+1);
         }else{
             const auto encoded=QJsonDocument(QJsonArray{value}).toJson(QJsonDocument::Compact);
-            report+=' ';report+=QString::fromUtf8(encoded.mid(1,encoded.size()-2));report+='\n';
+            const auto exact=QString::fromUtf8(encoded.mid(1,encoded.size()-2));
+            QString shown=exact;
+            if(value.isDouble()&&(exact.contains('.')||exact.contains('e',Qt::CaseInsensitive)))
+                shown=QString::number(value.toDouble(),'g',7);
+            else if(value.isNull())shown=QString::fromUtf8("\xE2\x80\x94");
+            report+=' ';report+=exact;report+='\n';
+            display_report+=' ';display_report+=shown;display_report+='\n';
         }
     };
     // Keep the primary dimensions first; preserve all other fields below.
     for(const auto& key:{QString("width"),QString("height")})if(result.contains(key))append(label(key),result.value(key),0);
     for(auto it=result.begin();it!=result.end();++it)if(it.key()!="width"&&it.key()!="height")append(label(it.key()),it.value(),0);
     if(report.endsWith('\n'))report.chop(1);
-    set_result(kind,{std::move(report),QString()});
+    if(display_report.endsWith('\n'))display_report.chop(1);
+    set_result(kind,{std::move(report),QString(),std::move(display_report)});
 }
 void LibraryDetails::show_analysis_error(const QString& source,const QString& error){
     if(selected_.isEmpty()||QFileInfo(source).canonicalFilePath()!=selected_)return;

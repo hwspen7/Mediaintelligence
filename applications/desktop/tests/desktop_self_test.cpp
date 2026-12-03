@@ -14,8 +14,9 @@
 #include <cstdio>
 
 bool Window::self_test(){
-    const auto fail=[](int line,const char* check){
+    const auto fail=[](int line,const char* check,const QString& detail=QString()){
         std::fprintf(stderr,"Desktop self-test failed at %s:%d (%s)\n",__FILE__,line,check);
+        if(!detail.isEmpty())std::fprintf(stderr,"%s\n",qPrintable(detail));
         std::fflush(stderr);
         qCritical("Desktop self-test failed at line %d (%s)",line,check);
         const auto report=qEnvironmentVariable("MEDIA_DESKTOP_TEST_REPORT");
@@ -23,6 +24,7 @@ bool Window::self_test(){
             QFile file(report);
             if(file.open(QIODevice::WriteOnly|QIODevice::Truncate)){
                 file.write(QString("FAIL %1:%2 (%3)\n").arg(QString::fromUtf8(__FILE__)).arg(line).arg(QString::fromUtf8(check)).toUtf8());
+                if(!detail.isEmpty())file.write((detail+'\n').toUtf8());
             }
         }
         return false;
@@ -398,8 +400,25 @@ bool Window::self_test(){
             }
             if(report_previous->isEnabled()||!quality_tab->isChecked())return fail(__LINE__,"pagination cannot cross categories");
             report_fixture.show_analysis(temp.filePath("sample.png"),"image",QJsonObject{{"review_only",true},{"noise",0.0965945521600657}});
-            QTextDocument compact_value;compact_value.setHtml(report_metrics->text());
-            if(!compact_value.toPlainText().contains("0.09659455")||compact_value.toPlainText().contains("0.0965945521600657"))return fail(__LINE__,"compact floating point display");
+            QApplication::processEvents();
+            QString numeric_text;
+            for(int page=0;;++page){
+                QTextDocument compact_value;
+                compact_value.setDefaultFont(report_metrics->font());
+                compact_value.setDocumentMargin(0);
+                compact_value.setHtml(report_metrics->text());
+                compact_value.setTextWidth(report_metrics->contentsRect().width());
+                numeric_text+=compact_value.toPlainText();
+                if(!report_next->isEnabled())break;
+                if(page>=10)return fail(__LINE__,"numeric report pagination termination",numeric_text);
+                report_next->click();
+            }
+            const auto normalized=compact(numeric_text);
+            if(normalized!="Noise:0.09659455Reviewonly:true")
+                return fail(__LINE__,"compact floating point display",QString("Expected: Noise:0.09659455Reviewonly:true\nRendered: %1\nHTML: %2\nRaw: %3").arg(normalized,report_metrics->text(),report_fixture.exact_report()));
+            const auto exact=report_fixture.exact_report();
+            if(compact(exact)!="Noise:0.0965945521600657Reviewonly:true")
+                return fail(__LINE__,"exact floating point preservation",exact);
             report_fixture.show_analysis_error(temp.filePath("sample.png"),"Read file identity failed");
             if(!report_metrics->isHidden()||!scope->text().contains("Read file identity"))return fail(__LINE__,"inline analysis error");
             if(report_number->text()!="1 / 1"||report_next->isEnabled()||report_previous->isEnabled())return fail(__LINE__,"single category pagination");
