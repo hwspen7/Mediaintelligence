@@ -13,7 +13,7 @@ inline SemanticObservation observe_semantics(CpuEmbeddingModel& model,const std:
     const ArtifactExpectation& artifact,std::stop_token stop={},std::size_t max_frames=4096){
     SemanticObservation result;
     result.key=model.rgb_feature_key();
-    result.key.preprocessing+="-rgba16-white-sample-space-v1";
+    result.key.preprocessing+="-rgba16-white-prequantization";
     validate_feature_key(result.key);
     const auto limit=std::min<std::uint64_t>(max_frames,64ull*1024*1024/(result.key.dimensions*sizeof(float)));
     if(!limit)throw std::runtime_error("Sequence semantic feature budget");
@@ -22,8 +22,8 @@ inline SemanticObservation observe_semantics(CpuEmbeddingModel& model,const std:
         [&](const PageView& page){
             if(page.index!=result.features.size()||result.features.size()>=limit)
                 throw std::runtime_error("Sequence semantic frame or feature budget");
-            const auto rgb=project_sequence_frame(page,stop);
-            auto embedding=normalize_feature(model.infer_rgb({page.width,page.height,rgb,"rgba16_white_review_rgb8"},stop));
+            const auto tensor=sequence_embedding_input(page,stop);
+            auto embedding=normalize_feature(model.infer(tensor));
             if(embedding.size()!=result.key.dimensions)throw std::runtime_error("Semantic model dimension mismatch");
             result.features.push_back(std::move(embedding));
         });

@@ -45,11 +45,11 @@ inline std::array<double,3> project_linear_review(std::array<double,3> color){
     }
     return color;
 }
-inline void project_typed_block(const native_tiff::BlockView& block,std::span<std::byte> rgb){
+template<class Sink>void visit_typed_colors(const native_tiff::BlockView& block,Sink&& sink){
     using namespace native_tiff;
     const auto& p=block.page;const auto& r=block.region;
     const auto [w,h]=projected_dimensions(p);
-    if(!valid_analysis_geometry(w,h)||rgb.size()!=static_cast<std::uint64_t>(w)*h*3||
+    if(!valid_analysis_geometry(w,h)||
         !p.orientation||p.orientation>8||p.channels>8||p.channels<(p.photometric==2?3u:1u)||
         (p.photometric!=0&&p.photometric!=1&&p.photometric!=2)||
         !r.width||!r.height||r.x>=p.width||r.y>=p.height||r.width>p.width-r.x||r.height>p.height-r.y||
@@ -81,8 +81,15 @@ inline void project_typed_block(const native_tiff::BlockView& block,std::span<st
         }
         if(p.sample_format==3)color=project_linear_review(color);
         const auto [dx,dy]=projected_position(p,r.x+x,r.y+y);
-        for(unsigned c=0;c<3;++c)
-            rgb[(static_cast<std::size_t>(dy)*w+dx)*3+c]=review_quantize(color[c]*a+1.-a);
+        for(auto& v:color)v=std::clamp(v*a+1.-a,0.,1.);
+        sink(dx,dy,color);
     }
+}
+inline void project_typed_block(const native_tiff::BlockView& block,std::span<std::byte> rgb){
+    const auto [w,h]=projected_dimensions(block.page);
+    if(rgb.size()!=static_cast<std::uint64_t>(w)*h*3)throw std::runtime_error("Invalid typed RGB extent");
+    visit_typed_colors(block,[&](unsigned x,unsigned y,const std::array<double,3>& color){
+        for(unsigned c=0;c<3;++c)rgb[(static_cast<std::size_t>(y)*w+x)*3+c]=review_quantize(color[c]);
+    });
 }
 }

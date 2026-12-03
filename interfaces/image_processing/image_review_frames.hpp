@@ -1,5 +1,6 @@
 #pragma once
 #include "image_processing/image_intelligence.hpp"
+#include "image_processing/image_preprocess.hpp"
 #include "image_processing/image_route.hpp"
 #include "image_processing/image_sequence_analysis.hpp"
 #include <optional>
@@ -21,6 +22,21 @@ inline std::vector<std::byte> project_sequence_frame(const sequence::PageView& p
         }
     }
     return rgb;
+}
+inline std::vector<float> sequence_embedding_input(const sequence::PageView& page,std::stop_token stop={}){
+    const auto count=sequence::pixels(page.width,page.height,sequence::Limits{});
+    if(count>bmp_ipc_limit/8||page.rgba16le.size()!=count*8)
+        throw std::runtime_error("Invalid native sequence frame extent");
+    NativeEmbeddingBuilder builder(page.width,page.height);
+    for(unsigned y=0;y<page.height;++y){
+        if(stop.stop_requested())throw Cancelled{};
+        for(unsigned x=0;x<page.width;++x){
+            const auto p=sequence::pixel_at(page.rgba16le,static_cast<std::size_t>(y)*page.width+x);
+            const auto color=[&](unsigned v){return (static_cast<double>(v)*p.a+65535.*(65535u-p.a))/(65535.*65535.);};
+            builder.append(x,y,{color(p.r),color(p.g),color(p.b)});
+        }
+    }
+    return builder.finish();
 }
 using ReviewFrameVisitor=std::function<void(RgbView,std::size_t,const std::string&)>;
 // The single-image path and sequence path share the same consumer contract.
@@ -56,7 +72,8 @@ inline std::optional<sequence::SequenceObservation> visit_review_frames(
     auto observation=sequence::observe_sequence(workspace,source,worker,artifact,stop,limits,
         [&](const sequence::PageView& page){
             auto rgb=project_sequence_frame(page,stop);
-            visitor({page.width,page.height,rgb,"rgba16_white_review_rgb8"},page.index,before.sha256);
+            const auto tensor=sequence_embedding_input(page,stop);
+            visitor({page.width,page.height,rgb,"rgba16_white_review_rgb8",tensor},page.index,before.sha256);
         });
     if(observation.source_sha256!=before.sha256||!audit_unchanged(source,before,stop))
         throw std::runtime_error("Sequence review identity mismatch");

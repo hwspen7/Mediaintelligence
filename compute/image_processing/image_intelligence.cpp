@@ -6,6 +6,8 @@
 #include "image_processing/native_tiff_ipc.hpp"
 #include "image_processing/image_route.hpp"
 #include "professional_media/typed_rgb_projection.hpp"
+#include "image_processing/image_preprocess.hpp"
+#include <memory>
 #include "professional_media/exr_rgb_projection.hpp"
 #include <cstring>
 #include <algorithm>
@@ -78,6 +80,7 @@ void visit_image_pixels(const std::filesystem::path& workspace,
         if(source_evidence.identity!=before)throw std::runtime_error("Image changed before streaming");
         ResourceBudget::Lease lease;
         DecodedImage streamed;
+        std::unique_ptr<NativeEmbeddingBuilder> embedding;
         std::uint64_t covered=0;
         std::string_view domain=color_managed?"icc_managed_srgb8_white":raw_projection?"raw_demosaiced_review_rgb8":"native_rgb8";
         const auto pages=native_tiff::visit_in_worker(worker,artifact,layout.temporary,source,
@@ -90,8 +93,10 @@ void visit_image_pixels(const std::filesystem::path& workspace,
                     const auto bytes=static_cast<std::size_t>(w)*h*3;
                     lease=image_buffers().acquire_now(bytes+16u*1024u*1024u);
                     streamed.dimensions={w,h,bytes};streamed.rgb.resize(bytes);
-                    if(route.still==ImageRoute::typed&&!managed_wic)
+                    if(route.still==ImageRoute::typed&&!managed_wic){
                         domain=p.sample_format==3?"floating_linear_review_rgb8":"integer_sample_space_rgb8";
+                        if(p.bits>8||p.sample_format!=1)embedding=std::make_unique<NativeEmbeddingBuilder>(w,h);
+                    }
                 }
                 if(streamed.dimensions.width!=w||streamed.dimensions.height!=h)
                     throw std::runtime_error("Streamed RGB geometry changed");
@@ -101,6 +106,12 @@ void visit_image_pixels(const std::filesystem::path& workspace,
                         throw std::runtime_error("Unexpected scanline sample layout");
                     std::memcpy(streamed.rgb.data()+static_cast<std::size_t>(covered)*3,
                         block.samples.data(),block.samples.size());
+                }else if(embedding){
+                    visit_typed_colors(block,[&](unsigned x,unsigned y,const std::array<double,3>& color){
+                        embedding->append(x,y,color);
+                        for(unsigned c=0;c<3;++c)
+                            streamed.rgb[(static_cast<std::size_t>(y)*w+x)*3+c]=review_quantize(color[c]);
+                    });
                 }else project_typed_block(block,streamed.rgb);
                 covered+=static_cast<std::uint64_t>(r.width)*r.height;
             },limits,stop,codec);
@@ -108,7 +119,8 @@ void visit_image_pixels(const std::filesystem::path& workspace,
             reader.identity()!=before||!audit_unchanged(source,source_evidence,stop))
             throw std::runtime_error("Incomplete or changed streamed RGB source");
         const auto pixel_digest=sha256_bytes(streamed.rgb);
-        visitor({streamed.dimensions.width,streamed.dimensions.height,streamed.rgb,domain},source_evidence.sha256,pixel_digest);
+        const auto tensor=embedding?embedding->finish():std::vector<float>{};
+        visitor({streamed.dimensions.width,streamed.dimensions.height,streamed.rgb,domain,tensor},source_evidence.sha256,pixel_digest);
         if(stop.stop_requested())throw Cancelled{};
         if(reader.identity()!=before)throw std::runtime_error("Image changed during feature extraction");
         return;

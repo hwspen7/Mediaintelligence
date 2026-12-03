@@ -33,6 +33,20 @@ int main(){
         const auto subpixel=media::preprocess_embedding({225,1,fractional});
         require(std::abs(subpixel[0]-expected(255.0/225.0,0))<1e-6f,"Fractional area weighting");
         require(subpixel[1]==expected(255,0),"Fractional neighboring bin");
+        media::NativeEmbeddingBuilder high_a(2,1),high_b(2,1);
+        for(unsigned x=0;x<2;++x){
+            high_a.append(x,0,{257./65535.,16385./65535.,65533./65535.});
+            high_b.append(x,0,{258./65535.,16386./65535.,65534./65535.});
+        }
+        const auto ta=high_a.finish(),tb=high_b.finish();
+        require(ta!=tb,"Original 16-bit codes must not collide in model preprocessing");
+        require(std::abs(ta[0]-expected(257.*255./65535.,0))<1e-6f,"Native area normalization");
+        media::NativeEmbeddingBuilder native_fractional(225,1);
+        for(unsigned x=0;x<225;++x)native_fractional.append(x,0,{x?1.:0.,x?1.:0.,x?1.:0.});
+        const auto native_area=native_fractional.finish();
+        require(std::abs(native_area[0]-subpixel[0])<1e-6f&&native_area[1]==subpixel[1],"Native fractional area parity");
+        const std::array black_pair{std::byte{0},std::byte{0},std::byte{0},std::byte{0},std::byte{0},std::byte{0}};
+        require(media::preprocess_embedding({2,1,black_pair,"integer_sample_space_rgb8",ta})==ta,"Verified tensor dispatch");
         std::stop_source stop;stop.request_stop();
         bool cancelled=false;try{static_cast<void>(media::preprocess_embedding({1,1,pixel},stop.get_token()));}
         catch(const media::Cancelled&){cancelled=true;}require(cancelled,"Cancellation");

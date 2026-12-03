@@ -130,12 +130,18 @@ EmbeddingObservation observe_embedding(CpuEmbeddingModel& model,
         result.detail=describe_detail(view,stop);
         result.perceptual=perceptual_image(result.detail);
         result.local=describe_local(view,stop);
+        std::string feature_digest=pixel_digest;
+        if(!view.native_embedding_input.empty()){
+            auto tensor=std::vector<float>(view.native_embedding_input.begin(),view.native_embedding_input.end());
+            feature_digest=sha256_bytes(std::as_writable_bytes(std::span(tensor)));
+        }
         FingerprintCache cache(layout.cache/"embedding.sqlite",DatabaseOpenPolicy::trusted_shared);
         static_cast<void>(cache.set_database_page_limit(settings.database_pages));
         const auto observe=[&](CpuEmbeddingModel& selected,FeatureKey key,std::vector<float>& values,bool& hit){
             // Geometry is a cache namespace, not an embedding compatibility key.
             key.preprocessing+="-"+std::to_string(view.width)+"x"+std::to_string(view.height);
-            if(auto cached=cache.load_feature(pixel_digest,key)){
+            if(!view.native_embedding_input.empty())key.preprocessing+="-native-tensor";
+            if(auto cached=cache.load_feature(feature_digest,key)){
                 const auto normalized=normalize_feature(*cached);
                 double error{};
                 for(std::size_t i=0;i<cached->size();++i)
@@ -144,7 +150,7 @@ EmbeddingObservation observe_embedding(CpuEmbeddingModel& model,
                 values=std::move(*cached);hit=true;
             }else{
                 values=normalize_feature(selected.infer_rgb(view,stop));
-                const std::array records{FeatureRecord{pixel_digest,values}};
+                const std::array records{FeatureRecord{feature_digest,values}};
                 cache.store_features(key,records,64ull*1024*1024,stop);
             }
         };

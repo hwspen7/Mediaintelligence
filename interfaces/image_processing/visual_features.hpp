@@ -12,6 +12,9 @@ struct RgbView {
     unsigned width{},height{};
     std::span<const std::byte> pixels;
     std::string_view sample_domain{"native_rgb8"};
+    // Optional verified model tensor, built before display quantization.
+    // Lifetime is the synchronous pixel visitor only.
+    std::span<const float> native_embedding_input{};
 };
 struct VisualGrid {
     unsigned width{},height{};
