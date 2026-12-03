@@ -1,7 +1,7 @@
 #include "precision_decode.hpp"
 #include "image_processing/image_precision.hpp"
 #include "image_processing/raw_signature.hpp"
-#include "video_stream.hpp"
+#include "../media_workers/video_stream.hpp"
 #include <wincodec.h>
 #include <wrl/client.h>
 #include <cstring>

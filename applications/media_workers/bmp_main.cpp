@@ -6,7 +6,7 @@
 #include "video_processing/video_intelligence.hpp"
 #else
 #include "image_decode.hpp"
-#include "precision_decode.hpp"
+#include "../image_workers/precision_decode.hpp"
 #endif
 #include "execution_runtime/binary_protocol.hpp"
 #include <charconv>

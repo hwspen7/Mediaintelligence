@@ -4,6 +4,7 @@ on:
     branches: [feature/qt-desktop, main]
     paths:
       - 'applications/media_workers/**'
+      - 'applications/image_workers/**'
       - 'interfaces/image_processing/**'
       - 'interfaces/audio_processing/**'
       - 'interfaces/storage_engine/media_formats.hpp'
