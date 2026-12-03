@@ -89,7 +89,7 @@ bool Window::self_test(){
                         if(!dialog||!dialog->isVisible())continue;
                         auto* choices=dialog->findChild<QComboBox*>("analysisWorkflow");
                         if(!choices)continue;
-                        observed=choices->count()==(medium==2?8:6)&&
+                        observed=choices->count()==(medium==0?11:medium==1?8:12)&&
                             dialog->findChild<QCheckBox*>()!=nullptr;
                         dialog->reject();
                     }

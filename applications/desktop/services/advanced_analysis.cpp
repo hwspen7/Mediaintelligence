@@ -5,18 +5,24 @@ struct Workflow { const char* title; const char* key; };
 const QList<Workflow> image_workflows{
     {"Version review (2–16 images)","version"}, {"C2PA provenance", "provenance"},
     {"Compression evidence", "compression"}, {"Upscale evidence", "upscale"},
-    {"Forensic assessment", "forensics"}, {"Restoration preview", "restoration"}
+    {"Forensic assessment", "forensics"}, {"Restoration preview", "restoration"},
+    {"Precision comparison", "precisionreview"}, {"Image quality precision", "qualityprecision"},
+    {"Learned image matching", "learned"}, {"Model localization", "localization"},
+    {"Model precision review", "modelprecision"}
 };
 const QList<Workflow> video_workflows{
     {"All decoded frames: quality", "allframes"}, {"Streamed all-frame quality", "stream"},
     {"Edit and timeline review", "edits"}, {"Variable speed review", "variable"},
-    {"Cross-rate review", "crossrate"}, {"Video and audio review", "audiovideo"}
+    {"Cross-rate review", "crossrate"}, {"Video and audio review", "audiovideo"},
+    {"Reference quality", "videoref"}, {"HDR display color", "hdrcolor"}
 };
 const QList<Workflow> audio_workflows{
     {"Semantic inference", "semantic"}, {"Index semantic reports", "semanticindex"},
     {"Search semantic index", "semanticsearch"}, {"Source separation", "separation"},
     {"Neural processing", "neural"}, {"Polyphonic comparison", "polyphonic"},
-    {"Edit comparison", "audioedit"}, {"Reference quality", "audioquality"}
+    {"Edit comparison", "audioedit"}, {"Reference quality", "audioquality"},
+    {"Channel comparison", "channel"}, {"Audio/video fusion", "fusion"},
+    {"PCM enhancement", "enhance"}, {"Streaming restoration", "streamrestore"}
 };
 QStringList pair_filter(int medium){
     if(medium==0)return {"Images (*.png *.jpg *.jpeg *.bmp *.tif *.tiff *.webp)"};
@@ -76,7 +82,8 @@ void Window::open_advanced_analysis(int medium){
     connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
     const auto update=[=]{
         const auto key=type->currentData().toString();
-        const bool pair=QStringList{"upscale","edits","variable","crossrate","audiovideo","polyphonic","audioedit","audioquality"}.contains(key);
+        const bool pair=QStringList{"upscale","precisionreview","qualityprecision","learned","edits","variable",
+            "crossrate","audiovideo","videoref","hdrcolor","polyphonic","audioedit","audioquality","channel","fusion"}.contains(key);
         primary.first->setVisible(key!="semanticindex");
         if(auto* label=qobject_cast<QLabel*>(form->labelForField(primary.first))){
             label->setVisible(primary.first->isVisible());
@@ -84,11 +91,13 @@ void Window::open_advanced_analysis(int medium){
         }
         secondary.first->setVisible(pair);
         if(auto* label=form->labelForField(secondary.first))label->setVisible(pair);
-        model.first->setVisible(QStringList{"provenance","semantic","neural","separation"}.contains(key));
-        manifest.first->setVisible(QStringList{"semantic","semanticindex","neural","separation"}.contains(key));
+        model.first->setVisible(QStringList{"provenance","learned","localization","modelprecision",
+            "hdrcolor","semantic","neural","separation"}.contains(key));
+        manifest.first->setVisible(QStringList{"learned","localization","modelprecision","semantic",
+            "semanticindex","neural","separation"}.contains(key));
         for(auto* row:{model.first,manifest.first})
             if(auto* label=form->labelForField(row))label->setVisible(row->isVisible());
-        decoder.first->setVisible(QStringList{"neural","separation","audioquality"}.contains(key));
+        decoder.first->setVisible(QStringList{"videoref","hdrcolor","neural","separation","audioquality","streamrestore"}.contains(key));
         probe.first->setVisible(decoder.first->isVisible());
         for(auto* row:{decoder.first,probe.first})
             if(auto* label=form->labelForField(row))label->setVisible(row->isVisible());
@@ -97,10 +106,21 @@ void Window::open_advanced_analysis(int medium){
         method->clear();
         if(key=="separation")method->addItems({"ica","hpss","onnx","hdemucs"});
         if(key=="neural")method->addItems({"dpdfnet","waveform","hdemucs"});
+        if(key=="enhance"||key=="streamrestore")method->addItems({"Remove DC","Declick","50 Hz hum","60 Hz hum"});
         method->setVisible(method->count()>0);
         if(auto* label=form->labelForField(method))label->setVisible(method->isVisible());
-        const bool periods=key=="edits"||key=="crossrate";
-        for(auto* p:{period_a,period_b}){p->setVisible(periods);if(auto* label=form->labelForField(p))label->setVisible(periods);}
+        const bool periods=key=="edits"||key=="crossrate"||key=="channel";
+        for(auto* p:{period_a,period_b}){
+            p->setVisible(periods);if(auto* label=qobject_cast<QLabel*>(form->labelForField(p))){
+                label->setVisible(periods);
+                label->setText(key=="channel"?(p==period_a?"Source channel":"Target channel"):
+                    (p==period_a?"Source period (ms)":"Target period (ms)"));
+            }
+            p->clear();
+            if(key=="channel")for(int i=1;i<=8;++i)p->addItem(QString::number(i));
+            else for(const auto& value:{"250","1000","5000"})p->addItem(value);
+            if(key!="channel")p->setCurrentText("1000");
+        }
         note->setText(key=="semanticsearch"?"Searches a completed local SQLite evidence index.":
             key=="semanticindex"?"Select the JSON catalog manifest. Reports must already exist and be bound to the library.":
             medium==1?"Isolated native decoding. Reports are evidence for review, not deletion authority.":
@@ -196,7 +216,7 @@ void Window::open_advanced_analysis(int medium){
         box->addWidget(view);auto* close=new QDialogButtonBox(QDialogButtonBox::Close);box->addWidget(close);
         connect(close,&QDialogButtonBox::rejected,&result,&QDialog::reject);result.exec();
     };
-    if(medium==1){
+    if(medium==1&&key!="videoref"&&key!="hdrcolor"){
         auto args=worker_args(source);
         if(args.size()!=6||args[0]!="video"||!QFileInfo(exe("media_cli")).isFile()){
             QMessageBox::warning(this,"Video analysis","The isolated video runtime is unavailable.");return;
@@ -235,9 +255,37 @@ void Window::open_advanced_analysis(int medium){
     if(medium==0){
         script=key=="version"?"image_version_review.py":key=="provenance"?"image_provenance.py":
             key=="compression"?"image_compression_forensics.py":key=="upscale"?"image_upscale_forensics.py":
-            key=="forensics"?"image_forensics.py":"image_restoration.py";
+            key=="forensics"?"image_forensics.py":key=="restoration"?"image_restoration.py":
+            key=="precisionreview"?"image_precision_review.py":key=="qualityprecision"?"image_quality_precision.py":
+            key=="learned"?"image_learned_matching.py":key=="localization"?"image_localization.py":"image_model_precision.py";
         if(key=="version"){
             args<<"--images";args<<version_files;add("output",out+".json");args<<"--trusted-images";
+        }else if(key=="precisionreview"){
+            add("source",source);add("target",reference);add("output",out+".json");args<<"--trusted-images";
+        }else if(key=="qualityprecision"){
+            add("candidate",source);add("reference",reference);add("output",out+".json");args<<"--trusted-images";
+        }else if(key=="learned"||key=="localization"||key=="modelprecision"){
+            add("source",source);add("model",selected_model);add("manifest",selected_manifest);
+            add("model-sha256",digest(selected_model));add("manifest-sha256",digest(selected_manifest));
+            if(key=="learned"){add("target",reference);add("output",out+".json");}
+            else{
+                add("source-sha256",digest(source));
+                if(key=="localization")add("output",out);
+                else{
+                    add("report",out+".json");
+                    QFile contract(selected_manifest);
+                    if(!contract.open(QIODevice::ReadOnly)||contract.size()>65536){
+                        QMessageBox::warning(this,"Model precision","Invalid model manifest.");return;
+                    }
+                    const auto manifest_data=QJsonDocument::fromJson(contract.readAll()).object();
+                    const auto kind=manifest_data.value("kind").toString();
+                    if(kind!="quality"&&kind!="restoration"){
+                        QMessageBox::warning(this,"Model precision","Unsupported model contract.");return;
+                    }
+                    if(kind=="restoration")add("output",out+".png");
+                }
+            }
+            args<<"--trusted-images-and-model";
         }else{
             add("source",source);add("source-sha256",digest(source));
             add("output",key=="restoration"?out+".png":out+".json");args<<"--trusted-images";
@@ -245,10 +293,17 @@ void Window::open_advanced_analysis(int medium){
             if(key=="provenance"){add("anchors",selected_model);add("anchors-sha256",digest(selected_model));}
             if(key=="restoration")add("report",out+".json");
         }
+    }else if(medium==1){
+        script=key=="hdrcolor"?"hdr_display_color.py":"quality_reference_review.py";
+        add("ffmpeg",ffmpeg);add("ffprobe",ffprobe);add("reference",source);add("candidate",reference);
+        add("output",out+".json");args<<"--trusted-corpus";
+        if(key=="hdrcolor"){add("profile",selected_model);add("profile-sha256",digest(selected_model));}
     }else{
         script=key.startsWith("semantic")?"audio_semantics.py":key=="separation"?"audio_source_separation.py":
             key=="neural"?"audio_neural_processing.py":key=="polyphonic"?"audio_polyphonic_review.py":
-            key=="audioedit"?"audio_edit_review.py":"audio_reference_quality.py";
+            key=="audioedit"?"audio_edit_review.py":key=="channel"?"audio_channel_review.py":
+            key=="fusion"?"audio_visual_fusion.py":key=="enhance"?"audio_enhancement.py":
+            key=="streamrestore"?"audio_stream_restore.py":"audio_reference_quality.py";
         if(key=="semantic"){
             args<<"infer";add("model",selected_model);add("manifest",selected_manifest);add("manifest-sha256",digest(selected_manifest));
             add("source",source);add("output",out+".json");args<<"--trusted-pcm";
@@ -268,11 +323,22 @@ void Window::open_advanced_analysis(int medium){
             if(!selected_manifest.isEmpty()){add("manifest",selected_manifest);add("manifest-sha256",digest(selected_manifest));}
         }else if(key=="polyphonic"){
             add("source",source);add("target",reference);add("output",out+".json");args<<"--trusted-pcm";
-        }else if(key=="audioedit"){
+        }else if(key=="audioedit"||key=="channel"||key=="fusion"){
             const auto runtime=worker_args("audio.mp4");
             if(runtime.size()!=6){QMessageBox::warning(this,"Audio analysis","Isolated audio worker unavailable.");return;}
             add("cli",exe("media_cli"));add("worker",runtime[2]);add("workspace",path(workspace_));
             add("left",source);add("right",reference);add("output",out+".json");
+            if(key=="channel"){add("left-channel",period_a->currentText());add("right-channel",period_b->currentText());}
+        }else if(key=="enhance"||key=="streamrestore"){
+            add("source",source);add("source-sha256",digest(source));add("output",out+".wav");add("report",out+".json");
+            if(key=="enhance")args<<"--trusted-pcm";
+            else{
+                add("ffmpeg",ffmpeg);add("ffmpeg-sha256",digest(ffmpeg));add("ffprobe",ffprobe);
+                add("ffprobe-sha256",digest(ffprobe));add("scratch",path(workspace_));args<<"--trusted-corpus";
+            }
+            if(algorithm=="Remove DC")args<<"--dc";
+            else if(algorithm=="Declick")args<<"--declick";
+            else add("hum",algorithm=="50 Hz hum"?"50":"60");
         }else{
             add("ffmpeg",ffmpeg);add("ffprobe",ffprobe);add("reference",source);add("candidate",reference);
             add("output",out+".json");args<<"--trusted-corpus";
@@ -281,7 +347,8 @@ void Window::open_advanced_analysis(int medium){
     if(args.contains(QString{})){
         QMessageBox::warning(this,"Analysis","One of the input files could not be verified.");return;
     }
-    const auto script_path=QDir(path(repo_)).filePath("intelligence/"+QString(medium==0?"image_forensics/":"audio_intelligence/")+script);
+    const auto script_path=QDir(path(repo_)).filePath("intelligence/"+
+        QString(medium==0?"image_forensics/":medium==1?"perceptual_quality/":"audio_intelligence/")+script);
     if(!QFileInfo(script_path).isFile()){
         QMessageBox::warning(this,"Analysis","The analysis module is missing from the configured repository.");return;
     }
