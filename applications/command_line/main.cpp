@@ -333,7 +333,8 @@ int run(const std::vector<fs::path>& args) {
         if(!std::cout)throw std::runtime_error("Sequence output incomplete");
         return 0;
     }
-    if(args.size()==6&&args[0]=="image-rgb-appcontainer"){
+    if(args.size()==6&&(args[0]=="image-rgb-appcontainer"||args[0]=="image-color-managed-rgb-appcontainer")){
+        const bool managed=args[0]=="image-color-managed-rgb-appcontainer";
         const auto layout=media::open_workspace_layout(args[1]);
         const media::ArtifactExpectation expected{unsigned_value(args[3]),args[4].string()};
         const media::WorkerLimits limits{256*1024*1024,120000,media::WorkerIsolation::app_container};
@@ -347,7 +348,7 @@ int run(const std::vector<fs::path>& args) {
                 if(w<32||h<32||pixels>24000000||image.pixels.size()!=pixels*3)
                     throw std::runtime_error("RGB export geometry budget");
                 rgb.assign(image.pixels.begin(),image.pixels.end());
-            },{},limits);
+            },{},limits,managed);
         if(rgb.empty()||media::FileReader(args[5]).identity()!=before.identity)
             throw std::runtime_error("RGB export incomplete or source changed");
 #ifdef _WIN32
@@ -355,7 +356,7 @@ int run(const std::vector<fs::path>& args) {
 #endif
         std::cout<<"{\"schema\":1,\"width\":"<<w<<",\"height\":"<<h<<",\"bytes\":"<<rgb.size()<<",\"source_sha256\":";
         json_string(before.sha256);
-        std::cout<<",\"encoding\":\"native_rgb8\",\"review_only\":true}\n";
+        std::cout<<",\"encoding\":\""<<(managed?"icc_managed_srgb8_white":"native_rgb8")<<"\",\"review_only\":true}\n";
         std::cout.write(reinterpret_cast<const char*>(rgb.data()),static_cast<std::streamsize>(rgb.size()));
         std::cout.flush();
         if(!std::cout)throw std::runtime_error("RGB output incomplete");
