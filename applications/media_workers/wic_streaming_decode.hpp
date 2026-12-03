@@ -28,7 +28,9 @@ std::uint32_t decode(HANDLE handle,std::uint64_t length,Read&& read,Sink&& sink)
     const bool is_jpeg=header[0]==std::byte{0xff}&&header[1]==std::byte{0xd8}&&header[2]==std::byte{0xff};
     const bool is_jxr=header[0]==std::byte{'I'}&&header[1]==std::byte{'I'}&&
         header[2]==std::byte{0xbc}&&header[3]==std::byte{1};
-    if(!is_png&&!is_jpeg&&!is_jxr)throw std::runtime_error("Streaming RGB supports JPEG, JPEG XR and static PNG only");
+    const std::string_view sig(reinterpret_cast<const char*>(header.data()),6);
+    const bool is_gif=sig=="GIF87a"||sig=="GIF89a";
+    if(!is_png&&!is_jpeg&&!is_jxr&&!is_gif)throw std::runtime_error("Unsupported streaming WIC still");
     if(is_png){
         std::uint64_t at=8;
         bool ended=false;
@@ -56,7 +58,7 @@ std::uint32_t decode(HANDLE handle,std::uint64_t length,Read&& read,Sink&& sink)
     check(CoCreateInstance(CLSID_WICImagingFactory,nullptr,CLSCTX_INPROC_SERVER,
         IID_PPV_ARGS(factory.GetAddressOf())),"Create streaming image factory");
     ComPtr<IWICBitmapDecoder> decoder;
-    const auto& clsid=is_png?CLSID_WICPngDecoder:is_jxr?CLSID_WICWmpDecoder:CLSID_WICJpegDecoder;
+    const auto& clsid=is_png?CLSID_WICPngDecoder:is_jxr?CLSID_WICWmpDecoder:is_gif?CLSID_WICGifDecoder:CLSID_WICJpegDecoder;
     check(CoCreateInstance(clsid,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(decoder.GetAddressOf())),
         "Create allowlisted streaming codec");
     check(decoder->Initialize(stream.Get(),WICDecodeMetadataCacheOnDemand),"Initialize streaming codec");

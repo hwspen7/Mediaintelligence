@@ -62,15 +62,21 @@ void visit_image_pixels(const std::filesystem::path& workspace,
     const auto before=reader.identity();
 #ifdef _WIN32
     const auto route=image_route(format->extension,professional_raw_available);
-    if(!color_managed&&limits.isolation==WorkerIsolation::app_container&&
+    const bool professional_still=route.still==ImageRoute::scanlines&&route.typed_codec==7;
+    if((!color_managed||professional_still)&&limits.isolation==WorkerIsolation::app_container&&
         (route.still==ImageRoute::typed||route.still==ImageRoute::scanlines)){
+        // The caller's process-memory ceiling is not silently increased.
+        // Bound concurrent high-memory worker reservations across callers.
+        static ResourceBudget worker_budget(large_still_worker_memory);
+        auto worker_lease=worker_budget.acquire_now(limits.memory_bytes);
+        const auto codec=color_managed?8u:route.typed_codec;
         if(worker.empty()||artifact.sha256.empty())throw std::invalid_argument("Trusted decoder worker required");
         const auto source_evidence=fingerprint(source,stop);
         if(source_evidence.identity!=before)throw std::runtime_error("Image changed before streaming");
         ResourceBudget::Lease lease;
         DecodedImage streamed;
         std::uint64_t covered=0;
-        std::string_view domain="native_rgb8";
+        std::string_view domain=color_managed?"icc_managed_srgb8_white":"native_rgb8";
         const auto pages=native_tiff::visit_in_worker(worker,artifact,layout.temporary,source,
             [&](const native_tiff::BlockView& block){
                 const auto& p=block.page;const auto& r=block.region;
@@ -94,7 +100,7 @@ void visit_image_pixels(const std::filesystem::path& workspace,
                         block.samples.data(),block.samples.size());
                 }else project_typed_block(block,streamed.rgb);
                 covered+=static_cast<std::uint64_t>(r.width)*r.height;
-            },limits,stop,route.typed_codec);
+            },limits,stop,codec);
         if(pages!=1||!covered||covered!=static_cast<std::uint64_t>(streamed.dimensions.width)*streamed.dimensions.height||
             reader.identity()!=before||!audit_unchanged(source,source_evidence,stop))
             throw std::runtime_error("Incomplete or changed streamed RGB source");

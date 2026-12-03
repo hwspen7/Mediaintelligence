@@ -146,7 +146,7 @@ int stream_images(const media::WorkspaceLayout& layout,const fs::path& library,
     key.preprocessing+="-all-frame-retrieval-v3";
     const auto scope=stable_digest(path_text(library)+":"+key.model_sha256+":"+key.preprocessing);
     media::PersistentGraphIndex graph(layout.cache/("stream-ann-"+scope+".sqlite"),key,settings.database_pages);
-    const media::WorkerLimits limits{256u*1024u*1024u,600000,media::WorkerIsolation::app_container};
+    const auto limits=media::large_image_limits();
     std::size_t indexed{},indexed_frames{};
     const auto stable_id=[&](const fs::path& path,const std::string& sha){return stable_digest(path_text(path)+":"+sha);};
     const auto frame_id=[&](const std::string& id,std::size_t i){return stable_digest("frame:"+id+":"+std::to_string(i));};
@@ -257,7 +257,7 @@ int stream_image_visual(const media::WorkspaceLayout& layout,const fs::path& lib
         hashes?127u:static_cast<unsigned>(1+media::visual_dimensions)};
     const auto scope=stable_digest(path_text(library)+":"+key.preprocessing);
     media::PersistentGraphIndex graph(layout.cache/("stream-visual-"+scope+".sqlite"),key,settings.database_pages);
-    const media::WorkerLimits limits{256u*1024u*1024u,30000,media::WorkerIsolation::app_container};
+    const auto limits=media::large_image_limits();
     std::size_t indexed{},informative{};
     const auto visit=[&](const auto& consumer){
         const auto scan=media::scan_stream(library,[&](const media::MediaFile& file){
@@ -651,7 +651,7 @@ int wmain(int argc,wchar_t** argv){
             }
             exact_groups.push_back(std::move(members));
         }
-        media::WorkerLimits image_limits{256u*1024u*1024u,30000,media::WorkerIsolation::app_container};
+        auto image_limits=media::large_image_limits();
         media::WorkerLimits video_limits{256u*1024u*1024u,120000,media::WorkerIsolation::app_container};
         std::size_t images{},frames{},videos{},issues{},cache_hits{},secondary_hits{};
         std::size_t sequences{},sequence_frames{},exr_files{},exr_parts{},exr_visual_parts{};

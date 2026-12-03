@@ -454,7 +454,7 @@ int run(const std::vector<fs::path>& args) {
         const bool managed=args[0]=="image-color-managed-rgb-appcontainer";
         const auto layout=media::open_workspace_layout(args[1]);
         const media::ArtifactExpectation expected{unsigned_value(args[3]),args[4].string()};
-        const media::WorkerLimits limits{256*1024*1024,120000,media::WorkerIsolation::app_container};
+        const auto limits=media::large_image_limits();
         const auto before=media::fingerprint(args[5]);
         std::vector<std::byte> rgb;unsigned w{},h{};std::string domain;
         media::visit_image_pixels(layout.root,args[5],args[2],expected,
@@ -482,7 +482,7 @@ int run(const std::vector<fs::path>& args) {
     if(args.size()==6&&(args[0]=="image-preview-appcontainer"||args[0]=="video-preview-appcontainer")){
         const auto layout=media::open_workspace_layout(args[1]);
         const media::ArtifactExpectation expected{unsigned_value(args[3]),args[4].string()};
-        const media::WorkerLimits limits{256*1024*1024,120000,media::WorkerIsolation::app_container};
+        const auto limits=args[0].string().starts_with("image-")?media::large_image_limits():media::WorkerLimits{256*1024*1024,120000,media::WorkerIsolation::app_container};
         const auto before=media::fingerprint(args[5]);
         std::vector<std::byte> rgb;unsigned w{},h{};
         if(args[0]=="image-preview-appcontainer"){
@@ -520,7 +520,7 @@ int run(const std::vector<fs::path>& args) {
     if(args.size()==7&&args[0]=="image-reference-quality-appcontainer"){
         const auto layout=media::open_workspace_layout(args[1]);
         const media::ArtifactExpectation expected{unsigned_value(args[3]),args[4].string()};
-        const media::WorkerLimits limits{256*1024*1024,120000,media::WorkerIsolation::app_container};
+        const auto limits=media::large_image_limits();
         const auto left=media::fingerprint(args[5]),right=media::fingerprint(args[6]);
         unsigned w{},h{};std::vector<float> a,b;
         media::visit_image_pixels(layout.root,args[5],args[2],expected,
@@ -551,7 +551,7 @@ int run(const std::vector<fs::path>& args) {
         args[0]=="video-quality-all-frames-appcontainer"||args[0]=="video-quality-all-frames-stream-appcontainer"||args[0]=="audio-quality-appcontainer")){
         const auto layout=media::open_workspace_layout(args[1]);
         const media::ArtifactExpectation expected{unsigned_value(args[3]),args[4].string()};
-        const media::WorkerLimits limits{256*1024*1024,120000,media::WorkerIsolation::app_container};
+        const auto limits=args[0].string().starts_with("image-")?media::large_image_limits():media::WorkerLimits{256*1024*1024,120000,media::WorkerIsolation::app_container};
         std::cout<<std::setprecision(17);
         const auto print_perceptual=[](const media::PerceptualDiagnostics& p){
             std::cout<<"{\"blur_reblur\":"<<p.blur<<",\"blur_support\":"<<p.blur_support
@@ -1147,7 +1147,7 @@ int run(const std::vector<fs::path>& args) {
         media::ArtifactExpectation expected;
         if(isolated){worker=args[2];expected={unsigned_value(args[3]),args[4].string()};}
         media::WorkerLimits limits{};
-        if(args[0]=="image-compare-appcontainer")limits.isolation=media::WorkerIsolation::app_container;
+        if(args[0]=="image-compare-appcontainer")limits=media::large_image_limits();
         const auto left=media::observe_image(args[1],args[args.size()-2],worker,expected,{},limits);
         const auto right=media::observe_image(args[1],args.back(),worker,expected,{},limits);
         const auto match=media::compare_images(left.signature,right.signature);

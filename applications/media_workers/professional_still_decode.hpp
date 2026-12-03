@@ -9,10 +9,10 @@
 namespace media_worker::professional_still {
 using media::color::RGB;
 using media::sequence::Pixel;
-inline constexpr std::uint64_t pixel_limit=4ull*1024*1024;
-inline std::size_t geometry(unsigned w,unsigned h,std::span<std::byte> output){
+inline constexpr std::uint64_t pixel_limit=media::rgb_analysis_pixels;
+inline std::size_t geometry(unsigned w,unsigned h){
     const auto count=static_cast<std::uint64_t>(w)*h;
-    if(!w||!h||w>8192||h>8192||count>pixel_limit||count*3>output.size())
+    if(!media::valid_analysis_geometry(w,h))
         throw std::runtime_error("Professional still geometry exceeds policy");
     return static_cast<std::size_t>(count);
 }
@@ -96,7 +96,8 @@ inline bool is_jxl(std::span<const std::byte> input){
     const auto signature=JxlSignatureCheck(reinterpret_cast<const std::uint8_t*>(input.data()),input.size());
     return signature==JXL_SIG_CODESTREAM||signature==JXL_SIG_CONTAINER;
 }
-inline media::DecodedDimensions heif(std::span<const std::byte> input,std::span<std::byte> output,bool managed){
+template<class Prepare>
+media::DecodedDimensions heif_impl(std::span<const std::byte> input,Prepare&& prepare,bool managed){
     using heif_sequence_detail::check;
     std::unique_ptr<heif_context,decltype(&heif_context_free)> context(heif_context_alloc(),&heif_context_free);
     if(!context||std::string_view(heif_get_version())!="1.23.7")
@@ -112,6 +113,9 @@ inline media::DecodedDimensions heif(std::span<const std::byte> input,std::span<
     check(heif_context_get_primary_image_handle(context.get(),&raw_handle));
     std::unique_ptr<heif_image_handle,decltype(&heif_image_handle_release)> handle(raw_handle,&heif_image_handle_release);
     if(!handle)throw std::runtime_error("Missing HEIF image");
+    const auto header_w=heif_image_handle_get_width(handle.get()),header_h=heif_image_handle_get_height(handle.get());
+    if(header_w<=0||header_h<=0)throw std::runtime_error("Invalid HEIF header geometry");
+    static_cast<void>(geometry(static_cast<unsigned>(header_w),static_cast<unsigned>(header_h)));
     std::unique_ptr<heif_decoding_options,decltype(&heif_decoding_options_free)> options(
         heif_decoding_options_alloc(),&heif_decoding_options_free);
     if(!options)throw std::runtime_error("HEIF options unavailable");
@@ -126,7 +130,8 @@ inline media::DecodedDimensions heif(std::span<const std::byte> input,std::span<
         height=heif_image_get_height(image.get(),heif_channel_R);
     if(width<=0||height<=0)throw std::runtime_error("Invalid HEIF dimensions");
     const auto w=static_cast<unsigned>(width),h=static_cast<unsigned>(height);
-    const auto count=geometry(w,h,output);
+    const auto count=geometry(w,h);
+    auto output=prepare(w,h);if(output.size()!=count*3)throw std::runtime_error("HEIF output geometry");
     const auto r=heif_sequence_detail::plane(image.get(),heif_channel_R,w,h),
         g=heif_sequence_detail::plane(image.get(),heif_channel_G,w,h),
         b=heif_sequence_detail::plane(image.get(),heif_channel_B,w,h);
@@ -134,38 +139,53 @@ inline media::DecodedDimensions heif(std::span<const std::byte> input,std::span<
     if(heif_image_handle_has_alpha_channel(handle.get())&&!alpha)throw std::runtime_error("Missing HEIF alpha");
     const auto a=alpha?heif_sequence_detail::plane(image.get(),heif_channel_Alpha,w,h):heif_sequence_detail::Plane{};
     const bool associated=alpha&&heif_image_is_premultiplied_alpha(image.get())!=0;
-    std::vector<Pixel> rgba(count);
-    for(unsigned y=0;y<h;++y)for(unsigned x=0;x<w;++x){
-        Pixel p{r.at(x,y),g.at(x,y),b.at(x,y),alpha?a.at(x,y):static_cast<std::uint16_t>(65535)};
-        if(associated){
-            p.r=heif_sequence_detail::unassociate(p.r,p.a);
-            p.g=heif_sequence_detail::unassociate(p.g,p.a);
-            p.b=heif_sequence_detail::unassociate(p.b,p.a);
-        }
-        rgba[static_cast<std::size_t>(y)*w+x]=p;
-    }
-    if(!managed)project_unmanaged(rgba,output);
-    else{
+    std::vector<std::byte> icc;
+    media::color::Nclx nclx{};
+    if(managed){
         const auto profile_size=heif_image_get_raw_color_profile_size(image.get());
         if(profile_size){
             if(profile_size>4u*1024u*1024u)throw std::runtime_error("HEIF ICC profile exceeds policy");
-            std::vector<std::byte> profile(profile_size);
-            check(heif_image_get_raw_color_profile(image.get(),profile.data()));
-            project_icc(rgba,profile,output);
+            icc.resize(profile_size);
+            check(heif_image_get_raw_color_profile(image.get(),icc.data()));
         }else{
             heif_color_profile_nclx* raw_profile=nullptr;
             check(heif_image_get_nclx_color_profile(image.get(),&raw_profile));
             std::unique_ptr<heif_color_profile_nclx,decltype(&heif_nclx_color_profile_free)> profile(
                 raw_profile,&heif_nclx_color_profile_free);
             if(!profile)throw std::runtime_error("Missing HEIF NCLX profile");
-            project_nclx(rgba,{static_cast<std::uint16_t>(profile->color_primaries),
+            nclx={static_cast<std::uint16_t>(profile->color_primaries),
                 static_cast<std::uint16_t>(profile->transfer_characteristics),
-                static_cast<std::uint16_t>(profile->matrix_coefficients),profile->full_range_flag!=0},output);
+                static_cast<std::uint16_t>(profile->matrix_coefficients),profile->full_range_flag!=0};
         }
+    }
+    // No second full-resolution RGBA16 image for HEIF. Retain only a band
+    // of normalized samples while the isolated codec owns its decoded planes.
+    const auto rows=std::min(h,std::max(1u,262144u/w));
+    std::vector<Pixel> rgba(static_cast<std::size_t>(rows)*w);
+    for(unsigned y=0;y<h;){
+        const auto take=std::min(rows,h-y);
+        const auto n=static_cast<std::size_t>(take)*w;
+        for(unsigned j=0;j<take;++j)for(unsigned x=0;x<w;++x){
+            Pixel p{r.at(x,y+j),g.at(x,y+j),b.at(x,y+j),alpha?a.at(x,y+j):static_cast<std::uint16_t>(65535)};
+            if(associated){
+                p.r=heif_sequence_detail::unassociate(p.r,p.a);
+                p.g=heif_sequence_detail::unassociate(p.g,p.a);
+                p.b=heif_sequence_detail::unassociate(p.b,p.a);
+            }
+            rgba[static_cast<std::size_t>(j)*w+x]=p;
+        }
+        const auto band=std::span<const Pixel>(rgba).first(n);
+        const auto dst=output.subspan(static_cast<std::size_t>(y)*w*3,n*3);
+        if(!managed)project_unmanaged(band,dst);
+        else if(!icc.empty())project_icc(band,icc,dst);
+        else project_nclx(band,nclx,dst);
+        y+=take;
     }
     return {w,h,count*3};
 }
-inline media::DecodedDimensions jxl(std::span<const std::byte> input,std::span<std::byte> output,bool managed){
+template<class Prepare>
+media::DecodedDimensions jxl_impl(std::span<const std::byte> input,Prepare&& prepare,bool managed){
+    std::span<std::byte> output;
     if(JxlDecoderVersion()!=13000u)throw std::runtime_error("Unqualified JPEG XL SDK");
     std::unique_ptr<JxlDecoder,decltype(&JxlDecoderDestroy)> decoder(JxlDecoderCreate(nullptr),&JxlDecoderDestroy);
     if(!decoder)throw std::runtime_error("Cannot allocate JPEG XL decoder");
@@ -192,7 +212,9 @@ inline media::DecodedDimensions jxl(std::span<const std::byte> input,std::span<s
                 if(info.have_animation||!info.bits_per_sample||info.bits_per_sample>16||info.exponent_bits_per_sample||
                     info.alpha_bits>16||info.alpha_exponent_bits||info.num_extra_channels>(info.alpha_bits?1u:0u))
                     throw std::runtime_error("JPEG XL requires a single integer image with optional alpha");
-                count=geometry(info.xsize,info.ysize,output);basic=true;break;
+                count=geometry(info.xsize,info.ysize);output=prepare(info.xsize,info.ysize);
+                if(output.size()!=count*3)throw std::runtime_error("JPEG XL output geometry");
+                basic=true;break;
             case JXL_DEC_COLOR_ENCODING:
                 if(!basic||color)throw std::runtime_error("Unexpected JPEG XL color information");
                 if(managed){
@@ -228,5 +250,18 @@ inline media::DecodedDimensions jxl(std::span<const std::byte> input,std::span<s
         }
     }
     throw std::runtime_error("JPEG XL still event budget exceeded");
+}
+inline auto fixed_output(std::span<std::byte> output){
+    return [output](unsigned w,unsigned h){
+        const auto bytes=geometry(w,h)*3;
+        if(bytes>output.size())throw std::runtime_error("Legacy still response extent");
+        return output.first(bytes);
+    };
+}
+inline media::DecodedDimensions heif(std::span<const std::byte> in,std::span<std::byte> out,bool managed){
+    return heif_impl(in,fixed_output(out),managed);
+}
+inline media::DecodedDimensions jxl(std::span<const std::byte> in,std::span<std::byte> out,bool managed){
+    return jxl_impl(in,fixed_output(out),managed);
 }
 }

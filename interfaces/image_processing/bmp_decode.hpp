@@ -11,6 +11,12 @@ inline constexpr bool valid_analysis_geometry(unsigned w,unsigned h) noexcept{
     return w&&h&&w<=rgb_analysis_dimension&&h<=rgb_analysis_dimension&&
         static_cast<std::uint64_t>(w)*h<=rgb_analysis_pixels;
 }
+inline constexpr std::uint64_t still_source_limit=1024ull*1024*1024;
+// Explicit bounded native decoder policy; the old 32 MiB IPC limit is unchanged.
+inline constexpr std::size_t large_still_worker_memory=static_cast<std::size_t>(2ull*1024*1024*1024);
+inline constexpr WorkerLimits large_image_limits(std::uint32_t timeout=600000) noexcept{
+    return {large_still_worker_memory,timeout,WorkerIsolation::app_container};
+}
 inline constexpr std::size_t bmp_response_header=40;
 struct DecodedDimensions{std::uint32_t width{},height{};std::size_t bytes{};};
 struct DecodedImage{
