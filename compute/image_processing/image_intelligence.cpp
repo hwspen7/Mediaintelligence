@@ -5,8 +5,8 @@
 #include "storage_engine/image_format_registry.hpp"
 #include "image_processing/native_tiff_ipc.hpp"
 #include "image_processing/image_route.hpp"
-#include "image_processing/typed_rgb_projection.hpp"
-#include "image_processing/exr_rgb_projection.hpp"
+#include "professional_media/typed_rgb_projection.hpp"
+#include "professional_media/exr_rgb_projection.hpp"
 #include <cstring>
 #include <algorithm>
 #include <cmath>

@@ -1,4 +1,4 @@
-#include "image_processing/exr_rgb_projection.hpp"
+#include "professional_media/exr_rgb_projection.hpp"
 #include <iostream>
 int main(){
     try{

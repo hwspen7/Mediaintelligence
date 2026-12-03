@@ -23,7 +23,7 @@
 #include "image_processing/image_sequence_analysis.hpp"
 #include "perceptual_quality/native_tiff_statistics.hpp"
 #include "professional_media/exr_blocks.hpp"
-#include "image_processing/exr_structured_review.hpp"
+#include "professional_media/exr_structured_review.hpp"
 #include "professional_media/raw_mosaic.hpp"
 #include <memory>
 #include <sstream>

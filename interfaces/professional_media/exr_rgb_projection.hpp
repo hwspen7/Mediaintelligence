@@ -1,6 +1,6 @@
 #pragma once
 #include "professional_media/exr_blocks.hpp"
-#include "image_processing/typed_rgb_projection.hpp"
+#include "professional_media/typed_rgb_projection.hpp"
 #include <cstring>
 
 namespace media {

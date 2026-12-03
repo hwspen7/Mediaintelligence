@@ -1,4 +1,4 @@
-#include "image_processing/exr_structured_review.hpp"
+#include "professional_media/exr_structured_review.hpp"
 #include <iostream>
 
 namespace {

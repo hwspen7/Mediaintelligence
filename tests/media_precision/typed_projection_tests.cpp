@@ -1,4 +1,4 @@
-#include "image_processing/typed_rgb_projection.hpp"
+#include "professional_media/typed_rgb_projection.hpp"
 #include "image_processing/image_route.hpp"
 #include <iostream>
 namespace {

@@ -35,7 +35,8 @@ def native_pixels(cli, workspace, worker, worker_sha, source):
     if not separator:
         raise ValueError("Missing native RGB header")
     record = json.loads(header)
-    if record.get("schema") != 1 or record.get("encoding") != "native_rgb8" or not record.get("review_only"):
+    expected_encoding = "integer_sample_space_rgb8" if source.suffix.lower() in (".tif", ".tiff") else "native_rgb8"
+    if record.get("schema") != 1 or record.get("encoding") != expected_encoding or not record.get("review_only"):
         raise ValueError("Unexpected native RGB schema")
     if record.get("source_sha256") != sha(source.read_bytes()) or record.get("bytes") != len(pixels):
         raise ValueError("Source identity or payload length changed")

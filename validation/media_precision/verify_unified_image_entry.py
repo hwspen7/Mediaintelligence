@@ -3,6 +3,7 @@ import argparse
 import hashlib
 import json
 import sqlite3
+from contextlib import closing
 import struct
 import subprocess
 import sys
@@ -121,7 +122,7 @@ def main():
         run(sys.executable,script,"--cli",cli,"--review",review,"--image-worker",worker,"--video-worker",video,
             "--workspace",workspace,"--library",library,"--model",model,"--model-sha256",digest(model),
             "--dimensions",768,"--block",8,"--mode","sparse","--output",dbpath)
-        with sqlite3.connect(dbpath) as db:
+        with closing(sqlite3.connect(dbpath)) as db:
             require(db.execute("SELECT value FROM metadata WHERE key='status'").fetchone()==("complete",),
                     "Scalable mixed review not complete")
             require(db.execute("SELECT count(*) FROM file").fetchone()[0]==len(before),"Scalable inventory lost files")

@@ -10,7 +10,7 @@
 #include "storage_engine/image_format_registry.hpp"
 #include "image_processing/image_route.hpp"
 #include "image_processing/image_review_frames.hpp"
-#include "image_processing/exr_structured_review.hpp"
+#include "professional_media/exr_structured_review.hpp"
 #include "system_security/path_policy.hpp"
 #include "system_security/private_workspace.hpp"
 #include "similarity_search/review_grouping.hpp"
