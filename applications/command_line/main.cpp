@@ -541,7 +541,7 @@ int run(const std::vector<fs::path>& args) {
         const auto q=media::compare_luma_quality64(a,b,w,h);
         if(media::FileReader(args[5]).identity()!=left.identity||media::FileReader(args[6]).identity()!=right.identity)
             throw std::runtime_error("Reference identity changed");
-        std::cout<<std::setprecision(17)<<"{\"review_only\":true,\"scope\":\"registered_full_resolution_luma\","
+        std::cout<<std::setprecision(17)<<"{\"review_only\":true,\"complete\":true,\"mutation_authorized\":false,\"source_sha256\":\""<<left.sha256<<"\",\"right_sha256\":\""<<right.sha256<<"\",\"scope\":\"registered_full_resolution_luma\","
             <<"\"width\":"<<w<<",\"height\":"<<h<<",\"mse\":"<<q.mse<<",\"ssim\":"<<q.ssim
             <<",\"gms_mean\":"<<q.gms_mean<<",\"gmsd_valid_interior\":"<<q.gmsd<<",\"psnr_db\":";
         if(q.psnr_db)std::cout<<*q.psnr_db;else std::cout<<"null";
@@ -766,7 +766,7 @@ int run(const std::vector<fs::path>& args) {
                 }
                 std::cout<<"]";print_native();std::cout<<"}\n";return 0;
             }
-            std::cout<<"{\"review_only\":true,\"complete\":"<<((typed||raw)&&native_pages.empty()?"false":"true")<<",\"quality_scope\":\"single_full_image\",\"width\":"<<w
+            std::cout<<"{\"review_only\":true,\"mutation_authorized\":false,\"complete\":"<<((typed||raw)&&native_pages.empty()?"false":"true")<<",\"quality_scope\":\"single_full_image\",\"width\":"<<w
                 <<",\"height\":"<<h<<",\"source_sha256\":\""<<source_sha<<"\",\"sample_domain\":";
             json_string(domain);
             std::cout<<",\"color_managed\":"<<((domain.starts_with("icc_")||domain.starts_with("nclx_")||domain.starts_with("exif_"))?"true":"false")<<",\"quality\":";
@@ -780,8 +780,10 @@ int run(const std::vector<fs::path>& args) {
             std::cout<<",\"visual_projection_complete\":true,\"quality_precision\":\""<<(prequantization?"float64_prequantization_review":"rgb8_review")<<"\"";print_native();std::cout<<"}\n";return 0;
         }
         if(args[0]=="audio-quality-appcontainer"){
+            const auto source=media::fingerprint(args[5]);
             const auto audio=media::observe_audio(args[2],expected,layout.temporary,args[5],limits);
-            std::cout<<"{\"review_only\":true,\"audio\":";print_audio(media::analyze_audio(audio));
+            if(audio.identity!=source.identity||!media::audit_unchanged(args[5],source))throw std::runtime_error("Audio quality source changed");
+            std::cout<<"{\"review_only\":true,\"complete\":true,\"mutation_authorized\":false,\"source_sha256\":\""<<source.sha256<<"\",\"audio\":";print_audio(media::analyze_audio(audio));
             const auto& cq=audio.channel_quality;
             std::cout<<",\"channel_quality\":{\"scope\":\"decoded_normalized_pcm_diagnostics_not_subjective_mos\",\"frames\":"<<cq.frames
                 <<",\"downmix_rms\":"<<cq.downmix_rms<<",\"cancellation_ratio\":"<<cq.cancellation_ratio<<",\"channels\":[";
@@ -817,7 +819,7 @@ int run(const std::vector<fs::path>& args) {
         unsigned w{},h{};
         std::uint64_t pixels{},last_ms{};
         std::size_t frame_index{};
-        const auto source=stream_quality?std::optional<media::Fingerprint>{media::fingerprint(args[5])}:std::nullopt;
+        const auto source=std::optional<media::Fingerprint>{media::fingerprint(args[5])};
         if(stream_quality)std::cout<<"{\"kind\":\"header\",\"review_only\":true,\"mutation_authorized\":false,\"scope\":\"all_decoded_visible_frames\",\"source_sha256\":\""<<source->sha256<<"\"}\n";
         const auto video=media::stream_video_pages(args[2],expected,layout.temporary,args[5],quality_period,
             media::video_timeline_limit,64,[&](std::span<const media::VideoSample> page){
@@ -872,7 +874,7 @@ int run(const std::vector<fs::path>& args) {
             if(audio->identity!=video.identity)throw std::runtime_error("Media changed between video and audio analysis");
         }
         const auto n=static_cast<double>(video.samples);
-        if(stream_quality&&(frame_index!=video.samples||source->identity!=video.identity||media::FileReader(args[5]).identity()!=source->identity))
+        if((stream_quality&&frame_index!=video.samples)||source->identity!=video.identity||!media::audit_unchanged(args[5],*source))
             throw std::runtime_error("Frame quality stream identity mismatch");
         const auto timing=cadence.finish();
         const auto duration=(static_cast<double>(last_ms)+(all_frames?timing.median_interval_ms:quality_period))/1000;
@@ -887,7 +889,8 @@ int run(const std::vector<fs::path>& args) {
             return 1.;
         };
         std::cout<<"{";
-        if(stream_quality)std::cout<<"\"kind\":\"footer\",\"complete\":true,\"mutation_authorized\":false,\"source_sha256\":\""<<source->sha256<<"\",";
+        if(stream_quality)std::cout<<"\"kind\":\"footer\",";
+        std::cout<<"\"complete\":true,\"mutation_authorized\":false,\"source_sha256\":\""<<source->sha256<<"\",";
         std::cout<<"\"review_only\":true,\"sample_count\":"<<video.samples
             <<",\"width\":"<<w<<",\"height\":"<<h
             <<",\"quality_scope\":"<<(all_frames?"\"all_decoded_visible_frames\"":"\"sampled_full_visible_frames\"")<<",\"sampled_pixels\":"<<pixels

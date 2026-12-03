@@ -17,6 +17,7 @@
 #include <QTimer>
 #include <QCloseEvent>
 #include "sequence_review.hpp"
+#include "analysis_review.hpp"
 #include <functional>
 #include <algorithm>
 #include <utility>
@@ -164,6 +165,27 @@ class Window final : public QMainWindow {
         QCryptographicHash h(QCryptographicHash::Sha256);
         if(!h.addData(&f))return {};
         return QString::fromLatin1(h.result().toHex());
+    }
+    void inspect_quality(QString source,QString expected={},bool audio=false,bool all_frames=false){
+        if(source.isEmpty())return;
+        auto args=worker_args(audio?QString("audio.mp4"):source);
+        if(args.isEmpty()){append("Analysis worker unavailable");return;}
+        args[5]=source;
+        if(audio)args[0]="audio-quality-appcontainer";
+        else if(all_frames&&args[0]=="video")args[0]="video-quality-all-frames-appcontainer";
+        else args[0]+="-quality-appcontainer";
+        const auto before=evidence_hash(source);
+        if(!expected.isEmpty()&&!before.isEmpty()&&before!=expected){append("Source changed; rescan before analysis");return;}
+        if(expected.isEmpty())expected=before;
+        start(exe("media_cli"),args,[this,source,expected](const QByteArray& b){
+            const auto e=json(b);
+            const auto sha=e.value("source_sha256").toString();
+            // Large video/audio inputs use the fingerprint verified by the native worker.
+            if(!analysis_review::accepted(e,sha)||(!expected.isEmpty()&&sha!=expected)){
+                append("Analysis evidence invalid or source changed");return;
+            }
+            analysis_review::show(this,QFileInfo(source).fileName(),e);
+        });
     }
     void show_image_maps(const QString& directory,const QString& expected){
         const QDir root(directory);
@@ -328,7 +350,13 @@ public:
         auto* undo=new QPushButton("Undo recorded archive");actions->addWidget(undo);
         auto* inspect=new QHBoxLayout;root->addLayout(inspect);
         auto* pair=new QPushButton("Compare previews");inspect->addWidget(pair);
-        auto* quality=new QPushButton("Selected file quality");inspect->addWidget(quality);
+        auto* quality=new QPushButton("Analyze");inspect->addWidget(quality);
+        auto* analysis_menu=new QMenu(quality);
+        auto* selected_quality=analysis_menu->addAction("Selected media");
+        auto* open_quality=analysis_menu->addAction("Open media...");
+        auto* video_quality=analysis_menu->addAction("All video frames...");
+        auto* reference_quality=analysis_menu->addAction("Reference image quality...");
+        quality->setMenu(analysis_menu);
         auto* maps=new QPushButton("Image heatmaps");inspect->addWidget(maps);
         auto* sequences=new QPushButton("Sequences");inspect->addWidget(sequences);
         auto* sequence_menu=new QMenu(sequences);
@@ -348,7 +376,13 @@ public:
         auto* batch_archive=new QPushButton("Archive exact group");actions->addWidget(batch_archive);
         auto* cross_plan=new QPushButton("Cross-volume plan");inspect->addWidget(cross_plan);
         auto* cross_step=new QPushButton("Cross-volume operation");inspect->addWidget(cross_step);
-        groups_->setHeaderLabels({"Category","Group","Archive candidate","Keeper"});
+        groups_->setHeaderLabels({"Category","Group","File","Representative"});
+        archive->setEnabled(false);
+        connect(groups_,&QTreeWidget::currentItemChanged,this,[archive,batch_archive](QTreeWidgetItem* item,QTreeWidgetItem*){
+            archive->setEnabled(item&&analysis_review::archive_category(item->text(0)));
+            batch_archive->setEnabled(item&&item->text(0)=="exact");
+        });
+        batch_archive->setEnabled(false);
         groups_->setSelectionMode(QAbstractItemView::SingleSelection);
         groups_->header()->setSectionResizeMode(QHeaderView::ResizeToContents);
         root->addWidget(task_state_);
@@ -373,7 +407,8 @@ public:
             if(error==QProcess::FailedToStart){completed_={};panel_->setEnabled(true);task_timer_.stop();task_state_->setText("Failed to start");}
         });
         connect(&process_,qOverload<int,QProcess::ExitStatus>(&QProcess::finished),this,[this](int code,QProcess::ExitStatus status){
-            output_+=process_.readAllStandardOutput();
+            const auto tail=process_.readAllStandardOutput();
+            if(output_.size()+tail.size()>16*1024*1024)output_overflow_=true;else output_+=tail;
             task_timer_.stop();task_state_->setText(QString("Finished: %1 s, exit %2").arg(task_clock_.elapsed()/1000).arg(code));
             panel_->setEnabled(true);auto done=std::move(completed_);completed_={};
             if(code!=0||status!=QProcess::NormalExit||output_overflow_){
@@ -416,12 +451,35 @@ public:
                 preview_one(keep,keep_sha,[this,first=std::move(first)](QImage second){show_pair(first,second);});
             });
         });
-        connect(quality,&QPushButton::clicked,this,[this]{
+        connect(selected_quality,&QAction::triggered,this,[this]{
             const auto* item=groups_->currentItem();if(!item)return;
-            auto args=worker_args(item->data(0,Qt::UserRole).toString());
-            if(args.isEmpty())return;
-            args[0]+="-quality-appcontainer";
-            start(exe("media_cli"),args,{});
+            inspect_quality(item->data(0,Qt::UserRole).toString(),item->data(2,Qt::UserRole).toString());
+        });
+        connect(open_quality,&QAction::triggered,this,[this]{
+            const auto source=QFileDialog::getOpenFileName(this,"Analyze media",path(library_));
+            if(source.isEmpty())return;
+            const auto suffix=QFileInfo(source).suffix().toLower();
+            const bool audio=QStringList{"wav","mp3","m4a","flac","aif","aiff","aifc","au","snd","caf","aac","ogg","oga","opus","alac","wma","ac3","eac3","dts","wv","ape","tta"}.contains(suffix);
+            inspect_quality(source,{},audio);
+        });
+        connect(video_quality,&QAction::triggered,this,[this]{
+            const auto source=QFileDialog::getOpenFileName(this,"Analyze all video frames",path(library_));
+            if(!source.isEmpty())inspect_quality(source,{},false,true);
+        });
+        connect(reference_quality,&QAction::triggered,this,[this]{
+            const auto left=QFileDialog::getOpenFileName(this,"Source image",path(library_));
+            if(left.isEmpty())return;
+            const auto right=QFileDialog::getOpenFileName(this,"Reference image",path(library_));
+            if(right.isEmpty())return;
+            const auto a=evidence_hash(left),b=evidence_hash(right);
+            auto args=worker_args(left);
+            if(a.isEmpty()||b.isEmpty()||args.isEmpty()||args[0]!="image"){append("Reference evidence unavailable");return;}
+            args[0]="image-reference-quality-appcontainer";args<<right;
+            start(exe("media_cli"),args,[this,a,b](const QByteArray& bytes){
+                const auto e=json(bytes);
+                if(!analysis_review::accepted(e,a)||e.value("right_sha256").toString()!=b){append("Reference evidence invalid");return;}
+                analysis_review::show(this,"Reference image quality",e);
+            });
         });
         connect(status,&QPushButton::clicked,this,[this]{
             if(!anchor())return;
@@ -559,13 +617,7 @@ public:
             if(workspace_->text().trimmed().isEmpty())return;
             const auto source=QFileDialog::getOpenFileName(this,"Audio quality review",path(library_),"Audio (*.wav *.mp3 *.m4a *.flac *.aif *.aiff *.aifc *.au *.snd *.caf *.aac *.ogg *.oga *.opus *.alac *.wma *.ac3 *.eac3 *.dts *.wv *.ape *.tta);;Video (*.mp4 *.mov *.m4v *.mkv *.webm *.avi *.wmv *.mpg *.mpeg *.mts *.m2ts)");
             if(source.isEmpty())return;
-            auto args=worker_args("audio.mp4");if(args.isEmpty())return;
-            args[0]="audio-quality-appcontainer";args[5]=source;
-            start(exe("media_cli"),args,[this](const QByteArray& b){
-                QDialog dialog(this);dialog.setWindowTitle("Native audio quality diagnostics");dialog.resize(740,560);
-                auto* layout=new QVBoxLayout(&dialog);auto* output=new QPlainTextEdit;output->setReadOnly(true);
-                output->setPlainText(QString::fromUtf8(QJsonDocument(json(b)).toJson(QJsonDocument::Indented)));layout->addWidget(output);dialog.exec();
-            });
+            inspect_quality(source,{},true);
         });
         connect(cross_plan,&QPushButton::clicked,this,[this]{
             if(!config()||quarantine_->text().trimmed().isEmpty())return;
@@ -740,7 +792,7 @@ public:
         });
         connect(archive,&QPushButton::clicked,this,[this]{
             auto* item=groups_->currentItem();
-            if(!item||!anchor()||quarantine_->text().trimmed().isEmpty()||
+            if(!item||!analysis_review::archive_category(item->text(0))||!anchor()||quarantine_->text().trimmed().isEmpty()||
                 QFileInfo(path(library_)).canonicalFilePath()!=QFileInfo(review_root_).canonicalFilePath())return;
             const auto src=item->data(0,Qt::UserRole).toString(),keep=item->data(1,Qt::UserRole).toString();
             const auto source_sha=item->data(2,Qt::UserRole).toString(),keeper_sha=item->data(3,Qt::UserRole).toString();
@@ -778,6 +830,9 @@ public:
     bool self_test(){
         {
             const QString sha(64,'a');
+            const QJsonObject report{{"source_sha256",sha},{"review_only",true},{"complete",false},{"mutation_authorized",false}};
+            if(!analysis_review::accepted(report,sha)||analysis_review::accepted(report,QString(64,'b'))||
+                analysis_review::archive_category("sequence")||analysis_review::archive_category("still_sequence_frame_candidate")||!analysis_review::archive_category("exact"))return false;
             QJsonObject frame{{"schema",1},{"kind","frame"},{"index",0},{"width",2},{"height",1},
                 {"rgba16le_sha256",sha},{"mean_alpha",1.},{"transparent_fraction",0.},{"duration",QJsonValue::Null},
                 {"black_background",QJsonObject{{"mean_luma",.5},{"clipped_fraction",0.}}},
