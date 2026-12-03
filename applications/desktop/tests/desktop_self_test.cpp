@@ -1,3 +1,4 @@
+#include <QJsonArray>
 #include <QFileSystemModel>
 #include "../shell/main_window.hpp"
 #include "../shell/window_frame.hpp"
@@ -329,16 +330,26 @@ bool Window::self_test(){
         auto* previous_page=details->findChild<QPushButton*>("libraryDetailPrevious");
         auto* page_number=details->findChild<QLabel*>("libraryDetailPageNumber");
         auto* metrics=details->findChild<QLabel*>("libraryAnalysisMetrics");
-        if(!detail_component||!next_page||!previous_page||!page_number||!metrics||detail_component->page_count()!=3||
-            page_number->text()!="1 / 3"||previous_page->isEnabled()||details->findChild<QScrollArea*>())return fail(__LINE__,"fixed paginated inspector");
+        if(!detail_component||!next_page||!previous_page||!page_number||!metrics||detail_component->page_count()!=2||
+            page_number->text()!="1 / 2"||previous_page->isEnabled()||details->findChild<QScrollArea*>()||
+            details->findChild<QPushButton*>("libraryFullReport")||details->findChild<QPushButton*>("libraryAnalyzeAdvanced"))return fail(__LINE__,"fixed paginated inspector");
         next_page->click();
-        detail_component->show_analysis(temp.filePath("sample.png"),"image",QJsonObject{{"review_only",true},{"width",32},{"height",24}});
-        if(metrics->isHidden()||!metrics->text().contains("Width: 32")||!metrics->text().contains("Height: 24"))return fail(__LINE__,"page evidence rendering");
+        QJsonObject quality;
+        for(int i=0;i<40;++i)quality.insert(QString("metric_%1").arg(i,2,10,QChar('0')),i);
+        detail_component->show_analysis(temp.filePath("sample.png"),"image",QJsonObject{{"review_only",true},{"width",32},{"height",24},{"quality",quality},{"nested",QJsonArray{true,false,QJsonObject{{"last_field","complete"}}}}});
+        QApplication::processEvents();
+        auto* scope=details->findChild<QLabel*>("libraryAnalysisScope");
+        if(!scope||!scope->isHidden()||metrics->isHidden())return fail(__LINE__,"completed report status");
+        QString all_metrics=metrics->text();
+        int turns=0;
+        while(next_page->isEnabled()&&turns<100){next_page->click();all_metrics+='\n'+metrics->text();++turns;}
+        if(turns==0||next_page->isEnabled()||!all_metrics.contains("Width: 32")||!all_metrics.contains("Height: 24")||
+            !all_metrics.contains("Last field: \"complete\"")||!all_metrics.contains("Review only: true"))return fail(__LINE__,"complete inline report pagination");
+        for(int i=0;i<40;++i)if(!all_metrics.contains(QString("Metric %1: %2").arg(i,2,10,QChar('0')).arg(i)))return fail(__LINE__,"all native fields retained");
         detail_component->show_analysis_error(temp.filePath("sample.png"),"Read file identity failed");
         if(!metrics->isHidden()||!details->findChild<QLabel*>("libraryAnalysisScope")->text().contains("Read file identity"))return fail(__LINE__,"inline analysis error");
-        next_page->click();
-        if(page_number->text()!="3 / 3"||next_page->isEnabled())return fail(__LINE__,"last analysis page");
-        previous_page->click();previous_page->click();
+        if(page_number->text()!="2 / 2"||next_page->isEnabled())return fail(__LINE__,"last analysis page");
+        previous_page->click();
         {
             LibraryDetails automatic;
             QStringList requested;

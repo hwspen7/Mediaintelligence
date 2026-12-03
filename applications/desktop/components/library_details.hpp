@@ -17,7 +17,6 @@ class QStackedWidget;
 class LibraryDetails final : public QFrame {
 public:
     using PreviewCommand=std::function<QStringList(const QString&)>;
-    using AnalysisAction=std::function<void(const QString&,const QString&)>;
     using AnalysisCommand=std::function<QStringList(const QString&,const QString&)>;
     using PreviewLookup=std::function<QPixmap(const QString&)>;
     using PreviewStore=std::function<void(const QString&,const QPixmap&)>;
@@ -27,7 +26,6 @@ public:
     ~LibraryDetails() override;
     void set_preview_command(PreviewCommand command);
     void set_preview_cache(PreviewLookup lookup,PreviewStore store,PreviewBusy busy,PreviewReserve reserve);
-    void set_analysis_action(AnalysisAction action);
     void set_analysis_command(AnalysisCommand command);
     void show_analysis(const QString& source,const QString& kind,const QJsonObject& result);
     void show_analysis_error(const QString& source,const QString& error);
@@ -38,23 +36,30 @@ public:
 protected:
     void showEvent(QShowEvent* event) override;
     void hideEvent(QHideEvent* event) override;
+    bool eventFilter(QObject* watched,QEvent* event) override;
 private:
-    struct Result{QString summary,status,report;};
+    struct Result{QString report,status;};
     void request_preview();
     void finish_preview(int exit_code,QProcess::ExitStatus status);
     void schedule_analysis();
     void finish_analysis(int code,QProcess::ExitStatus status);
-    void show_page(int index);
+    void show_page(int index,bool last=false);
+    void turn_page(int direction);
     void refresh_page();
+    void paginate(const QString& report);
     void set_result(const QString& kind,Result result);
     QLabel *preview_=nullptr,*type_=nullptr,*size_=nullptr,*modified_=nullptr;
     QTextEdit *name_=nullptr,*path_=nullptr;
     QStackedWidget* pages_=nullptr;
     QLabel *page_title_=nullptr,*page_number_=nullptr,*metrics_=nullptr,*analysis_scope_=nullptr;
-    QPushButton *previous_=nullptr,*next_=nullptr,*report_=nullptr,*advanced_=nullptr;
+    QPushButton *previous_=nullptr,*next_=nullptr;
+    QStringList report_pages_;
+    QString paginated_kind_;
+    QSize paginated_size_;
+    int report_index_=0;
+    bool refresh_queued_=false;
     QStringList page_keys_;
     QHash<QString,Result> results_;
-    AnalysisAction analysis_action_;
     AnalysisCommand analysis_command_;
     PreviewLookup lookup_;
     PreviewStore store_;

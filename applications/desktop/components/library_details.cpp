@@ -5,6 +5,8 @@
 #include <QtWidgets>
 #include <QTextOption>
 #include <QTextDocument>
+#include <QTextLayout>
+#include <QFontMetrics>
 #include <QFileInfo>
 #include <QDateTime>
 #include <QDir>
@@ -21,7 +23,6 @@ QString title_for(const QString& key){
     if(key=="video")return "Video quality";
     if(key=="video-dense")return "Dense video analysis";
     if(key=="audio")return "Audio quality";
-    if(key=="heatmaps")return "Evidence heatmaps";
     return "Properties";
 }
 }
@@ -71,30 +72,19 @@ LibraryDetails::LibraryDetails(QWidget* parent):QFrame(parent){
     auto* analysis=new QWidget;auto* analysis_layout=new QVBoxLayout(analysis);analysis_layout->setContentsMargins(0,0,0,0);analysis_layout->setSpacing(6);
     analysis_scope_=new QLabel;analysis_scope_->setObjectName("libraryAnalysisScope");analysis_scope_->setWordWrap(true);analysis_scope_->setTextFormat(Qt::PlainText);
     analysis_scope_->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);analysis_layout->addWidget(analysis_scope_);
-    metrics_=new QLabel;metrics_->setObjectName("libraryAnalysisMetrics");metrics_->setTextFormat(Qt::PlainText);metrics_->setWordWrap(true);
+    metrics_=new QLabel;metrics_->setObjectName("libraryAnalysisMetrics");metrics_->setTextFormat(Qt::PlainText);metrics_->setWordWrap(false);
+    metrics_->setMargin(0);metrics_->setIndent(0);metrics_->installEventFilter(this);
     metrics_->setAlignment(Qt::AlignTop|Qt::AlignLeft);metrics_->setTextInteractionFlags(Qt::TextSelectableByMouse);
     metrics_->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Ignored);analysis_layout->addWidget(metrics_,1);
-    advanced_=new QPushButton("Open evidence");advanced_->setObjectName("libraryAnalyzeAdvanced");analysis_layout->addWidget(advanced_);
-    report_=new QPushButton("Full report");report_->setObjectName("libraryFullReport");analysis_layout->addWidget(report_);
     pages_->addWidget(analysis);outer->addWidget(pages_,1);
     auto* footer=new QHBoxLayout;footer->setSpacing(8);
     previous_=new QPushButton;previous_->setObjectName("libraryDetailPrevious");previous_->setText(QString::fromUtf8("\xE2\x80\xB9"));previous_->setAccessibleName("Previous analysis page");previous_->setFixedSize(34,28);
     next_=new QPushButton;next_->setObjectName("libraryDetailNext");next_->setText(QString::fromUtf8("\xE2\x80\xBA"));next_->setAccessibleName("Next analysis page");next_->setFixedSize(34,28);
     page_number_=new QLabel;page_number_->setObjectName("libraryDetailPageNumber");page_number_->setAlignment(Qt::AlignCenter);
     footer->addWidget(previous_);footer->addWidget(page_number_,1);footer->addWidget(next_);outer->addLayout(footer);
-    connect(previous_,&QPushButton::clicked,this,[this]{show_page(page_number_->property("index").toInt()-1);});
-    connect(next_,&QPushButton::clicked,this,[this]{show_page(page_number_->property("index").toInt()+1);});
+    connect(previous_,&QPushButton::clicked,this,[this]{turn_page(-1);});
+    connect(next_,&QPushButton::clicked,this,[this]{turn_page(1);});
     connect(close,&QPushButton::clicked,this,[this]{clear();});
-    connect(advanced_,&QPushButton::clicked,this,[this]{if(analysis_action_&&!selected_.isEmpty())analysis_action_(selected_,"heatmaps");});
-    connect(report_,&QPushButton::clicked,this,[this]{
-        const auto report=results_.value(page_keys_.value(page_number_->property("index").toInt())).report;
-        if(report.isEmpty())return;
-        QDialog dialog(this);dialog.setWindowTitle("Analysis report");dialog.resize(660,520);
-        auto* layout=new QVBoxLayout(&dialog);auto* text=new QPlainTextEdit;
-        text->setReadOnly(true);text->setPlainText(report);layout->addWidget(text);
-        auto* close_button=new QDialogButtonBox(QDialogButtonBox::Close);
-        connect(close_button,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);layout->addWidget(close_button);dialog.exec();
-    });
     debounce_.setSingleShot(true);debounce_.setInterval(100);
     deadline_.setSingleShot(true);deadline_.setInterval(26000);
     connect(&debounce_,&QTimer::timeout,this,[this]{request_preview();});
@@ -135,7 +125,6 @@ void LibraryDetails::set_preview_command(PreviewCommand command){command_=std::m
 void LibraryDetails::set_preview_cache(PreviewLookup lookup,PreviewStore store,PreviewBusy busy,PreviewReserve reserve){
     lookup_=std::move(lookup);store_=std::move(store);busy_=std::move(busy);reserve_=std::move(reserve);
 }
-void LibraryDetails::set_analysis_action(AnalysisAction action){analysis_action_=std::move(action);}
 void LibraryDetails::set_analysis_command(AnalysisCommand command){analysis_command_=std::move(command);}
 
 void LibraryDetails::showEvent(QShowEvent* event){
@@ -150,7 +139,7 @@ void LibraryDetails::hideEvent(QHideEvent* event){
 void LibraryDetails::clear(){
     ++generation_;selected_.clear();debounce_.stop();analysis_debounce_.stop();
     if(reserve_)reserve_(QString());
-    page_keys_.clear();results_.clear();
+    page_keys_.clear();results_.clear();report_pages_.clear();paginated_kind_.clear();report_index_=0;
     preview_->clear();name_->clear();type_->clear();size_->clear();path_->clear();modified_->clear();hide();
 }
 
@@ -170,7 +159,6 @@ void LibraryDetails::select_file(const QString& source){
     if(reserve_)reserve_(kind=="image"||kind=="video"?selected_:QString());
     page_keys_=QStringList{"properties"};
     if(!kind.isEmpty())page_keys_<<kind;
-    if(kind=="image")page_keys_<<"heatmaps";
     if(kind=="video")page_keys_<<"video-dense"<<"audio";
     preview_->clear();preview_->setPixmap(desktop_icon(DesktopGlyph::Files,QColor("#771719")).pixmap(48,48));
     show_page(0);show();
@@ -182,26 +170,91 @@ void LibraryDetails::select_file(const QString& source){
     if(!kind.isEmpty()&&analysis_command_)analysis_debounce_.start();
 }
 
-void LibraryDetails::show_page(int index){
+bool LibraryDetails::eventFilter(QObject* watched,QEvent* event){
+    if(watched==metrics_&&(event->type()==QEvent::Resize||event->type()==QEvent::FontChange)&&!refresh_queued_){
+        if(event->type()==QEvent::FontChange)paginated_kind_.clear();
+        refresh_queued_=true;
+        QTimer::singleShot(0,this,[this]{refresh_queued_=false;refresh_page();});
+    }
+    return QFrame::eventFilter(watched,event);
+}
+
+void LibraryDetails::show_page(int index,bool last){
     if(index<0||index>=page_keys_.size())return;
+    report_index_=0;paginated_kind_.clear();report_pages_.clear();
     page_number_->setProperty("index",index);
-    page_number_->setText(QString("%1 / %2").arg(index+1).arg(page_keys_.size()));
-    previous_->setEnabled(index>0);next_->setEnabled(index+1<page_keys_.size());
     page_title_->setText(title_for(page_keys_.at(index)));pages_->setCurrentIndex(index==0?0:1);
     refresh_page();
+    if(last&&!report_pages_.isEmpty()){report_index_=static_cast<int>(report_pages_.size())-1;refresh_page();}
     if(analysis_command_)analysis_debounce_.start();
 }
 
-void LibraryDetails::refresh_page(){
-    const auto key=page_keys_.value(page_number_->property("index").toInt());
-    if(key=="properties"||key.isEmpty())return;
-    const auto result=results_.value(key);
-    analysis_scope_->setText(key=="heatmaps"?"":result.status.isEmpty()?"Pending":result.status);
-    metrics_->setText(result.summary);metrics_->setVisible(!result.summary.isEmpty());
-    advanced_->setVisible(key=="heatmaps");report_->setVisible(!result.report.isEmpty());
+void LibraryDetails::turn_page(int direction){
+    const int category=page_number_->property("index").toInt();
+    const int next=report_index_+direction;
+    if(next>=0&&next<report_pages_.size()){report_index_=next;refresh_page();return;}
+    show_page(category+direction,direction<0);
 }
 
-void LibraryDetails::set_result(const QString& kind,Result result){results_.insert(kind,std::move(result));refresh_page();}
+void LibraryDetails::paginate(const QString& report){
+    report_pages_.clear();
+    const QFontMetrics font(metrics_->font());
+    const int width=qMax(1,metrics_->contentsRect().width()-4);
+    const int rows=qMax(1,(metrics_->contentsRect().height()-4)/qMax(1,font.lineSpacing()));
+    QTextOption options;options.setWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
+    QStringList current;
+    const auto append=[&](const QString& line){
+        current<<line;
+        if(current.size()>=rows){report_pages_<<current.join('\n');current.clear();}
+    };
+    for(const auto& paragraph:report.split('\n')){
+        if(paragraph.isEmpty()){append(QString());continue;}
+        QTextLayout layout(paragraph,metrics_->font());layout.setTextOption(options);layout.beginLayout();
+        for(;;){
+            auto line=layout.createLine();if(!line.isValid())break;
+            line.setLineWidth(width);
+            append(paragraph.mid(line.textStart(),line.textLength()));
+        }
+        layout.endLayout();
+    }
+    if(!current.isEmpty())report_pages_<<current.join('\n');
+    if(report_pages_.isEmpty())report_pages_<<QString();
+    report_index_=qBound(0,report_index_,static_cast<int>(report_pages_.size())-1);
+}
+
+void LibraryDetails::refresh_page(){
+    const int index=page_number_->property("index").toInt();
+    const auto key=page_keys_.value(index);
+    if(key.isEmpty())return;
+    if(key=="properties"){
+        report_pages_.clear();paginated_kind_.clear();report_index_=0;
+    }else{
+        const auto it=results_.constFind(key);
+        const bool has_result=it!=results_.cend();
+        const auto status=has_result?it->status:QString();
+        analysis_scope_->setText(status);analysis_scope_->setVisible(!status.isEmpty());
+        const bool has_report=has_result&&!it->report.isEmpty();
+        metrics_->setVisible(has_report);
+        if(has_report){
+            if(paginated_kind_!=key||paginated_size_!=metrics_->contentsRect().size()){
+                paginate(it->report);
+                paginated_kind_=key;paginated_size_=metrics_->contentsRect().size();
+            }
+            metrics_->setText(report_pages_.value(report_index_));
+        }else{metrics_->clear();report_pages_.clear();paginated_kind_.clear();report_index_=0;}
+    }
+    auto number=QString("%1 / %2").arg(index+1).arg(page_keys_.size());
+    if(report_pages_.size()>1)number+=QString("  |  %1 / %2").arg(report_index_+1).arg(report_pages_.size());
+    page_number_->setText(number);
+    previous_->setEnabled(index>0||report_index_>0);
+    next_->setEnabled(index+1<page_keys_.size()||report_index_+1<report_pages_.size());
+}
+
+void LibraryDetails::set_result(const QString& kind,Result result){
+    results_.insert(kind,std::move(result));
+    if(page_keys_.value(page_number_->property("index").toInt())==kind){paginated_kind_.clear();report_index_=0;}
+    refresh_page();
+}
 
 void LibraryDetails::schedule_analysis(){
     if(!isVisible()||selected_.isEmpty()||!analysis_command_||analysis_process_.state()!=QProcess::NotRunning||!analysis_kind_.isEmpty())return;
@@ -209,13 +262,13 @@ void LibraryDetails::schedule_analysis(){
     const auto current=page_keys_.value(page_number_->property("index").toInt());
     if(order.removeOne(current))order.prepend(current);
     for(const auto& kind:order){
-        if(kind=="properties"||kind=="heatmaps"||results_.contains(kind))continue;
+        if(kind=="properties"||results_.contains(kind))continue;
         const auto invocation=analysis_command_(selected_,kind);
-        if(invocation.size()<2){set_result(kind,{"","Analysis runtime unavailable",""});continue;}
+        if(invocation.size()<2){set_result(kind,{"","Analysis runtime unavailable"});continue;}
         analysis_source_=selected_;analysis_kind_=kind;analysis_generation_=generation_;
         analysis_size_=selected_size_;analysis_mtime_=selected_mtime_;
         analysis_output_.clear();analysis_error_.clear();analysis_overflow_=false;
-        set_result(kind,{"","Analyzing...",""});
+        set_result(kind,{"","Analyzing..."});
         analysis_process_.setProgram(invocation.first());analysis_process_.setArguments(invocation.mid(1));analysis_process_.start();return;
     }
 }
@@ -229,14 +282,14 @@ void LibraryDetails::finish_analysis(int code,QProcess::ExitStatus status){
     if(analysis_generation_==generation_&&analysis_source_==selected_){
         const QFileInfo current(selected_);
         if(!current.isFile()||current.size()!=analysis_size_||current.lastModified().toMSecsSinceEpoch()!=analysis_mtime_)
-            set_result(kind,{"","File changed during analysis",""});
+            set_result(kind,{"","File changed during analysis"});
         else if(code==0&&status==QProcess::NormalExit&&!analysis_overflow_){
             const auto doc=QJsonDocument::fromJson(analysis_output_);
             if(doc.isObject()&&doc.object().value("review_only").toBool())show_analysis(selected_,kind,doc.object());
-            else set_result(kind,{"","Invalid analysis evidence",""});
+            else set_result(kind,{"","Invalid analysis evidence"});
         }else{
             const auto error=QString::fromUtf8(analysis_error_).trimmed();
-            set_result(kind,{"",analysis_overflow_?"Analysis output exceeded limit":error.isEmpty()?"Analysis failed":error.left(240),""});
+            set_result(kind,{"",analysis_overflow_?"Analysis output exceeded limit":error.isEmpty()?"Analysis failed":error.left(240)});
         }
     }
     analysis_output_.clear();analysis_error_.clear();analysis_source_.clear();
@@ -281,25 +334,36 @@ QString LibraryDetails::media_kind(const QString& source){
 }
 void LibraryDetails::show_analysis(const QString& source,const QString& kind,const QJsonObject& result){
     if(selected_.isEmpty()||QFileInfo(source).canonicalFilePath()!=selected_||!page_keys_.contains(kind)||!result.value("review_only").toBool())return;
-    QStringList summary;
-    const auto add=[&](const QString& title,const QJsonValue& value){
-        if(value.isDouble()&&summary.size()<7)summary<<title+": "+QString::number(value.toDouble(),'g',6);
+    // Present every field returned by the native engine, including metadata,
+    // booleans and array elements. Keep exact JSON scalar representations.
+    QString report;
+    const auto label=[](QString key){
+        key.replace('_',' ');
+        if(!key.isEmpty())key[0]=key.at(0).toUpper();
+        return key;
     };
-    add("Width",result.value("width"));add("Height",result.value("height"));
-    const auto quality=result.value("quality").toObject();
-    add("Mean luminance",quality.value("mean_luma"));add("Edge energy",quality.value("edge_energy"));add("Clipped fraction",quality.value("clipped_fraction"));
-    add("Noise proxy",quality.value("flat_noise_proxy"));add("Laplacian energy",quality.value("laplacian_energy"));
-    const auto audio=result.value("audio").toObject();
-    add("RMS",audio.value("rms"));add("Peak",audio.value("peak"));add("Clipped fraction",audio.value("clipped_fraction"));
-    if(summary.isEmpty()){
-        for(auto it=result.begin();it!=result.end()&&summary.size()<6;++it){
-            if(it.value().isDouble()){auto key=it.key();key.replace('_',' ');add(key,it.value());}
+    std::function<void(const QString&,const QJsonValue&,int)> append;
+    append=[&](const QString& key,const QJsonValue& value,int depth){
+        report+=QString(qMin(depth,4)*2,QChar(' '))+key+":";
+        if(depth<8&&value.isObject()&&!value.toObject().isEmpty()){
+            report+='\n';const auto object=value.toObject();
+            for(auto it=object.begin();it!=object.end();++it)append(label(it.key()),it.value(),depth+1);
+        }else if(depth<8&&value.isArray()&&!value.toArray().isEmpty()){
+            report+='\n';const auto array=value.toArray();
+            for(qsizetype i=0;i<array.size();++i)append(QString("[%1]").arg(i+1),array.at(i),depth+1);
+        }else{
+            const auto encoded=QJsonDocument(QJsonArray{value}).toJson(QJsonDocument::Compact);
+            report+=' ';report+=QString::fromUtf8(encoded.mid(1,encoded.size()-2));report+='\n';
         }
-    }
-    set_result(kind,{summary.join('\n'),"",QString::fromUtf8(QJsonDocument(result).toJson(QJsonDocument::Compact))});
+    };
+    // Keep the primary dimensions first; preserve all other fields below.
+    for(const auto& key:{QString("width"),QString("height")})if(result.contains(key))append(label(key),result.value(key),0);
+    for(auto it=result.begin();it!=result.end();++it)if(it.key()!="width"&&it.key()!="height")append(label(it.key()),it.value(),0);
+    if(report.endsWith('\n'))report.chop(1);
+    set_result(kind,{std::move(report),QString()});
 }
 void LibraryDetails::show_analysis_error(const QString& source,const QString& error){
     if(selected_.isEmpty()||QFileInfo(source).canonicalFilePath()!=selected_)return;
     const auto key=page_keys_.value(page_number_->property("index").toInt());
-    if(key!="properties"&&!key.isEmpty())set_result(key,{"",error.left(240),""});
+    if(key!="properties"&&!key.isEmpty())set_result(key,{"",error.left(240)});
 }

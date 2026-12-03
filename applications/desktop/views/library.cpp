@@ -468,7 +468,6 @@ void Window::build_library(){
     layout->addWidget(library_view_,1);
     auto* detail_panel=library_view_->findChild<QFrame*>("libraryDetails");
     if(auto* detail=dynamic_cast<LibraryDetails*>(detail_panel)){
-        detail->set_analysis_action([this](const QString& source,const QString& kind){analyze_library_file(source,kind);});
         detail->set_analysis_command([this](const QString& source,const QString& kind){
             if(!LibraryView::within_root(library_->text(),source))return QStringList();
             return QStringList{QCoreApplication::applicationFilePath(),"--library-analysis",source,kind,bin_->text().trimmed()};
