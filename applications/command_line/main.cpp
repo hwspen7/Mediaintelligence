@@ -20,6 +20,7 @@
 #include "image_processing/image_sequence_ipc.hpp"
 #include "image_processing/image_sequence_analysis.hpp"
 #include "perceptual_quality/native_tiff_statistics.hpp"
+#include "professional_media/exr_blocks.hpp"
 #include <memory>
 #include <sstream>
 #include <iomanip>
@@ -166,6 +167,63 @@ int run(const std::vector<fs::path>& args) {
             std::cout<<"{\"disk_number\":"<<disk.disk_number<<",\"medium\":\""<<medium<<"\"}";
         }
         std::cout<<"]}\n";
+        return 0;
+    }
+    if(args.size()==6&&args[0]=="image-native-exr-jsonl-appcontainer"){
+        namespace exr=media::native_exr;
+        const auto layout=media::open_workspace_layout(args[1]);
+        const media::ArtifactExpectation expected{unsigned_value(args[3]),args[4].string()};
+        const auto before=media::fingerprint(args[5]);
+        std::vector<std::string> records;
+        std::size_t evidence_bytes=0;
+        const auto summary=exr::visit_in_worker(args[2],expected,layout.temporary,args[5],
+            [&](const exr::Block& block){
+                const auto& c=block.chunk;
+                std::vector<std::byte> samples(block.data.begin(),block.data.end());
+                std::ostringstream row;
+                row<<std::setprecision(17)
+                    <<"{\"schema\":1,\"kind\":\"channel_block\",\"part\":"<<c.part<<",\"chunk\":"<<c.index
+                    <<",\"part_chunks\":"<<c.part_chunks<<",\"storage\":"<<c.storage
+                    <<",\"level_x\":"<<c.level_x<<",\"level_y\":"<<c.level_y
+                    <<",\"x\":"<<c.x<<",\"y\":"<<c.y<<",\"width\":"<<c.width<<",\"height\":"<<c.height
+                    <<",\"channel\":"<<block.channel<<",\"channels\":"<<c.channels
+                    <<",\"sample_type\":"<<block.type<<",\"x_sampling\":"<<block.x_sampling
+                    <<",\"y_sampling\":"<<block.y_sampling<<",\"samples\":"<<block.samples<<",\"channel_name_hex\":\"";
+                constexpr char hex[]="0123456789abcdef";
+                for(char ch:block.name){
+                    const auto v=static_cast<unsigned char>(ch);row<<hex[v>>4]<<hex[v&15u];
+                }
+                row<<"\",\"native_sha256\":\""<<media::sha256_bytes(samples)<<"\",\"native_bytes\":"<<samples.size();
+                std::uint64_t finite=0,nonfinite=0;double minimum=0,maximum=0,mean=0,m2=0;
+                media::native_tiff::Page sample_type{};
+                sample_type.little_endian=true;
+                sample_type.bits=block.type==1?16u:32u;
+                sample_type.sample_format=block.type==0||block.type==exr::counts_type?1u:3u;
+                const auto stride=exr::bytes_per_sample(block.type);
+                for(std::size_t at=0;at<samples.size();at+=stride){
+                    const auto v=media::native_tiff::sample_value(std::span<const std::byte>(samples).subspan(at,stride),sample_type);
+                    if(!std::isfinite(v)){++nonfinite;continue;}
+                    if(!finite)minimum=maximum=v;
+                    else{minimum=std::min(minimum,v);maximum=std::max(maximum,v);}
+                    ++finite;const auto delta=v-mean;mean+=delta/static_cast<double>(finite);m2+=delta*(v-mean);
+                }
+                if(!std::isfinite(mean)||!std::isfinite(m2))throw std::runtime_error("EXR statistics overflow");
+                row<<",\"finite\":"<<finite<<",\"nonfinite\":"<<nonfinite;
+                if(finite)row<<",\"min\":"<<minimum<<",\"max\":"<<maximum<<",\"mean\":"<<mean
+                    <<",\"variance\":"<<std::max(0.,m2/static_cast<double>(finite));
+                else row<<",\"min\":null,\"max\":null,\"mean\":null,\"variance\":null";
+                row<<"}";
+                auto text=row.str();
+                if(text.size()>32u*1024u*1024u-evidence_bytes)
+                    throw std::runtime_error("EXR evidence output budget");
+                evidence_bytes+=text.size();records.push_back(std::move(text));
+            });
+        if(records.size()!=summary.records||!media::audit_unchanged(args[5],before))
+            throw std::runtime_error("EXR evidence incomplete or source changed");
+        for(const auto& record:records)std::cout<<record<<'\n';
+        std::cout<<"{\"schema\":1,\"kind\":\"footer\",\"complete\":true,\"review_only\":true,\"parts\":"<<summary.parts
+            <<",\"chunks\":"<<summary.chunks<<",\"records\":"<<summary.records<<",\"source_sha256\":\""
+            <<before.sha256<<"\",\"sample_domain\":\"native_openexr\",\"color_managed\":false}\n";
         return 0;
     }
     if(args.size()==6&&args[0]=="image-native-tiff-jsonl-appcontainer"){

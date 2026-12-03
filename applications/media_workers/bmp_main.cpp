@@ -7,8 +7,10 @@
 #else
 #include "image_decode.hpp"
 #include "image_sequence_dispatch.hpp"
+#include "professional_media/exr_blocks.hpp"
 #ifdef MEDIA_PROFESSIONAL_CODECS
 #include "raw_native_decode.hpp"
+#include "exr_native_decode.hpp"
 #endif
 #endif
 #include "execution_runtime/binary_protocol.hpp"
@@ -123,7 +125,8 @@ int main(int argc,char** argv){
         const bool typed_tiff=request_type==media::native_tiff::request_kind;
         const bool color_managed=request_type==media::color_managed_request_kind;
         const bool raw_image=request_type==media::raw_image_request_kind;
-        const bool streaming=image_sequence||typed_tiff;
+        const bool native_exr=request_type==media::native_exr::request_kind;
+        const bool streaming=image_sequence||typed_tiff||native_exr;
         if((streaming&&argc!=9)||(!streaming&&argc!=7))return 2;
         const auto request=media::open_frame(source,(streaming||color_managed||raw_image)?request_type:media::bmp_request_kind);
 #endif
@@ -161,7 +164,8 @@ int main(int argc,char** argv){
 #else
         try{
         if(streaming){
-            const auto response_type=typed_tiff?media::native_tiff::response_kind:media::sequence::response_kind;
+            const auto response_type=native_exr?media::native_exr::response_kind:
+                typed_tiff?media::native_tiff::response_kind:media::sequence::response_kind;
             const auto page=reinterpret_cast<HANDLE>(number(argv[7]));
             const auto ack=reinterpret_cast<HANDLE>(number(argv[8]));
             const auto publish=[&](std::size_t size){
@@ -172,7 +176,14 @@ int main(int argc,char** argv){
             };
             const auto payload=request.subspan(media::request_nonce_bytes);
             const auto output_payload=target.subspan(media::frame_header_bytes+media::request_nonce_bytes);
-            const auto bytes=typed_tiff?media_worker::decode_native_tiff_request(payload,output_payload,publish):
+            std::size_t bytes{};
+            if(native_exr){
+#ifdef MEDIA_PROFESSIONAL_CODECS
+                bytes=media_worker::exr::request(payload,output_payload,publish);
+#else
+                throw std::runtime_error("Professional EXR SDK not built");
+#endif
+            }else bytes=typed_tiff?media_worker::decode_native_tiff_request(payload,output_payload,publish):
                 media_worker::decode_sequence_request(payload,output_payload,publish);
             std::copy_n(request.begin(),media::request_nonce_bytes,target.begin()+media::frame_header_bytes);
             media::seal_frame(target,response_type,bytes+media::request_nonce_bytes);

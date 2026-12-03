@@ -5,6 +5,7 @@
 #include <bit>
 #include <functional>
 #include <string_view>
+#include <string>
 #include <vector>
 
 namespace media::native_exr {

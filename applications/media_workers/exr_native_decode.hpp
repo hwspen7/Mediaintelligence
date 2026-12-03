@@ -3,6 +3,7 @@
 #include <OpenEXR/openexr.h>
 #include <windows.h>
 #include <mutex>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -224,6 +225,8 @@ protocol::Summary decode(HANDLE handle,std::uint64_t length,Sink&& sink){
                 check(exr_get_tile_counts(context.handle,part,lx,ly,&nx,&ny),"Read EXR tile count");
                 check(exr_get_level_sizes(context.handle,part,lx,ly,&w,&h),"Read EXR level dimensions");
                 if(nx<=0||ny<=0||w<=0||h<=0||w>65536||h>65536||
+                    static_cast<std::uint64_t>(nx)!=(static_cast<std::uint64_t>(w)+tw-1)/tw||
+                    static_cast<std::uint64_t>(ny)!=(static_cast<std::uint64_t>(h)+th-1)/th||
                     static_cast<std::uint64_t>(nx)*ny>static_cast<unsigned>(declared)-actual)
                     throw std::runtime_error("EXR tile level coverage extent");
                 for(int ty=0;ty<ny;++ty)for(int tx=0;tx<nx;++tx){
