@@ -23,6 +23,7 @@
 #include "image_processing/image_sequence_analysis.hpp"
 #include "perceptual_quality/native_tiff_statistics.hpp"
 #include "professional_media/exr_blocks.hpp"
+#include "image_processing/exr_structured_review.hpp"
 #include "professional_media/raw_mosaic.hpp"
 #include <memory>
 #include <sstream>
@@ -592,6 +593,46 @@ int run(const std::vector<fs::path>& args) {
                 <<",\"pcm_peak\":"<<q.peak<<",\"pcm_clipped_fraction\":"<<q.clipped_fraction<<'}';
         };
         if(args[0]=="image-quality-appcontainer"){
+            if(media::is_exr_source(args[5])){
+                struct Visual {unsigned part,w,h;media::PixelQuality quality;};
+                std::vector<Visual> projections;
+                const auto report=media::observe_exr_structure(layout.root,args[5],args[2],expected,
+                    [&](unsigned part,media::RgbView view){
+                        projections.push_back({part,view.width,view.height,media::analyze_pixels(view)});
+                    },{},limits);
+                std::cout<<std::setprecision(17)<<"{\"schema\":1,\"review_only\":true,\"complete\":true,\"mutation_authorized\":false"
+                    <<",\"quality_scope\":\"all_exr_parts_levels_channels\",\"sample_domain\":\"native_exr_structured\""
+                    <<",\"source_sha256\":\""<<report.source_sha256<<"\",\"native_layout_sha256\":\""<<report.native_layout_sha256
+                    <<"\",\"color_managed\":false,\"chunks\":"<<report.summary.chunks<<",\"records\":"<<report.summary.records<<",\"parts\":[";
+                for(std::size_t i=0;i<report.parts.size();++i){
+                    if(i)std::cout<<',';
+                    const auto& p=report.parts[i];
+                    std::cout<<"{\"part\":"<<p.part<<",\"storage\":"<<p.storage<<",\"projected\":"<<(p.projected?"true":"false")<<",\"projection_reason\":";
+                    json_string(p.projection_reason);std::cout<<'}';
+                }
+                std::cout<<"],\"channels\":[";bool first=true;
+                for(const auto& [key,s]:report.channels){
+                    if(!first)std::cout<<',';
+                    first=false;
+                    std::cout<<"{\"part\":"<<key.part<<",\"level_x\":"<<key.level_x<<",\"level_y\":"<<key.level_y
+                        <<",\"channel\":"<<key.channel<<",\"name_hex\":\"";
+                    constexpr char hex[]="0123456789abcdef";
+                    for(char ch:s.name){const auto v=static_cast<unsigned char>(ch);std::cout<<hex[v>>4]<<hex[v&15u];}
+                    std::cout<<"\",\"sample_type\":"<<s.type<<",\"storage\":"<<s.storage<<",\"samples\":"<<s.samples
+                        <<",\"native_bytes\":"<<s.bytes<<",\"blocks\":"<<s.blocks<<",\"x_sampling\":"<<s.x_sampling<<",\"y_sampling\":"<<s.y_sampling
+                        <<",\"finite\":"<<s.finite<<",\"nan\":"<<s.nan<<",\"positive_infinity\":"<<s.positive_infinity
+                        <<",\"negative_infinity\":"<<s.negative_infinity<<",\"min\":"<<s.minimum<<",\"max\":"<<s.maximum
+                        <<",\"mean\":"<<s.mean<<",\"variance\":"<<s.variance()<<'}';
+                }
+                std::cout<<"],\"visual_projections\":[";
+                for(std::size_t i=0;i<projections.size();++i){
+                    if(i)std::cout<<',';
+                    const auto& p=projections[i];
+                    std::cout<<"{\"part\":"<<p.part<<",\"width\":"<<p.w<<",\"height\":"<<p.h<<",\"quality\":";
+                    print_quality(p.quality);std::cout<<'}';
+                }
+                std::cout<<"]}\n";return 0;
+            }
             media::PixelQuality quality;media::NaturalStatistics nss;media::QualityPyramid pyramid{};
             unsigned w{},h{};std::string domain,source_sha;
             const auto sequence=media::visit_review_frames(layout.root,args[5],args[2],expected,
