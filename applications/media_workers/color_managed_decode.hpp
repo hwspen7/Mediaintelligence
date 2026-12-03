@@ -150,7 +150,7 @@ inline media::DecodedDimensions convert_lcms(IWICImagingFactory* factory,IWICBit
 inline media::DecodedDimensions convert(IWICImagingFactory* factory,IWICBitmapFrameDecode* frame,
     unsigned w,unsigned h,bool jpeg,bool tiff,std::span<std::byte> output){
     const auto pixels=static_cast<std::uint64_t>(w)*h;
-    if(!w||!h||w>8192||h>8192||pixels>4ull*1024*1024||pixels*3>output.size())
+    if(!media::valid_analysis_geometry(w,h)||pixels*3>output.size())
         throw std::runtime_error("Color-managed raster budget exceeded");
     auto source=source_context(factory,frame);
 #ifdef MEDIA_PROFESSIONAL_CODECS
@@ -167,23 +167,34 @@ inline media::DecodedDimensions convert(IWICImagingFactory* factory,IWICBitmapFr
     check(factory->CreateColorTransformer(transform.GetAddressOf()),"Create ICC transform");
     check(transform->Initialize(frame,source.Get(),destination.Get(),GUID_WICPixelFormat64bppRGBA),
         "Initialize embedded color transform");
-    std::vector<std::uint16_t> rgba(static_cast<std::size_t>(pixels)*4);
-    check(transform->CopyPixels(nullptr,w*8,static_cast<UINT>(pixels*8),
-        reinterpret_cast<BYTE*>(rgba.data())),"Convert source to sRGB16 RGBA");
+    std::vector<std::uint16_t> rgba(static_cast<std::size_t>(w)*4);
     const auto orient=orientation(frame,jpeg,tiff);
     const auto size=media::color::oriented_geometry(w,h,orient);
     const auto encode=[](double linear){
         const auto v=linear<=.0031308?12.92*linear:1.055*std::pow(linear,1./2.4)-.055;
         return static_cast<std::byte>(static_cast<unsigned>(std::lround(std::clamp(v,0.,1.)*255)));
     };
-    for(unsigned y=0;y<size.height;++y)for(unsigned x=0;x<size.width;++x){
-        const auto xy=media::color::source_coordinate(x,y,w,h,orient);
-        const auto src=(static_cast<std::size_t>(xy[1])*w+xy[0])*4;
-        const auto dst=(static_cast<std::size_t>(y)*size.width+x)*3;
-        const double alpha=static_cast<double>(rgba[src+3])/65535.;
-        for(unsigned c=0;c<3;++c){
-            const double v=static_cast<double>(rgba[src+c])/65535.;
-            output[dst+c]=encode(media::color::srgb_linear(v)*alpha+1.-alpha);
+    for(unsigned y=0;y<h;++y){
+        const WICRect rect{0,static_cast<INT>(y),static_cast<INT>(w),1};
+        check(transform->CopyPixels(&rect,w*8,w*8,reinterpret_cast<BYTE*>(rgba.data())),
+            "Convert source row to sRGB16 RGBA");
+        for(unsigned x=0;x<w;++x){
+            const auto dest=[&]()->std::array<unsigned,2>{
+                switch(orient){
+                    case 1:return {x,y};case 2:return {w-1-x,y};
+                    case 3:return {w-1-x,h-1-y};case 4:return {x,h-1-y};
+                    case 5:return {y,x};case 6:return {h-1-y,x};
+                    case 7:return {h-1-y,w-1-x};case 8:return {y,w-1-x};
+                    default:throw std::runtime_error("Invalid ICC orientation");
+                }
+            }();
+            const auto src=static_cast<std::size_t>(x)*4;
+            const auto dst=(static_cast<std::size_t>(dest[1])*size.width+dest[0])*3;
+            const double alpha=static_cast<double>(rgba[src+3])/65535.;
+            for(unsigned k=0;k<3;++k){
+                const double v=static_cast<double>(rgba[src+k])/65535.;
+                output[dst+k]=encode(media::color::srgb_linear(v)*alpha+1.-alpha);
+            }
         }
     }
     return {size.width,size.height,static_cast<std::size_t>(pixels*3)};

@@ -6,6 +6,7 @@
 #include <webp/decode.h>
 #ifdef MEDIA_PROFESSIONAL_CODECS
 #include "professional_still_decode.hpp"
+#include "raw_native_decode.hpp"
 #endif
 
 namespace media_worker::large_still {
@@ -91,8 +92,9 @@ std::uint32_t decode(HANDLE handle,std::uint64_t length,unsigned codec,Sink&& si
         result={w,h,out.size()};
     }else{
 #ifdef MEDIA_PROFESSIONAL_CODECS
-        if(codec!=7&&codec!=8)throw std::runtime_error("Unknown professional still mode");
-        if(professional_still::is_heif(in))result=professional_still::heif_impl(in,prepare,codec==8);
+        if(codec==12)result=decode_raw_rgb_impl(in,prepare);
+        else if(codec!=7&&codec!=8)throw std::runtime_error("Unknown professional still mode");
+        else if(professional_still::is_heif(in))result=professional_still::heif_impl(in,prepare,codec==8);
         else if(professional_still::is_jxl(in))result=professional_still::jxl_impl(in,prepare,codec==8);
         else throw std::runtime_error("Not a professional still image");
 #else

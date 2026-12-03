@@ -2,6 +2,7 @@
 #include "video_stream.hpp"
 #include "image_processing/native_tiff.hpp"
 #include "image_processing/bmp_decode.hpp"
+#include "color_managed_decode.hpp"
 #include <wincodec.h>
 #include <wrl/client.h>
 #include <string_view>
@@ -18,7 +19,7 @@ struct Com {
 // The host sees full-resolution RGB8 rows, not an implicit thumbnail.
 // Original high-depth samples use the separate typed sample domain.
 template<class Read,class Sink>
-std::uint32_t decode(HANDLE handle,std::uint64_t length,Read&& read,Sink&& sink){
+std::uint32_t decode(HANDLE handle,std::uint64_t length,Read&& read,Sink&& sink,bool managed_mode=false){
     namespace typed=media::native_tiff;
     if(length<12||length>1024ull*1024*1024)throw std::runtime_error("Streaming image source extent");
     std::array<std::byte,12> header{};read(0,header);
@@ -30,7 +31,11 @@ std::uint32_t decode(HANDLE handle,std::uint64_t length,Read&& read,Sink&& sink)
         header[2]==std::byte{0xbc}&&header[3]==std::byte{1};
     const std::string_view sig(reinterpret_cast<const char*>(header.data()),6);
     const bool is_gif=sig=="GIF87a"||sig=="GIF89a";
-    if(!is_png&&!is_jpeg&&!is_jxr&&!is_gif)throw std::runtime_error("Unsupported streaming WIC still");
+    const bool is_tiff=(header[0]==std::byte{'I'}&&header[1]==std::byte{'I'}&&header[2]==std::byte{42}&&header[3]==std::byte{})||
+        (header[0]==std::byte{'M'}&&header[1]==std::byte{'M'}&&header[2]==std::byte{}&&header[3]==std::byte{42});
+    if(!is_png&&!is_jpeg&&!is_jxr&&!is_gif&&!(managed_mode&&is_tiff))
+        throw std::runtime_error("Unsupported streaming WIC still");
+    if(managed_mode&&!is_png&&!is_jpeg&&!is_tiff)throw std::runtime_error("Unsupported streaming ICC codec");
     if(is_png){
         std::uint64_t at=8;
         bool ended=false;
@@ -58,7 +63,7 @@ std::uint32_t decode(HANDLE handle,std::uint64_t length,Read&& read,Sink&& sink)
     check(CoCreateInstance(CLSID_WICImagingFactory,nullptr,CLSCTX_INPROC_SERVER,
         IID_PPV_ARGS(factory.GetAddressOf())),"Create streaming image factory");
     ComPtr<IWICBitmapDecoder> decoder;
-    const auto& clsid=is_png?CLSID_WICPngDecoder:is_jxr?CLSID_WICWmpDecoder:is_gif?CLSID_WICGifDecoder:CLSID_WICJpegDecoder;
+    const auto& clsid=is_png?CLSID_WICPngDecoder:is_jxr?CLSID_WICWmpDecoder:is_gif?CLSID_WICGifDecoder:is_tiff?CLSID_WICTiffDecoder:CLSID_WICJpegDecoder;
     check(CoCreateInstance(clsid,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(decoder.GetAddressOf())),
         "Create allowlisted streaming codec");
     check(decoder->Initialize(stream.Get(),WICDecodeMetadataCacheOnDemand),"Initialize streaming codec");
@@ -69,6 +74,21 @@ std::uint32_t decode(HANDLE handle,std::uint64_t length,Read&& read,Sink&& sink)
     UINT w=0,h=0;check(frame->GetSize(&w,&h),"Read image geometry");
     if(!media::valid_analysis_geometry(w,h))
         throw std::runtime_error("Streaming RGB pixel budget");
+    if(managed_mode){
+        std::vector<std::byte> rgb(static_cast<std::size_t>(w)*h*3);
+        const auto d=managed::convert(factory.Get(),frame.Get(),w,h,is_jpeg,is_tiff,rgb);
+        if(!media::valid_analysis_geometry(d.width,d.height)||d.bytes!=rgb.size())
+            throw std::runtime_error("Managed WIC output extent");
+        const auto stride=static_cast<std::size_t>(d.width)*3;
+        const auto rows=static_cast<unsigned>(typed::Limits{}.chunk_bytes/stride);
+        const typed::Page page{0,d.width,d.height,3,8,1,2,1,true,{},0};
+        for(unsigned y=0;y<d.height;){
+            const auto take=std::min(rows,d.height-y);
+            sink(page,typed::Region{0,y,d.width,take},std::span<const std::byte>(rgb).subspan(static_cast<std::size_t>(y)*stride,take*stride));
+            y+=take;
+        }
+        return 1;
+    }
     ComPtr<IWICFormatConverter> converter;
     check(factory->CreateFormatConverter(converter.GetAddressOf()),"Create streaming RGB converter");
     check(converter->Initialize(frame.Get(),GUID_WICPixelFormat24bppRGB,WICBitmapDitherTypeNone,

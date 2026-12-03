@@ -63,20 +63,23 @@ void visit_image_pixels(const std::filesystem::path& workspace,
 #ifdef _WIN32
     const auto route=image_route(format->extension,professional_raw_available);
     const bool professional_still=route.still==ImageRoute::scanlines&&route.typed_codec==7;
-    if((!color_managed||professional_still)&&limits.isolation==WorkerIsolation::app_container&&
+    const auto ext=format->extension;
+    const bool managed_wic=color_managed&&(ext==u8".png"||ext==u8".jpg"||ext==u8".jpeg"||ext==u8".tif"||ext==u8".tiff");
+    const bool raw_projection=route.typed_codec==12;
+    if((!color_managed||professional_still||managed_wic)&&limits.isolation==WorkerIsolation::app_container&&
         (route.still==ImageRoute::typed||route.still==ImageRoute::scanlines)){
         // The caller's process-memory ceiling is not silently increased.
         // Bound concurrent high-memory worker reservations across callers.
         static ResourceBudget worker_budget(large_still_worker_memory);
         auto worker_lease=worker_budget.acquire_now(limits.memory_bytes);
-        const auto codec=color_managed?8u:route.typed_codec;
+        const auto codec=managed_wic?11u:color_managed?8u:route.typed_codec;
         if(worker.empty()||artifact.sha256.empty())throw std::invalid_argument("Trusted decoder worker required");
         const auto source_evidence=fingerprint(source,stop);
         if(source_evidence.identity!=before)throw std::runtime_error("Image changed before streaming");
         ResourceBudget::Lease lease;
         DecodedImage streamed;
         std::uint64_t covered=0;
-        std::string_view domain=color_managed?"icc_managed_srgb8_white":"native_rgb8";
+        std::string_view domain=color_managed?"icc_managed_srgb8_white":raw_projection?"raw_demosaiced_review_rgb8":"native_rgb8";
         const auto pages=native_tiff::visit_in_worker(worker,artifact,layout.temporary,source,
             [&](const native_tiff::BlockView& block){
                 const auto& p=block.page;const auto& r=block.region;
@@ -87,12 +90,12 @@ void visit_image_pixels(const std::filesystem::path& workspace,
                     const auto bytes=static_cast<std::size_t>(w)*h*3;
                     lease=image_buffers().acquire_now(bytes+16u*1024u*1024u);
                     streamed.dimensions={w,h,bytes};streamed.rgb.resize(bytes);
-                    if(route.still==ImageRoute::typed)
+                    if(route.still==ImageRoute::typed&&!managed_wic)
                         domain=p.sample_format==3?"floating_linear_review_rgb8":"integer_sample_space_rgb8";
                 }
                 if(streamed.dimensions.width!=w||streamed.dimensions.height!=h)
                     throw std::runtime_error("Streamed RGB geometry changed");
-                if(route.still==ImageRoute::scanlines){
+                if(route.still==ImageRoute::scanlines||managed_wic){
                     if(p.channels!=3||p.bits!=8||p.sample_format!=1||p.photometric!=2||p.orientation!=1||
                         p.extra_count||r.x||r.width!=p.width||r.y*p.width!=covered)
                         throw std::runtime_error("Unexpected scanline sample layout");
