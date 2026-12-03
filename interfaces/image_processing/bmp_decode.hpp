@@ -21,5 +21,5 @@ struct DecodedImage{
 [[nodiscard]] DecodedImage decode_bmp_in_worker(const std::filesystem::path& executable,
     const ArtifactExpectation& expected,const std::filesystem::path& workspace,
     std::span<const std::byte> input,std::size_t output_limit=bmp_ipc_limit,
-    WorkerLimits limits={},std::stop_token stop={});
+    WorkerLimits limits={},std::stop_token stop={},bool color_managed=false);
 }
