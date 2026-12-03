@@ -151,7 +151,8 @@ void Window::open_advanced_analysis(int medium){
         QJsonParseError error{};auto doc=QJsonDocument::fromJson(display,&error);
         if(error.error==QJsonParseError::NoError&&doc.isObject()&&doc.object().value("segments").isArray()&&
             QStringList{"edits","variable","crossrate","audiovideo"}.contains(key)){
-            const auto data=doc.object(),segments=data.value("segments").toArray();
+            const auto data=doc.object();
+            const auto segments=data.value("segments").toArray();
             auto* timeline=new QTreeWidget;
             timeline->setObjectName("videoEditTimeline");
             timeline->setHeaderLabels({"Source time","Target time","Speed","Similarity"});
