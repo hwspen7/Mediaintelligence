@@ -34,3 +34,5 @@ The static audio backend converts decoded samples to interleaved float64 at the 
 ## Extended SDR video route
 
 The existing native H.264/HEVC/AV1/VP9 path remains unchanged. Extended builds add a software route for non-ISO/EBML containers and native readers that report an unsupported codec. It emits the same authenticated sample and page structures, using actual presentation timestamps and full-pixel SDR quality analysis. It explicitly rejects high-depth, unqualified color metadata and unsupported crop rather than pretending to preserve HDR. An independently constructed uncompressed AVI fixture exercises exact RGB values, content-relative time, page boundaries and all-frame quality. The AVI bytes were independently checked with FFmpeg before adding the C++ fixture. This route is not yet qualified on Windows and does not replace the native HDR path.
+
+The standalone desktop UI target also consumes the shared registry header, with no dependency on the native core target. The extended workflow includes video-only changes in its trigger and requires the new AVI oracle.
