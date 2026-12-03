@@ -4,6 +4,8 @@
 #include "execution_runtime/resource_budget.hpp"
 #include "storage_engine/image_format_registry.hpp"
 #include "image_processing/native_tiff_ipc.hpp"
+#include "image_processing/image_route.hpp"
+#include "image_processing/typed_rgb_projection.hpp"
 #include <cstring>
 #include <algorithm>
 #include <cmath>
@@ -49,7 +51,7 @@ void visit_image_pixels(const std::filesystem::path& workspace,
     if(stop.stop_requested())throw Cancelled{};
     const auto* format=image_format_for_path(source);
 #ifdef _WIN32
-    if(!format||!format->native_rgb8_single_frame)
+    if(!format||image_route(format->extension,professional_raw_available).still==ImageRoute::unavailable)
 #else
     if(!format||format->extension!=u8".bmp")
 #endif
@@ -58,57 +60,51 @@ void visit_image_pixels(const std::filesystem::path& workspace,
     FileReader reader(source);
     const auto before=reader.identity();
 #ifdef _WIN32
-    // Full-resolution, handle-based common still decoding. Keep the legacy
-    // restricted-token API and explicit ICC mode unchanged.
+    const auto route=image_route(format->extension,professional_raw_available);
     if(!color_managed&&limits.isolation==WorkerIsolation::app_container&&
-        (format->extension==u8".jpg"||format->extension==u8".jpeg"||format->extension==u8".png"||
-            format->extension==u8".jxr"||format->extension==u8".psd")){
+        (route.still==ImageRoute::typed||route.still==ImageRoute::scanlines)){
         if(worker.empty()||artifact.sha256.empty())throw std::invalid_argument("Trusted decoder worker required");
-        const bool psd=format->extension==u8".psd";
         const auto source_evidence=fingerprint(source,stop);
         if(source_evidence.identity!=before)throw std::runtime_error("Image changed before streaming");
         ResourceBudget::Lease lease;
         DecodedImage streamed;
-        std::uint32_t rows=0;
+        std::uint64_t covered=0;
+        std::string_view domain="native_rgb8";
         const auto pages=native_tiff::visit_in_worker(worker,artifact,layout.temporary,source,
             [&](const native_tiff::BlockView& block){
                 const auto& p=block.page;const auto& r=block.region;
-                const auto bytes=static_cast<std::uint64_t>(p.width)*p.height*3;
-                const bool valid_samples=psd?
-                    ((p.channels==3&&p.photometric==2)||(p.channels==1&&p.photometric==1))&&
-                        (p.bits==8||p.bits==16)&&p.sample_format==1:
-                    p.channels==3&&p.bits==8&&p.sample_format==1&&p.photometric==2;
-                if(p.index||!valid_samples||p.orientation!=1||p.extra_count||r.x||r.y!=rows||r.width!=p.width||
-                    !valid_analysis_geometry(p.width,p.height)||bytes>rgb_analysis_bytes)
-                    throw std::runtime_error("Invalid streamed RGB geometry");
-                if(!rows){
-                    lease=image_buffers().acquire_now(static_cast<std::size_t>(bytes)+16u*1024u*1024u);
-                    streamed.dimensions={p.width,p.height,static_cast<std::size_t>(bytes)};
-                    streamed.rgb.resize(static_cast<std::size_t>(bytes));
+                const auto [w,h]=projected_dimensions(p);
+                if(p.index||!valid_analysis_geometry(w,h))
+                    throw std::runtime_error("Single image projection requires one complete bounded page");
+                if(!covered){
+                    const auto bytes=static_cast<std::size_t>(w)*h*3;
+                    lease=image_buffers().acquire_now(bytes+16u*1024u*1024u);
+                    streamed.dimensions={w,h,bytes};streamed.rgb.resize(bytes);
+                    if(route.still==ImageRoute::typed)
+                        domain=p.sample_format==3?"floating_linear_review_rgb8":"integer_sample_space_rgb8";
                 }
-                if(streamed.dimensions.width!=p.width||streamed.dimensions.height!=p.height)
+                if(streamed.dimensions.width!=w||streamed.dimensions.height!=h)
                     throw std::runtime_error("Streamed RGB geometry changed");
-                auto* dst=streamed.rgb.data()+static_cast<std::size_t>(rows)*p.width*3;
-                if(!psd)std::memcpy(dst,block.samples.data(),block.samples.size());
-                else{
-                    const auto n=static_cast<std::size_t>(r.width)*r.height;
-                    for(std::size_t i=0;i<n;++i)for(unsigned channel=0;channel<3;++channel){
-                        const auto offset=(i*p.channels+(p.channels==1?0u:channel))*(p.bits/8);
-                        const auto sample=native_tiff::integer(block.samples,offset,p.bits/8,p.little_endian);
-                        dst[i*3+channel]=static_cast<std::byte>(p.bits==8?sample:(sample+128)/257);
-                    }
-                }
-                rows+=r.height;
-            },limits,stop,psd?6u:5u);
-        if(pages!=1||!rows||rows!=streamed.dimensions.height||
+                if(route.still==ImageRoute::scanlines){
+                    if(p.channels!=3||p.bits!=8||p.sample_format!=1||p.photometric!=2||p.orientation!=1||
+                        p.extra_count||r.x||r.width!=p.width||r.y*p.width!=covered)
+                        throw std::runtime_error("Unexpected scanline sample layout");
+                    std::memcpy(streamed.rgb.data()+static_cast<std::size_t>(covered)*3,
+                        block.samples.data(),block.samples.size());
+                }else project_typed_block(block,streamed.rgb);
+                covered+=static_cast<std::uint64_t>(r.width)*r.height;
+            },limits,stop,route.typed_codec);
+        if(pages!=1||!covered||covered!=static_cast<std::uint64_t>(streamed.dimensions.width)*streamed.dimensions.height||
             reader.identity()!=before||!audit_unchanged(source,source_evidence,stop))
             throw std::runtime_error("Incomplete or changed streamed RGB source");
         const auto pixel_digest=sha256_bytes(streamed.rgb);
-        visitor({streamed.dimensions.width,streamed.dimensions.height,streamed.rgb},source_evidence.sha256,pixel_digest);
+        visitor({streamed.dimensions.width,streamed.dimensions.height,streamed.rgb,domain},source_evidence.sha256,pixel_digest);
         if(stop.stop_requested())throw Cancelled{};
         if(reader.identity()!=before)throw std::runtime_error("Image changed during feature extraction");
         return;
     }
+    if(route.still==ImageRoute::sequence||route.still==ImageRoute::exr)
+        throw std::runtime_error("Image requires a complete sequence or EXR channel observation");
 #endif
     if(!before.size||before.size>bmp_ipc_limit)
         throw std::invalid_argument("Image source exceeds bounded decode policy");

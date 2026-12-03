@@ -8,6 +8,7 @@
 #include "model_inference/onnx_inference.hpp"
 #include "model_inference/sequence_semantics.hpp"
 #include "storage_engine/image_format_registry.hpp"
+#include "image_processing/image_route.hpp"
 #include "system_security/path_policy.hpp"
 #include "system_security/private_workspace.hpp"
 #include "similarity_search/review_grouping.hpp"
@@ -567,11 +568,7 @@ int wmain(int argc,wchar_t** argv){
         const auto sequence_limit=std::min<std::size_t>(8192,64u*1024u*1024u/(model_key.dimensions*sizeof(float)));
         const auto can_sequence=[](const fs::path& path){
             const auto* f=media::image_format_for_path(path);
-            if(!f)return false;
-            const auto ext=f->extension;
-            return ext==u8".gif"||ext==u8".png"||ext==u8".apng"||ext==u8".webp"||
-                ext==u8".tif"||ext==u8".tiff"||ext==u8".jxl"||ext==u8".heic"||
-                ext==u8".heif"||ext==u8".avif"||ext==u8".heics"||ext==u8".heifs"||ext==u8".avifs";
+            return f&&media::image_route(f->extension,media::professional_raw_available).sequence_capable;
         };
         for(auto& item:items){
             require_identity(item);

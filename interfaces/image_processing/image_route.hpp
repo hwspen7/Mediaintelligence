@@ -1,0 +1,40 @@
+#pragma once
+#include "storage_engine/image_format_registry.hpp"
+#include <cstdint>
+
+namespace media {
+enum class ImageRoute { unavailable, legacy, scanlines, typed, sequence, exr };
+struct ImageRoutePlan {
+    ImageRoute still{};
+    std::uint32_t typed_codec{};
+    bool sequence_capable{};
+};
+constexpr ImageRoutePlan image_route(std::u8string_view ext,bool professional) noexcept{
+    if(ext==u8".jpg"||ext==u8".jpeg"||ext==u8".jxr")return {ImageRoute::scanlines,5,false};
+    if(ext==u8".png")return {ImageRoute::scanlines,5,true};
+    if(ext==u8".psd")return {ImageRoute::typed,6,false};
+    if(ext==u8".pfm")return {ImageRoute::typed,3,false};
+    if(ext==u8".hdr")return {ImageRoute::typed,4,false};
+    if(ext==u8".tif"||ext==u8".tiff")return {ImageRoute::typed,professional?1u:0u,true};
+    if(ext==u8".apng")return {ImageRoute::sequence,0,true};
+    if(ext==u8".gif"||ext==u8".webp")return {ImageRoute::legacy,0,true};
+    if(ext==u8".heics"||ext==u8".heifs"||ext==u8".avifs")
+        return {professional?ImageRoute::sequence:ImageRoute::unavailable,0,professional};
+    if(ext==u8".heic"||ext==u8".heif"||ext==u8".avif"||ext==u8".jxl")
+        return {professional?ImageRoute::legacy:ImageRoute::unavailable,0,professional};
+    if(ext==u8".exr")return {professional?ImageRoute::exr:ImageRoute::unavailable,0,false};
+    if(professional_raw_extension(ext))return {professional?ImageRoute::legacy:ImageRoute::unavailable,0,false};
+    if(ext==u8".bmp"||ext==u8".svg")return {ImageRoute::legacy,0,false};
+    return {};
+}
+constexpr std::string_view route_name(ImageRoute r) noexcept{
+    switch(r){
+    case ImageRoute::legacy:return "still_rgb";
+    case ImageRoute::scanlines:return "scanline_rgb";
+    case ImageRoute::typed:return "typed_samples";
+    case ImageRoute::sequence:return "sequence";
+    case ImageRoute::exr:return "exr_channels";
+    default:return "unavailable";
+    }
+}
+}

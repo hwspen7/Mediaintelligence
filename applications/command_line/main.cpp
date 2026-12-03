@@ -4,6 +4,7 @@
 #include "file_transactions/rename_plan.hpp"
 #include "similarity_search/workspace_index.hpp"
 #include "image_processing/image_intelligence.hpp"
+#include "image_processing/image_route.hpp"
 #include "video_processing/video_intelligence.hpp"
 #include "video_processing/video_review.hpp"
 #include "video_processing/long_video_review.hpp"
@@ -99,7 +100,8 @@ int run(const std::vector<fs::path>& args) {
             sequence=sequence||value==u8".jxl"||value==u8".heic"||value==u8".heif"||value==u8".avif"||
                 value==u8".heics"||value==u8".heifs"||value==u8".avifs";
 #endif
-            std::cout<<",\"sequence_backend_implemented\":"<<(sequence?"true":"false");
+            const auto route=media::image_route(value,media::professional_raw_available);
+            std::cout<<",\"normal_route\":\""<<media::route_name(route.still)<<"\",\"sequence_backend_implemented\":"<<(sequence?"true":"false");
 #else
             std::cout<<",\"sequence_backend_implemented\":false";
 #endif
@@ -452,11 +454,11 @@ int run(const std::vector<fs::path>& args) {
         const media::ArtifactExpectation expected{unsigned_value(args[3]),args[4].string()};
         const media::WorkerLimits limits{256*1024*1024,120000,media::WorkerIsolation::app_container};
         const auto before=media::fingerprint(args[5]);
-        std::vector<std::byte> rgb;unsigned w{},h{};
+        std::vector<std::byte> rgb;unsigned w{},h{};std::string domain;
         media::visit_image_pixels(layout.root,args[5],args[2],expected,
             [&](media::RgbView image,const std::string& sha,const std::string&){
                 if(sha!=before.sha256||!rgb.empty())throw std::runtime_error("RGB source identity or multiple callbacks");
-                w=image.width;h=image.height;
+                w=image.width;h=image.height;domain=image.sample_domain;
                 const auto pixels=static_cast<std::uint64_t>(w)*h;
                 if(!media::valid_analysis_geometry(w,h)||image.pixels.size()!=pixels*3)
                     throw std::runtime_error("RGB export geometry budget");
@@ -469,7 +471,7 @@ int run(const std::vector<fs::path>& args) {
 #endif
         std::cout<<"{\"schema\":1,\"width\":"<<w<<",\"height\":"<<h<<",\"bytes\":"<<rgb.size()<<",\"source_sha256\":";
         json_string(before.sha256);
-        std::cout<<",\"encoding\":\""<<(managed?"icc_managed_srgb8_white":"native_rgb8")<<"\",\"review_only\":true}\n";
+        std::cout<<",\"encoding\":\""<<(managed?"icc_managed_srgb8_white":domain)<<"\",\"review_only\":true}\n";
         std::cout.write(reinterpret_cast<const char*>(rgb.data()),static_cast<std::streamsize>(rgb.size()));
         std::cout.flush();
         if(!std::cout)throw std::runtime_error("RGB output incomplete");
@@ -589,14 +591,14 @@ int run(const std::vector<fs::path>& args) {
                 <<",\"pcm_peak\":"<<q.peak<<",\"pcm_clipped_fraction\":"<<q.clipped_fraction<<'}';
         };
         if(args[0]=="image-quality-appcontainer"){
-            media::PixelQuality quality;media::NaturalStatistics nss;media::QualityPyramid pyramid{};unsigned w{},h{};
+            media::PixelQuality quality;media::NaturalStatistics nss;media::QualityPyramid pyramid{};unsigned w{},h{};std::string domain;
             media::visit_image_pixels(layout.root,args[5],args[2],expected,
                 [&](media::RgbView image,const std::string&,const std::string&){
-                    w=image.width;h=image.height;quality=media::analyze_pixels(image);
+                    w=image.width;h=image.height;domain=image.sample_domain;quality=media::analyze_pixels(image);
                     pyramid=media::analyze_image_pyramid(image);
                     nss=media::natural_statistics(media::describe_detail(image));
                 },{},limits);
-            std::cout<<"{\"review_only\":true,\"width\":"<<w<<",\"height\":"<<h<<",\"quality\":";
+            std::cout<<"{\"review_only\":true,\"width\":"<<w<<",\"height\":"<<h<<",\"sample_domain\":";json_string(domain);std::cout<<",\"quality\":";
             print_quality(quality);std::cout<<",\"natural_statistics\":";print_nss(nss);
             std::cout<<",\"quality_pyramid\":";print_pyramid(pyramid,w,h,1.);std::cout<<"}\n";return 0;
         }

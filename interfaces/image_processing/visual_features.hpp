@@ -4,12 +4,14 @@
 #include <stop_token>
 #include <span>
 #include <cstdint>
+#include <string_view>
 namespace media {
 inline constexpr unsigned visual_grid_side=8;
 inline constexpr unsigned visual_dimensions=visual_grid_side*visual_grid_side*3;
 struct RgbView {
     unsigned width{},height{};
     std::span<const std::byte> pixels;
+    std::string_view sample_domain{"native_rgb8"};
 };
 struct VisualGrid {
     unsigned width{},height{};
