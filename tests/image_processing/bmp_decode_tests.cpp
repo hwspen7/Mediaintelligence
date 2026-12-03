@@ -1,4 +1,5 @@
 #include "image_processing/bmp_decode.hpp"
+#include "image_processing/raw_signature.hpp"
 #include "system_security/private_workspace.hpp"
 #include <chrono>
 #include <array>
@@ -26,6 +27,39 @@ std::vector<std::byte> fixture(){
     // Bottom row: blue, white. Top row: red, green.
     put(b,54,255,1);put(b,57,0xffffff,3);put(b,64,255,1);put(b,66,255,1);
     return b;
+}
+// Independent, uncompressed 16-bit CFA DNG fixture. No embedded preview.
+// All metadata and sensor samples are written directly, not by LibRaw.
+std::vector<std::byte> dng_fixture(unsigned sample){
+    constexpr unsigned width=128,height=96;
+    struct Tag{unsigned id,type,count,value;};
+    constexpr unsigned tag_count=25;
+    constexpr unsigned first_data=8+2+12*tag_count+4;
+    constexpr unsigned make=first_data,model=make+20,matrix=model+20,neutral=matrix+72,pixels=neutral+24;
+    const std::array<Tag,tag_count> tags{{
+        {254,4,1,0},{256,4,1,width},{257,4,1,height},{258,3,1,16},{259,3,1,1},
+        {262,3,1,32803},{271,2,18,make},{272,2,15,model},{273,4,1,pixels},
+        {277,3,1,1},{278,4,1,height},{279,4,1,width*height*2},{284,3,1,1},
+        {33421,3,2,0x00020002},{33422,1,4,0x02010100},
+        {50706,1,4,0x00000401},{50707,1,4,0x00000101},
+        {50708,2,15,model},{50710,1,3,0x00020100},{50711,3,1,1},{50714,3,1,0},{50717,4,1,4095},
+        {50721,10,9,matrix},{50728,5,3,neutral},{50778,3,1,21}
+    }};
+    std::vector<std::byte> result(pixels+width*height*2);
+    put(result,0,0x4949,2);put(result,2,42,2);put(result,4,8,4);put(result,8,tag_count,2);
+    for(std::size_t i=0;i<tags.size();++i){
+        const auto offset=10+12*i;const auto& tag=tags[i];
+        put(result,offset,tag.id,2);put(result,offset+2,tag.type,2);
+        put(result,offset+4,tag.count,4);put(result,offset+8,tag.value,4);
+    }
+    const auto copy=[&](std::size_t offset,std::string_view text){
+        for(std::size_t i=0;i<text.size();++i)result[offset+i]=static_cast<std::byte>(text[i]);
+    };
+    copy(make,"MediaIntelligence");copy(model,"Reference DNG1");
+    for(unsigned i=0;i<9;++i){put(result,matrix+8*i,i%4==0?1u:0u,4);put(result,matrix+8*i+4,1,4);}
+    for(unsigned i=0;i<3;++i){put(result,neutral+8*i,1,4);put(result,neutral+8*i+4,1,4);}
+    for(unsigned i=0;i<width*height;++i)put(result,pixels+2*i,sample,2);
+    return result;
 }
 #ifdef _WIN32
 std::vector<std::byte> from_hex(std::string_view value){
@@ -56,6 +90,16 @@ int main(){
 #endif
     try{
         const auto b=fixture();
+        const auto dng_dark=dng_fixture(512),dng_bright=dng_fixture(3072);
+        require(media::is_raw_candidate(dng_dark)&&!media::is_raw_candidate(b),"RAW signature dispatch");
+        // An ordinary reduced preview IFD followed by a CFA SubIFD.
+        std::vector<std::byte> nested(44);
+        put(nested,0,0x4949,2);put(nested,2,42,2);put(nested,4,8,4);put(nested,8,1,2);
+        put(nested,10,330,2);put(nested,12,4,2);put(nested,14,1,4);put(nested,18,26,4);
+        put(nested,26,1,2);put(nested,28,262,2);put(nested,30,3,2);put(nested,32,1,4);put(nested,36,32803,2);
+        require(media::is_raw_candidate(nested),"RAW SubIFD before preview");
+        rejects([&]{static_cast<void>(media::is_raw_candidate(std::span(nested).first(39)));});
+        auto cycle=nested;put(cycle,18,8,4);require(!media::is_raw_candidate(cycle),"TIFF cyclic directory termination");
         std::vector<std::byte> pixels(12);
         const auto dims=media::decode_bmp_rgb(b,pixels);
         const std::vector<std::byte> expected{std::byte{255},std::byte{0},std::byte{0},
@@ -130,6 +174,25 @@ int main(){
             rejects([&]{static_cast<void>(media::decode_bmp_in_worker(exe,artifact,workspace.path,*encoded,47));});
         }
 #ifdef MEDIA_EXTENDED_CODECS
+        constexpr std::size_t raw_rgb_bytes=128*96*3;
+        const media::WorkerLimits raw_limits{256*1024*1024,30000,media::WorkerIsolation::app_container};
+        const auto dark=media::decode_bmp_in_worker(exe,artifact,workspace.path,dng_dark,raw_rgb_bytes,raw_limits);
+        const auto bright=media::decode_bmp_in_worker(exe,artifact,workspace.path,dng_bright,raw_rgb_bytes,raw_limits);
+        require(dark.dimensions.width==128&&dark.dimensions.height==96&&bright.dimensions.width==128&&
+            bright.dimensions.height==96&&dark.rgb.size()==raw_rgb_bytes&&bright.rgb.size()==raw_rgb_bytes,
+            "DNG full sensor geometry");
+        const auto center_mean=[](const media::DecodedImage& image){
+            std::uint64_t sum=0;
+            for(unsigned y=16;y<80;++y)for(unsigned x=16;x<112;++x)
+                for(unsigned channel=0;channel<3;++channel)
+                    sum+=std::to_integer<unsigned>(image.rgb[(y*128+x)*3+channel]);
+            return static_cast<double>(sum)/(64*96*3);
+        };
+        require(center_mean(dark)>0&&center_mean(bright)>center_mean(dark)+20,"Independent RAW exposure ordering");
+        require(media::decode_bmp_in_worker(exe,artifact,workspace.path,dng_dark,raw_rgb_bytes,raw_limits).rgb==dark.rgb,
+            "Deterministic RAW rendering");
+        rejects([&]{static_cast<void>(media::decode_bmp_in_worker(exe,artifact,workspace.path,dng_dark,raw_rgb_bytes-1,raw_limits));});
+        rejects([&]{static_cast<void>(media::decode_bmp_in_worker(exe,artifact,workspace.path,std::span(dng_dark).first(1024),raw_rgb_bytes,raw_limits));});
         auto ppm=from_hex("50360a3420340a3235350a");
         for(unsigned pixel=0;pixel<16;++pixel){
             ppm.push_back(std::byte{40});ppm.push_back(std::byte{120});ppm.push_back(std::byte{200});
@@ -145,6 +208,8 @@ int main(){
             for(std::size_t k=0;k<extended.rgb.size();++k)
                 require(std::to_integer<unsigned>(extended.rgb[k])==oracle[k%3],"Extended lossless pixel oracle");
         }
+#else
+        rejects([&]{static_cast<void>(media::decode_bmp_in_worker(exe,artifact,workspace.path,dng_dark,128*96*3));});
 #endif
         const auto abnormal=std::filesystem::path(argv[2]);
         const auto abnormal_fp=media::fingerprint(abnormal);

@@ -302,7 +302,7 @@ int run(const std::vector<fs::path>& args) {
                     pyramid=media::analyze_image_pyramid(image);
                     nss=media::natural_statistics(media::describe_detail(image));
                 },{},limits);
-            std::cout<<"{\"review_only\":true,\"width\":"<<w<<",\"height\":"<<h<<",\"quality\":";
+            std::cout<<"{\"review_only\":true,\"pixel_domain\":\"rendered_rgb8\",\"width\":"<<w<<",\"height\":"<<h<<",\"quality\":";
             print_quality(quality);std::cout<<",\"natural_statistics\":";print_nss(nss);
             std::cout<<",\"quality_pyramid\":";print_pyramid(pyramid,w,h,1.);std::cout<<"}\n";return 0;
         }
