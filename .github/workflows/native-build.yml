@@ -38,6 +38,22 @@ jobs:
             --manifest datasets/reference_corpora/raw-media.json `
             --output "$env:RUNNER_TEMP/public-raw-provenance.json"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Qualify isolated image sequences
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          python validation/image_precision/verify_native_image_sequences.py `
+            --cli build/native/Release/media_cli.exe `
+            --worker build/native/Release/media_bmp_worker.exe `
+            --output "$env:RUNNER_TEMP/native-image-sequences.json"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Retain image sequence evidence
+        if: runner.os == 'Windows' && always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: native-image-sequences
+          path: ${{ runner.temp }}/native-image-sequences.json
+          if-no-files-found: warn
       - name: Retain public codec evidence
         if: runner.os == 'Windows' && always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
