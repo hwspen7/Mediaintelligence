@@ -1,5 +1,6 @@
 #include "image_processing/bmp_decode.hpp"
 #include "image_processing/raw_signature.hpp"
+#include "image_processing/image_precision.hpp"
 #include "system_security/private_workspace.hpp"
 #include <chrono>
 #include <array>
@@ -30,8 +31,7 @@ std::vector<std::byte> fixture(){
 }
 // Independent, uncompressed 16-bit CFA DNG fixture. No embedded preview.
 // All metadata and sensor samples are written directly, not by LibRaw.
-std::vector<std::byte> dng_fixture(unsigned sample){
-    constexpr unsigned width=128,height=96;
+std::vector<std::byte> dng_fixture(unsigned sample,unsigned width=128,unsigned height=96){
     struct Tag{unsigned id,type,count,value;};
     constexpr unsigned tag_count=25;
     constexpr unsigned first_data=8+2+12*tag_count+4;
@@ -89,6 +89,24 @@ int wmain(int argc,wchar_t** argv){
 int main(){
 #endif
     try{
+        {
+            media::SampleAccumulator samples;
+            samples.append(65534);samples.append(65535);
+            const auto statistics=samples.finish();
+            require(statistics.count==2&&statistics.minimum==65534&&statistics.maximum==65535&&
+                statistics.mean==65534.5&&statistics.variance==.25,"Exact 16-bit adjacent code oracle");
+            media::SampleAccumulator floating;floating.append(-.25);floating.append(4.25);
+            const auto wide=floating.finish();
+            require(wide.mean==2.&&wide.variance==5.0625,"Signed and over-range floating pixel oracle");
+            media::PrecisionImage image{2,1,1,32,0,1,media::PixelDomain::floating_code,0,0,0,{}};
+            image.channel[0]=wide;
+            std::array<std::byte,media::precision_response_bytes> encoded{};
+            require(media::write_precision(encoded,image)==encoded.size(),"Precision wire extent");
+            const auto decoded=media::parse_precision(encoded);
+            require(decoded.channel[0].mean==2.&&decoded.channel[0].variance==5.0625,"Binary64 pixel evidence");
+            media::precision_put64(encoded,48,0x7ff8000000000000ull);
+            rejects([&]{static_cast<void>(media::parse_precision(encoded));});
+        }
         const auto b=fixture();
         const auto dng_dark=dng_fixture(512),dng_bright=dng_fixture(3072);
         require(media::is_raw_candidate(dng_dark)&&!media::is_raw_candidate(b),"RAW signature dispatch");
@@ -173,7 +191,58 @@ int main(){
                 require(std::to_integer<unsigned>(decoded.rgb[k])==expected_rgb[k%3],"Extended image pixel oracle");
             rejects([&]{static_cast<void>(media::decode_bmp_in_worker(exe,artifact,workspace.path,*encoded,47));});
         }
+        // Independent TIFF grayscale fixtures, retaining native sample codes.
+        const auto precise_tiff=[](bool floating){
+            constexpr unsigned tags=11,pixel_offset=8+2+tags*12+4;
+            std::vector<std::byte> bytes(pixel_offset+(floating?16:8));
+            put(bytes,0,0x4949,2);put(bytes,2,42,2);put(bytes,4,8,4);put(bytes,8,tags,2);
+            const std::array<std::array<unsigned,4>,tags> fields{{
+                {256,4,1,2},{257,4,1,2},{258,3,1,floating?32u:16u},{259,3,1,1},{262,3,1,1},
+                {273,4,1,pixel_offset},{277,3,1,1},{278,4,1,2},{279,4,1,floating?16u:8u},
+                {284,3,1,1},{339,3,1,floating?3u:1u}}};
+            for(std::size_t j=0;j<fields.size();++j){
+                const auto at=10+12*j;const auto& field=fields[j];
+                put(bytes,at,field[0],2);put(bytes,at+2,field[1],2);put(bytes,at+4,field[2],4);put(bytes,at+8,field[3],4);
+            }
+            for(unsigned p=0;p<4;++p)
+                if(floating)put(bytes,pixel_offset+4*p,std::bit_cast<std::uint32_t>(p%2?4.25f:-.25f),4);
+                else put(bytes,pixel_offset+2*p,65534+p%2,2);
+            return bytes;
+        };
+        const auto write_fixture=[&](const std::filesystem::path& path,const std::vector<std::byte>& bytes){
+            std::ofstream out(path,std::ios::binary);
+            out.write(reinterpret_cast<const char*>(bytes.data()),static_cast<std::streamsize>(bytes.size()));
+            out.close();require(static_cast<bool>(out),"Write precision fixture");
+        };
+        for(const bool floating:{false,true}){
+            const auto path=workspace.path/(floating?"precise32.tiff":"precise16.tiff");
+            write_fixture(path,precise_tiff(floating));
+            const auto before=media::fingerprint(path);
+            const auto evidence=media::observe_image_precision(exe,artifact,workspace.path,path);
+            require(evidence.width==2&&evidence.height==2&&evidence.channels==1&&evidence.bits==(floating?32u:16u)&&
+                evidence.domain==(floating?media::PixelDomain::floating_code:media::PixelDomain::unsigned_code),"Native TIFF precision geometry/domain");
+            const auto& c=evidence.channel[0];
+            require(c.count==4&&c.minimum==(floating?-.25:65534.)&&c.maximum==(floating?4.25:65535.)&&
+                std::abs(c.mean-(floating?2.:65534.5))<1e-12&&std::abs(c.variance-(floating?5.0625:.25))<1e-12,"Native TIFF exact code oracle");
+            require(media::fingerprint(path).sha256==before.sha256,"Precision source unchanged");
+            rejects([&]{static_cast<void>(media::observe_image_precision(exe,artifact,workspace.path,path,1));});
+        }
 #ifdef MEDIA_EXTENDED_CODECS
+        const auto raw_path=workspace.path/"precision.dng";
+        write_fixture(raw_path,dng_dark);
+        const auto sensor=media::observe_image_precision(exe,artifact,workspace.path,raw_path);
+        require(sensor.domain==media::PixelDomain::raw_unsigned_sensor&&sensor.width==128&&sensor.height==96&&
+            sensor.channels==1&&sensor.bits==16&&sensor.channel[0].count==128*96&&sensor.channel[0].minimum==512&&
+            sensor.channel[0].maximum==512&&sensor.channel[0].mean==512&&sensor.channel[0].variance==0,"RAW exact sensor code oracle");
+        rejects([&]{static_cast<void>(media::observe_image_precision(exe,artifact,workspace.path,raw_path,1));});
+        const auto large_path=workspace.path/"large.dng";
+        write_fixture(large_path,dng_fixture(1025,4200,4200));
+        const auto large_before=media::fingerprint(large_path);
+        require(large_before.identity.size>media::bmp_ipc_limit,"Large RAW fixture exceeds legacy input limit");
+        const auto large=media::observe_image_precision(exe,artifact,workspace.path,large_path);
+        require(large.width==4200&&large.height==4200&&large.channel[0].count==4200ull*4200&&
+            large.channel[0].minimum==1025&&large.channel[0].maximum==1025&&large.channel[0].variance==0,"Large RAW exact full sensor oracle");
+        require(media::fingerprint(large_path).sha256==large_before.sha256,"Large RAW source unchanged");
         constexpr std::size_t raw_rgb_bytes=128*96*3;
         const media::WorkerLimits raw_limits{256*1024*1024,30000,media::WorkerIsolation::app_container};
         const auto dark=media::decode_bmp_in_worker(exe,artifact,workspace.path,dng_dark,raw_rgb_bytes,raw_limits);

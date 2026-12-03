@@ -1,4 +1,5 @@
 #include "image_processing/bmp_decode.hpp"
+#include "image_processing/image_precision.hpp"
 #include "video_processing/video_intelligence.hpp"
 #include "video_processing/video_sampling_clock.hpp"
 #include "audio_processing/audio_intelligence.hpp"
@@ -380,7 +381,7 @@ std::vector<std::byte> exchange_worker(const std::filesystem::path& executable,
     if(!GetExitCodeProcess(process.value,&code))fail("Read decoder exit code");
     if(code!=0){
         std::string detail;
-        if((response_kind==video_response_kind||response_kind==rgb_frame_kind)&&code==3){
+        if((response_kind==video_response_kind||response_kind==rgb_frame_kind||response_kind==precision_response_kind)&&code==3){
             try{
                 const std::span<const std::byte> raw(static_cast<const std::byte*>(out.value),response_size);
                 const auto error=open_frame(raw,worker_error_kind);
@@ -428,6 +429,32 @@ DecodedImage decode_bmp_in_worker(const std::filesystem::path& executable,
         throw std::runtime_error("Invalid decoder response");
     frame.erase(frame.begin(),frame.begin()+8);
     return {{w,h,bytes},std::move(frame)};
+}
+PrecisionImage observe_image_precision(const std::filesystem::path& worker,const ArtifactExpectation& artifact,
+    const std::filesystem::path& workspace,const std::filesystem::path& source,unsigned frame,WorkerLimits limits,std::stop_token stop){
+    if(limits.isolation!=WorkerIsolation::app_container||frame>=1024)throw std::invalid_argument("Precision image requires bounded AppContainer");
+    if(stop.stop_requested())throw Cancelled{};
+#ifdef _WIN32
+    FileReader reader(source);
+    const auto before=reader.identity();
+    if(!before.size||before.size>precision_source_limit)throw std::invalid_argument("Precision source exceeds budget");
+    Handle held{reinterpret_cast<HANDLE>(reader.duplicate_worker_read_handle())};
+    std::array<std::byte,precision_request_bytes> request{};
+    wire_write(request,0,precision_version);wire_write(request,4,frame);
+    precision_put64(request,8,static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(held.value)));
+    precision_put64(request,16,before.size);
+    // Reserve diagnostics space as well as the constant-size result.
+    auto result=exchange_worker(worker,artifact,workspace,request,512,limits,stop,
+        precision_request_kind,precision_response_kind,reinterpret_cast<std::uintptr_t>(held.value));
+    if(reader.identity()!=before)throw std::runtime_error("Image changed during precision decoding");
+    if(stop.stop_requested())throw Cancelled{};
+    auto evidence=parse_precision(result);
+    if(evidence.frame!=frame)throw std::runtime_error("Image frame response mismatch");
+    return evidence;
+#else
+    static_cast<void>(worker);static_cast<void>(artifact);static_cast<void>(workspace);static_cast<void>(source);
+    throw std::runtime_error("Precision image decoding requires Windows");
+#endif
 }
 namespace {
 VideoPage video_page_impl(const std::filesystem::path& worker,const ArtifactExpectation& artifact,

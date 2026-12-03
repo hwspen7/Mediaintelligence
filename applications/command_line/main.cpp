@@ -1,4 +1,5 @@
 #include "storage_engine/media_formats.hpp"
+#include "image_processing/image_precision.hpp"
 #include "similarity_search/duplicates.hpp"
 #include "execution_runtime/platform_resources.hpp"
 #include "execution_runtime/io_scheduler.hpp"
@@ -79,11 +80,11 @@ int run(const std::vector<fs::path>& args) {
 #ifdef _WIN32
     // Explicit single-source read-only commands only. Never stage mutations,
     // persistent scans, reference comparisons or recovery.
-    if(args.size()==6&&(args[0]=="image-preview-appcontainer"||args[0]=="video-preview-appcontainer"||
+    if((((args.size()==6||args.size()==7)&&args[0]=="image-precision-appcontainer")||(args.size()==6&&(args[0]=="image-preview-appcontainer"||args[0]=="video-preview-appcontainer"||
         args[0]=="image-rgb-appcontainer"||args[0]=="image-quality-appcontainer"||
         args[0]=="video-quality-appcontainer"||args[0]=="video-quality-dense-appcontainer"||
         args[0]=="video-quality-with-audio-appcontainer"||args[0]=="audio-quality-appcontainer"||
-        args[0]=="video-quality-all-frames-appcontainer"||args[0]=="video-quality-all-frames-stream-appcontainer")&&
+        args[0]=="video-quality-all-frames-appcontainer"||args[0]=="video-quality-all-frames-stream-appcontainer")))&&
         media::ReadOnlyMediaSnapshot::is_exfat(args[5])){
         media::ReadOnlyMediaSnapshot snapshot(args[5],args[1]);
         auto staged=args;
@@ -247,6 +248,29 @@ int run(const std::vector<fs::path>& args) {
         if(q.ms_ssim)std::cout<<*q.ms_ssim;else std::cout<<"null";
         std::cout<<",\"ssim_windows\":"<<q.ssim_windows<<",\"gradient_windows\":"<<q.gradient_windows
             <<",\"identical_luma\":"<<(q.mse==0?"true":"false")<<"}\n";return 0;
+    }
+    if((args.size()==6||args.size()==7)&&args[0]=="image-precision-appcontainer"){
+        const auto layout=media::open_workspace_layout(args[1]);
+        const media::ArtifactExpectation expected{unsigned_value(args[3]),args[4].string()};
+        const auto index=args.size()==7?unsigned_value(args[6]):0u;
+        if(index>=1024)throw std::invalid_argument("Precision frame index exceeds budget");
+        const auto evidence=media::observe_image_precision(args[2],expected,layout.temporary,args[5],static_cast<unsigned>(index));
+        const char* domain=evidence.domain==media::PixelDomain::raw_unsigned_sensor?"raw_unsigned_sensor":
+            evidence.domain==media::PixelDomain::raw_float_sensor?"raw_float_sensor":
+            evidence.domain==media::PixelDomain::floating_code?"floating_code":"unsigned_code";
+        std::cout<<std::setprecision(17)<<"{\"review_only\":true,\"pixel_domain\":\""<<domain
+            <<"\",\"width\":"<<evidence.width<<",\"height\":"<<evidence.height<<",\"sample_bits\":"<<evidence.bits
+            <<",\"frame_index\":"<<evidence.frame<<",\"frame_count\":"<<evidence.frames<<",\"channel_count\":"<<evidence.channels
+            <<",\"raw_black_code\":"<<evidence.black_code<<",\"raw_white_code\":"<<evidence.white_code
+            <<",\"raw_orientation_code\":"<<evidence.orientation<<",\"sample_statistics\":[";
+        for(unsigned c=0;c<evidence.channels;++c){
+            if(c)std::cout<<',';
+            const auto& channel=evidence.channel[c];
+            std::cout<<"{\"channel_index\":"<<c<<",\"sample_count\":"<<channel.count
+                <<",\"minimum\":"<<channel.minimum<<",\"maximum\":"<<channel.maximum
+                <<",\"mean\":"<<channel.mean<<",\"variance\":"<<channel.variance<<'}';
+        }
+        std::cout<<"]}\n";return 0;
     }
     if(args.size()==6&&(args[0]=="image-quality-appcontainer"||args[0]=="video-quality-appcontainer"||
         args[0]=="video-quality-with-audio-appcontainer"||args[0]=="video-quality-dense-appcontainer"||

@@ -7,7 +7,7 @@
 namespace media {
 inline constexpr std::size_t frame_header_bytes=16;
 inline constexpr std::uint32_t frame_magic=0x3146494du;
-inline constexpr std::uint32_t rgb_frame_kind=1,bmp_request_kind=2,video_request_kind=3,video_response_kind=4,worker_error_kind=5;
+inline constexpr std::uint32_t rgb_frame_kind=1,bmp_request_kind=2,video_request_kind=3,video_response_kind=4,worker_error_kind=5,precision_request_kind=6,precision_response_kind=7;
 inline constexpr std::size_t request_nonce_bytes=16;
 inline constexpr std::uint32_t frame_max_payload=32u*1024u*1024u+24u;
 inline std::uint32_t wire_read(std::span<const std::byte> bytes,std::size_t offset){
