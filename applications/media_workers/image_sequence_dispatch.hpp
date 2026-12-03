@@ -1,5 +1,6 @@
 #pragma once
 #include "image_processing/image_sequence_ipc.hpp"
+#include "image_processing/native_tiff_ipc.hpp"
 #include "image_processing/gif_sequence.hpp"
 #include "image_processing/webp_sequence.hpp"
 #include "image_sequence_wic.hpp"
@@ -93,5 +94,44 @@ std::size_t decode_sequence_request(std::span<const std::byte> input,
         throw std::runtime_error("Sequence codec not implemented");
     }
     return write_summary(output,summary,limits);
+}
+template<class Publish>
+std::size_t decode_native_tiff_request(std::span<const std::byte> request,
+    std::span<std::byte> output,Publish&& publish){
+    namespace tiff=media::native_tiff;
+    if(request.size()!=tiff::request_bytes||media::wire_read(request,0)!=tiff::version||
+        output.size()<tiff::block_header+tiff::max_chunk_bytes)
+        throw std::runtime_error("Invalid typed TIFF worker request");
+    const auto u64=[&](std::size_t at){
+        return media::wire_read(request,at)|(static_cast<std::uint64_t>(media::wire_read(request,at+4))<<32);
+    };
+    const auto handle_value=u64(4),length=u64(12);
+    if(!handle_value||handle_value>std::numeric_limits<std::uintptr_t>::max()||
+        length<8||length>tiff::Limits{}.source_bytes)
+        throw std::runtime_error("Invalid inherited TIFF source");
+    const auto handle=reinterpret_cast<HANDLE>(static_cast<std::uintptr_t>(handle_value));
+    LARGE_INTEGER size{};
+    if(GetFileType(handle)!=FILE_TYPE_DISK||!GetFileSizeEx(handle,&size)||size.QuadPart<0||
+        static_cast<std::uint64_t>(size.QuadPart)!=length)
+        throw std::runtime_error("Inherited TIFF handle size mismatch");
+    const auto read=[&](std::uint64_t at,std::span<std::byte> bytes){
+        if(at>length||bytes.size()>length-at||bytes.size()>std::numeric_limits<DWORD>::max())
+            throw std::runtime_error("TIFF read outside source");
+        LARGE_INTEGER position{};position.QuadPart=static_cast<LONGLONG>(at);
+        DWORD actual{};
+        if(!SetFilePointerEx(handle,position,nullptr,FILE_BEGIN)||
+            !ReadFile(handle,bytes.data(),static_cast<DWORD>(bytes.size()),&actual,nullptr)||
+            actual!=bytes.size())
+            throw std::runtime_error("Incomplete TIFF handle read");
+    };
+    std::uint32_t chunks=0;
+    const auto pages=tiff::decode(length,read,[&](const auto& page,const auto& region,auto bytes){
+        if(chunks>=tiff::max_chunks)throw std::runtime_error("Typed TIFF output chunk budget");
+        publish(tiff::write_block(output,page,region,bytes));
+        ++chunks;
+    });
+    media::wire_write(output,0,tiff::version);media::wire_write(output,4,2);
+    media::wire_write(output,8,pages);media::wire_write(output,12,chunks);
+    return tiff::footer_bytes;
 }
 } // namespace media_worker
