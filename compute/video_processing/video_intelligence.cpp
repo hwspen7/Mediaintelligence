@@ -34,7 +34,7 @@ std::vector<VideoSample> parse_video_samples(std::span<const std::byte> payload,
                 throw std::invalid_argument("Inconsistent video detail channels");
         }
         sample.color_profile=wire_read(item,video_color_offset);
-        if(sample.color_profile>3)throw std::invalid_argument("Invalid video color profile");
+        if(sample.color_profile>6)throw std::invalid_argument("Invalid video color profile");
         for(std::size_t k=0;k<sample.precise_rgb16.size();++k){
             const auto at=video_precise_offset+k*2;
             const auto v=std::to_integer<unsigned>(item[at])|(std::to_integer<unsigned>(item[at+1])<<8);
@@ -42,6 +42,14 @@ std::vector<VideoSample> parse_video_samples(std::span<const std::byte> payload,
             if(sample.color_profile&&std::abs(static_cast<int>((v+128)/257)-static_cast<int>(std::to_integer<unsigned>(sample.rgb_detail[k])))>1)
                 throw std::invalid_argument("Inconsistent high-depth video preview");
             sample.precise_rgb16[k]=static_cast<std::uint16_t>(v);
+        }
+        for(std::size_t k=0;k<visual_dimensions;++k){
+            const auto at=video_precise_visual_offset+k*2;
+            const auto v=std::to_integer<unsigned>(item[at])|(std::to_integer<unsigned>(item[at+1])<<8);
+            if(!sample.color_profile&&v)throw std::invalid_argument("Unexpected high-depth visual grid");
+            if(sample.color_profile&&std::abs(static_cast<int>((v+128)/257)-static_cast<int>(std::to_integer<unsigned>(item[16+k])))>1)
+                throw std::invalid_argument("Inconsistent high-depth visual grid");
+            if(sample.color_profile)sample.frame.grid.values[k]=v/65535.f;
         }
         if(sample.color_profile)for(std::size_t i=0;i<sample.detail.luma.size();++i){
             const auto at=i*3;

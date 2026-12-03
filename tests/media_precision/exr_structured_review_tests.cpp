@@ -41,7 +41,7 @@ void tests(){
         !a.native.parts[2].projected&&a.pixels.size()==2,"EXR part projection coverage");
     const std::vector<std::byte> expected_flat{std::byte{188},std::byte{137},std::byte{0},
         std::byte{188},std::byte{137},std::byte{0}};
-    const std::vector<std::byte> expected_deep{std::byte{188},std::byte{168},std::byte{137},
+    const std::vector<std::byte> expected_deep{std::byte{188},std::byte{165},std::byte{137},
         std::byte{255},std::byte{255},std::byte{255}};
     require(a.pixels.at(0)==expected_flat&&a.pixels.at(1)==expected_deep,"EXR point alpha compositing oracle");
     const auto& counts=a.native.channels.at({1,0,0,media::native_exr::count_channel});

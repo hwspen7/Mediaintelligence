@@ -120,6 +120,22 @@ inline std::array<double,side*side*3> video_p010_precise_grid(std::span<const st
     }
     return out;
 }
+template<unsigned side=8,class Sample> inline std::array<double,side*side*3> video_review_grid(const VideoGeometry& geometry,Sample sample){
+    const auto& r=video_geometry(geometry.width,geometry.height,geometry.visible).visible;
+    std::array<double,side*side*3> out{};
+    for(unsigned gy=0;gy<side;++gy)for(unsigned gx=0;gx<side;++gx){
+        const auto x0=r.x+gx*r.width/side,x1=r.x+std::max(gx*r.width/side+1,(gx+1)*r.width/side);
+        const auto y0=r.y+gy*r.height/side,y1=r.y+std::max(gy*r.height/side+1,(gy+1)*r.height/side);
+        std::array<double,3> sum{};
+        for(unsigned y=y0;y<y1;++y)for(unsigned x=x0;x<x1;++x){
+            const auto p=sample(x,y);
+            for(unsigned c=0;c<3;++c){color::unit(p[c]);sum[c]+=p[c];}
+        }
+        const auto n=static_cast<double>(x1-x0)*(y1-y0);
+        for(unsigned c=0;c<3;++c)out[(gy*side+gx)*3+c]=std::clamp(sum[c]/n,0.,1.);
+    }
+    return out;
+}
 template<std::size_t N> inline std::array<std::byte,N> video_review_rgb8(const std::array<double,N>& grid){
     std::array<std::byte,N> out{};
     for(std::size_t i=0;i<N;++i)out[i]=static_cast<std::byte>(static_cast<unsigned>(std::lround(grid[i]*255.)));

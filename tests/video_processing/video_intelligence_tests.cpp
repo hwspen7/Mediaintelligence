@@ -243,6 +243,11 @@ int main(){
         for(unsigned i=0;i<3;++i){
             auto item=std::span(high).subspan(4+i*media::video_sample_wire_bytes,media::video_sample_wire_bytes);
             media::wire_write(item,media::video_color_offset,2);
+            for(std::size_t k=0;k<media::visual_dimensions;++k){
+                const auto v=std::to_integer<unsigned>(item[16+k])*257u;
+                item[media::video_precise_visual_offset+k*2]=static_cast<std::byte>(v&255u);
+                item[media::video_precise_visual_offset+k*2+1]=static_cast<std::byte>(v>>8);
+            }
             for(std::size_t k=0;k<media::video_precise_channels;++k){
                 const auto v=std::to_integer<unsigned>(item[media::video_rgb_detail_offset+k])*257u;
                 item[media::video_precise_offset+k*2]=static_cast<std::byte>(v&255u);

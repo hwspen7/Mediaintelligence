@@ -128,6 +128,14 @@ void write_detail(std::span<std::byte> item,const std::array<std::byte,32*32*3>&
         item[media::video_detail_offset+i]=static_cast<std::byte>((value+128)/256);
     }
 }
+template<std::size_t N> void write_grid16(std::span<std::byte> item,std::size_t offset,const std::array<double,N>& grid){
+    if(offset>item.size()||N>(item.size()-offset)/2)throw std::runtime_error("Video precise grid extent");
+    for(std::size_t i=0;i<N;++i){
+        media::color::unit(grid[i]);
+        const auto code=static_cast<unsigned>(std::lround(grid[i]*65535.));
+        item[offset+i*2]=static_cast<std::byte>(code&255u);item[offset+i*2+1]=static_cast<std::byte>(code>>8);
+    }
+}
 void write_geometry(std::span<std::byte> item,const std::array<std::byte,media::video_geometry_side*media::video_geometry_side*3>& rgb,std::span<const double> precise={}){
     if(item.size()!=media::video_geometry_sample_wire_bytes)throw std::runtime_error("Invalid geometry packet extent");
     const auto features=media::describe_local({media::video_geometry_side,media::video_geometry_side,rgb,"video_review",{},precise});
@@ -276,14 +284,12 @@ void samples_from_p010(IMFSample* sample,IMFMediaType* native,IMFMediaType* curr
     const auto w=geometry.width,h=geometry.height;
     ComPtr<IMFMediaBuffer> buffer;check(sample->ConvertToContiguousBuffer(buffer.GetAddressOf()),"P010 buffer");
     const auto emit=[&](std::span<const std::byte> bytes,std::size_t pitch){
-        const auto grid=media::video_p010_grid(bytes,pitch,geometry,color,transfer);
+        const auto visual=media::video_p010_precise_grid(bytes,pitch,geometry,color,transfer);
+        const auto grid=media::video_review_rgb8(visual);
         const auto precise=media::video_p010_precise_grid<32>(bytes,pitch,geometry,color,transfer);
         const auto detail=media::video_review_rgb8(precise);
-        for(std::size_t i=0;i<precise.size();++i){
-            const auto code=static_cast<unsigned>(std::lround(precise[i]*65535.));
-            const auto at=media::video_precise_offset+i*2;
-            item[at]=static_cast<std::byte>(code&255u);item[at+1]=static_cast<std::byte>(code>>8);
-        }
+        write_grid16(item,media::video_precise_offset,precise);
+        write_grid16(item,media::video_precise_visual_offset,visual);
         if(item.size()==media::video_geometry_sample_wire_bytes){
             const auto geometric=media::video_p010_precise_grid<media::video_geometry_side>(bytes,pitch,geometry,color,transfer);
             write_geometry(item,media::video_review_rgb8(geometric),geometric);
@@ -397,8 +403,7 @@ std::size_t decode_professional_video(media::professional_av::Input& input,int i
         const auto w=static_cast<unsigned>(frame.width),h=static_cast<unsigned>(frame.height);
         const auto geometry=media::video_geometry(w,h);guard.observe(geometry);
         const auto transfer=frame.color_trc==AVCOL_TRC_UNSPECIFIED?params.color_trc:frame.color_trc;
-        if(transfer==AVCOL_TRC_SMPTE2084||transfer==AVCOL_TRC_ARIB_STD_B67)
-            throw std::runtime_error("Professional AV HDR requires native high-depth color path");
+        const bool hdr=transfer==AVCOL_TRC_SMPTE2084||transfer==AVCOL_TRC_ARIB_STD_B67;
         const auto pts=frame.best_effort_timestamp;
         if(pts==AV_NOPTS_VALUE)throw std::runtime_error("Professional video timestamp absent");
         const auto t=av_rescale_q(pts,tb,ticks);
@@ -416,10 +421,12 @@ std::size_t decode_professional_video(media::professional_av::Input& input,int i
         const auto* desc=av_pix_fmt_desc_get(format);
         if(!desc||(desc->flags&(AV_PIX_FMT_FLAG_HWACCEL|AV_PIX_FMT_FLAG_BAYER))||desc->nb_components<1)
             throw std::runtime_error("Unsupported professional video sample layout");
-        // Preserve existing HDR/P010 path; this backend is explicitly an
-        // SDR display projection (including high-depth SDR ProRes/DNxHR).
+        bool high=hdr;
+        for(unsigned c=0;c<desc->nb_components;++c)high=high||desc->comp[c].depth>8;
+        // Retain the original 8-bit compatibility path, but high-depth
+        // decoded video must never enter the BGRA8 converter.
         scaler=sws_getCachedContext(scaler,frame.width,frame.height,format,
-            frame.width,frame.height,AV_PIX_FMT_BGRA,SWS_BILINEAR|SWS_ACCURATE_RND,nullptr,nullptr,nullptr);
+            frame.width,frame.height,high?AV_PIX_FMT_RGBA64LE:AV_PIX_FMT_BGRA,SWS_BILINEAR|SWS_ACCURATE_RND,nullptr,nullptr,nullptr);
         if(!scaler)throw std::runtime_error("Professional video RGB scaler");
         if(!(desc->flags&AV_PIX_FMT_FLAG_RGB)){
             const auto space=frame.colorspace==AVCOL_SPC_UNSPECIFIED?params.color_space:frame.colorspace;
@@ -440,16 +447,65 @@ std::size_t decode_professional_video(media::professional_av::Input& input,int i
             av::check(sws_setColorspaceDetails(scaler,coefficients,full?1:0,coefficients,1,0,65536,65536),
                 "Set professional video matrix");
         }
-        rgb.resize(static_cast<std::size_t>(w)*h*4);
+        const auto pixel_bytes=high?8u:4u;
+        const auto size=static_cast<std::uint64_t>(w)*h*pixel_bytes;
+        if(size>128ull*1024*1024)throw std::runtime_error("Professional video raster budget");
+        rgb.resize(static_cast<std::size_t>(size));
         std::array<std::uint8_t*,4> out{reinterpret_cast<std::uint8_t*>(rgb.data()),nullptr,nullptr,nullptr};
-        std::array<int,4> pitches{static_cast<int>(w*4),0,0,0};
+        std::array<int,4> pitches{static_cast<int>(w*pixel_bytes),0,0,0};
         if(sws_scale(scaler,frame.data,frame.linesize,0,frame.height,out.data(),pitches.data())!=frame.height)
             throw std::runtime_error("Incomplete professional video RGB conversion");
         auto item=response.subspan(4+static_cast<std::size_t>(stored++)*stride,stride);
         media::wire_write(item,0,point->nominal_ms);media::wire_write(item,4,point->actual_ms);
         media::wire_write(item,media::video_color_offset,0);
         std::fill(item.begin()+media::video_quality_offset,item.end(),std::byte{0});
-        emit_rgb_surface(media::VideoRgbSurface(rgb,0,static_cast<std::int64_t>(w)*4,w,h),geometry,item,quality);
+        if(!high){
+            emit_rgb_surface(media::VideoRgbSurface(rgb,0,static_cast<std::int64_t>(w)*4,w,h),geometry,item,quality);
+        }else{
+            const auto primaries=frame.color_primaries==AVCOL_PRI_UNSPECIFIED?params.color_primaries:frame.color_primaries;
+            const bool has_alpha=(desc->flags&AV_PIX_FMT_FLAG_ALPHA)!=0;
+            const unsigned profile=transfer==AVCOL_TRC_SMPTE2084?5u:transfer==AVCOL_TRC_ARIB_STD_B67?6u:4u;
+            if(hdr&&primaries!=AVCOL_PRI_BT2020)throw std::runtime_error("Professional HDR requires declared BT2020 primaries");
+            if(hdr&&has_alpha)throw std::runtime_error("Unqualified professional HDR alpha association");
+            const auto sample=[&](unsigned x,unsigned y){
+                const auto at=(static_cast<std::size_t>(y)*w+x)*8;
+                const auto code=[&](unsigned c){
+                    const auto p=at+c*2;
+                    return (std::to_integer<unsigned>(rgb[p])|(std::to_integer<unsigned>(rgb[p+1])<<8))/65535.;
+                };
+                media::color::RGB v{code(0),code(1),code(2)};
+                const auto a=has_alpha?code(3):1.;
+                if(hdr)return media::color::nclx_review_rgb(v,{9,static_cast<std::uint16_t>(profile==5?16:18),0,true},a);
+                // SDR RGB16 uses the decoder's declared signal space. Do not
+                // claim calibrated display color when metadata is absent.
+                if(primaries==AVCOL_PRI_BT2020||primaries==AVCOL_PRI_SMPTE432){
+                    const auto tf=transfer==AVCOL_TRC_BT709||transfer==AVCOL_TRC_SMPTE170M?1u:
+                        transfer==AVCOL_TRC_LINEAR?8u:transfer==AVCOL_TRC_IEC61966_2_1?13u:
+                        transfer==AVCOL_TRC_BT2020_10?14u:transfer==AVCOL_TRC_BT2020_12?15u:0u;
+                    if(!tf)throw std::runtime_error("Unqualified wide-gamut SDR transfer");
+                    return media::color::nclx_review_rgb(v,{static_cast<std::uint16_t>(primaries==AVCOL_PRI_BT2020?9:12),
+                        static_cast<std::uint16_t>(tf),0,true},a);
+                }
+                for(auto& c:v)c=media::color::composite_srgb(c,a);
+                return v;
+            };
+            const auto visual=media::video_review_grid(geometry,sample);
+            const auto detail=media::video_review_grid<32>(geometry,sample);
+            const auto preview=media::video_review_rgb8(visual);
+            write_detail(item,media::video_review_rgb8(detail));
+            std::copy(preview.begin(),preview.end(),item.begin()+16);
+            write_grid16(item,media::video_precise_offset,detail);
+            write_grid16(item,media::video_precise_visual_offset,visual);
+            media::wire_write(item,8,w);media::wire_write(item,12,h);
+            media::wire_write(item,media::video_color_offset,profile);
+            if(item.size()==media::video_geometry_sample_wire_bytes){
+                const auto g=media::video_review_grid<media::video_geometry_side>(geometry,sample);
+                write_geometry(item,media::video_review_rgb8(g),g);
+            }
+            if(quality)write_quality(item,geometry,[&](unsigned x,unsigned y){
+                const auto p=sample(x,y);return (77.*p[0]+150.*p[1]+29.*p[2])/256.;
+            });
+        }
         return true;
     });
     if(!stored||(!paged&&!ended))throw std::runtime_error("Incomplete professional video timeline");
