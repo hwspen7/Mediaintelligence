@@ -5,7 +5,7 @@
 
 int main(int argc,char** argv){
     if(argc>1&&std::strcmp(argv[1],"--library-thumbnail")==0){
-        QCoreApplication helper(argc,argv);
+        QGuiApplication helper(argc,argv);
         return run_library_thumbnail(helper.arguments());
     }
     QApplication app(argc,argv);Window window;window.show();

@@ -93,7 +93,7 @@ QImage LibraryThumbnails::parse_preview(const QByteArray& bytes){
 }
 
 QSize LibraryThumbnails::sizeHint(const QStyleOptionViewItem& option,const QModelIndex& index)const{
-    if(view_->viewMode()==QListView::IconMode&&view_->gridSize().isValid())return view_->gridSize();
+    if(view_->viewMode()==QListView::IconMode&&view_->gridSize().isValid())return view_->gridSize()-QSize(4,4);
     return QStyledItemDelegate::sizeHint(option,index);
 }
 
@@ -123,7 +123,13 @@ void LibraryThumbnails::paint(QPainter* painter,const QStyleOptionViewItem& opti
     if(cached&&!cached->isNull()){
         const auto scaled=cached->scaled(picture.size(),Qt::KeepAspectRatio,Qt::SmoothTransformation);
         painter->drawPixmap(QRect(QPoint(picture.center().x()-scaled.width()/2,picture.center().y()-scaled.height()/2),scaled.size()),scaled);
-    }else item.icon.paint(painter,picture,Qt::AlignCenter,QIcon::Normal);
+    }else{
+        const auto fallback=item.icon.pixmap(QSize(48,48));
+        if(!fallback.isNull()){
+            const auto scaled=fallback.scaled(qMin(48,picture.width()),qMin(48,picture.height()),Qt::KeepAspectRatio,Qt::SmoothTransformation);
+            painter->drawPixmap(QRect(QPoint(picture.center().x()-scaled.width()/2,picture.center().y()-scaled.height()/2),scaled.size()),scaled);
+        }
+    }
     painter->setFont(item.font);
     painter->setPen(QColor("#393333"));
     const QRectF text_area(face.left()+5,picture.bottom()+5,face.width()-10,face.bottom()-picture.bottom()-8);

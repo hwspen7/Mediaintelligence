@@ -326,8 +326,10 @@ void LibraryView::set_preview_command(LibraryDetails::PreviewCommand command){
 void LibraryView::update_grid(){
     if(arrangement_index_!=3||!items_||!details_)return;
     const int columns=details_->isHidden()?8:6;
-    const int width=qMax(1,items_->viewport()->width()/columns);
-    const int extent=qMax(16,qMin(112,width-14));
+    // Leave a small trailing gutter for Qt icon-mode inclusive wrap bounds.
+    const int available=qMin(items_->viewport()->width(),items_->maximumViewportSize().width());
+    const int width=qMax(1,(available-12)/columns);
+    const int extent=qMax(12,qMin(112,width-16));
     const QSize icon(extent,extent),grid(width,extent+52);
     if(items_->iconSize()!=icon)items_->setIconSize(icon);
     if(items_->gridSize()!=grid)items_->setGridSize(grid);
@@ -460,6 +462,8 @@ void Window::build_library(){
     auto* layout=create_page(QString(),"libraryPage",DesktopGlyph::Folder);
     library_view_=new LibraryView;
     layout->addWidget(library_view_,1);
+    auto* detail_panel=library_view_->findChild<QFrame*>("libraryDetails");
+    if(auto* detail=dynamic_cast<LibraryDetails*>(detail_panel))detail->set_analysis_action([this](const QString& source,const QString& kind){analyze_library_file(source,kind);});
     library_view_->set_preview_command([this](const QString& source){
         const auto extension="*."+QFileInfo(source).suffix().toLower();
         if(!LibraryView::patterns(LibraryView::Mode::Images).contains(extension)&&!is_video(source))return QStringList();

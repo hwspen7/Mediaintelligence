@@ -1,4 +1,5 @@
 #include "../shell/main_window.hpp"
+#include "library_preview_runtime.hpp"
 
 #ifdef MEDIA_AUDIO_PLAYBACK
 #include "../audio_preview.hpp"
@@ -222,16 +223,32 @@ void Window::bind_media_actions(){
                 });
         });
 #endif
-        connect(required_control("imageHeatmaps"),&QPushButton::clicked,this,[this]{
-            if(python_->text().trimmed().isEmpty()||repo_->text().trimmed().isEmpty())return;
+        connect(required_control("imageHeatmaps"),&QPushButton::clicked,this,[this]{inspect_image_maps();});
+        connect(required_control("audioQuality"),&QPushButton::clicked,this,[this]{
+            if(workspace_->text().trimmed().isEmpty())return;
+            const auto source=QFileDialog::getOpenFileName(this,"Audio quality review",path(library_),"Audio (*.wav *.mp3 *.m4a);;Video (*.mp4 *.mov *.m4v)");
+            if(source.isEmpty())return;
+            auto args=worker_args("audio.mp4");if(args.isEmpty())return;
+            args[0]="audio-quality-appcontainer";args[5]=source;
+            start(exe("media_cli"),args,[this](const QByteArray& b){
+                QDialog dialog(this);dialog.setWindowTitle("Native audio quality diagnostics");dialog.resize(740,560);
+                auto* layout=new QVBoxLayout(&dialog);auto* output=new QPlainTextEdit;output->setReadOnly(true);
+                output->setPlainText(QString::fromUtf8(QJsonDocument(json(b)).toJson(QJsonDocument::Indented)));layout->addWidget(output);dialog.exec();
+            });
+        });
+}
+
+
+void Window::inspect_image_maps(const QString& selected){
+            if(python_->text().trimmed().isEmpty()||repo_->text().trimmed().isEmpty()){QMessageBox::warning(this,"Image evidence","Configure the analysis repository and Python runtime in Settings.");return;}
             const auto cli=exe("media_cli"),worker=exe("media_bmp_worker");
             const auto cli_sha=evidence_hash(cli),worker_sha=evidence_hash(worker);
             if(cli_sha.isEmpty()||worker_sha.isEmpty()||!QFileInfo(path(workspace_)).isDir()){
-                append("Image heatmaps require a trusted native build and initialized workspace");return;
+                QMessageBox::warning(this,"Image evidence","Image heatmaps require a trusted native build and initialized workspace.");return;
             }
             if(QMessageBox::question(this,"Native image analysis","Use the configured native AppContainer decoder and export read-only RGB8 evidence? This does not certify HDR or ICC color fidelity.",
                 QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes)return;
-            const auto source=QFileDialog::getOpenFileName(this,"Image to analyze",path(library_),"Images (*.png *.jpg *.jpeg *.bmp *.tif *.tiff *.webp)");
+            const auto source=selected.isEmpty()?QFileDialog::getOpenFileName(this,"Image to analyze",path(library_),"Images (*.png *.jpg *.jpeg *.bmp *.tif *.tiff *.webp)"):selected;
             if(source.isEmpty())return;
             const auto sha=evidence_hash(source);if(sha.isEmpty()){append("Source hash unavailable");return;}
             auto outbase=QFileDialog::getExistingDirectory(this,"Select evidence export folder",path(workspace_));
@@ -265,18 +282,31 @@ void Window::bind_media_actions(){
                     <<"--localization-manifest"<<manifest<<"--localization-manifest-sha256"<<sha_manifest;
             }
             start(path(python_),args,[this,out,sha](const QByteArray&){show_image_maps(out,sha);});
-        });
-        connect(required_control("audioQuality"),&QPushButton::clicked,this,[this]{
-            if(workspace_->text().trimmed().isEmpty())return;
-            const auto source=QFileDialog::getOpenFileName(this,"Audio quality review",path(library_),"Audio (*.wav *.mp3 *.m4a);;Video (*.mp4 *.mov *.m4v)");
-            if(source.isEmpty())return;
-            auto args=worker_args("audio.mp4");if(args.isEmpty())return;
-            args[0]="audio-quality-appcontainer";args[5]=source;
-            start(exe("media_cli"),args,[this](const QByteArray& b){
-                QDialog dialog(this);dialog.setWindowTitle("Native audio quality diagnostics");dialog.resize(740,560);
-                auto* layout=new QVBoxLayout(&dialog);auto* output=new QPlainTextEdit;output->setReadOnly(true);
-                output->setPlainText(QString::fromUtf8(QJsonDocument(json(b)).toJson(QJsonDocument::Indented)));layout->addWidget(output);dialog.exec();
-            });
-        });
 }
 
+void Window::analyze_library_file(const QString& source,const QString& kind){
+    if(process_.state()!=QProcess::NotRunning||!library_view_||!LibraryView::within_root(library_->text(),source))return;
+    const auto actual=LibraryDetails::media_kind(source);
+    if(actual.isEmpty())return;
+    if(kind=="heatmaps"&&actual=="image"){inspect_image_maps(source);return;}
+    if(kind!=actual&&!(actual=="video"&&(kind=="video-dense"||kind=="audio")))return;
+    LibraryPreviewRuntime runtime;
+    auto args=runtime.command(source,kind!="image",bin_->text().trimmed());
+    if(args.size()!=7){QMessageBox::warning(this,"Analysis",runtime.error());return;}
+    const auto program=args.takeFirst();
+    args[0]=kind+"-quality-appcontainer";
+    if(kind=="video-dense")args[0]="video-quality-dense-appcontainer";
+    const QFileInfo original(source);
+    const auto size=original.size(),modified=original.lastModified().toMSecsSinceEpoch();
+    start(program,args,[this,source,kind,size,modified](const QByteArray& bytes){
+        const QFileInfo current(source);
+        if(!current.isFile()||current.size()!=size||current.lastModified().toMSecsSinceEpoch()!=modified){
+            QMessageBox::warning(this,"Analysis","The selected file changed during analysis.");return;
+        }
+        const auto result=json(bytes);
+        if(result.isEmpty()||!result.value("review_only").toBool()){
+            QMessageBox::warning(this,"Analysis","The native engine returned invalid evidence.");return;
+        }
+        if(auto* panel=dynamic_cast<LibraryDetails*>(library_view_->findChild<QFrame*>("libraryDetails")))panel->show_analysis(source,kind,result);
+    });
+}

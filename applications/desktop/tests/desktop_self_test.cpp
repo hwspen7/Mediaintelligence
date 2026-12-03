@@ -278,7 +278,7 @@ bool Window::self_test(){
         if(!descending_names())return fail(__LINE__,"library descending sort");
         sort_control->menu()->actions().at(5)->trigger();
         library_view_->select_file(temp.filePath("sample.png"));
-        if(details->isHidden()||library_view_->findChild<QLabel*>("libraryDetailName")->text()!="sample.png")return fail(__LINE__,"selected file details");
+        if(details->isHidden()||library_view_->findChild<QTextEdit*>("libraryDetailName")->toPlainText()!="sample.png")return fail(__LINE__,"selected file details");
         arrangement->menu()->actions().at(4)->trigger();
         if(listing->currentIndex()!=1||details->isHidden())return fail(__LINE__,"icon arrangement selection");
         auto* items=library_view_->findChild<QListView*>("libraryItems");
@@ -290,7 +290,7 @@ bool Window::self_test(){
         }
         if(!audio_entry.isValid())return fail(__LINE__,"audio listing index");
         items->selectionModel()->setCurrentIndex(audio_entry,QItemSelectionModel::ClearAndSelect);
-        if(details->isHidden()||library_view_->findChild<QLabel*>("libraryDetailName")->text()!="sample.wav")return fail(__LINE__,"icon view selection details");
+        if(details->isHidden()||library_view_->findChild<QTextEdit*>("libraryDetailName")->toPlainText()!="sample.wav")return fail(__LINE__,"icon view selection details");
         arrangement->menu()->actions().at(1)->trigger();
         if(items->viewMode()!=QListView::ListMode)return fail(__LINE__,"list arrangement");
         arrangement->menu()->actions().at(0)->trigger();
@@ -302,17 +302,35 @@ bool Window::self_test(){
         if(!details->isHidden())return fail(__LINE__,"clear selection hides details");
         pages->setCurrentIndex(6);
         arrangement->menu()->actions().at(3)->trigger();
+        for(int row=0;row<12;++row){
+            QFile tile_fixture(temp.filePath(QString("tile-%1.txt").arg(row,2,10,QChar('0'))));
+            if(!tile_fixture.open(QIODevice::WriteOnly))return fail(__LINE__,"grid geometry fixture");
+        }
         const auto wait_grid=[items](int columns){
             QElapsedTimer timer;timer.start();
             do{
                 QEventLoop loop;QTimer::singleShot(25,&loop,&QEventLoop::quit);loop.exec();
-                if(items->gridSize().width()==qMax(1,items->viewport()->width()/columns))return true;
+                const auto root=items->rootIndex();
+                const int available=qMin(items->viewport()->width(),items->maximumViewportSize().width());
+                if(items->model()->rowCount(root)<=columns||items->gridSize().width()!=qMax(1,(available-12)/columns))continue;
+                const auto first=items->visualRect(items->model()->index(0,0,root));
+                const auto last=items->visualRect(items->model()->index(columns-1,0,root));
+                const auto next=items->visualRect(items->model()->index(columns,0,root));
+                if(first.isValid()&&last.isValid()&&next.isValid()&&last.top()==first.top()&&last.left()>first.left()&&next.top()>first.top())return true;
             }while(timer.elapsed()<2000);
             return false;
         };
         if(!wait_grid(8))return fail(__LINE__,"eight columns without details");
         library_view_->select_file(temp.filePath("sample.png"));
         if(!wait_grid(6))return fail(__LINE__,"six columns with details");
+        auto* detail_component=dynamic_cast<LibraryDetails*>(details);
+        auto* quality_button=details->findChild<QPushButton*>("libraryAnalyzeQuality");
+        auto* advanced_button=details->findChild<QPushButton*>("libraryAnalyzeAdvanced");
+        auto* audio_button=details->findChild<QPushButton*>("libraryAnalyzeAudio");
+        auto* metrics=details->findChild<QTreeWidget*>("libraryAnalysisMetrics");
+        if(!detail_component||!quality_button||!advanced_button||!audio_button||!metrics||quality_button->text()!="Image quality"||advanced_button->isHidden()||!audio_button->isHidden())return fail(__LINE__,"contextual image analysis controls");
+        detail_component->show_analysis(temp.filePath("sample.png"),"image",QJsonObject{{"review_only",true},{"width",32},{"height",24}});
+        if(metrics->isHidden()||metrics->topLevelItemCount()!=2)return fail(__LINE__,"analysis evidence rendering");
 #ifdef MEDIA_DESKTOP_NATIVE_PREVIEW
         auto* preview=details->findChild<QLabel*>("libraryPreview");
         auto* thumbnail_delegate=dynamic_cast<LibraryThumbnails*>(items->itemDelegate());
@@ -335,6 +353,27 @@ bool Window::self_test(){
         QApplication::sendEvent(items,&escape);
         if(!details->isHidden()||items->selectionModel()->hasSelection()||items->currentIndex().isValid())return fail(__LINE__,"escape releases file selection");
         if(!wait_grid(8))return fail(__LINE__,"eight columns restored");
+#ifdef MEDIA_AUDIO_PLAYBACK
+        // A real one-second H.264 baseline MP4, red 64x48 frames at 5 fps.
+        const auto video_path=temp.filePath(QString::fromUtf8("video-\xE6\xB5\x8B\xE8\xAF\x95.mp4"));
+        {
+            QFile fixture(video_path);
+            const auto bytes=QByteArray::fromBase64("AAAAIGZ0eXBpc29tAAACAGlzb21pc28yYXZjMW1wNDEAAAM3bW9vdgAAAGxtdmhkAAAAAAAAAAAAAAAAAAAD6AAAA+gAAQAAAQAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgAAAmJ0cmFrAAAAXHRraGQAAAADAAAAAAAAAAAAAAABAAAAAAAAA+gAAAAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAABAAAAAAEAAAAAwAAAAAAAkZWR0cwAAABxlbHN0AAAAAAAAAAEAAAPoAAAAAAABAAAAAAHabWRpYQAAACBtZGhkAAAAAAAAAAAAAAAAAAAoAAAAKABVxAAAAAAALWhkbHIAAAAAAAAAAHZpZGUAAAAAAAAAAAAAAABWaWRlb0hhbmRsZXIAAAABhW1pbmYAAAAUdm1oZAAAAAEAAAAAAAAAAAAAACRkaW5mAAAAHGRyZWYAAAAAAAAAAQAAAAx1cmwgAAAAAQAAAUVzdGJsAAAAuXN0c2QAAAAAAAAAAQAAAKlhdmMxAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAAEAAMABIAAAASAAAAAAAAAABFUxhdmM2MS4xOS4xMDEgbGlieDI2NAAAAAAAAAAAAAAAGP//AAAAL2F2Y0MBQsAK/+EAF2dCwArZBHsBEAAAAwAQAAADAKDxImSAAQAFaMuDyyAAAAAQcGFzcAAAAAEAAAABAAAAFGJ0cnQAAAAAAAACSAAAAAAAAAAYc3R0cwAAAAAAAAABAAAABQAACAAAAAAUc3RzcwAAAAAAAAABAAAAAQAAABxzdHNjAAAAAAAAAAEAAAABAAAABQAAAAEAAAAoc3RzegAAAAAAAAAAAAAABQAAACEAAAAKAAAACgAAAAoAAAAKAAAAFHN0Y28AAAAAAAAAAQAAA2cAAABhdWR0YQAAAFltZXRhAAAAAAAAACFoZGxyAAAAAAAAAABtZGlyYXBwbAAAAAAAAAAAAAAAACxpbHN0AAAAJKl0b28AAAAcZGF0YQAAAAEAAAAATGF2ZjYxLjcuMTAzAAAACGZyZWUAAABRbWRhdAAAAB1liIQEfEYoAApJxwABI5jgAC2tJycnXXXXXXXXgAAAAAZBmjgI+NgAAAAGQZpUAj42AAAABkGaYBDxsAAAAAZBmoA/xsA=");
+            if(!fixture.open(QIODevice::WriteOnly)||fixture.write(bytes)!=bytes.size())return fail(__LINE__,"MP4 fixture creation");
+        }
+        QProcess video_probe;
+        video_probe.start(QCoreApplication::applicationFilePath(),{"--library-thumbnail",video_path,"video",QString()});
+        if(!video_probe.waitForStarted(2000)||!video_probe.waitForFinished(18000)){
+            video_probe.kill();video_probe.waitForFinished(1000);return fail(__LINE__,"MP4 thumbnail process timeout");
+        }
+        const auto video_frame=LibraryThumbnails::parse_preview(video_probe.readAllStandardOutput());
+        if(video_probe.exitStatus()!=QProcess::NormalExit||video_probe.exitCode()!=0||video_frame.isNull()){
+            qWarning().noquote()<<QString::fromUtf8(video_probe.readAllStandardError());
+            return fail(__LINE__,"real H264 MP4 thumbnail");
+        }
+        const auto red_pixel=video_frame.pixelColor(video_frame.width()/2,video_frame.height()/2);
+        if(red_pixel.red()<180||red_pixel.green()>75||red_pixel.blue()>75)return fail(__LINE__,"MP4 decoded frame pixels");
+#endif
         pages->setCurrentIndex(1);
         library_view_->set_library({});
         const auto fixture_path=temp.filePath("fixture.sqlite");

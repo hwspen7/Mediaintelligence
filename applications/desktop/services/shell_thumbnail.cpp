@@ -7,6 +7,14 @@
 #include <QProcess>
 #include <QDateTime>
 #include <QDir>
+#ifdef MEDIA_AUDIO_PLAYBACK
+#include <QMediaPlayer>
+#include <QVideoSink>
+#include <QVideoFrame>
+#include <QEventLoop>
+#include <QTimer>
+#include <QUrl>
+#endif
 #include <cstdio>
 #include <cstring>
 #ifdef Q_OS_WIN
@@ -57,6 +65,34 @@ QImage shell_thumbnail(const QString& source){
     return pixels.convertToFormat(QImage::Format_RGB888);
 }
 #endif
+#ifdef MEDIA_AUDIO_PLAYBACK
+QImage video_thumbnail(const QString& source){
+    QMediaPlayer player;
+    QVideoSink sink;
+    QEventLoop loop;
+    QTimer timeout;
+    timeout.setSingleShot(true);
+    QImage image;
+    QObject::connect(&timeout,&QTimer::timeout,&loop,&QEventLoop::quit);
+    QObject::connect(&player,&QMediaPlayer::errorOccurred,&loop,[&](QMediaPlayer::Error,const QString& error){
+        std::fprintf(stderr,"Multimedia: %s\n",qPrintable(error));loop.quit();
+    });
+    QObject::connect(&sink,&QVideoSink::videoFrameChanged,&loop,[&](const QVideoFrame& frame){
+        if(!frame.isValid()||frame.width()<=0||frame.height()<=0||frame.width()>8192||frame.height()>8192)return;
+        const auto decoded=frame.toImage();
+        if(decoded.isNull())return;
+        image=decoded.scaled(192,192,Qt::KeepAspectRatio,Qt::SmoothTransformation).convertToFormat(QImage::Format_RGB888);
+        loop.quit();
+    });
+    player.setVideoSink(&sink);
+    timeout.start(6000);
+    player.setSource(QUrl::fromLocalFile(source));
+    player.play();
+    if(image.isNull()&&timeout.isActive()&&player.error()==QMediaPlayer::NoError)loop.exec();
+    player.stop();
+    return image;
+}
+#endif
 bool emit_bytes(const QByteArray& bytes){
     return std::fwrite(bytes.constData(),1,static_cast<std::size_t>(bytes.size()),stdout)==static_cast<std::size_t>(bytes.size())&&std::fflush(stdout)==0;
 }
@@ -72,7 +108,11 @@ int run_library_thumbnail(const QStringList& arguments){
     const bool video=arguments[3]=="video";
     if(!video&&arguments[3]!="image")return 2;
 #ifdef Q_OS_WIN
-    const auto image=shell_thumbnail(canonical);
+    QImage image;
+#ifdef MEDIA_AUDIO_PLAYBACK
+    if(video)image=video_thumbnail(canonical);
+#endif
+    if(image.isNull())image=shell_thumbnail(canonical);
     if(!image.isNull()){
         const QFileInfo after(canonical);
         if(!after.isFile()||after.isSymLink()||after.size()!=before_size||after.lastModified()!=before_modified)return 3;
@@ -92,7 +132,7 @@ int run_library_thumbnail(const QStringList& arguments){
     }
     QProcess process;
     process.start(command.first(),command.mid(1));
-    if(!process.waitForStarted(1000)||!process.waitForFinished(7000)){
+    if(!process.waitForStarted(1000)||!process.waitForFinished(12000)){
         process.kill();process.waitForFinished(1000);return 5;
     }
     const auto bytes=process.readAllStandardOutput();
