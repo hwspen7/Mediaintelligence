@@ -86,6 +86,8 @@ LibraryDetails::LibraryDetails(QWidget* parent):QFrame(parent){
     outer->addWidget(category_bar_);
     page_title_=new QLabel("Properties");
     page_title_->setObjectName("libraryDetailSection");
+    page_title_->setAlignment(Qt::AlignLeft|Qt::AlignVCenter);
+    page_title_->setIndent(0);page_title_->setMargin(0);
     outer->addWidget(page_title_);
     pages_=new QStackedWidget;pages_->setObjectName("libraryDetailPages");pages_->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Ignored);
     auto* properties=new QWidget;auto* column=new QVBoxLayout(properties);column->setContentsMargins(0,0,0,0);column->setSpacing(4);
@@ -106,7 +108,7 @@ LibraryDetails::LibraryDetails(QWidget* parent):QFrame(parent){
     pages_->installEventFilter(this);
     metrics_->setAlignment(Qt::AlignTop|Qt::AlignLeft);metrics_->setTextInteractionFlags(Qt::TextSelectableByMouse);
     metrics_->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Ignored);analysis_layout->addWidget(metrics_,1);
-    analysis_layout->addStretch(0);
+
     metrics_->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(metrics_,&QLabel::customContextMenuRequested,this,[this](const QPoint& point){
         const auto report=exact_report();
@@ -292,32 +294,20 @@ void LibraryDetails::paginate(const QString& report){
     const auto escape=[](const QString& text){
         auto html=text.toHtmlEscaped();html.replace(' ',QString("&nbsp;"));html.replace('\n',QString("<br/>"));return html;
     };
-    QStringList current;
-    qsizetype used=0;
-    std::function<void(const QStringList&)> emit_page;
-    emit_page=[&](const QStringList& entries){
-        const auto html=QString("<table width='%1' cellspacing='0' cellpadding='0'>%2</table>").arg(width).arg(entries.join(QString()));
+    QStringList entries;
+    const auto table=[&](const QStringList& lines){
+        return QString("<table width='%1' cellspacing='0' cellpadding='0'>%2</table>").arg(width).arg(lines.join(QString()));
+    };
+    const auto fits=[&](const QString& html){
         QTextDocument document;document.setDefaultFont(metrics_->font());document.setDocumentMargin(0);
         document.setHtml(html);document.setTextWidth(width+2);
-        if(entries.size()>1&&document.size().height()>pages_->contentsRect().height()-4){
-            // Split only at row boundaries, preserving every field and its order.
-            const auto middle=entries.size()/2;
-            emit_page(entries.mid(0,middle));emit_page(entries.mid(middle));return;
-        }
-        report_pages_<<html;
+        return document.size().height()<=pages_->contentsRect().height()-5;
     };
-    const auto flush=[&]{
-        if(current.isEmpty())return;
-        emit_page(current);current.clear();used=0;
-    };
-    const auto append=[&](const QString& key,const QString& value,bool heading,qsizetype line_count=1){
-        if(!current.isEmpty()&&used+line_count>rows)flush();
-        const auto shade=current.size()%2==0?"#ffffff":"#f5f2f2";
+    const auto append=[&](const QString& key,const QString& value,bool heading){
+        const auto shade=entries.size()%2==0?"#ffffff":"#f5f2f2";
         const auto key_color=heading?"#30292a":"#655b5c";
-        current<<QString("<tr><td valign='middle' width='%1' bgcolor='%2' style='color:%3;'>%4</td><td valign='middle' width='%5' bgcolor='%2' align='right' style='color:#292929;'>%6</td></tr>")
+        entries<<QString("<tr><td valign='middle' width='%1' bgcolor='%2' style='color:%3;'>%4</td><td valign='middle' width='%5' bgcolor='%2' align='right' style='color:#292929;'>%6</td></tr>")
             .arg(width*57/100).arg(shade).arg(key_color).arg(escape(key)).arg(width-width*57/100).arg(escape(value));
-        used+=line_count;
-        if(used>=rows)flush();
     };
     for(const auto& paragraph:report.split('\n')){
         const auto split=paragraph.indexOf(':');
@@ -328,7 +318,7 @@ void LibraryDetails::paginate(const QString& report){
         const auto values=wrap(value,right);
         const auto group_rows=qMax(keys.size(),values.size());
         if(group_rows<=qMax(1,rows-1)){
-            append(keys.join('\n'),values.join('\n'),raw.isEmpty(),group_rows);
+            append(keys.join('\n'),values.join('\n'),raw.isEmpty());
         }else{
             // Exceptionally long metadata still spans pages without truncation.
             for(qsizetype i=0;i+1<keys.size();++i)append(keys.at(i),QString(),raw.isEmpty());
@@ -336,7 +326,18 @@ void LibraryDetails::paginate(const QString& report){
             for(qsizetype i=1;i<values.size();++i)append(QString(),values.at(i),false);
         }
     }
-    flush();
+    // Greedily fill each page using the real document layout instead of
+    // halving an overflowing page and leaving unused space on both halves.
+    for(qsizetype offset=0;offset<entries.size();){
+        qsizetype low=1,high=qMin(entries.size()-offset,static_cast<qsizetype>(qMax(1,pages_->contentsRect().height()/qMax(1,font.height())+2)));
+        qsizetype best=1;
+        while(low<=high){
+            const auto middle=low+(high-low)/2;
+            if(fits(table(entries.mid(offset,middle)))){best=middle;low=middle+1;}
+            else high=middle-1;
+        }
+        report_pages_<<table(entries.mid(offset,best));offset+=best;
+    }
     if(report_pages_.isEmpty())report_pages_<<QString();
     report_index_=qBound(0,report_index_,static_cast<int>(report_pages_.size())-1);
 }
@@ -409,6 +410,7 @@ void LibraryDetails::finish_analysis(int code,QProcess::ExitStatus status){
         }else{
             const auto error=QString::fromUtf8(analysis_error_).trimmed();
             if(kind=="audio"&&media_kind(selected_)=="video")qWarning().noquote()<<"Library audio:"<<error.left(240);
+            if(kind=="image")qWarning().noquote()<<"Library image:"<<error.left(512);
             set_result(kind,{"",analysis_overflow_?"Analysis output exceeded limit":error.isEmpty()?"Analysis failed":error.left(240)});
         }
     }
@@ -465,6 +467,7 @@ void LibraryDetails::show_analysis(const QString& source,const QString& kind,con
     // booleans and array elements. Keep exact JSON scalar representations.
     QString report,display_report;
     const auto label=[](QString key){
+        if(key=="natural_statistics")return QString("Local luminance statistics");
         key.replace('_',' ');
         if(!key.isEmpty())key[0]=key.at(0).toUpper();
         return key;
@@ -478,7 +481,22 @@ void LibraryDetails::show_analysis(const QString& source,const QString& kind,con
             for(auto it=object.begin();it!=object.end();++it)append(label(it.key()),it.value(),depth+1);
         }else if(depth<8&&value.isArray()&&!value.toArray().isEmpty()){
             report+='\n';display_report+='\n';const auto array=value.toArray();
-            for(qsizetype i=0;i<array.size();++i)append(QString("[%1]").arg(i+1),array.at(i),depth+1);
+            if(key=="Local luminance statistics"&&array.size()==6){
+                // Same order and normalization as natural_statistics.hpp.
+                static const QStringList names{
+                    "Variance (32 px, /8)","Kurtosis (32 px, /32)","Neighbor correlation (32 px, mapped)",
+                    "Variance (16 px, /8)","Kurtosis (16 px, /32)","Neighbor correlation (16 px, mapped)"};
+                for(qsizetype i=0;i<array.size();++i)append(names.at(i),array.at(i),depth+1);
+            }else if(key=="Quality pyramid"){
+                for(qsizetype i=0;i<array.size();++i){
+                    const auto factor=array.at(i).toObject().value("factor").toInt();
+                    append(factor>0?QString("Downsample x%1").arg(factor):QString("Scale %1").arg(i+1),array.at(i),depth+1);
+                }
+            }else if(key=="Channels"||key=="Correlation"){
+                for(qsizetype i=0;i<array.size();++i)append(QString("Channel %1").arg(i+1),array.at(i),depth+1);
+            }else{
+                for(qsizetype i=0;i<array.size();++i)append(QString("[%1]").arg(i+1),array.at(i),depth+1);
+            }
         }else{
             const auto encoded=QJsonDocument(QJsonArray{value}).toJson(QJsonDocument::Compact);
             const auto exact=QString::fromUtf8(encoded.mid(1,encoded.size()-2));

@@ -419,6 +419,18 @@ bool Window::self_test(){
             const auto exact=report_fixture.exact_report();
             if(compact(exact)!="Noise:0.0965945521600657Reviewonly:true")
                 return fail(__LINE__,"exact floating point preservation",exact);
+            report_fixture.show_analysis(temp.filePath("sample.png"),"image",QJsonObject{{"review_only",true},{"natural_statistics",QJsonArray{0.11,0.22,0.33,0.44,0.55,0.66}}});
+            QApplication::processEvents();
+            QString labels;
+            for(int page=0;;++page){
+                QTextDocument doc;doc.setHtml(report_metrics->text());labels+=doc.toPlainText();
+                if(!report_next->isEnabled())break;
+                if(page>=20)return fail(__LINE__,"named statistics pagination");
+                report_next->click();
+            }
+            const auto normalized_labels=compact(labels);
+            for(const auto& label:QStringList{"Variance(32px,/8):0.11","Kurtosis(32px,/32):0.22","Neighborcorrelation(32px,mapped):0.33","Variance(16px,/8):0.44","Kurtosis(16px,/32):0.55","Neighborcorrelation(16px,mapped):0.66"})
+                if(!normalized_labels.contains(label))return fail(__LINE__,"named natural statistics",labels);
             report_fixture.show_analysis_error(temp.filePath("sample.png"),"Read file identity failed");
             if(!report_metrics->isHidden()||!scope->text().contains("Read file identity"))return fail(__LINE__,"inline analysis error");
             if(report_number->text()!="1 / 1"||report_next->isEnabled()||report_previous->isEnabled())return fail(__LINE__,"single category pagination");

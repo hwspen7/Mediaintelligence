@@ -106,6 +106,11 @@ int main(){
             rejects([&]{static_cast<void>(media::decode_bmp_in_worker(exe,artifact,workspace.path,*encoded,767));});
         }
         rejects([&]{static_cast<void>(media::decode_bmp_in_worker(exe,artifact,workspace.path,std::span(png).first(8),768));});
+        const std::array unsupported{std::byte{0x52},std::byte{0x49},std::byte{0x46},std::byte{0x46}};
+        bool image_diagnostic=false;
+        try{static_cast<void>(media::decode_bmp_in_worker(exe,artifact,workspace.path,unsupported,768));}
+        catch(const std::runtime_error& e){image_diagnostic=std::string_view(e.what()).find("Unsupported image format")!=std::string_view::npos;}
+        require(image_diagnostic,"Image worker must return authenticated decoder diagnostic");
         const auto abnormal=std::filesystem::path(argv[2]);
         const auto abnormal_fp=media::fingerprint(abnormal);
         const media::ArtifactExpectation abnormal_artifact{abnormal_fp.identity.size,abnormal_fp.sha256};

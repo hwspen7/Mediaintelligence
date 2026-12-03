@@ -7,9 +7,10 @@
 #include <algorithm>
 #include <array>
 #include <stdexcept>
+#include <string>
 namespace {
 using Microsoft::WRL::ComPtr;
-void check(HRESULT result,const char* message){if(FAILED(result))throw std::runtime_error(message);}
+void check(HRESULT result,const char* message){if(FAILED(result))throw std::runtime_error(std::string(message)+" (HRESULT "+std::to_string(static_cast<unsigned long>(result))+")");}
 struct Com {
     Com(){check(CoInitializeEx(nullptr,COINIT_MULTITHREADED),"Initialize decoder COM");}
     ~Com(){CoUninitialize();}
@@ -24,7 +25,7 @@ media::DecodedDimensions decode_image_rgb(std::span<const std::byte> input,std::
         return media::decode_bmp_rgb(input,output);
     const bool is_png=input.size()>=png.size()&&std::equal(png.begin(),png.end(),input.begin());
     const bool is_jpeg=input.size()>=3&&input[0]==std::byte{0xff}&&input[1]==std::byte{0xd8}&&input[2]==std::byte{0xff};
-    if(!is_png&&!is_jpeg)throw std::invalid_argument("Unsupported image format");
+    if(!is_png&&!is_jpeg)throw std::invalid_argument("Unsupported image format: expected BMP, PNG or JPEG signature");
     // Keep the input writable for the WIC stream API, but never expose paths.
     std::vector<std::byte> copy(input.begin(),input.end());
     Com com;
