@@ -42,7 +42,7 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw 'Pinned vcpkg bootstrap failed' }
           }
           if ((git -C $root rev-parse HEAD) -ne $revision) { throw 'vcpkg revision mismatch' }
-          & "$root/vcpkg.exe" install 'ffmpeg[core,avcodec,avformat,swscale,swresample,zlib,bzip2,lzma,openjpeg,aom,webp,opus,vorbis]:x64-windows-static' 'libraw[dng-lossy]:x64-windows-static' 'tiff[webp,zstd,libdeflate]:x64-windows-static' --classic
+          & "$root/vcpkg.exe" install 'ffmpeg[core,avcodec,avformat,swscale,swresample,zlib,bzip2,lzma,openjpeg,aom,webp,opus,vorbis]:x64-windows-static' 'libraw[dng-lossy]:x64-windows-static' 'tiff[webp,zstd,libdeflate]:x64-windows-static' 'libheif[core,libde265,aom,dav1d,header-compression,iso23001-17,jpeg,openjpeg]:x64-windows-static' 'libjxl:x64-windows-static' --classic
           if ($LASTEXITCODE -ne 0) { throw 'Static codec dependency provisioning failed' }
       - name: Configure extended workers
         shell: pwsh

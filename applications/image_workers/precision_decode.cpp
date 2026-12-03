@@ -10,6 +10,7 @@
 #ifdef MEDIA_EXTENDED_CODECS
 #include <libraw/libraw.h>
 #include "precision_tiff.hpp"
+#include "modern_image.hpp"
 #endif
 namespace {
 using Microsoft::WRL::ComPtr;
@@ -170,6 +171,8 @@ std::size_t decode_precision_image(std::span<const std::byte> request,std::span<
 #endif
     }
 #ifdef MEDIA_EXTENDED_CODECS
+    if(media_worker::modern_image_kind(bytes)!=media_worker::ModernImageKind::none)
+        return media::write_precision(output,media_worker::decode_modern_precision(bytes,index));
     if(is_precision_tiff(bytes))return media::write_precision(output,decode_precision_tiff(bytes,index));
 #endif
     return media::write_precision(output,wic(bytes,source,index));

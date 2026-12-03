@@ -383,7 +383,7 @@ void LibraryDetails::schedule_analysis(){
     if(media_kind(selected_)=="image"&&!order.contains("precision")){
         // Extension is only a scheduling hint. The worker validates the
         // actual content and native sample layout before showing evidence.
-        static const QStringList candidates{"png","apng","tif","tiff","dng","raw","cr2","cr3","nef","arw","orf","raf","rw2","pef","srw","x3f","mrw"};
+        static const QStringList candidates{"png","apng","tif","tiff","heic","heif","avif","jxl","dng","raw","cr2","cr3","nef","arw","orf","raf","rw2","pef","srw","x3f","mrw"};
         if(candidates.contains(QFileInfo(selected_).suffix().toLower()))order<<"precision";
     }
     const auto current=page_keys_.value(page_number_->property("index").toInt());
@@ -474,8 +474,8 @@ void LibraryDetails::show_analysis(const QString& source,const QString& kind,con
         const auto bits=result.value("sample_bits").toInt();
         const auto channels=result.value("channel_count").toInt();
         const auto fields=result.value("sample_statistics").toArray();
-        const bool native_domain=domain=="unsigned_code"||domain=="signed_code"||domain=="floating_code"||domain=="raw_unsigned_sensor"||domain=="raw_float_sensor";
-        if(!native_domain||(bits!=8&&bits!=16&&bits!=32)||channels<1||channels>4||fields.size()!=channels||
+        const bool native_domain=domain=="unsigned_code"||domain=="signed_code"||domain=="floating_code"||domain=="raw_unsigned_sensor"||domain=="raw_float_sensor"||domain=="decoded_color_code"||domain=="decoded_color_float";
+        if(!native_domain||(bits<1||bits>32)||channels<1||channels>4||fields.size()!=channels||
             result.value("width").toInt()<=0||result.value("height").toInt()<=0){
             set_result(kind,{"","Invalid precision evidence"});return;
         }

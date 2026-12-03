@@ -258,7 +258,9 @@ int run(const std::vector<fs::path>& args) {
         const char* domain=evidence.domain==media::PixelDomain::raw_unsigned_sensor?"raw_unsigned_sensor":
             evidence.domain==media::PixelDomain::raw_float_sensor?"raw_float_sensor":
             evidence.domain==media::PixelDomain::floating_code?"floating_code":
-            evidence.domain==media::PixelDomain::signed_code?"signed_code":"unsigned_code";
+            evidence.domain==media::PixelDomain::signed_code?"signed_code":
+            evidence.domain==media::PixelDomain::decoded_color_code?"decoded_color_code":
+            evidence.domain==media::PixelDomain::decoded_color_float?"decoded_color_float":"unsigned_code";
         std::cout<<std::setprecision(17)<<"{\"review_only\":true,\"pixel_domain\":\""<<domain
             <<"\",\"width\":"<<evidence.width<<",\"height\":"<<evidence.height<<",\"sample_bits\":"<<evidence.bits
             <<",\"frame_index\":"<<evidence.frame<<",\"frame_count\":"<<evidence.frames<<",\"channel_count\":"<<evidence.channels

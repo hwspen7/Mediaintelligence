@@ -3,6 +3,7 @@
 #ifdef MEDIA_EXTENDED_CODECS
 #include "extended_image.hpp"
 #include "raw_decode.hpp"
+#include "../image_workers/modern_image.hpp"
 #endif
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -37,6 +38,10 @@ media::DecodedDimensions decode_image_rgb(std::span<const std::byte> input,std::
         throw std::runtime_error("Camera RAW requires the extended decoder build");
 #endif
     }
+#ifdef MEDIA_EXTENDED_CODECS
+    if(media_worker::modern_image_kind(input)!=media_worker::ModernImageKind::none)
+        return media_worker::decode_modern_rgb(input,output);
+#endif
     const CLSID* codec=nullptr;
     const char* format="image";
     // Explicit Microsoft codec CLSIDs; extension-based discovery and arbitrary

@@ -11,7 +11,7 @@ inline constexpr std::uint64_t precision_source_limit=512ull*1024*1024;
 inline constexpr std::uint64_t precision_pixel_limit=100ull*1024*1024;
 inline constexpr std::uint32_t precision_version=1;
 inline constexpr std::size_t precision_request_bytes=24,precision_response_bytes=40+4*40;
-enum class PixelDomain:std::uint32_t{unsigned_code=1,floating_code=2,raw_unsigned_sensor=3,raw_float_sensor=4,signed_code=5};
+enum class PixelDomain:std::uint32_t{unsigned_code=1,floating_code=2,raw_unsigned_sensor=3,raw_float_sensor=4,signed_code=5,decoded_color_code=6,decoded_color_float=7};
 struct SampleStatistics{
     std::uint64_t count{};
     double minimum{},maximum{},mean{},variance{};
@@ -57,13 +57,13 @@ inline void validate_precision(const PrecisionImage& x){
     const auto pixels=static_cast<std::uint64_t>(x.width)*x.height;
     const auto domain=static_cast<std::uint32_t>(x.domain);
     const bool signed_integer=x.domain==PixelDomain::signed_code;
-    const bool integral=signed_integer||x.domain==PixelDomain::unsigned_code||x.domain==PixelDomain::raw_unsigned_sensor;
+    const bool integral=signed_integer||x.domain==PixelDomain::unsigned_code||x.domain==PixelDomain::raw_unsigned_sensor||x.domain==PixelDomain::decoded_color_code;
     if(!pixels||pixels>precision_pixel_limit||!x.channels||x.channels>4||!x.frames||x.frames>1024||x.frame>=x.frames||
-       domain<1||domain>5||(integral?(x.bits!=8&&x.bits!=16&&x.bits!=32):x.bits!=32)||x.orientation>8)
+       domain<1||domain>7||(integral?(!x.bits||x.bits>32):x.bits!=32)||x.orientation>8)
         throw std::invalid_argument("Invalid precision image geometry/domain");
-    const auto max=signed_integer?(x.bits==8?127.:x.bits==16?32767.:2147483647.):integral?(x.bits==8?255.:x.bits==16?65535.:4294967295.):static_cast<double>(std::numeric_limits<float>::max());
+    const auto max=signed_integer?std::ldexp(1.,static_cast<int>(x.bits)-1)-1.:integral?std::ldexp(1.,static_cast<int>(x.bits))-1.:static_cast<double>(std::numeric_limits<float>::max());
     const auto min=signed_integer?-max-1.:integral?0.:-max;
-    if((domain<=2||signed_integer)&&(x.black_code||x.white_code||x.orientation))throw std::invalid_argument("Unexpected sensor metadata");
+    if((domain<=2||domain>=5)&&(x.black_code||x.white_code||x.orientation))throw std::invalid_argument("Unexpected sensor metadata");
     if(x.white_code&&x.black_code>x.white_code)throw std::invalid_argument("Invalid sensor code metadata");
     for(unsigned i=0;i<4;++i){
         const auto& c=x.channel[i];
