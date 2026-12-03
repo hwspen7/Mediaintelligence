@@ -3,6 +3,7 @@
 #include "color_management/icc_profile.hpp"
 #include "image_processing/high_precision_color.hpp"
 #include <wincodec.h>
+#include <propvarutil.h>
 #include <wrl/client.h>
 #include <vector>
 #include <string>

@@ -35,6 +35,12 @@ if(MEDIA_PROFESSIONAL_CODECS)
     MEDIA_PROFESSIONAL_CODECS JXL_STATIC_DEFINE LIBHEIF_STATIC_BUILD)
   target_compile_definitions(media_core PUBLIC MEDIA_PROFESSIONAL_CODECS)
   target_compile_definitions(media_cli PRIVATE MEDIA_SEQUENCE_EXTENDED_SDK)
+  if(BUILD_TESTING)
+    add_executable(media_exr_fixture tests/media_precision/exr_fixture_generator.cpp)
+    target_link_libraries(media_exr_fixture PRIVATE OpenEXR::OpenEXR)
+    set_property(TARGET media_exr_fixture PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+    media_warnings(media_exr_fixture)
+  endif()
   # A version-pinned static build is not by itself authorization to distribute
   # LGPL components; keep license and relinking review as a release gate.
   file(GLOB media_prof_licenses "${media_prof_prefix}/share/*/copyright")
