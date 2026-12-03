@@ -16,6 +16,7 @@
 #include "perceptual_quality/quality_analysis.hpp"
 #include "perceptual_quality/perceptual_reference.hpp"
 #include "system_security/path_policy.hpp"
+#include "storage_engine/image_format_registry.hpp"
 #include <iomanip>
 #include <charconv>
 #include <iostream>
@@ -72,6 +73,21 @@ void json_string(std::string_view value){
     std::cout<<'"';
 }
 int run(const std::vector<fs::path>& args) {
+    if(args.size()==1&&args[0]=="image-capabilities-json"){
+        for(const auto& item:media::image_format_registry){
+            std::cout<<"{\"extension\":\"";
+            const auto value=item.extension;
+            std::cout.write(reinterpret_cast<const char*>(value.data()),static_cast<std::streamsize>(value.size()));
+            std::cout<<"\",\"format\":\""<<item.format<<"\",\"capability\":\"";
+#ifdef _WIN32
+            std::cout<<(item.native_rgb8_single_frame?"native_rgb8_single_frame":"inventory_only");
+#else
+            std::cout<<(item.extension==u8".bmp"?"native_rgb8_single_frame":"inventory_only");
+#endif
+            std::cout<<"\",\"hdr_color_preserved\":false,\"metadata_preserved\":false}\n";
+        }
+        return 0;
+    }
     if(args.size()==2&&(args[0]=="inventory-jsonl"||args[0]=="audio-inventory-jsonl")){
         const bool audio_inventory=args[0]=="audio-inventory-jsonl";
         const auto root=fs::absolute(args[1]).lexically_normal();
