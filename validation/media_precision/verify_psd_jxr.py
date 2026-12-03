@@ -86,11 +86,11 @@ def main():
         rgb=bytes([25,90,170])*(w*h)
         bgr=root/"fixture.bgr";bgr.write_bytes(bytes([170,90,25])*(w*h))
         script=root/"encode.ps1"
-        script.write_text("""param([string]$InputPath,[string]$OutputPath)
+        script.write_text("""param([string]$InputPath,[string]$OutputPath,[string]$Format="Bgr24",[int]$Stride=192)
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName PresentationCore
 $bytes=[IO.File]::ReadAllBytes($InputPath)
-$bitmap=[Windows.Media.Imaging.BitmapSource]::Create(64,48,96,96,[Windows.Media.PixelFormats]::Bgr24,$null,$bytes,192)
+$bitmap=[Windows.Media.Imaging.BitmapSource]::Create(64,48,96,96,[Windows.Media.PixelFormats]::$Format,$null,$bytes,$Stride)
 $encoder=New-Object Windows.Media.Imaging.WmpBitmapEncoder
 $encoder.Lossless=$true
 $encoder.Frames.Add([Windows.Media.Imaging.BitmapFrame]::Create($bitmap))
@@ -105,6 +105,21 @@ try { $encoder.Save($stream) } finally { $stream.Dispose() }
         original=jxr.read_bytes()
         jxr.write_bytes(original[:16]);run(*cmd,good=False)
         cases.append({"format":"JPEG XR","bits":8,"lossless":True})
+        for fmt,values in (("Gray16",(27349,)),("Rgb48",(257,16385,65533))):
+            native=root/"native.jxr"
+            samples=root/"native.bin"
+            samples.write_bytes(struct.pack("<"+"H"*len(values),*values)*(w*h))
+            run("powershell.exe","-NoProfile","-NonInteractive","-File",script,samples,native,fmt,str(w*2*len(values)))
+            page,footer=[json.loads(line) for line in run(cli,"image-native-jxr-jsonl-appcontainer",workspace,worker,
+                worker.stat().st_size,digest,native).splitlines()]
+            if (page["bits"],page["sample_format"],page["channels"],page["width"],page["height"])!=(16,1,len(values),w,h):
+                raise RuntimeError("JPEG XR native precision changed")
+            if footer["sample_domain"]!="wic_jxr_decoded_native_codes" or not footer["complete"] or footer["source_sha256"]!=hashlib.sha256(native.read_bytes()).hexdigest():
+                raise RuntimeError("JPEG XR native evidence")
+            for s,value in zip(page["statistics"],values):
+                if s["finite"]!=w*h or s["min"]!=value or s["max"]!=value or s["mean"]!=value or s["variance"]!=0:
+                    raise RuntimeError("JPEG XR native sample oracle")
+            cases.append({"format":"JPEG XR","bits":16,"channels":len(values),"lossless":True})
     a.output.parent.mkdir(parents=True,exist_ok=True)
     with a.output.open("x",encoding="utf-8") as stream:
         json.dump({"passed":True,"worker_sha256":digest,"cases":cases},stream,indent=2)

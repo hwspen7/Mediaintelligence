@@ -6,6 +6,8 @@
 #include <wincodec.h>
 #include <wrl/client.h>
 #include <string_view>
+#include <cstring>
+#include <iterator>
 
 namespace media_worker::wic_streaming {
 using Microsoft::WRL::ComPtr;
@@ -19,7 +21,7 @@ struct Com {
 // The host sees full-resolution RGB8 rows, not an implicit thumbnail.
 // Original high-depth samples use the separate typed sample domain.
 template<class Read,class Sink>
-std::uint32_t decode(HANDLE handle,std::uint64_t length,Read&& read,Sink&& sink,bool managed_mode=false){
+std::uint32_t decode(HANDLE handle,std::uint64_t length,Read&& read,Sink&& sink,bool managed_mode=false,bool native_jxr=false){
     namespace typed=media::native_tiff;
     if(length<12||length>1024ull*1024*1024)throw std::runtime_error("Streaming image source extent");
     std::array<std::byte,12> header{};read(0,header);
@@ -36,6 +38,7 @@ std::uint32_t decode(HANDLE handle,std::uint64_t length,Read&& read,Sink&& sink,
     if(!is_png&&!is_jpeg&&!is_jxr&&!is_gif&&!(managed_mode&&is_tiff))
         throw std::runtime_error("Unsupported streaming WIC still");
     if(managed_mode&&!is_png&&!is_jpeg&&!is_tiff)throw std::runtime_error("Unsupported streaming ICC codec");
+    if(native_jxr&&!is_jxr)throw std::runtime_error("Native JPEG XR source signature");
     if(is_png){
         std::uint64_t at=8;
         bool ended=false;
@@ -74,6 +77,76 @@ std::uint32_t decode(HANDLE handle,std::uint64_t length,Read&& read,Sink&& sink,
     UINT w=0,h=0;check(frame->GetSize(&w,&h),"Read image geometry");
     if(!media::valid_analysis_geometry(w,h))
         throw std::runtime_error("Streaming RGB pixel budget");
+    if(native_jxr){
+        WICPixelFormatGUID format{};
+        check(frame->GetPixelFormat(&format),"JPEG XR decoded pixel type");
+        struct Layout{const GUID* guid;unsigned channels,bits,sample_format,padded,alpha;bool bgr;};
+        // Direct CopyPixels at the decoder's own pixel type. Do not ask
+        // WIC to quantize or reconstruct higher precision from RGB8.
+        const Layout layouts[]{
+            {&GUID_WICPixelFormat8bppGray,1,8,1,1,0,false},
+            {&GUID_WICPixelFormat16bppGray,1,16,1,1,0,false},
+            {&GUID_WICPixelFormat16bppGrayHalf,1,16,3,1,0,false},
+            {&GUID_WICPixelFormat32bppGrayFloat,1,32,3,1,0,false},
+            {&GUID_WICPixelFormat16bppGrayFixedPoint,1,16,2,1,0,false},
+            {&GUID_WICPixelFormat32bppGrayFixedPoint,1,32,2,1,0,false},
+            {&GUID_WICPixelFormat24bppRGB,3,8,1,3,0,false},
+            {&GUID_WICPixelFormat24bppBGR,3,8,1,3,0,true},
+            {&GUID_WICPixelFormat32bppRGB,3,8,1,4,0,false},
+            {&GUID_WICPixelFormat32bppBGR,3,8,1,4,0,true},
+            {&GUID_WICPixelFormat32bppRGBA,4,8,1,4,2,false},
+            {&GUID_WICPixelFormat32bppBGRA,4,8,1,4,2,true},
+            {&GUID_WICPixelFormat32bppPRGBA,4,8,1,4,1,false},
+            {&GUID_WICPixelFormat32bppPBGRA,4,8,1,4,1,true},
+            {&GUID_WICPixelFormat48bppRGB,3,16,1,3,0,false},
+            {&GUID_WICPixelFormat48bppBGR,3,16,1,3,0,true},
+            {&GUID_WICPixelFormat64bppRGB,3,16,1,4,0,false},
+            {&GUID_WICPixelFormat64bppRGBA,4,16,1,4,2,false},
+            {&GUID_WICPixelFormat64bppBGRA,4,16,1,4,2,true},
+            {&GUID_WICPixelFormat64bppPRGBA,4,16,1,4,1,false},
+            {&GUID_WICPixelFormat64bppPBGRA,4,16,1,4,1,true},
+            {&GUID_WICPixelFormat48bppRGBHalf,3,16,3,3,0,false},
+            {&GUID_WICPixelFormat64bppRGBHalf,3,16,3,4,0,false},
+            {&GUID_WICPixelFormat64bppRGBAHalf,4,16,3,4,2,false},
+            {&GUID_WICPixelFormat64bppPRGBAHalf,4,16,3,4,1,false},
+            {&GUID_WICPixelFormat96bppRGBFloat,3,32,3,3,0,false},
+            {&GUID_WICPixelFormat128bppRGBFloat,3,32,3,4,0,false},
+            {&GUID_WICPixelFormat128bppRGBAFloat,4,32,3,4,2,false},
+            {&GUID_WICPixelFormat128bppPRGBAFloat,4,32,3,4,1,false},
+            {&GUID_WICPixelFormat48bppRGBFixedPoint,3,16,2,3,0,false},
+            {&GUID_WICPixelFormat48bppBGRFixedPoint,3,16,2,3,0,true},
+            {&GUID_WICPixelFormat64bppRGBFixedPoint,3,16,2,4,0,false},
+            {&GUID_WICPixelFormat64bppRGBAFixedPoint,4,16,2,4,2,false},
+            {&GUID_WICPixelFormat64bppBGRAFixedPoint,4,16,2,4,2,true},
+            {&GUID_WICPixelFormat96bppRGBFixedPoint,3,32,2,3,0,false},
+            {&GUID_WICPixelFormat128bppRGBFixedPoint,3,32,2,4,0,false},
+            {&GUID_WICPixelFormat128bppRGBAFixedPoint,4,32,2,4,2,false}
+        };
+        const auto* found=std::find_if(std::begin(layouts),std::end(layouts),[&](const Layout& item){return IsEqualGUID(format,*item.guid)!=0;});
+        if(found==std::end(layouts))throw std::runtime_error("JPEG XR packed or non-RGB native layout requires a separate representation");
+        const auto& f=*found;
+        const auto bytes=f.bits/8;
+        const auto source_stride=w*f.padded*bytes,target_stride=w*f.channels*bytes;
+        const auto rows=std::min(h,4u*1024u*1024u/std::max(source_stride,target_stride));
+        if(!rows)throw std::runtime_error("JPEG XR native row budget");
+        std::vector<std::byte> original(static_cast<std::size_t>(rows)*source_stride),ordered(static_cast<std::size_t>(rows)*target_stride);
+        typed::Page page{0,w,h,f.channels,f.bits,f.sample_format,f.channels==1?1u:2u,1,true,{},f.alpha?1u:0u};
+        if(f.alpha)page.extra[0]=static_cast<std::uint16_t>(f.alpha);
+        for(unsigned y=0;y<h;){
+            const auto take=std::min(rows,h-y);
+            const WICRect rect{0,static_cast<INT>(y),static_cast<INT>(w),static_cast<INT>(take)};
+            check(frame->CopyPixels(&rect,source_stride,take*source_stride,reinterpret_cast<BYTE*>(original.data())),
+                "Read native JPEG XR samples");
+            const auto n=static_cast<std::size_t>(w)*take;
+            for(std::size_t i=0;i<n;++i)for(unsigned c=0;c<f.channels;++c){
+                const auto input_channel=f.bgr&&c<3?2u-c:c;
+                std::memcpy(ordered.data()+(i*f.channels+c)*bytes,original.data()+(i*f.padded+input_channel)*bytes,bytes);
+            }
+            sink(page,typed::Region{0,y,w,take},std::span<const std::byte>(ordered).first(static_cast<std::size_t>(take)*target_stride));
+            y+=take;
+        }
+        return 1;
+    }
     if(managed_mode){
         std::vector<std::byte> rgb(static_cast<std::size_t>(w)*h*3);
         const auto d=managed::convert(factory.Get(),frame.Get(),w,h,is_jpeg,is_tiff,rgb);

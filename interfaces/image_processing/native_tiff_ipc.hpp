@@ -5,7 +5,7 @@
 #include <functional>
 
 namespace media::native_tiff {
-inline constexpr std::uint32_t request_kind=8,response_kind=9,version=8;
+inline constexpr std::uint32_t request_kind=8,response_kind=9,version=9;
 inline constexpr std::size_t request_bytes=24,block_header=80,footer_bytes=16;
 inline constexpr std::size_t max_chunk_bytes=4u*1024u*1024u;
 inline constexpr std::uint32_t max_chunks=1048576;
