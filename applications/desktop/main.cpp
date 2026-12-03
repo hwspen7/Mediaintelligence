@@ -13,6 +13,8 @@
 #include <QImage>
 #include <QImageReader>
 #include <QPixmap>
+#include <QPainter>
+#include <QPainterPath>
 #include <QUuid>
 #include <QTimer>
 #include <QCloseEvent>
@@ -22,6 +24,52 @@
 #ifdef MEDIA_AUDIO_PLAYBACK
 #include "audio_preview.hpp"
 #endif
+
+namespace {
+enum class DesktopGlyph { Home, Duplicate, Image, Audio, Files, Settings, Folder, Arrow };
+
+QIcon desktop_icon(DesktopGlyph glyph,const QColor& ink=QColor("#414b5b")){
+    QPixmap canvas(64,64);
+    canvas.fill(Qt::transparent);
+    QPainter painter(&canvas);
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.scale(64.0/24.0,64.0/24.0);
+    QPen pen(ink,1.65,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin);
+    painter.setPen(pen);
+    painter.setBrush(Qt::NoBrush);
+    const auto line=[&](qreal x1,qreal y1,qreal x2,qreal y2){painter.drawLine(QPointF(x1,y1),QPointF(x2,y2));};
+    const auto rect=[&](qreal x,qreal y,qreal w,qreal h){painter.drawRoundedRect(QRectF(x,y,w,h),2,2);};
+    switch(glyph){
+    case DesktopGlyph::Home:{
+        QPainterPath outline;outline.moveTo(3,10);outline.lineTo(12,3);outline.lineTo(21,10);
+        outline.lineTo(21,20);outline.lineTo(15,20);outline.lineTo(15,14);outline.lineTo(9,14);
+        outline.lineTo(9,20);outline.lineTo(3,20);outline.closeSubpath();painter.drawPath(outline);break;
+    }
+    case DesktopGlyph::Duplicate:
+        rect(8,7,12,14);painter.drawLine(QPointF(4,16),QPointF(4,5));line(4,5,15,5);break;
+    case DesktopGlyph::Image:{
+        rect(3,4,18,16);painter.drawEllipse(QPointF(8,9),1.6,1.6);
+        QPainterPath peaks;peaks.moveTo(4,17);peaks.lineTo(10,12);peaks.lineTo(14,15);peaks.lineTo(17,11);peaks.lineTo(20,15);painter.drawPath(peaks);break;
+    }
+    case DesktopGlyph::Audio:
+        line(3,10,3,14);line(7.5,6,7.5,18);line(12,3,12,21);line(16.5,7,16.5,17);line(21,10,21,14);break;
+    case DesktopGlyph::Files:
+        rect(4,3,12,16);line(8,8,12,8);line(8,12,12,12);line(19,7,19,21);line(19,21,8,21);break;
+    case DesktopGlyph::Settings:
+        line(4,6,20,6);line(4,12,20,12);line(4,18,20,18);
+        painter.setBrush(Qt::white);painter.drawEllipse(QPointF(8,6),2,2);painter.drawEllipse(QPointF(16,12),2,2);painter.drawEllipse(QPointF(10,18),2,2);break;
+    case DesktopGlyph::Folder:{
+        QPainterPath folder;folder.moveTo(3,6);folder.lineTo(9,6);folder.lineTo(11,8);folder.lineTo(21,8);
+        folder.lineTo(21,19);folder.lineTo(3,19);folder.closeSubpath();painter.drawPath(folder);break;
+    }
+    case DesktopGlyph::Arrow:
+        line(5,12,19,12);line(14,7,19,12);line(14,17,19,12);break;
+    }
+    painter.end();
+    canvas.setDevicePixelRatio(2.0);
+    return QIcon(canvas);
+}
+}
 
 class Window final : public QMainWindow {
     QWidget* panel_=new QWidget;
@@ -42,7 +90,8 @@ class Window final : public QMainWindow {
     bool output_overflow_{};
     QElapsedTimer task_clock_;
     QTimer task_timer_;
-    QLabel* task_state_=new QLabel("Ready");
+    QLabel* task_state_=new QLabel;
+    QDialog* diagnostics_=nullptr;
     static QString path(QLineEdit* e){return QDir::cleanPath(e->text().trimmed());}
     QString exe(const QString& name)const{return QDir(path(bin_)).filePath(name+".exe");}
     void append(const QString& value){log_->appendPlainText(value);}
@@ -67,7 +116,7 @@ class Window final : public QMainWindow {
         if(process_.state()!=QProcess::NotRunning)return;
         output_.clear();output_overflow_=false;completed_=std::move(done);panel_->setEnabled(false);
         append("Running "+program);
-        task_clock_.restart();task_state_->setText("Running");task_timer_.start(1000);
+        task_clock_.restart();task_state_->setText("Working...");task_state_->show();task_timer_.start(1000);
         process_.setProgram(program);process_.setArguments(args);process_.start();
     }
     static QJsonObject json(const QByteArray& bytes){
@@ -314,69 +363,76 @@ public:
         panel_->setObjectName("desktopShell");
         setFont(QFont("Segoe UI",10));
         setStyleSheet(R"qss(
-            QWidget#desktopShell, QStackedWidget#desktopPages { background: #f4f5f7; color: #202832; }
-            QWidget#sidebar { background: #202a36; }
-            QLabel#brand { color: #ffffff; font-size: 18px; font-weight: 600; }
-            QLabel#brandSubtitle { color: #b8c3ce; font-size: 11px; }
-            QListWidget#desktopNavigation { background: #202a36; color: #e7edf3; border: 0; outline: 0; }
-            QListWidget#desktopNavigation::item { padding: 10px 9px; border-radius: 5px; margin: 2px 0; }
-            QListWidget#desktopNavigation::item:hover { background: #303e4e; }
-            QListWidget#desktopNavigation::item:selected { background: #405063; color: white; border-left: 3px solid #e05b55; }
-            QListWidget#desktopNavigation::item:focus { border: 1px solid #a7c4e3; }
-            QLabel#pageTitle { color: #202832; font-size: 25px; font-weight: 600; }
-            QLabel#pageDescription, QLabel#mutedLabel { color: #596573; }
-            QLabel#sectionTitle { color: #26313d; font-size: 15px; font-weight: 600; }
-            QFrame#surface { background: white; border: 1px solid #dce1e7; border-radius: 8px; }
+            QWidget#desktopShell, QStackedWidget#desktopPages, QWidget#settingsContent { background: #ffffff; color: #20252d; }
+            QWidget#sidebar { background: #f4f5f7; border-right: 1px solid #e4e6ea; }
+            QLabel#brand { color: #222832; font-size: 17px; font-weight: 600; border: 0; }
+            QLabel#navCaption { color: #727984; font-size: 11px; font-weight: 600; }
+            QListWidget#desktopNavigation { background: transparent; color: #394150; border: 0; outline: 0; font-size: 13px; }
+            QListWidget#desktopNavigation::item { padding: 8px 11px; border-radius: 6px; margin: 2px 0; }
+            QListWidget#desktopNavigation::item:hover { background: #e9ebef; }
+            QListWidget#desktopNavigation::item:selected { background: #e1e7f0; color: #223c66; }
+            QListWidget#desktopNavigation::item:focus { border: 1px solid #8198b9; }
+            QLabel#pageTitle { color: #20252d; font-size: 30px; font-weight: 600; }
+            QLabel#mutedLabel { color: #68707c; }
+            QLabel#sectionTitle { color: #272e38; font-size: 15px; font-weight: 600; }
+            QLabel#librarySummary { color: #272e38; font-size: 17px; font-weight: 500; }
+            QLabel#setupSummary { color: #727984; font-size: 12px; }
+            QFrame#surface { background: white; border: 1px solid #e0e3e8; border-radius: 9px; }
             QFrame#surface QLabel { background: transparent; }
+            QFrame#librarySurface { background: #f5f7fa; border: 1px solid #e1e5ec; border-radius: 10px; }
+            QFrame#librarySurface QLabel { background: transparent; }
             QScrollArea#settingsScroll { background: transparent; border: 0; }
-            QWidget#settingsContent { background: #f4f5f7; }
-            QGroupBox { background: white; border: 1px solid #dce1e7; border-radius: 7px; margin-top: 16px; padding: 13px 12px 12px; font-weight: 600; }
+            QGroupBox { background: white; border: 1px solid #e0e3e8; border-radius: 7px; margin-top: 16px; padding: 13px 12px 12px; font-weight: 600; }
             QGroupBox::title { subcontrol-origin: margin; left: 12px; padding: 0 5px; color: #334150; }
-            QPushButton { background: white; color: #273544; border: 1px solid #cbd3dc; border-radius: 5px; padding: 7px 14px; font-weight: 500; }
-            QPushButton:hover { background: #eef2f6; border-color: #9aabbd; }
-            QPushButton:pressed { background: #dde5ed; }
-            QPushButton:focus { border: 2px solid #507aa5; }
-            QPushButton:disabled { color: #89939e; background: #edf0f3; border-color: #e1e5e9; }
-            QPushButton[role="primary"] { background: #b52f35; color: white; border-color: #b52f35; font-weight: 600; }
-            QPushButton[role="primary"]:hover { background: #96252b; }
-            QPushButton[role="primary"]:focus { border: 2px solid #507aa5; }
-            QPushButton[role="primary"]:disabled { background: #e3c5c7; color: #72595a; border-color: #e3c5c7; }
-            QLineEdit { background: white; color: #202832; border: 1px solid #cbd3dc; border-radius: 4px; padding: 7px; selection-background-color: #406d9a; }
-            QLineEdit:focus { border: 2px solid #507aa5; }
-            QTreeWidget { background: white; alternate-background-color: #f6f8fa; border: 1px solid #dce1e7; border-radius: 5px; }
+            QPushButton { background: white; color: #303846; border: 1px solid #d9dde4; border-radius: 6px; padding: 8px 15px; font-weight: 500; }
+            QPushButton:hover { background: #f0f3f7; border-color: #a6b4c9; }
+            QPushButton:pressed { background: #e4eaf3; }
+            QPushButton:focus { border: 2px solid #7592bb; }
+            QPushButton:disabled { color: #8b939e; background: #f2f3f5; border-color: #e1e5e9; }
+            QPushButton[role="primary"] { background: #294b7a; color: white; border-color: #294b7a; font-weight: 600; }
+            QPushButton[role="primary"]:hover { background: #203e66; }
+            QPushButton[role="primary"]:focus { border: 2px solid #8da9d2; }
+            QPushButton[role="primary"]:disabled { background: #d9e0eb; color: #64748a; border-color: #d9e0eb; }
+            QPushButton[role="tile"] { background: #ffffff; text-align: left; padding: 20px; border: 1px solid #e0e3e8; border-radius: 9px; font-size: 15px; font-weight: 600; }
+            QPushButton[role="tile"]:hover { background: #f5f7fb; border-color: #a8b9d0; }
+            QPushButton[role="tile"]:pressed { background: #eaf0f7; }
+            QPushButton[role="tile"]:focus { border: 2px solid #7592bb; }
+            QLineEdit { background: white; color: #20252d; border: 1px solid #d9dde4; border-radius: 5px; padding: 7px; selection-background-color: #406d9a; }
+            QLineEdit:focus { border: 2px solid #7592bb; }
+            QTreeWidget { background: white; alternate-background-color: #f7f8fa; border: 1px solid #e0e3e8; border-radius: 6px; }
             QTreeWidget::item { padding: 5px; }
-            QTreeWidget::item:selected { background: #dce9f6; color: #20354c; }
-            QHeaderView::section { background: #edf1f5; color: #344352; padding: 8px; border: 0; border-right: 1px solid #dce1e7; }
-            QStatusBar { background: #ffffff; color: #425161; }
-            QLabel#taskState { color: #425161; font-weight: 600; }
+            QTreeWidget::item:selected { background: #e1e7f0; color: #223c66; }
+            QHeaderView::section { background: #f5f6f8; color: #394150; padding: 8px; border: 0; border-right: 1px solid #e0e3e8; }
+            QLabel#taskState { color: #394150; font-size: 12px; border: 0; }
         )qss");
         auto* root=new QHBoxLayout(panel_);
         root->setContentsMargins(0,0,0,0);
         root->setSpacing(0);
         auto* sidebar=new QWidget;
         sidebar->setObjectName("sidebar");
-        sidebar->setFixedWidth(220);
+        sidebar->setFixedWidth(224);
         auto* side_layout=new QVBoxLayout(sidebar);
-        side_layout->setContentsMargins(14,24,14,18);
+        side_layout->setContentsMargins(16,30,16,20);
         side_layout->setSpacing(12);
         auto* heading=new QLabel("MediaIntelligence");
         heading->setObjectName("brand");
         side_layout->addWidget(heading);
-        auto* subtitle=new QLabel("Local media workspace");
-        subtitle->setObjectName("brandSubtitle");
-        side_layout->addWidget(subtitle);
-        side_layout->addSpacing(14);
+        side_layout->addSpacing(24);
+        auto* nav_caption=new QLabel("WORKSPACE");
+        nav_caption->setObjectName("navCaption");
+        side_layout->addWidget(nav_caption);
         root->addWidget(sidebar);
         auto* work=new QWidget;
         auto* work_layout=new QVBoxLayout(work);
-        work_layout->setContentsMargins(26,24,26,24);
+        work_layout->setContentsMargins(38,32,38,28);
         work_layout->setSpacing(0);
         root->addWidget(work,1);
         auto* navigation=new QListWidget;
         navigation->setObjectName("desktopNavigation");
         navigation->setAccessibleName("Desktop navigation");
         navigation->setSelectionMode(QAbstractItemView::SingleSelection);
-        navigation->setIconSize(QSize(19,19));
+        navigation->setIconSize(QSize(20,20));
+        navigation->setUniformItemSizes(true);
         navigation->setSpacing(2);
         side_layout->addWidget(navigation,1);
         auto* pages=new QStackedWidget;
@@ -384,7 +440,7 @@ public:
         work_layout->addWidget(pages,1);
         connect(navigation,&QListWidget::currentRowChanged,pages,&QStackedWidget::setCurrentIndex);
 
-        const auto page=[&](const QString& name,const QString& key,const QString& description,QStyle::StandardPixmap symbol){
+        const auto page=[&](const QString& name,const QString& key,DesktopGlyph glyph){
             auto* widget=new QWidget;
             widget->setObjectName(key);
             auto* column=new QVBoxLayout(widget);
@@ -393,12 +449,10 @@ public:
             auto* title=new QLabel(name);
             title->setObjectName("pageTitle");
             column->addWidget(title);
-            auto* note=new QLabel(description);
-            note->setWordWrap(true);
-            note->setObjectName("pageDescription");
-            column->addWidget(note);
             pages->addWidget(widget);
-            navigation->addItem(new QListWidgetItem(style()->standardIcon(symbol),name));
+            auto* nav_item=new QListWidgetItem(desktop_icon(glyph),name);
+            nav_item->setSizeHint(QSize(0,42));
+            navigation->addItem(nav_item);
             return column;
         };
         const auto section=[](QVBoxLayout* column,const QString& name){
@@ -431,57 +485,67 @@ public:
             return column;
         };
         const auto primary=[](QPushButton* button){button->setProperty("role","primary");};
-        auto* home=page("Overview","overviewPage",
-            "Find duplicate media, inspect evidence and manage files on this computer.",QStyle::SP_DesktopIcon);
-        auto* welcome=surface(home,"Media library");
+        auto* home=page("Overview","overviewPage",DesktopGlyph::Home);
+        auto* library_frame=new QFrame;
+        library_frame->setObjectName("librarySurface");
+        auto* library_layout=new QVBoxLayout(library_frame);
+        library_layout->setContentsMargins(26,24,26,24);
+        library_layout->setSpacing(14);
+        auto* library_header=new QHBoxLayout;
+        auto* folder_icon=new QLabel;
+        folder_icon->setPixmap(desktop_icon(DesktopGlyph::Folder,QColor("#294b7a")).pixmap(32,32));
+        library_header->addWidget(folder_icon);
+        auto* library_title=new QLabel("Media library");
+        library_title->setObjectName("sectionTitle");
+        library_header->addWidget(library_title);
+        library_header->addStretch();
+        auto* setup_summary=new QLabel;
+        setup_summary->setObjectName("setupSummary");
+        library_header->addWidget(setup_summary);
+        library_layout->addLayout(library_header);
         auto* library_summary=new QLabel("No library selected");
         library_summary->setObjectName("librarySummary");
         library_summary->setTextFormat(Qt::PlainText);
         library_summary->setWordWrap(true);
-        welcome->addWidget(library_summary);
-        auto* setup_summary=new QLabel;
-        setup_summary->setObjectName("setupSummary");
-        setup_summary->setWordWrap(true);
-        welcome->addWidget(setup_summary);
+        library_layout->addWidget(library_summary);
         auto* home_actions=new QHBoxLayout;
-        auto* choose_library=new QPushButton("Choose library...");
+        auto* choose_library=new QPushButton("Select library");
         choose_library->setObjectName("chooseLibrary");
         primary(choose_library);
         home_actions->addWidget(choose_library);
-        auto* open_settings=new QPushButton("Configure workspace");
+        auto* open_settings=new QPushButton("Configure");
         open_settings->setObjectName("openSettings");
         home_actions->addWidget(open_settings);
         home_actions->addStretch();
-        welcome->addLayout(home_actions);
-        auto* tools_panel=surface(home,"Media tools");
-        const auto shortcut=[&](const QString& label,const QString& detail,const QString& key,int index,QStyle::StandardPixmap symbol){
-            auto* row=new QHBoxLayout;
-            auto* picture=new QLabel;
-            picture->setPixmap(style()->standardIcon(symbol).pixmap(28,28));
-            row->addWidget(picture);
-            auto* words=new QVBoxLayout;
-            auto* name=new QLabel(label);
-            name->setObjectName("sectionTitle");
-            words->addWidget(name);
-            auto* description=new QLabel(detail);
-            description->setObjectName("mutedLabel");
-            description->setWordWrap(true);
-            words->addWidget(description);
-            row->addLayout(words,1);
-            auto* open=new QPushButton("Open");
-            open->setObjectName(key);
-            row->addWidget(open);
-            connect(open,&QPushButton::clicked,this,[navigation,index]{navigation->setCurrentRow(index);});
-            tools_panel->addLayout(row);
+        library_layout->addLayout(home_actions);
+        home->addWidget(library_frame);
+        home->addSpacing(10);
+        auto* tools_title=new QLabel("Tools");
+        tools_title->setObjectName("sectionTitle");
+        home->addWidget(tools_title);
+        auto* tools_grid=new QGridLayout;
+        tools_grid->setSpacing(14);
+        tools_grid->setColumnStretch(0,1);
+        tools_grid->setColumnStretch(1,1);
+        const auto shortcut=[&](const QString& label,const QString& key,int index,DesktopGlyph glyph){
+            auto* tile=new QPushButton(label);
+            tile->setObjectName(key);
+            tile->setProperty("role","tile");
+            tile->setIcon(desktop_icon(glyph,QColor("#294b7a")));
+            tile->setIconSize(QSize(30,30));
+            tile->setMinimumHeight(94);
+            tile->setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Fixed);
+            tools_grid->addWidget(tile,(index-1)/2,(index-1)%2);
+            connect(tile,&QPushButton::clicked,this,[navigation,index]{navigation->setCurrentRow(index);});
         };
-        shortcut("Duplicate review","Find matching files and compare evidence.","openDuplicateReview",1,QStyle::SP_FileDialogContentsView);
-        shortcut("Image analysis","Inspect image quality and evidence heatmaps.","openImageAnalysis",2,QStyle::SP_FileIcon);
-        shortcut("Audio analysis","Compare recordings and review audio quality.","openAudioAnalysis",3,QStyle::SP_MediaVolume);
-        shortcut("File operations","Review reversible rename, archive and recovery actions.","openFileOperations",4,QStyle::SP_DirIcon);
+        shortcut("Duplicate Review","openDuplicateReview",1,DesktopGlyph::Duplicate);
+        shortcut("Image Analysis","openImageAnalysis",2,DesktopGlyph::Image);
+        shortcut("Audio Analysis","openAudioAnalysis",3,DesktopGlyph::Audio);
+        shortcut("File Operations","openFileOperations",4,DesktopGlyph::Files);
+        home->addLayout(tools_grid);
         home->addStretch();
 
-        auto* review=page("Duplicate Review","duplicateReviewPage",
-            "Analyze a media library and inspect evidence before authorizing reversible file operations.",QStyle::SP_FileDialogContentsView);
+        auto* review=page("Duplicate Review","duplicateReviewPage",DesktopGlyph::Duplicate);
         auto* review_actions=section(review,"Library evidence");
         auto* scan=action(review_actions,"Scan and review","scanLibrary",0,0);
         primary(scan);
@@ -516,8 +580,7 @@ public:
         auto* archive=action(review_transactions,"Review selected archive","archiveSelected",0,0);
         auto* batch_archive=action(review_transactions,"Archive exact group","archiveExactGroup",0,1);
 
-        auto* image=page("Image Analysis","imageAnalysisPage",
-            "Inspect verified image heatmaps, quality measurements, registered differences and optional model evidence.",QStyle::SP_FileIcon);
+        auto* image=page("Image Analysis","imageAnalysisPage",DesktopGlyph::Image);
         auto* image_actions=section(image,"Image evidence");
         auto* maps=action(image_actions,"Image heatmaps","imageHeatmaps",0,0);
         primary(maps);
@@ -526,8 +589,7 @@ public:
         image->addWidget(image_note);
         image->addStretch();
 
-        auto* audio=page("Audio Analysis","audioAnalysisPage",
-            "Inspect native audio quality and transformed-excerpt matches without modifying source media.",QStyle::SP_MediaVolume);
+        auto* audio=page("Audio Analysis","audioAnalysisPage",DesktopGlyph::Audio);
         auto* audio_actions=section(audio,"Audio evidence");
         auto* audio_scan=action(audio_actions,"Audio library review","scanAudioLibrary",0,0);
         primary(audio_scan);
@@ -538,8 +600,7 @@ public:
 #endif
         audio->addStretch();
 
-        auto* transactions=page("File Operations","fileOperationsPage",
-            "Preview and explicitly approve supported file operations. Recovery requires verified transaction evidence.",QStyle::SP_DirIcon);
+        auto* transactions=page("File Operations","fileOperationsPage",DesktopGlyph::Files);
         auto* rename_actions=section(transactions,"Rename");
         auto* rename=action(rename_actions,"Batch rename","batchRename",0,0);
         primary(rename);
@@ -552,8 +613,7 @@ public:
         auto* cross_step=action(transfer_actions,"Cross-volume operation","crossVolumeOperation",0,1);
         transactions->addStretch();
 
-        auto* setup=page("Settings","workspacePage",
-            "Configure analysis assets, trusted executables and private storage.",QStyle::SP_FileDialogDetailedView);
+        auto* setup=page("Settings","workspacePage",DesktopGlyph::Settings);
         auto* setup_scroll=new QScrollArea;
         setup_scroll->setObjectName("settingsScroll");
         setup_scroll->setWidgetResizable(true);
@@ -605,8 +665,7 @@ public:
 
         const auto refresh_summary=[this,library_summary,setup_summary]{
             library_summary->setText(library_->text().trimmed().isEmpty()?QString("No library selected"):QDir::toNativeSeparators(path(library_)));
-            setup_summary->setText(config()?"Required paths and model digest format are present. Trust and storage are checked when running operations.":
-                "Configuration required before starting a library review.");
+            setup_summary->setText(config()?"": "Setup required");
         };
         for(auto* edit:{python_,repo_,bin_,workspace_,library_,model_,sha_})
             connect(edit,&QLineEdit::textChanged,this,refresh_summary);
@@ -618,8 +677,9 @@ public:
         connect(open_settings,&QPushButton::clicked,this,[navigation]{navigation->setCurrentRow(5);});
 
         auto* diagnostics=new QDialog(this);
+        diagnostics_=diagnostics;
         diagnostics->setObjectName("diagnosticsDialog");
-        diagnostics->setWindowTitle("Task details");
+        diagnostics->setWindowTitle("Diagnostics");
         diagnostics->resize(850,520);
         auto* diagnostics_layout=new QVBoxLayout(diagnostics);
         log_->setObjectName("activityLog");
@@ -629,13 +689,14 @@ public:
         auto* close_details=new QDialogButtonBox(QDialogButtonBox::Close);
         diagnostics_layout->addWidget(close_details);
         connect(close_details,&QDialogButtonBox::rejected,diagnostics,&QDialog::hide);
-        auto* details=new QPushButton("Task details");
-        details->setObjectName("openTaskDetails");
+        auto* details=new QPushButton("Diagnostics");
+        details->setObjectName("openDiagnostics");
         connect(details,&QPushButton::clicked,this,[diagnostics]{diagnostics->show();diagnostics->raise();diagnostics->activateWindow();});
-        statusBar()->setSizeGripEnabled(false);
+        auto* diagnostics_section=surface(setup_layout,"Support");
+        diagnostics_section->addWidget(details,0,Qt::AlignLeft);
         task_state_->setObjectName("taskState");
-        statusBar()->addWidget(task_state_,1);
-        statusBar()->addPermanentWidget(details);
+        side_layout->addWidget(task_state_);
+        task_state_->hide();
         navigation->setCurrentRow(0);
         connect(&task_timer_,&QTimer::timeout,this,[this]{task_state_->setText(QString("Running: %1 s").arg(task_clock_.elapsed()/1000));});
         setCentralWidget(panel_);
@@ -649,17 +710,19 @@ public:
         });
         connect(&process_,&QProcess::errorOccurred,this,[this](QProcess::ProcessError error){
             append(process_.errorString());
-            if(error==QProcess::FailedToStart){completed_={};panel_->setEnabled(true);task_timer_.stop();task_state_->setText("Failed to start");}
+            if(error==QProcess::FailedToStart){completed_={};panel_->setEnabled(true);task_timer_.stop();task_state_->hide();if(diagnostics_)diagnostics_->show();}
         });
         connect(&process_,qOverload<int,QProcess::ExitStatus>(&QProcess::finished),this,[this](int code,QProcess::ExitStatus status){
             output_+=process_.readAllStandardOutput();
-            task_timer_.stop();task_state_->setText(QString("Finished: %1 s, exit %2").arg(task_clock_.elapsed()/1000).arg(code));
+            task_timer_.stop();task_state_->hide();
             panel_->setEnabled(true);auto done=std::move(completed_);completed_={};
             if(code!=0||status!=QProcess::NormalExit||output_overflow_){
-                append("Task failed or output limit exceeded; no automatic replay. Exit "+QString::number(code));return;
+                append("Task failed or output limit exceeded; no automatic replay. Exit "+QString::number(code));
+                if(diagnostics_)diagnostics_->show();return;
             }
             append(QString::fromUtf8(output_.left(8192)));
             if(done)done(output_);
+            else if(diagnostics_)diagnostics_->show();
         });
         connect(init,&QPushButton::clicked,this,[this]{
             if(workspace_->text().trimmed().isEmpty()||bin_->text().trimmed().isEmpty())return;
@@ -1026,7 +1089,7 @@ public:
             {"imageHeatmaps"},
             {"scanAudioLibrary","openAudioEvidence","audioQuality"},
             {"batchRename","undoRename","undoArchive","recoveryStatus","crossVolumePlan","crossVolumeOperation"},
-            {"initializeWorkspace","initializeQuarantine"}
+            {"initializeWorkspace","initializeQuarantine","openDiagnostics"}
         };
         for(int i=0;i<page_names.size();++i){
             navigation->setCurrentRow(i);
@@ -1040,10 +1103,17 @@ public:
 #endif
         auto* diagnostics=findChild<QDialog*>("diagnosticsDialog");
         if(!pages->widget(1)->isAncestorOf(groups_)||!log_->isReadOnly()||panel_->isAncestorOf(log_)||
-            !diagnostics||!diagnostics->isAncestorOf(log_)||diagnostics->isVisible())return false;
+            !diagnostics||!diagnostics->isAncestorOf(log_)||diagnostics->isVisible()||
+            !task_state_->isHidden()||findChild<QStatusBar*>())return false;
         navigation->setCurrentRow(0);
         pages->widget(0)->findChild<QPushButton*>("openSettings")->click();
         if(pages->currentIndex()!=5)return false;
+        for(int index=1;index<=4;++index){
+            navigation->setCurrentRow(0);
+            const auto& key=action_names[0][index+1];
+            pages->widget(0)->findChild<QPushButton*>(key)->click();
+            if(pages->currentIndex()!=index)return false;
+        }
         navigation->setCurrentRow(1);
         QTemporaryDir temp;
         if(!temp.isValid()||!QSqlDatabase::isDriverAvailable("QSQLITE"))return false;
