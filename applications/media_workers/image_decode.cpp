@@ -30,7 +30,10 @@ media::DecodedDimensions decode_image_rgb(std::span<const std::byte> input,std::
     const bool is_tiff=input.size()>=4&&
         ((input[0]==std::byte{'I'}&&input[1]==std::byte{'I'}&&input[2]==std::byte{42}&&input[3]==std::byte{0})||
          (input[0]==std::byte{'M'}&&input[1]==std::byte{'M'}&&input[2]==std::byte{0}&&input[3]==std::byte{42}));
-    if(!is_png&&!is_jpeg&&!is_gif&&!is_tiff)throw std::invalid_argument("Unsupported image format");
+    const bool is_webp=input.size()>=12&&
+        std::equal(input.begin(),input.begin()+4,std::array{std::byte{'R'},std::byte{'I'},std::byte{'F'},std::byte{'F'}}.begin())&&
+        std::equal(input.begin()+8,input.begin()+12,std::array{std::byte{'W'},std::byte{'E'},std::byte{'B'},std::byte{'P'}}.begin());
+    if(!is_png&&!is_jpeg&&!is_gif&&!is_tiff&&!is_webp)throw std::invalid_argument("Unsupported image format");
     // Keep the input writable for the WIC stream API, but never expose paths.
     std::vector<std::byte> copy(input.begin(),input.end());
     Com com;
@@ -45,7 +48,7 @@ media::DecodedDimensions decode_image_rgb(std::span<const std::byte> input,std::
     // Explicit Microsoft codec classes. No extension-based auto discovery,
     // filename input, external codec registration or URL access.
     const CLSID& clsid=is_png?CLSID_WICPngDecoder:is_jpeg?CLSID_WICJpegDecoder:
-        is_gif?CLSID_WICGifDecoder:CLSID_WICTiffDecoder;
+        is_gif?CLSID_WICGifDecoder:is_tiff?CLSID_WICTiffDecoder:CLSID_WICWebpDecoder;
     check(CoCreateInstance(clsid,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(decoder.GetAddressOf())),
         "Create built-in image codec");
     check(decoder->Initialize(stream.Get(),WICDecodeMetadataCacheOnDemand),"Initialize image codec");

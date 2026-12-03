@@ -9,7 +9,7 @@ native image path currently decodes only bounded 24-bit BMP.
 
 | Gate | Present implementation | Acceptance still required |
 | --- | --- | --- |
-| P0-01 Common image decode | Windows: bounded BMP, PNG, JPEG; this change adds single-frame GIF and TIFF to the explicit WIC allowlist. | Run Windows worker and AppContainer tests on real files, palette/CMYK/alpha/EXIF variants; document failed codecs and compare pixels to independent oracles. |
+| P0-01 Common image decode | Windows: bounded BMP, PNG, JPEG; this branch adds single-frame GIF, TIFF and WebP to the explicit WIC allowlist. | Run Windows worker and AppContainer tests on real files, palette/CMYK/alpha/EXIF variants; document failed codecs and compare pixels to independent oracles. |
 | P0-02 Common audio decode | Windows Media Foundation produces bounded PCM16 evidence for selected containers. | Exercise each claimed codec/container, channel layout, seek, sample rate and corrupt stream with independent PCM and duration oracles. |
 | P0-03 Common video decode | Existing Windows Media Foundation SDR path has bounded worker and codec-specific tests. | Exhaustive codec/container matrix, independent frame/timestamp oracles and adverse streams on target installations. |
 | P0-04 Professional RAW | DNG, CR2, CR3, NEF, ARW, RAF, ORF, RW2 and PEF are discovery-only. | Licensed, pinned decoder in isolation; camera-specific real RAW corpus, orientation, mosaics, black level, white balance and metadata oracles. |

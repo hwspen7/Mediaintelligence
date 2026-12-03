@@ -17,7 +17,7 @@ inline constexpr std::array<ImageFormatEntry,27> image_format_registry{{
     ImageFormatEntry{u8".jpg","JPEG",true}, {u8".jpeg","JPEG",true},
     {u8".png","PNG",true}, {u8".bmp","BMP",true},
     {u8".gif","GIF",true}, {u8".tif","TIFF",true}, {u8".tiff","TIFF",true},
-    {u8".webp","WebP",false}, {u8".heic","HEIF",false},
+    {u8".webp","WebP",true}, {u8".heic","HEIF",false},
     {u8".heif","HEIF",false}, {u8".avif","AVIF",false},
     {u8".jxl","JPEG XL",false}, {u8".dng","DNG",false},
     {u8".cr2","Canon RAW",false}, {u8".cr3","Canon RAW",false},

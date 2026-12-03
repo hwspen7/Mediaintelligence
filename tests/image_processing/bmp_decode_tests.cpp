@@ -108,17 +108,18 @@ int main(){
         // Pixel evidence for two additional built-in WIC codecs, with an
         // animated image explicitly rejected instead of silently using frame 0.
         const auto gif=from_hex("474946383761020002008100002878c80000000000000000002c0000000002000200000806000108041010003b");
+        const auto webp=from_hex("524946461e000000574542505650384c110000002f014000000750bca214b9ff8188e87f0000");
         const auto tiff=from_hex("49492a00080000000a00000104000100000002000000010104000100000002000000020103000300000086000000"
             "03010300010000000100000006010300010000000200000011010400010000008c000000150103000100000003000000"
             "16010400010000000200000017010400010000000c0000001c010300010000000100000000000000080008000800"
             "2878c82878c82878c82878c8");
-        for(const auto* encoded:{&gif,&tiff}){
+        for(const auto* encoded:{&gif,&tiff,&webp}){
             const auto decoded=media::decode_bmp_in_worker(exe,artifact,workspace.path,*encoded,12);
             require(decoded.dimensions.width==2&&decoded.dimensions.height==2&&decoded.rgb.size()==12,
-                "GIF/TIFF geometry mismatch");
+                "GIF/TIFF/WebP geometry mismatch");
             for(std::size_t i=0;i<12;++i)
                 require(decoded.rgb[i]==static_cast<std::byte>(std::array{40,120,200}[i%3]),
-                    "GIF/TIFF decoded pixel mismatch");
+                    "GIF/TIFF/WebP decoded pixel mismatch");
             rejects([&]{static_cast<void>(media::decode_bmp_in_worker(exe,artifact,workspace.path,*encoded,11));});
         }
         const auto animated=from_hex("474946383961020002008100002878c800000000000000000021ff0b4e45545343415045322e300301000000"
