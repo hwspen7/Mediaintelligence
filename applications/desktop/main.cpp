@@ -1051,8 +1051,8 @@ public:
         };
         auto* file_menu=menu_button("File","menu");
         auto* file_actions=new QMenu(file_menu);
-        file_actions->addAction("Change library",choose_library,&QPushButton::click);
-        file_actions->addAction("Settings",open_settings,&QPushButton::click);
+        connect(file_actions->addAction("Change library"),&QAction::triggered,choose_library,&QPushButton::click);
+        connect(file_actions->addAction("Settings"),&QAction::triggered,open_settings,&QPushButton::click);
         file_menu->setMenu(file_actions);
         file_menu->setPopupMode(QToolButton::InstantPopup);
         auto* home_menu=menu_button("Home","menuActive");
@@ -1061,9 +1061,9 @@ public:
         connect(review_menu,&QToolButton::clicked,this,[navigation]{navigation->setCurrentRow(1);});
         auto* view_menu=menu_button("View","menu");
         auto* view_actions=new QMenu(view_menu);
-        view_actions->addAction("Images",this,[navigation]{navigation->setCurrentRow(2);});
-        view_actions->addAction("Audio",this,[navigation]{navigation->setCurrentRow(3);});
-        view_actions->addAction("File operations",this,[navigation]{navigation->setCurrentRow(4);});
+        connect(view_actions->addAction("Images"),&QAction::triggered,this,[navigation]{navigation->setCurrentRow(2);});
+        connect(view_actions->addAction("Audio"),&QAction::triggered,this,[navigation]{navigation->setCurrentRow(3);});
+        connect(view_actions->addAction("File operations"),&QAction::triggered,this,[navigation]{navigation->setCurrentRow(4);});
         view_menu->setMenu(view_actions);
         view_menu->setPopupMode(QToolButton::InstantPopup);
         auto* help_menu=menu_button("Help","menu");
