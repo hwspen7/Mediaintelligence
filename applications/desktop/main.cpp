@@ -557,7 +557,7 @@ public:
         });
         connect(audio_quality,&QPushButton::clicked,this,[this]{
             if(workspace_->text().trimmed().isEmpty())return;
-            const auto source=QFileDialog::getOpenFileName(this,"Audio quality review",path(library_),"Audio (*.wav *.mp3 *.m4a);;Video (*.mp4 *.mov *.m4v)");
+            const auto source=QFileDialog::getOpenFileName(this,"Audio quality review",path(library_),"Audio (*.wav *.mp3 *.m4a *.flac *.aif *.aiff *.aifc *.au *.snd *.caf *.aac *.ogg *.oga *.opus *.alac *.wma *.ac3 *.eac3 *.dts *.wv *.ape *.tta);;Video (*.mp4 *.mov *.m4v *.mkv *.webm *.avi *.wmv *.mpg *.mpeg *.mts *.m2ts)");
             if(source.isEmpty())return;
             auto args=worker_args("audio.mp4");if(args.isEmpty())return;
             args[0]="audio-quality-appcontainer";args[5]=source;

@@ -19,6 +19,7 @@
 #include "perceptual_quality/perceptual_reference.hpp"
 #include "system_security/path_policy.hpp"
 #include "storage_engine/image_format_registry.hpp"
+#include "storage_engine/audio_format_registry.hpp"
 #include "image_processing/image_sequence_ipc.hpp"
 #include "image_processing/image_sequence_analysis.hpp"
 #include "perceptual_quality/native_tiff_statistics.hpp"
@@ -119,7 +120,7 @@ int run(const std::vector<fs::path>& args) {
             if(audio_inventory){
                 auto ext=file.path.extension().u8string();
                 for(auto& ch:ext)if(ch>=u8'A'&&ch<=u8'Z')ch=static_cast<char8_t>(ch-u8'A'+u8'a');
-                if(ext!=u8".wav"&&ext!=u8".mp3"&&ext!=u8".m4a"&&ext!=u8".flac")return true;
+                if(!media::audio_extension(ext))return true;
             }else if(file.kind==media::MediaKind::other)return true;
             const auto fp=media::fingerprint(file.path);
             if(fp.identity.size!=file.size)throw std::runtime_error("Discovery identity changed");

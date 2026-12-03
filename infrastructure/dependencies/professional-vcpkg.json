@@ -43,6 +43,16 @@
       ]
     },
     "libflac",
-    "zlib"
+    "zlib",
+    {
+      "name": "ffmpeg",
+      "default-features": false,
+      "features": [
+        "avcodec",
+        "avformat",
+        "swscale",
+        "swresample"
+      ]
+    }
   ]
 }

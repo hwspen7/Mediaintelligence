@@ -4,6 +4,7 @@
 #include "audio_processing/native_wave.hpp"
 #ifdef MEDIA_PROFESSIONAL_CODECS
 #include "professional_media/native_flac.hpp"
+#include "professional_media/av_decode.hpp"
 #endif
 #include "video_processing/video_intelligence.hpp"
 #include <mfapi.h>
@@ -113,6 +114,66 @@ std::size_t decode_audio_samples(std::span<const std::byte> request,std::span<st
         };
         const auto decoded=media::native_flac::decode(length,read,media::wire_read(request,28),limit);
         return encode_observation(decoded.observation,response);
+    }
+#endif
+#ifdef MEDIA_PROFESSIONAL_CODECS
+    if(!wav&&!flac&&!mp3){
+        namespace av=media::professional_av;
+        av::Input input(length,[&](std::uint64_t offset,std::span<std::byte> bytes){
+            LARGE_INTEGER position{};position.QuadPart=static_cast<LONGLONG>(offset);
+            check(stream->Seek(position,STREAM_SEEK_SET,nullptr),"Seek professional audio");
+            ULONG actual{};check(stream->Read(bytes.data(),static_cast<ULONG>(bytes.size()),&actual),"Read professional audio");
+            if(actual!=bytes.size())throw std::runtime_error("Incomplete professional audio read");
+        });
+        const auto index=input.stream(AVMEDIA_TYPE_AUDIO);
+        const auto& p=input.parameters(index);
+        if(!av::audio_codec(p.codec_id)||p.sample_rate<8000||p.sample_rate>192000||
+            p.ch_layout.nb_channels<1||p.ch_layout.nb_channels>static_cast<int>(media::audio_channel_limit))
+            throw std::runtime_error("Professional audio codec or geometry outside policy");
+        const auto rate=static_cast<unsigned>(p.sample_rate),channels=static_cast<unsigned>(p.ch_layout.nb_channels);
+        const auto selection=media::wire_read(request,28);
+        if(selection>channels)throw std::runtime_error("Professional audio channel unavailable");
+        media::AudioFingerprintBuilder builder(rate,selection?1u:channels,limit);
+        const auto sample=[](const std::uint8_t* bytes,AVSampleFormat format){
+            switch(format){
+            case AV_SAMPLE_FMT_U8:return (static_cast<double>(*bytes)-128.)/128.;
+            case AV_SAMPLE_FMT_S16:{std::int16_t v{};std::memcpy(&v,bytes,sizeof(v));return v/32768.;}
+            case AV_SAMPLE_FMT_S32:{std::int32_t v{};std::memcpy(&v,bytes,sizeof(v));return v/2147483648.;}
+            case AV_SAMPLE_FMT_S64:{std::int64_t v{};std::memcpy(&v,bytes,sizeof(v));return std::ldexp(static_cast<double>(v),-63);}
+            case AV_SAMPLE_FMT_FLT:{float v{};std::memcpy(&v,bytes,sizeof(v));return static_cast<double>(v);}
+            case AV_SAMPLE_FMT_DBL:{double v{};std::memcpy(&v,bytes,sizeof(v));return v;}
+            default:throw std::runtime_error("Unsupported decoded professional audio sample type");
+            }
+        };
+        if(!input.decode(index,[&](const AVFrame& f){
+            if(f.sample_rate!=static_cast<int>(rate)||f.ch_layout.nb_channels!=static_cast<int>(channels)||
+                f.nb_samples<=0||f.nb_samples>1048576||!f.extended_data)
+                throw std::runtime_error("Professional audio format changed");
+            const auto format=static_cast<AVSampleFormat>(f.format);
+            const auto packed=av_get_packed_sample_fmt(format);
+            const auto bytes=av_get_bytes_per_sample(packed);
+            const bool planar=av_sample_fmt_is_planar(format)!=0;
+            if(bytes<=0||bytes>8||f.linesize[0]<=0||
+                static_cast<std::uint64_t>(f.nb_samples)*static_cast<unsigned>(bytes)*(planar?1u:channels)>static_cast<unsigned>(f.linesize[0]))
+                throw std::runtime_error("Professional audio plane extent");
+            for(int i=0;i<f.nb_samples;++i){
+                std::array<double,media::audio_channel_limit> values{};
+                for(unsigned c=0;c<channels;++c){
+                    const auto* data=f.extended_data[planar?c:0u];
+                    if(!data)throw std::runtime_error("Missing professional audio plane");
+                    const auto at=(static_cast<std::size_t>(i)*(planar?1u:channels)+(planar?0u:c))*static_cast<unsigned>(bytes);
+                    const auto value=sample(data+at,packed);
+                    if(!std::isfinite(value))throw std::runtime_error("Nonfinite professional audio sample");
+                    // Normalized listening/quality domain. Overshoot is
+                    // saturated, not represented as lossless native evidence.
+                    values[c]=std::clamp(value,-1.,1.);
+                }
+                if(selection){values[0]=values[selection-1];}
+                builder.append_frame(values);
+            }
+            return true;
+        }))throw std::runtime_error("Incomplete professional audio decode");
+        return encode_observation(builder.finish(),response);
     }
 #endif
     if(!iso&&!wav&&!mp3&&!flac)throw std::runtime_error("Unsupported audio container");
