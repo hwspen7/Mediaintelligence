@@ -1396,6 +1396,12 @@ int wmain(int argc,wchar_t** argv){
             else if(item.exr)write_json_string("exr_linear_review_unmanaged_chromaticities");
             else if(item.video)write_json_string("video_profile_dependent_review");
             else std::cout<<"null";
+            std::cout<<",\"alpha_evidence\":";
+            if(item.embedding&&item.embedding->alpha.pixels){
+                const auto& a=item.embedding->alpha;
+                std::cout<<"{\"pixels\":"<<a.pixels<<",\"transparent\":"<<a.transparent<<",\"partial\":"<<a.partial
+                    <<",\"opaque\":"<<a.opaque<<",\"mean\":"<<a.sum/static_cast<double>(a.pixels)<<'}';
+            }else std::cout<<"null";
             std::cout<<'}';
         }
         const auto group_list=[&](const auto& list){

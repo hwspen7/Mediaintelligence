@@ -28,6 +28,7 @@ private:
 };
 struct EmbeddingObservation {
     std::string source_sha256,pixel_sha256,sample_domain;
+    AlphaEvidence alpha;
     FeatureKey key;
     std::vector<float> values;
     ImageSignature spatial;

@@ -719,7 +719,7 @@ int run(const std::vector<fs::path>& args) {
                 std::cout<<"]}";
             };
             media::PixelQuality quality;media::NaturalStatistics nss;media::QualityPyramid pyramid{};
-            unsigned w{},h{};std::string domain,source_sha;bool prequantization=false;
+            unsigned w{},h{};std::string domain,source_sha;bool prequantization=false;media::AlphaEvidence alpha;
             std::optional<media::sequence::SequenceObservation> sequence;
             try{
             sequence=media::visit_review_frames(layout.root,args[5],args[2],expected,
@@ -729,7 +729,7 @@ int run(const std::vector<fs::path>& args) {
                     // native RGBA16 diagnostics for each displayed page.
                     if(image.sample_domain=="rgba16_white_review_rgb8")return;
                     if(index)throw std::runtime_error("Unexpected still frame index");
-                    w=image.width;h=image.height;domain=image.sample_domain;prequantization=!image.precise_rgb.empty();
+                    w=image.width;h=image.height;domain=image.sample_domain;prequantization=!image.precise_rgb.empty();alpha=image.alpha;
                     quality=media::analyze_pixels(image);
                     pyramid=media::analyze_image_pyramid(image);
                     nss=media::natural_statistics(media::describe_detail(image));
@@ -770,6 +770,11 @@ int run(const std::vector<fs::path>& args) {
             std::cout<<",\"color_managed\":"<<((domain.starts_with("icc_")||domain.starts_with("nclx_")||domain.starts_with("exif_"))?"true":"false")<<",\"quality\":";
             print_quality(quality);std::cout<<",\"natural_statistics\":";print_nss(nss);
             std::cout<<",\"quality_pyramid\":";print_pyramid(pyramid,w,h,1.);
+            std::cout<<",\"alpha_evidence\":";
+            if(alpha.pixels)std::cout<<"{\"scope\":\"decoded_alpha_including_implicit_opaque\",\"pixels\":"<<alpha.pixels
+                <<",\"transparent\":"<<alpha.transparent<<",\"partial\":"<<alpha.partial<<",\"opaque\":"<<alpha.opaque
+                <<",\"mean\":"<<alpha.sum/static_cast<double>(alpha.pixels)<<'}';
+            else std::cout<<"null";
             std::cout<<",\"visual_projection_complete\":true,\"quality_precision\":\""<<(prequantization?"float64_prequantization_review":"rgb8_review")<<"\"";print_native();std::cout<<"}\n";return 0;
         }
         if(args[0]=="audio-quality-appcontainer"){

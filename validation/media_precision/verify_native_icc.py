@@ -57,7 +57,10 @@ def main():
         expected=1.055*(1-128/255)**(1/2.4)-.055
         if not quality["color_managed"] or quality["sample_domain"]!="icc_srgb_prequantization" or abs(quality["quality"]["mean_luma"]-expected)>.005:
             raise RuntimeError("Ordinary ICC alpha must composite in linear light")
-        cases.append({"file":path.name,"linear_alpha_mean":quality["quality"]["mean_luma"]})
+        alpha=quality["alpha_evidence"]
+        if alpha["pixels"]!=64*32 or alpha["partial"]!=64*32 or abs(alpha["mean"]-128/255)>1e-5:
+            raise RuntimeError("Decoded alpha evidence mismatch")
+        cases.append({"file":path.name,"linear_alpha_mean":quality["quality"]["mean_luma"],"alpha":alpha})
         path = root / "orientation.jpg"
         exif = Image.Exif();exif[274] = 6
         image.save(path, quality=100, subsampling=0, icc_profile=profile, exif=exif)
