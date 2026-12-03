@@ -1550,6 +1550,10 @@ public:
             !pages->widget(0)->findChild<QPushButton*>("openDashboardReview")||!dashboard_chart_)return false;
         pages->widget(0)->findChild<QPushButton*>("openSettings")->click();
         if(pages->currentIndex()!=5)return false;
+        folders->setCurrentRow(5);
+        if(pages->currentIndex()!=2)return false;
+        folders->setCurrentRow(1);
+        if(pages->currentIndex()!=0||overview_filter_->currentIndex()!=0)return false;
         for(int index=1;index<=4;++index){
             navigation->setCurrentRow(0);
             navigation->setCurrentRow(index);
@@ -1593,6 +1597,10 @@ public:
         overview_filter_->setCurrentIndex(2);
         if(queue->count()!=0||overview_compare_->isEnabled())return false;
         overview_filter_->setCurrentIndex(0);
+        if(queue->count()!=200||!overview_compare_->isEnabled())return false;
+        overview_search_->setText("no-such-candidate");
+        if(queue->count()!=0||overview_compare_->isEnabled())return false;
+        overview_search_->clear();
         if(queue->count()!=200||!overview_compare_->isEnabled())return false;
         queue->setCurrentRow(1);
         if(groups_->currentItem()!=groups_->topLevelItem(1))return false;
