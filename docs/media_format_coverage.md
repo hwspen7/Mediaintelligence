@@ -26,3 +26,7 @@ The extended configuration adds real lossless RGB pixel oracles for PPM, WebP, J
 ## Shared discovery registry and reproducibility
 
 The Qt browser, image/video inventory and dedicated audio inventory use the shared format registry. Candidate routes are not runtime support claims. The legacy inventory intentionally continues returning `MediaKind::other` for audio; dedicated audio inventory handles it. The extended CI pins vcpkg commit `ba33ef1a2fb3c6519e819cd767bb8fd1677f1323` and the checkout action. The first extended CI identified a missing Radiance HDR codec enum and a repository directory-depth violation; the source layout and codec detection were corrected. A new run must verify the fix. License review, an SBOM and redistribution compliance are not completed.
+
+## Precision update
+
+The static audio backend converts decoded samples to interleaved float64 at the original sample rate, without PCM16 quantization, and uses a shared normalized-sample analysis path. The existing evidence range requires explicit limiting to [-1,1], and authenticated wire metrics retain micro-unit resolution. The native Media Foundation path still returns PCM16. A new pure math test checks a single PCM24 LSB, and a worker test checks a sub-PCM16 PCM24 signal against its independent expected amplitude. This is not a lossless full-range floating-point wire protocol; that remains unqualified.

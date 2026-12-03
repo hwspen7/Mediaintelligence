@@ -54,17 +54,17 @@ media::AudioObservation decode_extended_audio(const std::shared_ptr<FileSource>&
             if(selection>static_cast<unsigned>(channels))throw std::runtime_error("Audio channel unavailable");
             avcheck(av_channel_layout_copy(&layout.value,&frame.ch_layout),"Copy audio layout");
             builder=std::make_unique<media::AudioFingerprintBuilder>(static_cast<unsigned>(rate),selection?1u:static_cast<unsigned>(channels),limit);
-            avcheck(swr_alloc_set_opts2(&resampler.value,&layout.value,AV_SAMPLE_FMT_S16,rate,
+            avcheck(swr_alloc_set_opts2(&resampler.value,&layout.value,AV_SAMPLE_FMT_DBL,rate,
                 &layout.value,static_cast<AVSampleFormat>(format_id),rate,0,nullptr),"Configure PCM conversion");
             avcheck(swr_init(resampler.value),"Initialize PCM conversion");
         }
         if(frame.sample_rate!=rate||frame.ch_layout.nb_channels!=channels||frame.format!=format_id||
            av_channel_layout_compare(&layout.value,&frame.ch_layout)!=0)
             throw std::runtime_error("Audio format changed midstream");
-        const auto capacity=static_cast<std::size_t>(frame.nb_samples)*static_cast<std::size_t>(channels)*2;
-        if(capacity>16u*1024u*1024u)throw std::runtime_error("PCM frame exceeds budget");
-        std::vector<std::uint8_t> pcm(capacity);
-        std::uint8_t* destination[]{pcm.data()};
+        const auto capacity=static_cast<std::size_t>(frame.nb_samples)*static_cast<std::size_t>(channels);
+        if(capacity>16u*1024u*1024u/sizeof(double))throw std::runtime_error("PCM frame exceeds budget");
+        std::vector<double> pcm(capacity);
+        std::uint8_t* destination[]{reinterpret_cast<std::uint8_t*>(pcm.data())};
         std::array<const std::uint8_t*,media::audio_channel_limit> planes{};
         const int plane_count=av_sample_fmt_is_planar(static_cast<AVSampleFormat>(format_id))?channels:1;
         for(int index=0;index<plane_count;++index){
@@ -72,21 +72,25 @@ media::AudioObservation decode_extended_audio(const std::shared_ptr<FileSource>&
             if(!planes[static_cast<std::size_t>(index)])throw std::runtime_error("Missing audio plane");
         }
         const int converted=swr_convert(resampler.value,destination,frame.nb_samples,planes.data(),frame.nb_samples);
-        avcheck(converted,"Convert audio to PCM16");
+        avcheck(converted,"Convert audio to normalized float64");
         if(converted!=frame.nb_samples||swr_get_delay(resampler.value,rate)!=0)
             throw std::runtime_error("Unexpected audio conversion delay");
         sample_count+=static_cast<std::uint64_t>(converted);
         if(sample_count>static_cast<std::uint64_t>(rate)*7200)throw std::runtime_error("Audio duration exceeds policy");
+        // The established evidence wire range is [-1,1]. Preserve sub-PCM16
+        // precision, but explicitly apply full-scale limiting to decoder
+        // overshoot until an unbounded floating-point evidence version exists.
+        for(auto& sample:pcm){
+            if(!std::isfinite(sample))throw std::runtime_error("Non-finite decoded audio sample");
+            sample=std::clamp(sample,-1.,1.);
+        }
         if(!selection){
-            builder->append({reinterpret_cast<const std::byte*>(pcm.data()),pcm.size()});
+            builder->append_normalized(pcm);
         }else{
-            std::vector<std::byte> selected(static_cast<std::size_t>(converted)*2);
-            for(int index=0;index<converted;++index){
-                const auto from=(static_cast<std::size_t>(index)*static_cast<std::size_t>(channels)+selection-1)*2;
-                const auto to=static_cast<std::size_t>(index)*2;
-                selected[to]=static_cast<std::byte>(pcm[from]);selected[to+1]=static_cast<std::byte>(pcm[from+1]);
-            }
-            builder->append(selected);
+            std::vector<double> selected(static_cast<std::size_t>(converted));
+            for(int index=0;index<converted;++index)
+                selected[static_cast<std::size_t>(index)]=pcm[static_cast<std::size_t>(index)*static_cast<std::size_t>(channels)+selection-1];
+            builder->append_normalized(selected);
         }
     });
     if(!builder)throw std::runtime_error("No decoded audio samples");

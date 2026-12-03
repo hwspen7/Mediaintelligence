@@ -69,6 +69,18 @@ int wmain(int argc,wchar_t** argv){
         require(decoded.source_rate==8000&&decoded.channels==1&&decoded.input_frames==8000,"AIFF PCM geometry");
         require(std::abs(decoded.rms-.125)<2e-6&&std::abs(decoded.peak_amplitude-.125)<2e-6,"AIFF amplitude oracle");
 #endif
+#ifdef MEDIA_EXTENDED_CODECS
+        // 24-bit PCM signal at 64 LSBs. The old PCM16 conversion rounds this
+        // to zero; the existing micro-unit wire resolution still preserves it.
+        auto pcm24=hex("52494646e45d000057415645666d74201000000001000100401f0000c05d00000300180064617461c05d0000");
+        for(unsigned i=0;i<8000;++i){pcm24.push_back(64);pcm24.push_back(0);pcm24.push_back(0);}
+        const auto pcm24_path=workspace.path/"quiet24.wav";write(pcm24_path,pcm24);
+        const auto precise=media::observe_audio(worker,artifact,workspace.path,pcm24_path,limits);
+        constexpr double amplitude=64./8388608.;
+        require(precise.source_rate==8000&&precise.channels==1&&precise.input_frames==8000,"PCM24 geometry");
+        require(precise.rms>0&&std::abs(precise.rms-amplitude)<=.5e-6&&
+            std::abs(precise.peak_amplitude-amplitude)<=.5e-6,"PCM24 below PCM16 resolution");
+#endif
         const auto malformed=workspace.path/"malformed.flac";
         write(malformed,hex("664c6143000000220000000000000000"));
         bool rejected=false;

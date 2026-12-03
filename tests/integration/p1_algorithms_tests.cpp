@@ -73,6 +73,28 @@ int main(){
         const auto a=audio(raw),b=audio(gain),c=audio(different);
         require(a.total_samples==65536&&a.clipped_samples==0&&a.rms>.40&&a.rms<.45&&a.peak_amplitude>.59&&a.peak_amplitude<.61,
             "Actual PCM amplitude statistics");
+        {
+            // A one-LSB signed PCM24 signal is strictly below PCM16 resolution.
+            // Direct high-precision processing must not quantize it to zero.
+            constexpr double lsb=1./8388608.;
+            std::vector<double> quiet(8000,lsb);
+            media::AudioFingerprintBuilder normalized(8000,1);
+            normalized.append_normalized(std::span<const double>(quiet).first(1234));
+            normalized.append_normalized(std::span<const double>(quiet).subspan(1234));
+            const auto precise=normalized.finish();
+            require(precise.input_frames==8000&&precise.clipped_samples==0&&
+                std::abs(precise.rms-lsb)<1e-15&&std::abs(precise.peak_amplitude-lsb)<1e-15&&
+                std::abs(precise.channel_quality.channel[0].rms-lsb)<1e-15,"Sub-PCM16 amplitude preservation");
+            media::AudioFingerprintBuilder invalid(8000,2);
+            bool rejected=false;
+            try{const std::array<double,2> frame{0.,2.};invalid.append_normalized(frame);}
+            catch(const std::invalid_argument&){rejected=true;}
+            require(rejected,"Invalid normalized sample rejection");
+            std::vector<double> valid(16000,.125);
+            invalid.append_normalized(valid);
+            const auto after=invalid.finish();
+            require(after.input_frames==8000&&after.rms==.125,"Invalid frame does not contaminate evidence");
+        }
         media::ChannelQualityBuilder channel_test(8000,2);
         for(unsigned frame=0;frame<8000;++frame){
             const auto value=frame%2?.5:-.5;
