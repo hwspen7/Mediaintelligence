@@ -92,9 +92,6 @@ QWidget#libraryAnalysis { border-top: 1px solid #e7e1e1; }
 QLabel#libraryAnalysisMetrics { color: #393333; background: transparent; }
 QLabel#libraryAnalysisScope { color: #771719; font-size: 11px; }
 QFrame#libraryDetails QPushButton { border-radius: 8px; min-height: 18px; }
-QScrollBar:vertical { background: transparent; width: 8px; margin: 2px; }
-QScrollBar::handle:vertical { background: #c9c2c2; border-radius: 3px; min-height: 24px; }
-QScrollBar::handle:vertical:hover { background: #ab9999; }
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
 QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: transparent; }
 
@@ -113,3 +110,15 @@ QLabel#libraryDetailSection { font-size: 13px; font-weight: 600; color: #30292a;
 QFrame#libraryDetails { border-radius: 8px; }
 QTextEdit#libraryDetailName { font-size: 12px; }
 QLabel#libraryAnalysisMetrics { font-size: 12px; }
+
+/* Inset scrollbar, retaining native wheel and drag behavior. */
+QScrollBar:vertical { width: 9px; margin: 10px 2px 8px 2px; background: transparent; }
+QScrollBar::handle:vertical { background: #c5bfc0; border-radius: 3px; min-height: 30px; }
+QScrollBar::handle:vertical:hover { background: #aaa1a3; }
+QScrollBar::handle:vertical:pressed { background: #928789; }
+QFrame#libraryDetails QPushButton#libraryDetailsClose { border: 0; background: transparent; padding: 0; min-height: 0; color: #655858; font-size: 17px; border-radius: 5px; }
+QFrame#libraryDetails QPushButton#libraryDetailsClose:hover { background: #eee5e5; color: #771719; }
+QFrame#libraryDetails QPushButton#libraryDetailsClose:pressed { background: #e5d5d5; }
+QFrame#libraryDetails QPushButton#libraryDetailsClose:focus { border: 0; }
+QLabel#libraryDetailName { font-size: 12px; font-weight: 600; padding: 0; }
+QLabel#libraryAnalysisMetrics { font-size: 12px; padding: 0; }

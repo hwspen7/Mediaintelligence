@@ -185,7 +185,7 @@ void LibraryThumbnails::paint(QPainter* painter,const QStyleOptionViewItem& opti
     const bool selected=item.state.testFlag(QStyle::State_Selected);
     const bool down=pressed_==index;
     const qreal hover=hover_==index?hover_progress_:previous_hover_==index?1.0-hover_progress_:0.0;
-    const auto face=QRectF(item.rect).adjusted(3,3,-3,-3).translated(0,down?1.0:-hover);
+    const auto face=QRectF(item.rect).adjusted(2,2,-2,-2).translated(0,down?1.0:-hover);
     if(selected||hover>0.0||down){
         QColor shadow("#503333");shadow.setAlpha(qRound(14*hover));
         if(!down){painter->setPen(Qt::NoPen);painter->setBrush(shadow);painter->drawRoundedRect(face.translated(0,2),8,8);}
@@ -196,7 +196,8 @@ void LibraryThumbnails::paint(QPainter* painter,const QStyleOptionViewItem& opti
         painter->drawRoundedRect(face,8,8);
     }
     const auto extent=view_->iconSize();
-    const QRect picture(qRound(face.center().x()-extent.width()/2.0),qRound(face.top()+6),extent.width(),extent.height());
+    const int side=qMax(1,qMin(extent.width(),qRound(face.width())-18));
+    const QRect picture(qRound(face.center().x()-side/2.0),qRound(face.top()+9),side,side);
     // Draw real pixels at the actual target size (QIcon can refuse to upscale).
     if(!cached.isNull()){
         const auto scaled=cached.scaled(picture.size(),Qt::KeepAspectRatio,Qt::SmoothTransformation);
@@ -210,7 +211,7 @@ void LibraryThumbnails::paint(QPainter* painter,const QStyleOptionViewItem& opti
     }
     painter->setFont(item.font);
     painter->setPen(QColor("#393333"));
-    const QRectF text_area(face.left()+5,picture.bottom()+5,face.width()-10,face.bottom()-picture.bottom()-8);
+    const QRectF text_area(face.left()+8,picture.bottom()+7,face.width()-16,face.bottom()-picture.bottom()-9);
     const QFontMetrics metrics(item.font);
     QTextOption text_options(Qt::AlignHCenter|Qt::AlignTop);
     text_options.setWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);

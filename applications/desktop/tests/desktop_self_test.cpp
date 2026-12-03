@@ -281,7 +281,7 @@ bool Window::self_test(){
         if(!descending_names())return fail(__LINE__,"library descending sort");
         sort_control->menu()->actions().at(5)->trigger();
         library_view_->select_file(temp.filePath("sample.png"));
-        if(details->isHidden()||library_view_->findChild<QTextEdit*>("libraryDetailName")->toPlainText()!="sample.png")return fail(__LINE__,"selected file details");
+        if(details->isHidden()||library_view_->findChild<QLabel*>("libraryDetailName")->text()!="sample.png")return fail(__LINE__,"selected file details");
         arrangement->click();
         if(listing->currentIndex()!=0||details->isHidden()||arrangement->toolTip()!="Switch to thumbnails")return fail(__LINE__,"direct details toggle");
         arrangement->click();
@@ -295,7 +295,7 @@ bool Window::self_test(){
         }
         if(!audio_entry.isValid())return fail(__LINE__,"audio listing index");
         items->selectionModel()->setCurrentIndex(audio_entry,QItemSelectionModel::ClearAndSelect);
-        if(details->isHidden()||library_view_->findChild<QTextEdit*>("libraryDetailName")->toPlainText()!="sample.wav")return fail(__LINE__,"icon view selection details");
+        if(details->isHidden()||library_view_->findChild<QLabel*>("libraryDetailName")->text()!="sample.wav")return fail(__LINE__,"icon view selection details");
         arrangement->click();
         if(listing->currentIndex()!=0||items->viewMode()!=QListView::IconMode||browser->iconSize()!=QSize(32,32)||
             !dynamic_cast<LibraryDetailsRows*>(browser->itemDelegate()))return fail(__LINE__,"details arrangement and thumbnail delegate");
@@ -340,7 +340,7 @@ bool Window::self_test(){
         auto* page_number=details->findChild<QLabel*>("libraryDetailPageNumber");
         auto* metrics=details->findChild<QLabel*>("libraryAnalysisMetrics");
         if(!detail_component||!next_page||!previous_page||!page_number||!metrics||detail_component->page_count()!=2||
-            page_number->text()!="1 / 2"||previous_page->isEnabled()||details->findChild<QScrollArea*>()||
+            page_number->text()!="1 / 1"||previous_page->isEnabled()||details->findChild<QScrollArea*>()||
             details->findChild<QPushButton*>("libraryFullReport")||details->findChild<QPushButton*>("libraryAnalyzeAdvanced"))return fail(__LINE__,"fixed paginated inspector");
         {
             LibraryDetails report_fixture;
@@ -358,7 +358,7 @@ bool Window::self_test(){
             auto* frames_tab=report_fixture.findChild<QPushButton*>("libraryDetailCategory2");
             if(!file_tab||!quality_tab||!frames_tab||!file_tab->isChecked()||frames_tab->isVisible())return fail(__LINE__,"image inspector categories");
             quality_tab->click();
-            if(!quality_tab->isChecked()||report_number->text()!="2 / 2")return fail(__LINE__,"direct quality category");
+            if(!quality_tab->isChecked()||report_number->text()!="1 / 1")return fail(__LINE__,"direct quality category");
             QJsonObject quality;
             for(int i=0;i<40;++i)quality.insert(QString("metric_%1").arg(i,2,10,QChar('0')),i);
             report_fixture.show_analysis(temp.filePath("sample.png"),"image",QJsonObject{{"review_only",true},{"width",32},{"height",24},{"quality",quality},{"nested",QJsonArray{true,false,QJsonObject{{"last_field","complete"}}}}});
@@ -372,7 +372,7 @@ bool Window::self_test(){
                 if(++turns>100)return fail(__LINE__,"report pagination termination");
                 report_next->click();
             }
-            if(turns==0)return fail(__LINE__,"long report must span pages");
+            if(turns==0||!quality_tab->isChecked()||!report_number->text().contains(QString("/ %1").arg(turns+1))||report_number->text().contains('|'))return fail(__LINE__,"single-level report pagination");
             const auto compact=[](QString text){
                 text.remove(QRegularExpression("\\s+"));return text;
             };
@@ -396,18 +396,35 @@ bool Window::self_test(){
                 report_previous->click();
                 if(report_metrics->text()!=forward.at(i))return fail(__LINE__,"reverse report page contents");
             }
+            if(report_previous->isEnabled()||!quality_tab->isChecked())return fail(__LINE__,"pagination cannot cross categories");
+            report_fixture.show_analysis(temp.filePath("sample.png"),"image",QJsonObject{{"review_only",true},{"noise",0.0965945521600657}});
+            QTextDocument compact_value;compact_value.setHtml(report_metrics->text());
+            if(!compact_value.toPlainText().contains("0.09659455")||compact_value.toPlainText().contains("0.0965945521600657"))return fail(__LINE__,"compact floating point display");
             report_fixture.show_analysis_error(temp.filePath("sample.png"),"Read file identity failed");
             if(!report_metrics->isHidden()||!scope->text().contains("Read file identity"))return fail(__LINE__,"inline analysis error");
-            if(report_number->text()!="2 / 2"||report_next->isEnabled())return fail(__LINE__,"last analysis page");
-            report_previous->click();
-            if(report_number->text()!="1 / 2")return fail(__LINE__,"return to properties");
+            if(report_number->text()!="1 / 1"||report_next->isEnabled()||report_previous->isEnabled())return fail(__LINE__,"single category pagination");
+            file_tab->click();
+            if(report_number->text()!="1 / 1"||!file_tab->isChecked())return fail(__LINE__,"return to properties");
             report_fixture.select_file(temp.filePath("sample.mp4"));
             auto* audio_tab=report_fixture.findChild<QPushButton*>("libraryDetailCategory3");
-            if(!audio_tab||!frames_tab->isVisible()||!audio_tab->isVisible())return fail(__LINE__,"video inspector categories");
+            if(!audio_tab||!frames_tab->isVisible()||audio_tab->isVisible()||report_fixture.page_count()!=3)return fail(__LINE__,"unverified audio hidden");
+            report_fixture.show_analysis(temp.filePath("sample.mp4"),"audio",QJsonObject{{"review_only",true},{"audio",QJsonValue()}});
+            if(audio_tab->isVisible())return fail(__LINE__,"invalid audio remains hidden");
+            report_fixture.show_analysis(temp.filePath("sample.mp4"),"audio",QJsonObject{{"review_only",true},{"audio",QJsonObject{{"rms",0.125}}}});
+            if(!audio_tab->isVisible()||report_fixture.page_count()!=4)return fail(__LINE__,"valid audio category");
             audio_tab->click();
-            if(!audio_tab->isChecked()||report_number->text()!="4 / 4")return fail(__LINE__,"direct audio category");
+            if(!audio_tab->isChecked()||report_number->text()!="1 / 1")return fail(__LINE__,"direct audio category");
             file_tab->click();
-            if(!file_tab->isChecked()||report_number->text()!="1 / 4")return fail(__LINE__,"direct file category");
+            if(!file_tab->isChecked()||report_number->text()!="1 / 1")return fail(__LINE__,"direct file category");
+            const auto long_name=QString(170,QChar('W'))+".png";
+            QFile long_file(temp.filePath(long_name));
+            if(!long_file.open(QIODevice::WriteOnly))return fail(__LINE__,"long filename fixture");
+            long_file.close();
+            report_fixture.select_file(long_file.fileName());
+            QApplication::processEvents();
+            auto* displayed_name=report_fixture.findChild<QLabel*>("libraryDetailName");
+            if(!displayed_name||displayed_name->toolTip()!=long_name||displayed_name->text().count('\n')>1||
+                !displayed_name->text().contains(QChar(0x2026)))return fail(__LINE__,"two-line filename elision");
             report_fixture.clear();
         }
         {
@@ -421,7 +438,7 @@ bool Window::self_test(){
             while(requested.size()<3&&schedule_timer.elapsed()<1600){
                 QEventLoop loop;QTimer::singleShot(25,&loop,&QEventLoop::quit);loop.exec();
             }
-            if(requested!=QStringList{"video","video-dense","audio"}||automatic.page_count()!=4)return fail(__LINE__,"automatic video analysis scheduling");
+            if(requested!=QStringList{"video","video-dense","audio"}||automatic.page_count()!=3)return fail(__LINE__,"automatic video analysis scheduling");
             automatic.clear();requested.clear();
             automatic.select_file(temp.filePath("sample.png"));
             automatic.select_file(temp.filePath("sample.wav"));

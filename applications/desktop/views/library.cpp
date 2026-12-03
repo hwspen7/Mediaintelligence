@@ -330,7 +330,7 @@ void LibraryView::update_grid(){
     const int available=qMin(items_->viewport()->width(),items_->maximumViewportSize().width());
     const int width=qMax(1,(available-12)/columns);
     const int extent=qMax(12,qMin(112,width-16));
-    const QSize icon(extent,extent),grid(width,extent+52);
+    const QSize icon(extent,extent),grid(width,extent+60);
     if(items_->iconSize()!=icon)items_->setIconSize(icon);
     if(items_->gridSize()!=grid)items_->setGridSize(grid);
 }
