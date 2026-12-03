@@ -8,12 +8,14 @@
 #include <OpenEXR/ImfDeepScanLineOutputPart.h>
 #include <OpenEXR/ImfDeepTiledOutputPart.h>
 #include <OpenEXR/ImfPartType.h>
+#include <OpenEXR/ImfStringAttribute.h>
 #include <Imath/half.h>
 #include <array>
 #include <cstdint>
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <vector>
 namespace exr=OPENEXR_IMF_NAMESPACE;
 namespace imath=IMATH_NAMESPACE;
@@ -59,9 +61,48 @@ struct Deep {
         buffer.insert("Z",exr::DeepSlice(exr::FLOAT,reinterpret_cast<char*>(zp.data()),sizeof(float*),4*sizeof(float*),sizeof(float)));
     }
 };
+void visual_fixture(const char* path,const char* note){
+    std::array<exr::Header,2> h{header("rgb",exr::SCANLINEIMAGE),header("deep_rgba",exr::DEEPSCANLINE)};
+    for(auto& part:h)for(const auto* name:{"R","G","B"})part.channels().insert(name,exr::Channel(exr::FLOAT));
+    h[0].compression()=exr::ZIP_COMPRESSION;
+    h[1].compression()=exr::ZIPS_COMPRESSION;
+    h[1].channels().insert("A",exr::Channel(exr::FLOAT));
+    h[1].channels().insert("Z",exr::Channel(exr::FLOAT));
+    h[0].insert("comments",exr::StringAttribute(note));
+    h[1].insert("comments",exr::StringAttribute(note));
+    exr::MultiPartOutputFile out(path,h.data(),static_cast<int>(h.size()),false,1);
+    {
+        std::array<float,16> red{},green{},blue{};
+        red.fill(1.f);green.fill(.5f);
+        exr::FrameBuffer b;
+        b.insert("R",exr::Slice(exr::FLOAT,reinterpret_cast<char*>(red.data()),4,16));
+        b.insert("G",exr::Slice(exr::FLOAT,reinterpret_cast<char*>(green.data()),4,16));
+        b.insert("B",exr::Slice(exr::FLOAT,reinterpret_cast<char*>(blue.data()),4,16));
+        exr::OutputPart p(out,0);p.setFrameBuffer(b);p.writePixels(4);
+    }
+    {
+        // Front sample red=.5, back sample green=.5, both associated
+        // alpha=.5. Store in reverse depth order to exercise sorting.
+        std::array<std::uint32_t,16> count{};count.fill(2);
+        std::array<std::array<std::array<float,2>,16>,5> value{};
+        std::array<std::array<float*,16>,5> ptr{};
+        constexpr std::array<const char*,5> names{"R","G","B","A","Z"};
+        for(unsigned i=0;i<16;++i){
+            value[0][i]={0.f,.5f};value[1][i]={.5f,0.f};value[2][i]={0.f,0.f};
+            value[3][i]={.5f,.5f};value[4][i]={2.f,1.f};
+            for(unsigned c=0;c<5;++c)ptr[c][i]=value[c][i].data();
+        }
+        exr::DeepFrameBuffer b;
+        b.insertSampleCountSlice(exr::Slice(exr::UINT,reinterpret_cast<char*>(count.data()),4,16));
+        for(unsigned c=0;c<5;++c)b.insert(names[c],exr::DeepSlice(exr::FLOAT,
+            reinterpret_cast<char*>(ptr[c].data()),sizeof(float*),4*sizeof(float*),sizeof(float)));
+        exr::DeepScanLineOutputPart p(out,1);p.setFrameBuffer(b);p.writePixels(4);
+    }
+}
 }
 int main(int argc,char** argv){
     try{
+        if(argc==4&&std::string_view(argv[2])=="--visual"){visual_fixture(argv[1],argv[3]);return 0;}
         if(argc!=2)throw std::runtime_error("Fixture output path required");
         std::array<exr::Header,5> h{header("flat",exr::SCANLINEIMAGE),header("mip",exr::TILEDIMAGE),
             header("rip",exr::TILEDIMAGE),header("deep_scan",exr::DEEPSCANLINE),header("deep_tile",exr::DEEPTILE)};

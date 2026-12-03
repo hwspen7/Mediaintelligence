@@ -39,6 +39,7 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     for k in ("cli","review","worker","video-worker","output"):
         p.add_argument("--"+k,type=Path,required=True)
+    p.add_argument("--exr-generator",type=Path)
     a=p.parse_args()
     cli,review,worker,video=[x.resolve(strict=True) for x in (a.cli,a.review,a.worker,a.video_worker)]
     require(not a.output.exists(),"Existing unified evidence")
@@ -67,6 +68,11 @@ def main():
         b=library/"b.gif";data=b.read_bytes()
         require(data[-1:]==b"\x3b","GIF trailer")
         b.write_bytes(data[:-1]+b"\x21\xfe\x03xyz\x00"+data[-1:])
+        if a.exr_generator:
+            generator=a.exr_generator.resolve(strict=True)
+            run(generator,library/"native.exr")
+            run(generator,library/"visual-a.exr","--visual","first")
+            run(generator,library/"visual-b.exr","--visual","second")
         before={p.name:digest(p) for p in library.iterdir()}
         inventory=[json.loads(line) for line in run(cli,"inventory-jsonl",library).splitlines()]
         require(inventory[-1]["complete"] and inventory[-1]["files"]==len(before),"Mixed inventory incomplete")
@@ -80,6 +86,9 @@ def main():
                 require(report["quality_scope"]=="all_sequence_frames" and len(report["frames"])==2 and
                         report["frames"][0]["rgba16le_sha256"]!=report["frames"][1]["rgba16le_sha256"],
                         "First-frame-only quality")
+            elif path.suffix==".exr":
+                require(report["quality_scope"]=="all_exr_parts_levels_channels" and report["channels"],
+                        "Ordinary structured EXR quality missing")
             else:
                 require(report["quality_scope"]=="single_full_image" and report["width"]==64 and report["height"]==48,
                         "Ordinary image quality geometry")
@@ -102,6 +111,12 @@ def main():
                 report["sequence_frames"]==4,"Mixed ordinary AI review incomplete")
         require(any(x["kind"]=="sequence_candidate" and x["sequence"]["exact_decoded_frames"] for x in report["pairs"]),
                 "Mixed review missing complete sequence match")
+        if a.exr_generator:
+            require(report["exr_files"]==3 and report["exr_parts"]==9 and report["exr_visual_parts"]==4,
+                    "Incomplete native/visual EXR model coverage")
+            require(any(x["kind"]=="exr_structured_candidate" and x["exr"]["same_native_block_layout"]
+                        and x["exr"]["visual_part_coverage"]==1 for x in report["pairs"]),
+                    "Structured EXR native and AI candidate absent")
         dbpath=root/"review.sqlite"
         run(sys.executable,script,"--cli",cli,"--review",review,"--image-worker",worker,"--video-worker",video,
             "--workspace",workspace,"--library",library,"--model",model,"--model-sha256",digest(model),
@@ -112,6 +127,9 @@ def main():
             require(db.execute("SELECT count(*) FROM file").fetchone()[0]==len(before),"Scalable inventory lost files")
             require(db.execute("SELECT count(*) FROM edge WHERE kind='sequence_candidate'").fetchone()[0]>=1,
                     "Scalable sequence candidate lost")
+            if a.exr_generator:
+                require(db.execute("SELECT count(*) FROM edge WHERE kind='exr_structured_candidate'").fetchone()[0]>=1,
+                        "Scalable EXR candidate lost")
         require(before=={p.name:digest(p) for p in library.iterdir()},"Source mutation")
         result={"passed":True,"worker_sha256":worker_sha,"model_sha256":digest(model),
                 "files":before,"quality":quality,"bounded_and_sparse":True,

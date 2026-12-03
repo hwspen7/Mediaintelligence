@@ -78,11 +78,48 @@ def main():
         for (part, _), group in groups.items():
             require(len(group) == (3 if part < 3 else 3), "EXR missing channel or sample counts")
         require(hashlib.sha256(source.read_bytes()).hexdigest() == source_hash, "EXR source changed")
+        quality_command=(cli,"image-quality-appcontainer",workspace,worker,worker.stat().st_size,worker_hash,source)
+        ordinary=json.loads(run(*quality_command))
+        require(ordinary["complete"] and ordinary["quality_scope"]=="all_exr_parts_levels_channels" and
+                ordinary["source_sha256"]==source_hash and len(ordinary["parts"])==5 and
+                ordinary["chunks"]==footer["chunks"] and ordinary["records"]==footer["records"],
+                "Ordinary structured EXR quality coverage")
+        require(not ordinary["visual_projections"] and all(not p["projected"] for p in ordinary["parts"]),
+                "Nonvisual EXR incorrectly presented as RGB")
+        expected={}
+        for row in blocks:
+            key=(row["part"],row["level_x"],row["level_y"],row["channel"])
+            a=expected.setdefault(key,[0,0,0])
+            a[0]+=row["samples"];a[1]+=row["native_bytes"];a[2]+=1
+        actual={(r["part"],r["level_x"],r["level_y"],r["channel"]):
+                [r["samples"],r["native_bytes"],r["blocks"]] for r in ordinary["channels"]}
+        require(actual==expected,"Structured native sample coverage")
+        visual=root/"visual.exr"
+        run(generator,visual,"--visual","first")
+        q=json.loads(run(cli,"image-quality-appcontainer",workspace,worker,worker.stat().st_size,worker_hash,visual))
+        require(q["complete"] and len(q["parts"])==2 and all(p["projected"] for p in q["parts"]) and
+                len(q["visual_projections"])==2,"Flat/deep visual projection coverage")
+        require(q["parts"][1]["projection_reason"]=="deep_point_rgba_white_review","Deep projection domain")
+        def srgb(x):
+            return round(255*(12.92*x if x<=.0031308 else 1.055*x**(1/2.4)-.055))
+        flat=(srgb(.5),srgb(.25),0)
+        deep=tuple(round(.75*srgb(c/2)+.25*255) for c in (2/3,1/3,0))
+        for row,expected_rgb in zip(q["visual_projections"],(flat,deep)):
+            luma=(77*expected_rgb[0]+150*expected_rgb[1]+29*expected_rgb[2])/(256*255)
+            require(abs(row["quality"]["mean_luma"]-luma)<.005,"Flat/deep compositing numeric oracle")
+        second=root/"metadata-variant.exr"
+        run(generator,second,"--visual","second")
+        q2=json.loads(run(cli,"image-quality-appcontainer",workspace,worker,worker.stat().st_size,worker_hash,second))
+        require(q2["source_sha256"]!=q["source_sha256"] and q2["native_layout_sha256"]==q["native_layout_sha256"],
+                "Native block equality depends on file metadata")
         with source.open("r+b") as stream:
             stream.truncate(source.stat().st_size - 1)
         run(*command, good=False)
+        run(*quality_command, good=False)
         report = {"passed": True, "worker_sha256": worker_hash, "source_sha256": source_hash,
-                  "parts": footer["parts"], "chunks": footer["chunks"], "records": footer["records"]}
+                  "parts": footer["parts"], "chunks": footer["chunks"], "records": footer["records"],
+                  "ordinary_channel_groups":len(actual),"visual_parts":len(q["visual_projections"]),
+                  "native_layout_equality":True}
     a.output.parent.mkdir(parents=True, exist_ok=True)
     a.output.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(report))

@@ -31,19 +31,23 @@ if ($LASTEXITCODE -ne 0) { throw "vcpkg bootstrap failed" }
 & (Join-Path $vcpkg "vcpkg.exe") install --triplet=x64-windows-static --host-triplet=x64-windows "--x-manifest-root=$manifest" "--x-install-root=$installed"
 if ($LASTEXITCODE -ne 0) { throw "Professional dependency build failed" }
 $toolchain = Join-Path $vcpkg "scripts/buildsystems/vcpkg.cmake"
-$desktop = $QtRoot -or $OnnxRoot -or $HnswRoot -or $StageDirectory
+$desktop = $QtRoot -or $StageDirectory
 $desktopArgs = @()
+if ($OnnxRoot -or $HnswRoot) {
+    if (-not $OnnxRoot -or -not $HnswRoot) { throw "AI requires explicit ONNX and HNSW roots" }
+    $OnnxRoot = (Resolve-Path $OnnxRoot).Path
+    $HnswRoot = (Resolve-Path $HnswRoot).Path
+    if ((git -C $HnswRoot rev-parse HEAD) -ne "3f3429661187e4c24a490a0f148fc6bc89042b3d") { throw "HNSW revision mismatch" }
+    if (git -C $HnswRoot status --porcelain --untracked-files=no) { throw "Modified HNSW checkout" }
+    $desktopArgs = @("-DMEDIA_ONNX_ROOT=$OnnxRoot", "-DMEDIA_HNSW_ROOT=$HnswRoot")
+}
 if ($desktop) {
     if (-not $QtRoot -or -not $OnnxRoot -or -not $HnswRoot -or -not $StageDirectory) { throw "Desktop requires explicit Qt, ONNX, HNSW and staging roots" }
     $QtRoot = (Resolve-Path $QtRoot).Path
-    $OnnxRoot = (Resolve-Path $OnnxRoot).Path
-    $HnswRoot = (Resolve-Path $HnswRoot).Path
     $StageDirectory = [IO.Path]::GetFullPath($StageDirectory)
     if (Test-Path $StageDirectory) { throw "Desktop staging directory must not exist" }
     if (-not (Test-Path (Join-Path $QtRoot "bin/windeployqt.exe"))) { throw "Qt deploy tool unavailable" }
-    if ((git -C $HnswRoot rev-parse HEAD) -ne "3f3429661187e4c24a490a0f148fc6bc89042b3d") { throw "HNSW revision mismatch" }
-    if (git -C $HnswRoot status --porcelain --untracked-files=no) { throw "Modified HNSW checkout" }
-    $desktopArgs = @("-DMEDIA_BUILD_QT=ON", "-DCMAKE_PREFIX_PATH=$QtRoot", "-DMEDIA_ONNX_ROOT=$OnnxRoot", "-DMEDIA_HNSW_ROOT=$HnswRoot")
+    $desktopArgs += @("-DMEDIA_BUILD_QT=ON", "-DCMAKE_PREFIX_PATH=$QtRoot")
 }
 cmake -S $repository -B $BuildDirectory -DBUILD_TESTING=ON -DCMAKE_BUILD_TYPE=Release "-DCMAKE_TOOLCHAIN_FILE=$toolchain" -DVCPKG_MANIFEST_MODE=OFF "-DVCPKG_INSTALLED_DIR=$installed" -DVCPKG_TARGET_TRIPLET=x64-windows-static "-DMEDIA_PROFESSIONAL_VCPKG_ROOT=$vcpkg" -DMEDIA_PROFESSIONAL_CODECS=ON @desktopArgs
 if ($LASTEXITCODE -ne 0) { throw "Professional configure failed" }

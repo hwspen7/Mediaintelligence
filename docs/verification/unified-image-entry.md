@@ -19,3 +19,15 @@ The new mixed-format acceptance is registered in native-ai CI. Do not mark it
 passed until that exact build produces successful evidence. Professional SDK
 and desktop integration are separate gates. No mutation is authorized by visual
 or semantic sequence retrieval.
+
+## Structured EXR integration
+
+Ordinary quality analyzes all native part/level/channel blocks, including deep count planes,
+with finite/nonfinite statistics and content-bound native block layout equality. Eligible flat
+base-level RGB/Y parts and point-sample deep RGBA/Y-A-Z parts have explicit white-background
+review projections; arbitrary scientific channels, volume samples and ambiguous display layouts
+remain native-only. Every eligible visual part is indexed by the trusted model. Bounded and
+sparse review additionally retrieve native-layout equality, without granting deletion authority
+or claiming metadata equality or cross-tiling equivalence. The professional CI now builds
+ONNX/HNSW and the codecs together and runs the same mixed-format acceptance including real
+encoded multipart and deep EXR fixtures. The gate remains unverified until that run succeeds.

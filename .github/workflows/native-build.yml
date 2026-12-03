@@ -218,7 +218,17 @@ jobs:
         id: professional_build
         shell: pwsh
         run: |
-          & infrastructure/dependencies/build_professional_sdk.ps1 -Root "$env:RUNNER_TEMP/media-professional-sdk" -BuildDirectory build/professional
+          $sdk = Join-Path $env:RUNNER_TEMP "media-professional-onnx"
+          $hnsw = Join-Path $env:RUNNER_TEMP "media-professional-hnsw"
+          python infrastructure/dependencies/provision_onnx_sdk.py $sdk
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git init $hnsw
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -C $hnsw fetch --depth=1 https://github.com/nmslib/hnswlib.git 3f3429661187e4c24a490a0f148fc6bc89042b3d
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -C $hnsw checkout --detach FETCH_HEAD
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & infrastructure/dependencies/build_professional_sdk.ps1 -Root "$env:RUNNER_TEMP/media-professional-sdk" -BuildDirectory build/professional -OnnxRoot "$sdk/sdk" -HnswRoot $hnsw
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Run complete native CTest on the professional build
         if: ${{ !cancelled() && steps.professional_build.outcome == 'success' }}
@@ -326,12 +336,27 @@ jobs:
             --worker build/professional/Release/media_bmp_worker.exe `
             --output "$env:RUNNER_TEMP/professional-sequences.json"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Qualify same-build professional mixed format AI and EXR entry
+        if: ${{ !cancelled() && steps.professional_build.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          python -m pip install --timeout 90 --retries 6 onnx==1.18.0 Pillow==11.3.0
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python validation/media_precision/verify_unified_image_entry.py `
+            --cli build/professional/Release/media_cli.exe `
+            --review build/professional/Release/media_library_review.exe `
+            --worker build/professional/Release/media_bmp_worker.exe `
+            --video-worker build/professional/Release/media_video_worker.exe `
+            --exr-generator build/professional/Release/media_exr_fixture.exe `
+            --output "$env:RUNNER_TEMP/professional-unified-image-entry.json"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Retain professional codec evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: professional-codecs
           path: |
+            ${{ runner.temp }}/professional-unified-image-entry.json
             ${{ runner.temp }}/professional-exr.json
             ${{ runner.temp }}/professional-tiff.json
             ${{ runner.temp }}/professional-icc.json
