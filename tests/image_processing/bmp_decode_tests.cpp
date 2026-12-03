@@ -365,6 +365,44 @@ int main(){
                 x.channel[0].count==323&&x.channel[0].minimum==expected_code&&x.channel[0].maximum==expected_code&&
                 x.channel[0].mean==expected_code&&x.channel[0].variance==0,"Tiled integer32 exact edge-tile oracle");
         }
+        // BigTIFF with 128 Mi pixels, independently compressed 512x512
+        // UInt16 tiles. This exceeds the former 100 Mi-pixel cap.
+        const auto big_tiff=[](){
+            constexpr unsigned w=16384,h=8192,tw=512,th=512,tiles=(w/tw)*(h/th),tags=12;
+            constexpr unsigned offsets=16+8+20*tags+8,counts=offsets+tiles*8,pixels=counts+tiles*8;
+            auto compressed=from_hex("78daedc20109000000022082fe6fee410b44d3");
+            compressed.resize(527);
+            const auto suffix=from_hex("5c034704012d");compressed.insert(compressed.end(),suffix.begin(),suffix.end());
+            std::vector<std::byte> bytes(pixels+tiles*compressed.size());
+            const auto put64=[&](std::size_t at,std::uint64_t value){
+                for(unsigned i=0;i<8;++i)bytes[at+i]=static_cast<std::byte>((value>>(i*8))&255u);
+            };
+            put(bytes,0,0x4949,2);put(bytes,2,43,2);put(bytes,4,8,2);put64(8,16);put64(16,tags);
+            const std::array<std::array<unsigned,4>,tags> fields{{
+                {256,4,1,w},{257,4,1,h},{258,3,1,16},{259,3,1,8},{262,3,1,1},{277,3,1,1},
+                {284,3,1,1},{322,4,1,tw},{323,4,1,th},{324,16,tiles,offsets},{325,16,tiles,counts},{339,3,1,1}}};
+            for(std::size_t j=0;j<fields.size();++j){
+                const auto at=24+20*j;const auto& field=fields[j];
+                put(bytes,at,field[0],2);put(bytes,at+2,field[1],2);put64(at+4,field[2]);put64(at+12,field[3]);
+            }
+            for(unsigned tile=0;tile<tiles;++tile){
+                const auto offset=pixels+tile*compressed.size();
+                put64(offsets+tile*8,offset);put64(counts+tile*8,compressed.size());
+                std::copy(compressed.begin(),compressed.end(),bytes.begin()+static_cast<std::ptrdiff_t>(offset));
+            }
+            return bytes;
+        };
+        const auto big_bytes=big_tiff();
+        require(!media::is_raw_candidate(big_bytes),"BigTIFF raster classification");
+        auto raw_big=big_bytes;put(raw_big,24+4*20+12,32803,2);
+        require(media::is_raw_candidate(raw_big),"BigTIFF CFA classification");
+        const auto big_path=workspace.path/"large-tiled.tif";write_fixture(big_path,big_bytes);
+        const auto big_before=media::fingerprint(big_path);
+        const auto big=media::observe_image_precision(exe,artifact,workspace.path,big_path,0,
+            {256*1024*1024,120000,media::WorkerIsolation::app_container});
+        require(big.width==16384&&big.height==8192&&big.bits==16&&big.channel[0].count==134217728ull&&
+            big.channel[0].minimum==1025&&big.channel[0].maximum==1025&&big.channel[0].variance==0,"BigTIFF 128 Mi-pixel bounded oracle");
+        require(media::fingerprint(big_path).sha256==big_before.sha256,"BigTIFF source unchanged");
         // Independent tiled CFA DNG: 19 x 17 samples, 16 x 16 tiles.
         // The edge padding is 4095, while all visible samples are 1025.
         const auto tiled_raw=[](){

@@ -203,7 +203,7 @@ Surface jxl_decode(std::span<const std::byte> input,unsigned index,bool color){
     throw std::runtime_error("JPEG XL decoder exceeded state budget");
 }
 Surface decode(std::span<const std::byte> input,unsigned index,bool single,bool color=false){
-    if(input.empty()||input.size()>media::precision_source_limit)throw std::invalid_argument("Modern image source exceeds budget");
+    if(input.empty()||input.size()>media::precision_full_plane_source_limit)throw std::invalid_argument("Modern image source exceeds budget");
     const auto kind=modern_image_kind(input);
     if(kind==ModernImageKind::heif)return heif_decode(input,index,single,color);
     if(kind==ModernImageKind::jxl)return jxl_decode(input,index,color);

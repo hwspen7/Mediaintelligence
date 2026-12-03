@@ -7,8 +7,10 @@
 #include <cmath>
 #include <limits>
 namespace media {
-inline constexpr std::uint64_t precision_source_limit=512ull*1024*1024;
-inline constexpr std::uint64_t precision_pixel_limit=100ull*1024*1024;
+inline constexpr std::uint64_t precision_source_limit=4ull*1024*1024*1024;
+inline constexpr std::uint64_t precision_full_plane_source_limit=512ull*1024*1024;
+inline constexpr std::uint64_t precision_pixel_limit=256ull*1024*1024;
+inline constexpr std::uint64_t precision_full_plane_pixel_limit=100ull*1024*1024;
 inline constexpr std::uint32_t precision_version=2,precision_color_flag=0x80000000u;
 inline constexpr std::size_t precision_request_bytes=24,precision_response_bytes=40+4*40+80;
 enum class PixelDomain:std::uint32_t{unsigned_code=1,floating_code=2,raw_unsigned_sensor=3,raw_float_sensor=4,signed_code=5,decoded_color_code=6,decoded_color_float=7,exr_float_code=8,linear_srgb=9,camera_linear_render=10};

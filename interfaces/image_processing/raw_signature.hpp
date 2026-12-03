@@ -27,50 +27,59 @@ inline bool is_raw_candidate(std::span<const std::byte> input){
                 if(has(at,"crx ")||has(at,"cr3 "))return true;
         }
     }
-    const bool little=has(0,std::string_view("II\x2a\0",4));
-    if(!little&&!has(0,std::string_view("MM\0\x2a",4)))return false;
-    if(has(8,std::string_view("CR\x02\0",4)))return true;
-    const auto read=[&](std::size_t at,unsigned count){
+    const bool classic_le=has(0,std::string_view("II\x2a\0",4));
+    const bool classic_be=has(0,std::string_view("MM\0\x2a",4));
+    const bool big_le=has(0,std::string_view("II\x2b\0",4));
+    const bool big_be=has(0,std::string_view("MM\0\x2b",4));
+    if(!classic_le&&!classic_be&&!big_le&&!big_be)return false;
+    const bool little=classic_le||big_le,big=big_le||big_be;
+    if(!big&&has(8,std::string_view("CR\x02\0",4)))return true;
+    const auto read=[&](std::uint64_t at,unsigned count){
         if(at>input.size()||count>input.size()-at)throw std::invalid_argument("Invalid TIFF/RAW metadata extent");
-        std::uint32_t value{};
-        for(unsigned i=0;i<count;++i)value=(value<<8)|octet(at+(little?count-1-i:i));
+        std::uint64_t value{};
+        for(unsigned i=0;i<count;++i)value=(value<<8)|octet(static_cast<std::size_t>(at+(little?count-1-i:i)));
         return value;
     };
-    // Traverse bounded primary/next/SubIFD links without allocation.
-    // Do not inspect EXIF/MakerNote offsets as image directories.
-    std::array<std::uint32_t,128> pending{};
+    if(big&&(read(4,2)!=8||read(6,2)!=0))throw std::invalid_argument("Invalid BigTIFF header");
+    const unsigned offset_size=big?8u:4u,count_size=big?8u:2u,entry_size=big?20u:12u;
+    std::array<std::uint64_t,128> pending{};
     std::size_t used=0,at=0;
-    const auto enqueue=[&](std::uint32_t offset){
+    const auto enqueue=[&](std::uint64_t offset){
         if(!offset)return;
         for(std::size_t i=0;i<used;++i)if(pending[i]==offset)return;
         if(used==pending.size())throw std::invalid_argument("TIFF/RAW directory budget exceeded");
         pending[used++]=offset;
     };
-    enqueue(read(4,4));
-    std::size_t entries_seen=0;
+    enqueue(read(big?8u:4u,offset_size));
+    std::uint64_t entries_seen=0;
     while(at<used){
-        const auto offset=static_cast<std::size_t>(pending[at++]);
-        if(offset<8)throw std::invalid_argument("Invalid TIFF/RAW directory offset");
-        const auto count=read(offset,2);
+        const auto offset=pending[at++];
+        if(offset<(big?16u:8u))throw std::invalid_argument("Invalid TIFF/RAW directory offset");
+        const auto count=read(offset,count_size);
         if(count>4096||entries_seen+count>16384)throw std::invalid_argument("TIFF/RAW metadata budget exceeded");
         entries_seen+=count;
-        const auto first=offset+2;
-        const auto next=first+static_cast<std::size_t>(count)*12;
-        if(next>input.size()||input.size()-next<4)throw std::invalid_argument("Truncated TIFF/RAW directory");
-        for(std::size_t pos=first;pos<next;pos+=12){
-            const auto tag=read(pos,2),type=read(pos+2,2),length=read(pos+4,4);
+        const auto first=offset+count_size;
+        const auto bytes=count*entry_size;
+        if(first>input.size()||bytes>input.size()-first||offset_size>input.size()-first-bytes)
+            throw std::invalid_argument("Truncated TIFF/RAW directory");
+        const auto next=first+bytes;
+        for(auto pos=first;pos<next;pos+=entry_size){
+            const auto tag=read(pos,2),type=read(pos+2,2),length=read(pos+4,offset_size);
+            const auto value=pos+4+offset_size;
             if(tag==50706||tag==33421||tag==33422||tag==50710)return true;
             if(tag==262&&type==3&&length==1){
-                const auto photometric=read(pos+8,2);
+                const auto photometric=read(value,2);
                 if(photometric==32803||photometric==34892)return true;
             }
             if(tag==330&&length){
-                if((type!=4&&type!=13)||length>128)throw std::invalid_argument("Invalid TIFF/RAW SubIFD table");
-                const auto table=length==1?pos+8:static_cast<std::size_t>(read(pos+8,4));
-                for(std::size_t i=0;i<length;++i)enqueue(read(table+4*i,4));
+                const unsigned element=type==4||type==13?4u:big&&(type==16||type==18)?8u:0u;
+                if(!element||length>128)throw std::invalid_argument("Invalid TIFF/RAW SubIFD table");
+                const auto table=length*element<=offset_size?value:read(value,offset_size);
+                if(table>input.size()||length*element>input.size()-table)throw std::invalid_argument("Truncated TIFF/RAW SubIFD table");
+                for(std::uint64_t i=0;i<length;++i)enqueue(read(table+element*i,element));
             }
         }
-        enqueue(read(next,4));
+        enqueue(read(next,offset_size));
     }
     return false;
 }

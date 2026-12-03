@@ -11,7 +11,7 @@ void check_raw(int code,const char* action){
 struct FreeImage{void operator()(libraw_processed_image_t* image)const{if(image)LibRaw::dcraw_clear_mem(image);}};
 }
 media::PrecisionImage decode_camera_color(std::span<const std::byte> input,unsigned index){
-    if(input.empty()||input.size()>media::precision_source_limit)throw std::invalid_argument("Invalid camera color source");
+    if(input.empty()||input.size()>media::precision_full_plane_source_limit)throw std::invalid_argument("Invalid camera color source");
     LibRaw raw;
     raw.imgdata.rawparams.max_raw_memory_mb=512;
     raw.imgdata.rawparams.use_rawspeed=0;raw.imgdata.rawparams.use_dngsdk=0;

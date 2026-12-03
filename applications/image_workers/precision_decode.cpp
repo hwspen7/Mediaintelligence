@@ -27,6 +27,7 @@ struct Com{Com(){check(CoInitializeEx(nullptr,COINIT_MULTITHREADED),"Initialize 
 #ifdef MEDIA_EXTENDED_CODECS
 void raw_check(int result,const char* message){if(result!=LIBRAW_SUCCESS)throw std::runtime_error(std::string(message)+": "+libraw_strerror(result));}
 media::PrecisionImage sensor(std::span<const std::byte> bytes,unsigned frame){
+    if(bytes.size()>media::precision_full_plane_source_limit)throw std::runtime_error("LibRaw full-plane input exceeds budget");
     LibRaw raw;
     raw.imgdata.rawparams.max_raw_memory_mb=512;
     raw.imgdata.rawparams.use_rawspeed=0;raw.imgdata.rawparams.use_dngsdk=0;
@@ -37,7 +38,7 @@ media::PrecisionImage sensor(std::span<const std::byte> bytes,unsigned frame){
     if(!frames||frames>1024||frame>=frames)throw std::invalid_argument("RAW shot unavailable");
     const auto& geometry=raw.imgdata.sizes;
     if(!geometry.raw_width||!geometry.raw_height||
-       static_cast<std::uint64_t>(geometry.raw_width)*geometry.raw_height>media::precision_pixel_limit)
+       static_cast<std::uint64_t>(geometry.raw_width)*geometry.raw_height>media::precision_full_plane_pixel_limit)
         throw std::runtime_error("RAW sensor exceeds pixel budget");
     raw_check(raw.unpack(),"Unpack RAW sensor precision");
     if(raw.error_count()!=0)throw std::runtime_error("RAW sensor data contains decoding errors");
@@ -47,7 +48,7 @@ media::PrecisionImage sensor(std::span<const std::byte> bytes,unsigned frame){
     // dcraw_process: black subtraction, white balance and gamma are not applied.
     const auto w=static_cast<unsigned>(sizes.raw_width),h=static_cast<unsigned>(sizes.raw_height);
     const auto pixels=static_cast<std::uint64_t>(w)*h;
-    if(!pixels||pixels>media::precision_pixel_limit)throw std::runtime_error("Invalid RAW storage geometry");
+    if(!pixels||pixels>media::precision_full_plane_pixel_limit)throw std::runtime_error("Invalid RAW storage geometry");
     const void* plane=nullptr;unsigned channels=0;bool floating=false;
     if(data.float_image){plane=data.float_image;channels=1;floating=true;}
     else if(data.float3_image){plane=data.float3_image;channels=3;floating=true;}
@@ -99,6 +100,7 @@ media::PrecisionImage wic(std::span<const std::byte> bytes,const std::shared_ptr
 #ifndef MEDIA_EXTENDED_CODECS
     if(color_managed)throw std::runtime_error("ICC color management requires the extended build");
 #endif
+    if(bytes.size()>media::precision_full_plane_source_limit)throw std::runtime_error("WIC source exceeds budget");
     const std::string_view signature(reinterpret_cast<const char*>(bytes.data()),bytes.size());
     const auto has=[&](std::string_view prefix){return signature.starts_with(prefix);};
     const CLSID* codec=nullptr;
@@ -125,7 +127,7 @@ media::PrecisionImage wic(std::span<const std::byte> bytes,const std::shared_ptr
     ComPtr<IWICBitmapFrameDecode> frame;
     check(decoder->GetFrame(index,frame.GetAddressOf()),"Open precise frame");
     UINT w{},h{};check(frame->GetSize(&w,&h),"Read precise dimensions");
-    if(!w||!h||static_cast<std::uint64_t>(w)*h>media::precision_pixel_limit||w>65536||h>65536)
+    if(!w||!h||static_cast<std::uint64_t>(w)*h>media::precision_full_plane_pixel_limit||w>65536||h>65536)
         throw std::runtime_error("Precise image exceeds geometry budget");
     WICPixelFormatGUID pixel{};check(frame->GetPixelFormat(&pixel),"Read native pixel layout");
     const auto format=pixel_format(pixel);
@@ -188,7 +190,7 @@ std::size_t decode_precision_image(std::span<const std::byte> request,std::span<
     if(index>=1024)throw std::invalid_argument("Precision frame index exceeds budget");
     const auto length=media::precision_get64(request,16);
     const auto handle=reinterpret_cast<HANDLE>(static_cast<std::uintptr_t>(media::precision_get64(request,8)));
-    if(!handle||!length||length>media::precision_source_limit)throw std::invalid_argument("Precision source exceeds budget");
+    if(!handle||!length||length>media::precision_source_limit||length>std::numeric_limits<SIZE_T>::max())throw std::invalid_argument("Precision source exceeds budget");
     auto source=std::make_shared<media_worker::FileSource>(handle,length);
     LARGE_INTEGER actual{};
     if(GetFileType(handle)!=FILE_TYPE_DISK||!GetFileSizeEx(handle,&actual)||actual.QuadPart<0||

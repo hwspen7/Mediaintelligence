@@ -50,8 +50,9 @@ double read_sample(const std::byte* address,unsigned bits,unsigned format){
 bool is_precision_tiff(std::span<const std::byte> input){
     if(input.size()<4)return false;
     const std::string_view x(reinterpret_cast<const char*>(input.data()),4);
-    // BigTIFF is not accepted until its RAW/CFA directory classifier exists.
-    return x==std::string_view("II\x2a\0",4)||x==std::string_view("MM\0\x2a",4);
+    // RAW/CFA BigTIFF directories are screened by the shared classifier.
+    return x==std::string_view("II\x2a\0",4)||x==std::string_view("MM\0\x2a",4)||
+        x==std::string_view("II\x2b\0",4)||x==std::string_view("MM\0\x2b",4);
 }
 media::PrecisionImage decode_precision_tiff(std::span<const std::byte> input,unsigned frame){
     if(!is_precision_tiff(input)||input.size()>media::precision_source_limit)throw std::invalid_argument("Invalid precise TIFF source");
