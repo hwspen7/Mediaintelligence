@@ -117,9 +117,10 @@ int main(int argc,char** argv){
 #else
         const auto request_type=media::wire_read(source,4);
         const bool image_sequence=request_type==media::sequence::request_kind;
-        if((image_sequence&&argc!=9)||(!image_sequence&&argc!=7))return 2;
-        const auto request=media::open_frame(source,image_sequence?
-            media::sequence::request_kind:media::bmp_request_kind);
+        const bool typed_tiff=request_type==media::native_tiff::request_kind;
+        const bool streaming=image_sequence||typed_tiff;
+        if((streaming&&argc!=9)||(!streaming&&argc!=7))return 2;
+        const auto request=media::open_frame(source,streaming?request_type:media::bmp_request_kind);
 #endif
         if(request.size()<=media::request_nonce_bytes)return 2;
         if(!SetEvent(reinterpret_cast<HANDLE>(number(argv[6]))))return 2;
@@ -154,19 +155,22 @@ int main(int argc,char** argv){
         }
 #else
         try{
-        if(image_sequence){
+        if(streaming){
+            const auto response_type=typed_tiff?media::native_tiff::response_kind:media::sequence::response_kind;
             const auto page=reinterpret_cast<HANDLE>(number(argv[7]));
             const auto ack=reinterpret_cast<HANDLE>(number(argv[8]));
             const auto publish=[&](std::size_t size){
                 std::copy_n(request.begin(),media::request_nonce_bytes,target.begin()+media::frame_header_bytes);
-                media::seal_frame(target,media::sequence::response_kind,size+media::request_nonce_bytes);
+                media::seal_frame(target,response_type,size+media::request_nonce_bytes);
                 if(!SetEvent(page)||WaitForSingleObject(ack,600000)!=WAIT_OBJECT_0)
                     throw std::runtime_error("Sequence page acknowledgement failed");
             };
-            const auto bytes=media_worker::decode_sequence_request(request.subspan(media::request_nonce_bytes),
-                target.subspan(media::frame_header_bytes+media::request_nonce_bytes),publish);
+            const auto payload=request.subspan(media::request_nonce_bytes);
+            const auto output_payload=target.subspan(media::frame_header_bytes+media::request_nonce_bytes);
+            const auto bytes=typed_tiff?media_worker::decode_native_tiff_request(payload,output_payload,publish):
+                media_worker::decode_sequence_request(payload,output_payload,publish);
             std::copy_n(request.begin(),media::request_nonce_bytes,target.begin()+media::frame_header_bytes);
-            media::seal_frame(target,media::sequence::response_kind,bytes+media::request_nonce_bytes);
+            media::seal_frame(target,response_type,bytes+media::request_nonce_bytes);
             return 0;
         }
         const auto decoded=decode_image_rgb(request.subspan(media::request_nonce_bytes),
