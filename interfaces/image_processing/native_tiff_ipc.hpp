@@ -63,12 +63,13 @@ inline bool same_page(const Page& a,const Page& b){
 // Validates exact coverage, ordering and completion, without retaining pixels.
 class Coverage {
     Page page_{};
-    std::vector<std::uint32_t> next_x_;
+    std::vector<std::uint32_t> next_x_,next_y_;
     std::uint32_t pages_{},chunks_{};
     std::uint64_t pixels_{};
     void complete_page(){
         if(next_x_.empty()||std::any_of(next_x_.begin(),next_x_.end(),
-            [&](auto x){return x!=page_.width;}))
+            [&](auto x){return x!=page_.width;})||std::any_of(next_y_.begin(),next_y_.end(),
+            [&](auto y){return y!=page_.height;}))
             throw std::runtime_error("Incomplete typed TIFF page coverage");
     }
 public:
@@ -81,11 +82,15 @@ public:
             const auto n=multiply(p.width,p.height);
             if(pixels_>Limits{}.total_pixels||n>Limits{}.total_pixels-pixels_)
                 throw std::runtime_error("Typed TIFF pixel budget exceeded");
-            pixels_+=n;page_=p;next_x_.assign(p.height,0);++pages_;
+            pixels_+=n;page_=p;next_x_.assign(p.height,0);next_y_.assign(p.width,0);++pages_;
         }else if(!same_page(p,page_))throw std::runtime_error("Typed TIFF page metadata changed");
         for(std::uint32_t y=r.y;y<r.y+r.height;++y){
             if(next_x_[y]!=r.x)throw std::runtime_error("Overlapping or missing typed TIFF region");
             next_x_[y]+=r.width;
+        }
+        for(std::uint32_t x=r.x;x<r.x+r.width;++x){
+            if(next_y_[x]!=r.y)throw std::runtime_error("Out-of-order typed TIFF vertical region");
+            next_y_[x]+=r.height;
         }
         ++chunks_;
     }
