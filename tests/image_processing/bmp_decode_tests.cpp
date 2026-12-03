@@ -228,6 +228,40 @@ int main(){
             rejects([&]{static_cast<void>(media::observe_image_precision(exe,artifact,workspace.path,path,1));});
         }
 #ifdef MEDIA_EXTENDED_CODECS
+        // Tiled 32-bit integer TIFF with partial tiles at right/bottom.
+        // Padding values deliberately differ; they must not enter evidence.
+        const auto tiled=[](bool signed_samples){
+            constexpr unsigned w=19,h=17,tw=16,th=16,tiles=4,tags=12;
+            constexpr unsigned offsets=8+2+tags*12+4,counts=offsets+tiles*4,pixels=counts+tiles*4,tile_bytes=tw*th*4;
+            std::vector<std::byte> bytes(pixels+tiles*tile_bytes);
+            put(bytes,0,0x4949,2);put(bytes,2,42,2);put(bytes,4,8,4);put(bytes,8,tags,2);
+            const std::array<std::array<unsigned,4>,tags> fields{{
+                {256,4,1,w},{257,4,1,h},{258,3,1,32},{259,3,1,1},{262,3,1,1},{277,3,1,1},
+                {284,3,1,1},{322,4,1,tw},{323,4,1,th},{324,4,tiles,offsets},{325,4,tiles,counts},{339,3,1,signed_samples?2u:1u}}};
+            for(std::size_t j=0;j<fields.size();++j){
+                const auto at=10+12*j;const auto& field=fields[j];
+                put(bytes,at,field[0],2);put(bytes,at+2,field[1],2);put(bytes,at+4,field[2],4);put(bytes,at+8,field[3],4);
+            }
+            for(unsigned tile=0;tile<tiles;++tile){
+                put(bytes,offsets+tile*4,pixels+tile*tile_bytes,4);put(bytes,counts+tile*4,tile_bytes,4);
+                for(unsigned y=0;y<th;++y)for(unsigned x=0;x<tw;++x){
+                    const bool valid=(tile%2)*tw+x<w&&(tile/2)*th+y<h;
+                    const auto value=valid?(signed_samples?0x80000001u:0xfffffffeu):123u;
+                    put(bytes,pixels+tile*tile_bytes+(y*tw+x)*4,value,4);
+                }
+            }
+            return bytes;
+        };
+        for(bool signed_samples:{false,true}){
+            const auto path=workspace.path/(signed_samples?"signed32.tiff":"unsigned32.tiff");
+            write_fixture(path,tiled(signed_samples));
+            const auto x=media::observe_image_precision(exe,artifact,workspace.path,path);
+            const auto expected_code=signed_samples?-2147483647.:4294967294.;
+            require(x.width==19&&x.height==17&&x.bits==32&&x.channels==1&&
+                x.domain==(signed_samples?media::PixelDomain::signed_code:media::PixelDomain::unsigned_code)&&
+                x.channel[0].count==323&&x.channel[0].minimum==expected_code&&x.channel[0].maximum==expected_code&&
+                x.channel[0].mean==expected_code&&x.channel[0].variance==0,"Tiled integer32 exact edge-tile oracle");
+        }
         const auto raw_path=workspace.path/"precision.dng";
         write_fixture(raw_path,dng_dark);
         const auto sensor=media::observe_image_precision(exe,artifact,workspace.path,raw_path);

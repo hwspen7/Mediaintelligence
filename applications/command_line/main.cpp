@@ -257,7 +257,8 @@ int run(const std::vector<fs::path>& args) {
         const auto evidence=media::observe_image_precision(args[2],expected,layout.temporary,args[5],static_cast<unsigned>(index));
         const char* domain=evidence.domain==media::PixelDomain::raw_unsigned_sensor?"raw_unsigned_sensor":
             evidence.domain==media::PixelDomain::raw_float_sensor?"raw_float_sensor":
-            evidence.domain==media::PixelDomain::floating_code?"floating_code":"unsigned_code";
+            evidence.domain==media::PixelDomain::floating_code?"floating_code":
+            evidence.domain==media::PixelDomain::signed_code?"signed_code":"unsigned_code";
         std::cout<<std::setprecision(17)<<"{\"review_only\":true,\"pixel_domain\":\""<<domain
             <<"\",\"width\":"<<evidence.width<<",\"height\":"<<evidence.height<<",\"sample_bits\":"<<evidence.bits
             <<",\"frame_index\":"<<evidence.frame<<",\"frame_count\":"<<evidence.frames<<",\"channel_count\":"<<evidence.channels

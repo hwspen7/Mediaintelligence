@@ -9,6 +9,7 @@
 #include <string_view>
 #ifdef MEDIA_EXTENDED_CODECS
 #include <libraw/libraw.h>
+#include "precision_tiff.hpp"
 #endif
 namespace {
 using Microsoft::WRL::ComPtr;
@@ -25,6 +26,7 @@ media::PrecisionImage sensor(std::span<const std::byte> bytes,unsigned frame){
     raw.imgdata.rawparams.max_raw_memory_mb=512;
     raw.imgdata.rawparams.use_rawspeed=0;raw.imgdata.rawparams.use_dngsdk=0;
     raw.imgdata.rawparams.shot_select=frame;
+    raw.imgdata.rawparams.options &= ~static_cast<unsigned>(LIBRAW_RAWOPTIONS_CONVERTFLOAT_TO_INT);
     raw_check(raw.open_buffer(bytes.data(),bytes.size()),"Open RAW precision source");
     const auto frames=raw.imgdata.idata.raw_count;
     if(!frames||frames>1024||frame>=frames)throw std::invalid_argument("RAW shot unavailable");
@@ -161,5 +163,8 @@ std::size_t decode_precision_image(std::span<const std::byte> request,std::span<
         throw std::runtime_error("Camera RAW precision requires the extended decoder build");
 #endif
     }
+#ifdef MEDIA_EXTENDED_CODECS
+    if(is_precision_tiff(bytes))return media::write_precision(output,decode_precision_tiff(bytes,index));
+#endif
     return media::write_precision(output,wic(bytes,source,index));
 }
