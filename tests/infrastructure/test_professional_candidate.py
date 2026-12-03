@@ -58,8 +58,32 @@ class CandidateTests(unittest.TestCase):
             manifest.write_text(json.dumps(second),encoding="utf-8")
             with self.assertRaises(ValueError):
                 release.load_manifest(manifest,release.digest(manifest))
+            # A Windows case-insensitive alias or a false authorization
+            # flag must not let a qualification candidate reach installation.
+            second.pop("release_authorized")
+            for row in second["files"]:
+                if row["path"]=="QUALIFICATION-ONLY.txt":
+                    row["path"]="qualification-only.txt"
+            manifest.write_text(json.dumps(second),encoding="utf-8")
+            with self.assertRaises(ValueError):
+                release.load_manifest(manifest,release.digest(manifest))
+            second["files"]=[r for r in second["files"] if r["path"]!="qualification-only.txt"]
+            second["release_authorized"]=False
+            manifest.write_text(json.dumps(second),encoding="utf-8")
+            with self.assertRaises(ValueError):
+                release.load_manifest(manifest,release.digest(manifest))
             (stage/"media_bmp_worker.exe").write_text("different build",encoding="utf-8")
             self.assertFalse(candidate.inventory(stage,reports)["same_worker_evidence_complete"])
+
+    def test_license_case_alias_cannot_bypass_digest(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            rows=[{"path":name,"bytes":1,"sha256":"a"*64} for name in sorted(release.REQUIRED)]
+            rows.append({"path":"LICENSES/LIBWEBP-COPYING","bytes":1,"sha256":"b"*64})
+            manifest=root/"manifest.json"
+            manifest.write_text(json.dumps({"schema":1,"version":"fixture","files":rows}),encoding="utf-8")
+            with self.assertRaises(ValueError):
+                release.load_manifest(manifest,release.digest(manifest))
 
     def test_missing_transitive_license(self):
         with tempfile.TemporaryDirectory() as tmp:

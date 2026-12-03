@@ -181,13 +181,16 @@ jobs:
         with:
           persist-credentials: false
       - name: Build version-pinned static professional codecs
+        id: professional_build
         shell: pwsh
         run: |
           & infrastructure/dependencies/build_professional_sdk.ps1 -Root "$env:RUNNER_TEMP/media-professional-sdk" -BuildDirectory build/professional
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Verify native FLAC and ICC original sample precision
-        run: ctest --test-dir build/professional -C Release -R "^(native_flac_precision|lcms_precision)$" --output-on-failure
+      - name: Run complete native CTest on the professional build
+        if: ${{ !cancelled() && steps.professional_build.outcome == 'success' }}
+        run: ctest --test-dir build/professional -C Release --no-tests=error --output-on-failure
       - name: Verify native multipart deep and multilevel EXR pixels
+        if: ${{ !cancelled() && steps.professional_build.outcome == 'success' }}
         shell: pwsh
         run: |
           python validation/media_precision/verify_professional_exr.py `
@@ -197,6 +200,7 @@ jobs:
             --output "$env:RUNNER_TEMP/professional-exr.json"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Verify encoded compressed TIFF strips tiles and planar samples
+        if: ${{ !cancelled() && steps.professional_build.outcome == 'success' }}
         shell: pwsh
         run: |
           python validation/media_precision/verify_compressed_tiff.py `
@@ -205,9 +209,10 @@ jobs:
             --output "$env:RUNNER_TEMP/professional-tiff.json"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Verify professional ICC worker projection
+        if: ${{ !cancelled() && steps.professional_build.outcome == 'success' }}
         shell: pwsh
         run: |
-          python -m pip install --disable-pip-version-check Pillow==11.2.1
+          python -m pip install --timeout 90 --retries 6 --disable-pip-version-check Pillow==11.2.1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python validation/media_precision/verify_native_icc.py `
             --cli build/professional/Release/media_cli.exe `
@@ -215,6 +220,7 @@ jobs:
             --output "$env:RUNNER_TEMP/professional-icc.json"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Qualify native AVIF and JPEG XL still pixels
+        if: ${{ !cancelled() && steps.professional_build.outcome == 'success' }}
         shell: pwsh
         run: |
           python -m pip install --disable-pip-version-check Pillow==11.3.0
@@ -228,6 +234,7 @@ jobs:
             --output "$env:RUNNER_TEMP/professional-stills.json"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Qualify pinned real RAW sensor sample
+        if: ${{ !cancelled() && steps.professional_build.outcome == 'success' }}
         shell: pwsh
         run: |
           python -m pip install --disable-pip-version-check rawpy==0.28.0
@@ -237,6 +244,53 @@ jobs:
             --worker build/professional/Release/media_bmp_worker.exe `
             --manifest datasets/reference_corpora/raw-media.json `
             --output "$env:RUNNER_TEMP/professional-raw.json"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Qualify same-build SVG
+        if: ${{ !cancelled() && steps.professional_build.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          python validation/media_precision/verify_native_svg.py `
+            --cli build/professional/Release/media_cli.exe `
+            --worker build/professional/Release/media_bmp_worker.exe `
+            --output "$env:RUNNER_TEMP/native-svg.json"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Qualify same-build PFM and RGBE
+        if: ${{ !cancelled() && steps.professional_build.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          python validation/media_precision/verify_float_raster.py `
+            --cli build/professional/Release/media_cli.exe `
+            --worker build/professional/Release/media_bmp_worker.exe `
+            --output "$env:RUNNER_TEMP/native-float-raster.json"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Qualify same-build DNG blocks
+        if: ${{ !cancelled() && steps.professional_build.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          python validation/media_precision/verify_dng_blocks.py `
+            --cli build/professional/Release/media_cli.exe `
+            --worker build/professional/Release/media_bmp_worker.exe `
+            --output "$env:RUNNER_TEMP/native-dng-blocks.json"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Qualify same-build 520 MiB BigTIFF
+        if: ${{ !cancelled() && steps.professional_build.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          python validation/image_precision/verify_native_tiff_precision.py `
+            --cli build/professional/Release/media_cli.exe `
+            --worker build/professional/Release/media_bmp_worker.exe `
+            --output "$env:RUNNER_TEMP/native-tiff-precision.json" --large
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Qualify same-build image sequences
+        if: ${{ !cancelled() && steps.professional_build.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          python -m pip install --timeout 90 --retries 6 Pillow==11.3.0
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python validation/image_precision/verify_native_image_sequences.py `
+            --cli build/professional/Release/media_cli.exe `
+            --worker build/professional/Release/media_bmp_worker.exe `
+            --output "$env:RUNNER_TEMP/professional-sequences.json"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Retain professional codec evidence
         if: always()
@@ -249,6 +303,12 @@ jobs:
             ${{ runner.temp }}/professional-icc.json
             ${{ runner.temp }}/professional-stills.json
             ${{ runner.temp }}/professional-raw.json
+            ${{ runner.temp }}/native-svg.json
+            ${{ runner.temp }}/native-float-raster.json
+            ${{ runner.temp }}/native-dng-blocks.json
+            ${{ runner.temp }}/native-tiff-precision.json
+            ${{ runner.temp }}/professional-sequences.json
+            build/professional/Testing/Temporary/LastTest.log
             build/professional/licenses
             ${{ runner.temp }}/media-professional-sdk/installed/vcpkg/status
           if-no-files-found: warn

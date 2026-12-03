@@ -57,20 +57,22 @@ def load_manifest(path,expected):
         "Untrusted package manifest digest")
     require(path.stat().st_size<=8*1024**2,"Manifest budget")
     m=json.loads(path.read_text(encoding="utf-8"))
-    require(m.get("profile","standard")== "standard" and not any(row.get("path")=="QUALIFICATION-ONLY.txt" for row in m.get("files",[]) if isinstance(row,dict)),
+    require(isinstance(m,dict) and m.get("profile","standard")=="standard" and
+        m.get("release_authorized",True) is True,
         "Qualification-only candidates cannot be installed as a release")
     require(m["schema"]==1 and VERSION.fullmatch(m["version"]) and isinstance(m["files"],list) and
         1<=len(m["files"])<=10000,"Invalid package manifest")
     seen=set();total=0
     for row in m["files"]:
         pathkey=safe_name(row["path"]).as_posix().lower()
+        require(pathkey!="qualification-only.txt","Qualification-only candidates cannot be installed as a release")
         require(pathkey not in seen and type(row["bytes"]) is int and 0<=row["bytes"]<=8*1024**3 and
             re.fullmatch("[0-9a-f]{64}",row["sha256"]),"Invalid package entry")
         seen.add(pathkey);total+=row["bytes"]
     require({name.lower() for name in REQUIRED|REQUIRED_LICENSES.keys()}<=seen and total<=32*1024**3,
         "Missing runtime files or codec license")
     for row in m["files"]:
-        expected=REQUIRED_LICENSES.get(row["path"])
+        expected={name.lower():value for name,value in REQUIRED_LICENSES.items()}.get(row["path"].lower())
         if expected:
             require(row["sha256"]==expected,"Codec license digest mismatch")
     require(all(not any("/".join(k.split("/")[:i]) in seen for i in range(1,len(k.split("/")))) for k in seen),

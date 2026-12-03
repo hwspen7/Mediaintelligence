@@ -20,7 +20,7 @@ from infrastructure.system_services.release_package import (
 BACKENDS = {"libraw", "openexr", "libheif", "libjxl", "lcms", "tiff", "libflac"}
 REPORTS = ("professional-exr.json", "professional-tiff.json", "professional-icc.json",
            "professional-stills.json", "professional-raw.json", "native-svg.json",
-           "native-float-raster.json", "native-tiff-precision.json", "native-dng-blocks.json", "sequence-semantics.json")
+           "native-float-raster.json", "native-tiff-precision.json", "native-dng-blocks.json", "professional-sequences.json", "sequence-semantics.json")
 STATIC = "x64-windows-static"
 
 
