@@ -114,7 +114,8 @@ std::uint32_t decode(std::uint64_t length,Read&& input,Sink&& sink,Limits limits
             if(e.type!=1&&e.type!=3&&e.type!=4&&e.type!=16)
                 throw std::runtime_error("Invalid TIFF integer tag type");
             if(!big&&e.type==16)throw std::runtime_error("LONG8 in classic TIFF");
-            const auto size=type_size(e.type),bytes=multiply(size,e.count);
+            const auto size=type_size(e.type);
+            const auto bytes=multiply(size,e.count);
             if(e.count>limit||bytes>8ull*limits.blocks)
                 throw std::runtime_error("TIFF tag array exceeds policy");
             std::vector<std::byte> raw(static_cast<std::size_t>(bytes));
