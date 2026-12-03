@@ -19,6 +19,7 @@ jobs:
       - name: Configure
         run: cmake --preset native
       - name: Build
+        id: native_build
         run: cmake --build --preset native --parallel
       - name: Test
         run: ctest --preset native
@@ -39,9 +40,11 @@ jobs:
             --output "$env:RUNNER_TEMP/public-raw-provenance.json"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Qualify isolated image sequences
-        if: runner.os == 'Windows'
+        if: ${{ !cancelled() && runner.os == 'Windows' && steps.native_build.outcome == 'success' }}
         shell: pwsh
         run: |
+          python -m pip install --disable-pip-version-check Pillow==11.2.1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python validation/image_precision/verify_native_image_sequences.py `
             --cli build/native/Release/media_cli.exe `
             --worker build/native/Release/media_bmp_worker.exe `
