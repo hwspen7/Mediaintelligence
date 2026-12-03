@@ -9,7 +9,7 @@ native image path currently decodes only bounded 24-bit BMP.
 
 | Gate | Present implementation | Acceptance still required |
 | --- | --- | --- |
-| P0-01 Common image decode | Windows: bounded BMP, PNG, JPEG; this branch adds single-frame GIF, TIFF and WebP to the explicit WIC allowlist. | Run Windows worker and AppContainer tests on real files, palette/CMYK/alpha/EXIF variants; document failed codecs and compare pixels to independent oracles. |
+| P0-01 Common image decode | Windows: bounded BMP, PNG, JPEG; this branch adds single-frame GIF/TIFF through WIC and WebP through pinned static libwebp. | Run Windows worker and AppContainer tests on real files, palette/CMYK/alpha/EXIF variants; document failed codecs and compare pixels to independent oracles. |
 | P0-02 Common audio decode | Windows Media Foundation produces bounded PCM16 evidence for selected containers. | Exercise each claimed codec/container, channel layout, seek, sample rate and corrupt stream with independent PCM and duration oracles. |
 | P0-03 Common video decode | Existing Windows Media Foundation SDR path has bounded worker and codec-specific tests. | Exhaustive codec/container matrix, independent frame/timestamp oracles and adverse streams on target installations. |
 | P0-04 Professional RAW | DNG, CR2, CR3, NEF, ARW, RAF, ORF, RW2 and PEF are discovery-only. | Licensed, pinned decoder in isolation; camera-specific real RAW corpus, orientation, mosaics, black level, white balance and metadata oracles. |
@@ -24,7 +24,7 @@ native image path currently decodes only bounded 24-bit BMP.
 | P0-13 Large images | Current image source and RGB IPC are bounded; width/height capped at 8192 in WIC path. | Tiled streaming decode, global resource accounting, edge-tile/orientation/color correctness and large real-file memory tests. |
 | P0-14 Format registry | Central extension registry and CLI capability report added here. | Windows CI and package-level checks must confirm actual codec availability and the full decode matrix. |
 | P0-15 Real-sample acceptance | Two public-domain/CC0 source photographs with pinned commits and hashes now feed Windows isolated RGB8 pixel comparisons. GIF/TIFF/WebP variants are derived encodings of those photos, not camera-origin codec files. | Broader real encoded corpus, source-provenance manifest, hashes, rights, high-depth/RAW/HDR/animation/audio/video variants and independent per-format oracle results. Missing samples must fail acceptance. |
-| P0-16 Dependencies and licensing | Direct component SPDX and risk report exist; transitive obligations remain unresolved. | Reproducible lock, transitive SBOM, redistribution rights for every codec/model, patch review and signed release artifacts. |
+| P0-16 Dependencies and licensing | Direct component SPDX and risk report exist; WebP decoder source is pinned to libwebp v1.6.0 commit 4fa21912338357f89e4fd51cf2368325b59e9bd9, with its COPYING retained in the build. Transitive obligations remain unresolved. | Reproducible lock, transitive SBOM, redistribution rights for every codec/model, patch review and signed release artifacts. |
 
 These gates remain open until their stated evidence passes; adding an
 extension to the registry or obtaining a decoder instance does not close one.

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(MediaIntelligence LANGUAGES CXX)
+project(MediaIntelligence LANGUAGES C CXX)
 
 include(CTest)
 set(CMAKE_CXX_STANDARD 23)
@@ -74,6 +74,38 @@ if(NOT BUILD_TESTING)
 endif()
 
 if(WIN32)
+  # The built-in WebP WIC class is a Store extension and may not be installed.
+  # Pin the self-contained decoder source instead of depending on that class.
+  if(BUILD_SHARED_LIBS)
+    message(FATAL_ERROR "The isolated WebP decoder must be statically linked")
+  endif()
+  include(FetchContent)
+  set(WEBP_BUILD_ANIM_UTILS OFF CACHE BOOL "" FORCE)
+  set(WEBP_BUILD_CWEBP OFF CACHE BOOL "" FORCE)
+  set(WEBP_BUILD_DWEBP OFF CACHE BOOL "" FORCE)
+  set(WEBP_BUILD_GIF2WEBP OFF CACHE BOOL "" FORCE)
+  set(WEBP_BUILD_IMG2WEBP OFF CACHE BOOL "" FORCE)
+  set(WEBP_BUILD_VWEBP OFF CACHE BOOL "" FORCE)
+  set(WEBP_BUILD_WEBPINFO OFF CACHE BOOL "" FORCE)
+  set(WEBP_BUILD_LIBWEBPMUX OFF CACHE BOOL "" FORCE)
+  set(WEBP_BUILD_WEBPMUX OFF CACHE BOOL "" FORCE)
+  set(WEBP_BUILD_EXTRAS OFF CACHE BOOL "" FORCE)
+  set(WEBP_BUILD_FUZZTEST OFF CACHE BOOL "" FORCE)
+  set(WEBP_LINK_STATIC ON CACHE BOOL "" FORCE)
+  set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+  FetchContent_Declare(media_webp
+    GIT_REPOSITORY https://github.com/webmproject/libwebp.git
+    GIT_TAG 4fa21912338357f89e4fd51cf2368325b59e9bd9)
+  FetchContent_MakeAvailable(media_webp)
+  execute_process(COMMAND git -C "${media_webp_SOURCE_DIR}" rev-parse HEAD
+    OUTPUT_VARIABLE MEDIA_WEBP_REVISION OUTPUT_STRIP_TRAILING_WHITESPACE
+    RESULT_VARIABLE MEDIA_WEBP_GIT_RESULT)
+  if(NOT MEDIA_WEBP_GIT_RESULT STREQUAL "0" OR
+      NOT MEDIA_WEBP_REVISION STREQUAL "4fa21912338357f89e4fd51cf2368325b59e9bd9")
+    message(FATAL_ERROR "Unpinned WebP source checkout")
+  endif()
+  file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/licenses")
+  configure_file("${media_webp_SOURCE_DIR}/COPYING" "${CMAKE_BINARY_DIR}/licenses/libwebp-COPYING" COPYONLY)
   # Explicit, separate trusted-user mutation surface. media_cli remains read-only.
   add_executable(media_archive_review applications/command_line/archive_review.cpp)
   target_link_libraries(media_archive_review PRIVATE media_core)
@@ -81,7 +113,8 @@ if(WIN32)
   add_executable(media_bmp_worker applications/media_workers/bmp_main.cpp applications/media_workers/image_decode.cpp compute/image_processing/bmp_decode.cpp)
   target_compile_definitions(media_bmp_worker PRIVATE _WIN32_WINNT=0x0A00 WINVER=0x0A00)
   target_include_directories(media_bmp_worker PRIVATE interfaces)
-  target_link_libraries(media_bmp_worker PRIVATE advapi32 ole32 windowscodecs)
+  target_include_directories(media_bmp_worker PRIVATE "${media_webp_SOURCE_DIR}/src")
+  target_link_libraries(media_bmp_worker PRIVATE advapi32 ole32 windowscodecs webpdecoder)
   if(MSVC)
     set_property(TARGET media_bmp_worker PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
     # These workers use only inherited mapping/event handles, never a console.
@@ -234,14 +267,14 @@ endif()
 
 # Direct configured dependencies, not a transitive runtime inventory.
 if(WIN32)
-  set(MEDIA_COMPONENTS "Windows CNG|OS managed\nWindows SQLite|OS managed\nWindows DPAPI|OS managed\nWindows Advapi32|OS managed\nWindows Psapi|OS managed\n")
+  set(MEDIA_COMPONENTS "Windows CNG|OS managed\nWindows SQLite|OS managed\nWindows DPAPI|OS managed\nWindows Advapi32|OS managed\nWindows Psapi|OS managed\nlibwebp|1.6.0+4fa21912338357f89e4fd51cf2368325b59e9bd9\n")
 else()
   set(MEDIA_COMPONENTS "OpenSSL Crypto|${OPENSSL_VERSION}\nSQLite|${SQLite3_VERSION}\n")
 endif()
 file(WRITE "${CMAKE_BINARY_DIR}/native-dependencies.txt"
   "Compiler|${CMAKE_CXX_COMPILER_ID} ${CMAKE_CXX_COMPILER_VERSION}\nCMake|${CMAKE_VERSION}\nThreads|OS managed\n${MEDIA_COMPONENTS}")
 
-# Optional, explicitly provisioned CPU SDK. No downloads during CMake configure.
+# Optional, explicitly provisioned CPU SDK. WebP source is the separately pinned configure-time dependency.
 set(MEDIA_ONNX_ROOT "" CACHE PATH "Trusted ONNX Runtime CPU SDK root")
 if(MEDIA_ONNX_ROOT)
   find_path(MEDIA_ONNX_INCLUDE onnxruntime_cxx_api.h PATHS "${MEDIA_ONNX_ROOT}/include" NO_DEFAULT_PATH REQUIRED)

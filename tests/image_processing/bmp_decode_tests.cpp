@@ -127,6 +127,10 @@ int main(){
             "21f904000a0000002c00000000020002000008060001080410100021f904010a0001002c000000000200020081"
             "d232280000000000000000000806000108041010003b");
         rejects([&]{static_cast<void>(media::decode_bmp_in_worker(exe,artifact,workspace.path,animated,12));});
+        const auto animated_webp=from_hex("524946468800000057454250565038580a00000002000000010000010000414e494d06000000000000000000"
+            "414e4d462a000000000000000000010000010000640000025650384c110000002f014000000750bca214b9ff8188e87f0000"
+            "414e4d462a000000000000000000010000010000640000005650384c110000002f014000000750994a17a5ff8188e87f0000");
+        rejects([&]{static_cast<void>(media::decode_bmp_in_worker(exe,artifact,workspace.path,animated_webp,12));});
         rejects([&]{static_cast<void>(media::decode_bmp_in_worker(exe,artifact,workspace.path,std::span(png).first(8),768));});
         const auto abnormal=std::filesystem::path(argv[2]);
         const auto abnormal_fp=media::fingerprint(abnormal);

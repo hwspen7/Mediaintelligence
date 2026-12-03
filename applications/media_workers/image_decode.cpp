@@ -4,6 +4,7 @@
 #include <windows.h>
 #include <wincodec.h>
 #include <wrl/client.h>
+#include <webp/decode.h>
 #include <algorithm>
 #include <array>
 #include <stdexcept>
@@ -37,6 +38,21 @@ media::DecodedDimensions decode_image_rgb(std::span<const std::byte> input,std::
         std::equal(input.begin(),input.begin()+4,std::array{std::byte{'R'},std::byte{'I'},std::byte{'F'},std::byte{'F'}}.begin())&&
         std::equal(input.begin()+8,input.begin()+12,std::array{std::byte{'W'},std::byte{'E'},std::byte{'B'},std::byte{'P'}}.begin());
     if(!is_png&&!is_jpeg&&!is_gif&&!is_tiff&&!is_webp)throw std::invalid_argument("Unsupported image format");
+    if(is_webp){
+        WebPBitstreamFeatures features{};
+        const auto* encoded=reinterpret_cast<const std::uint8_t*>(input.data());
+        if(WebPGetFeatures(encoded,input.size(),&features)!=VP8_STATUS_OK||features.has_animation)
+            throw std::invalid_argument("Invalid or animated WebP image");
+        if(features.width<=0||features.height<=0||features.width>8192||features.height>8192)
+            throw std::runtime_error("WebP dimensions exceed policy");
+        const auto bytes=static_cast<std::uint64_t>(features.width)*features.height*3;
+        if(bytes>output.size()||bytes>media::bmp_ipc_limit)
+            throw std::runtime_error("WebP output exceeds policy");
+        if(!WebPDecodeRGBInto(encoded,input.size(),reinterpret_cast<std::uint8_t*>(output.data()),
+            static_cast<std::size_t>(bytes),features.width*3))
+            throw std::runtime_error("WebP pixel decode failed");
+        return {static_cast<unsigned>(features.width),static_cast<unsigned>(features.height),static_cast<std::size_t>(bytes)};
+    }
     // Keep the input writable for the WIC stream API, but never expose paths.
     std::vector<std::byte> copy(input.begin(),input.end());
     Com com;
@@ -51,7 +67,7 @@ media::DecodedDimensions decode_image_rgb(std::span<const std::byte> input,std::
     // Explicit Microsoft codec classes. No extension-based auto discovery,
     // filename input, external codec registration or URL access.
     const CLSID& clsid=is_png?CLSID_WICPngDecoder:is_jpeg?CLSID_WICJpegDecoder:
-        is_gif?CLSID_WICGifDecoder:is_tiff?CLSID_WICTiffDecoder:CLSID_WICWebpDecoder;
+        is_gif?CLSID_WICGifDecoder:CLSID_WICTiffDecoder;
     check(CoCreateInstance(clsid,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(decoder.GetAddressOf())),
         "Create built-in image codec");
     check(decoder->Initialize(stream.Get(),WICDecodeMetadataCacheOnDemand),"Initialize image codec");
