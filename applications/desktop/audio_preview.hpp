@@ -61,7 +61,7 @@ inline QPixmap render(const Clip& clip,int width=800,int height=260){
             const double v=row[j].toDouble();
             const int x=int(i*width/clip.spectrum.size()),x2=int((i+1)*width/clip.spectrum.size());
             const int y=height-int((j+1)*128/row.size()),y2=height-int(j*128/row.size());
-            p.fillRect(x,y,x2-x,y2-y,QColor::fromHsvF(.68-.60*v,.85,.12+.88*v));
+            p.fillRect(x,y,x2-x,y2-y,QColor::fromHsvF(static_cast<float>(.68-.60*v),.85f,static_cast<float>(.12+.88*v)));
         }
     }
     return pix;
