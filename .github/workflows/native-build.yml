@@ -195,6 +195,17 @@ jobs:
             --cjxl $cjxl.FullName `
             --output "$env:RUNNER_TEMP/professional-stills.json"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Qualify pinned real RAW sensor sample
+        shell: pwsh
+        run: |
+          python -m pip install --disable-pip-version-check rawpy==0.28.0
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python validation/media_precision/verify_professional_raw.py `
+            --cli build/professional/Release/media_cli.exe `
+            --worker build/professional/Release/media_bmp_worker.exe `
+            --manifest datasets/reference_corpora/raw-media.json `
+            --output "$env:RUNNER_TEMP/professional-raw.json"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Retain professional codec evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -205,6 +216,7 @@ jobs:
             ${{ runner.temp }}/professional-tiff.json
             ${{ runner.temp }}/professional-icc.json
             ${{ runner.temp }}/professional-stills.json
+            ${{ runner.temp }}/professional-raw.json
             build/professional/licenses
             ${{ runner.temp }}/media-professional-sdk/installed/vcpkg/status
           if-no-files-found: warn
