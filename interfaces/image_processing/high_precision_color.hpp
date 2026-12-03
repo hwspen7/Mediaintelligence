@@ -168,9 +168,10 @@ inline RGB tone_map(RGB nits,std::uint16_t primaries,double source_peak,double t
     if(!std::isfinite(source_peak)||!std::isfinite(target_peak)||!std::isfinite(knee)||
         source_peak<target_peak||target_peak<=0||knee<0||knee>=target_peak)
         throw std::invalid_argument("Invalid tone-map luminance policy");
-    const auto y=multiply(rgb_to_xyz(primaries),nits)[1];
-    if(!std::isfinite(y)||y<0||y>source_peak)
+    const auto measured=multiply(rgb_to_xyz(primaries),nits)[1];
+    if(!std::isfinite(measured)||measured<0||measured>source_peak*(1.+1e-12))
         throw std::invalid_argument("Luminance outside tone-map source range");
+    const auto y=std::min(measured,source_peak);
     if(y<=knee||source_peak==target_peak)return nits;
     const auto span=source_peak-knee,range=target_peak-knee;
     const auto x=y-knee;
