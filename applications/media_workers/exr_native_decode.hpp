@@ -11,9 +11,15 @@ namespace media_worker::exr {
 namespace protocol=media::native_exr;
 inline constexpr std::uint64_t source_limit=16ull*1024*1024*1024;
 inline constexpr std::uint64_t chunk_bytes_limit=32ull*1024*1024;
+inline thread_local std::array<char,384> last_error{};
+inline thread_local exr_result_t last_status=EXR_ERR_SUCCESS;
 inline void check(exr_result_t status,const char* operation){
-    if(status!=EXR_ERR_SUCCESS)
-        throw std::runtime_error(std::string(operation)+" (EXR "+std::to_string(status)+")");
+    if(status!=EXR_ERR_SUCCESS){
+        std::string message=std::string(operation)+" ("+exr_get_error_code_as_string(status)+")";
+        if(last_status==status&&last_error[0])message+=": "+std::string(last_error.data());
+        throw std::runtime_error(message);
+    }
+    last_error.fill(0);last_status=EXR_ERR_SUCCESS;
 }
 struct Source {
     HANDLE handle;
@@ -44,7 +50,13 @@ inline std::int64_t read(exr_const_context_t,void* user,void* data,std::uint64_t
         return static_cast<std::int64_t>(done);
     }catch(...){return -1;}
 }
-inline void error_callback(exr_const_context_t,exr_result_t,const char*){}
+inline void error_callback(exr_const_context_t,exr_result_t status,const char* message){
+    last_error.fill(0);last_status=status;
+    if(message)for(std::size_t i=0;i+1<last_error.size()&&message[i];++i){
+        const auto ch=static_cast<unsigned char>(message[i]);
+        last_error[i]=ch>=32&&ch<=126?static_cast<char>(ch):' ';
+    }
+}
 struct Context {
     exr_context_t handle{};
     ~Context(){if(handle)static_cast<void>(exr_finish(&handle));}
@@ -175,6 +187,7 @@ protocol::Summary decode(HANDLE handle,std::uint64_t length,Sink&& sink){
     init.max_image_width=65536;init.max_image_height=65536;
     init.max_tile_width=4096;init.max_tile_height=4096;
     init.flags=EXR_CONTEXT_FLAG_STRICT_HEADER|EXR_CONTEXT_FLAG_DISABLE_CHUNK_RECONSTRUCTION;
+    last_error.fill(0);last_status=EXR_ERR_SUCCESS;
     check(exr_start_read(&context.handle,"inherited-read-only-exr",&init),"Open native EXR");
     int parts=0;check(exr_get_count(context.handle,&parts),"Read EXR part count");
     if(parts<=0||parts>static_cast<int>(protocol::part_limit))throw std::runtime_error("EXR part budget");

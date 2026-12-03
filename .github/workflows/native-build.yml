@@ -130,6 +130,22 @@ jobs:
             --worker build/native/Release/media_bmp_worker.exe `
             --output "$env:RUNNER_TEMP/large-common-images.json"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Qualify actual encoded PSD and JPEG XR
+        if: ${{ !cancelled() && runner.os == 'Windows' && steps.native_build.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          python validation/media_precision/verify_psd_jxr.py `
+            --cli build/native/Release/media_cli.exe `
+            --worker build/native/Release/media_bmp_worker.exe `
+            --output "$env:RUNNER_TEMP/native-psd-jxr.json"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Retain PSD and JPEG XR evidence
+        if: runner.os == 'Windows' && always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: native-psd-jxr
+          path: ${{ runner.temp }}/native-psd-jxr.json
+          if-no-files-found: warn
       - name: Retain large common image evidence
         if: runner.os == 'Windows' && always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

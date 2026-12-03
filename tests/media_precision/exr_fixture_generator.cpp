@@ -19,7 +19,10 @@ namespace exr=OPENEXR_IMF_NAMESPACE;
 namespace imath=IMATH_NAMESPACE;
 namespace {
 exr::Header header(const char* name,const std::string& type){
-    exr::Header h(4,4);h.setName(name);h.setType(type);return h;
+    exr::Header h(4,4);h.setName(name);h.setType(type);
+    // OpenEXRCore 3.5.5 strict reader requires the deep-file version on
+    // every part when the file carries the nonimage-data flag.
+    h.setVersion(1);return h;
 }
 void flat_channels(exr::Header& h){
     h.channels().insert("R",exr::Channel(exr::HALF));

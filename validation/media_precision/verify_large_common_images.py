@@ -34,7 +34,9 @@ def main():
         image.paste((60,150,75),(0,1500,2100,h))
         for ext in ("png","jpg"):
             path=root/f"large.{ext}"
-            image.save(path,**({"quality":100,"subsampling":0} if ext=="jpg" else {}))
+            image.save(path,**({"quality":100,"subsampling":0} if ext=="jpg" else {"compress_level":0}))
+            if ext=="png" and path.stat().st_size<=32*1024*1024:
+                raise RuntimeError("PNG source must exceed the legacy 32 MiB source mapping")
             command=(cli,"image-rgb-appcontainer",workspace,worker,worker.stat().st_size,digest,path)
             header,rgb=run(*command).split(b"\n",1)
             meta=json.loads(header)
@@ -45,7 +47,8 @@ def main():
             error=max(abs(x-y) for x,y in zip(rgb,expected))
             if error>(3 if ext=="jpg" else 0):
                 raise RuntimeError("Large image pixel oracle")
-            cases.append({"format":ext,"pixels":w*h,"rgb_bytes":len(rgb),"max_error":error})
+            cases.append({"format":ext,"pixels":w*h,"encoded_bytes":path.stat().st_size,
+                          "rgb_bytes":len(rgb),"max_error":error})
             path.write_bytes(path.read_bytes()[:64]);run(*command,good=False)
     a.output.parent.mkdir(parents=True,exist_ok=True)
     with a.output.open("x",encoding="utf-8") as stream:
