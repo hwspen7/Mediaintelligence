@@ -7,6 +7,7 @@
 #include <wrl/client.h>
 #include <webp/decode.h>
 #include "svg_decode.hpp"
+#include "color_managed_decode.hpp"
 #include <algorithm>
 #include <array>
 #include <stdexcept>
@@ -21,7 +22,7 @@ struct Com {
     ~Com(){CoUninitialize();}
 };
 }
-media::DecodedDimensions decode_image_rgb(std::span<const std::byte> input,std::span<std::byte> output){
+media::DecodedDimensions decode_image_rgb(std::span<const std::byte> input,std::span<std::byte> output,bool color_managed){
     if(input.empty()||input.size()>media::bmp_ipc_limit||output.empty()||output.size()>media::bmp_ipc_limit)
         throw std::invalid_argument("Image buffer exceeds policy");
     // XML is accepted only through the sanitizer and only in an AppContainer.
@@ -31,6 +32,7 @@ media::DecodedDimensions decode_image_rgb(std::span<const std::byte> input,std::
     while(xml_offset<input.size()&&(input[xml_offset]==std::byte{' '}||input[xml_offset]==std::byte{'\n'}||
         input[xml_offset]==std::byte{'\r'}||input[xml_offset]==std::byte{'\t'}))++xml_offset;
     if(xml_offset<input.size()&&input[xml_offset]==std::byte{'<'}){
+        if(color_managed)throw std::runtime_error("Embedded ICC mode does not accept SVG");
         HANDLE token{};
         if(!OpenProcessToken(GetCurrentProcess(),TOKEN_QUERY,&token))
             throw std::runtime_error("SVG requires AppContainer");
@@ -43,8 +45,10 @@ media::DecodedDimensions decode_image_rgb(std::span<const std::byte> input,std::
     }
     constexpr std::array png{std::byte{0x89},std::byte{0x50},std::byte{0x4e},std::byte{0x47},
         std::byte{0x0d},std::byte{0x0a},std::byte{0x1a},std::byte{0x0a}};
-    if(input.size()>=2&&input[0]==std::byte{0x42}&&input[1]==std::byte{0x4d})
+    if(input.size()>=2&&input[0]==std::byte{0x42}&&input[1]==std::byte{0x4d}){
+        if(color_managed)throw std::runtime_error("Embedded ICC mode does not accept BMP");
         return media::decode_bmp_rgb(input,output);
+    }
     const bool is_png=input.size()>=png.size()&&std::equal(png.begin(),png.end(),input.begin());
     if(is_png){
         // WIC can expose only the PNG default image for APNG. Reject sequence
@@ -76,6 +80,8 @@ media::DecodedDimensions decode_image_rgb(std::span<const std::byte> input,std::
         std::equal(input.begin(),input.begin()+4,std::array{std::byte{'R'},std::byte{'I'},std::byte{'F'},std::byte{'F'}}.begin())&&
         std::equal(input.begin()+8,input.begin()+12,std::array{std::byte{'W'},std::byte{'E'},std::byte{'B'},std::byte{'P'}}.begin());
     if(!is_png&&!is_jpeg&&!is_gif&&!is_tiff&&!is_webp)throw std::invalid_argument("Unsupported image format");
+    if(color_managed&&!is_png&&!is_jpeg&&!is_tiff)
+        throw std::runtime_error("Color-managed mode requires PNG, JPEG or TIFF");
     if(is_webp){
         WebPBitstreamFeatures features{};
         const auto* encoded=reinterpret_cast<const std::uint8_t*>(input.data());
@@ -119,6 +125,7 @@ media::DecodedDimensions decode_image_rgb(std::span<const std::byte> input,std::
     const auto bytes=static_cast<std::uint64_t>(w)*h*3;
     if(!w||!h||w>8192||h>8192||bytes>output.size()||bytes>media::bmp_ipc_limit)
         throw std::runtime_error("Image dimensions or output exceed policy");
+    if(color_managed)return media_worker::managed::convert(factory.Get(),frame.Get(),w,h,is_jpeg,is_tiff,output);
     ComPtr<IWICFormatConverter> converter;
     check(factory->CreateFormatConverter(converter.GetAddressOf()),"Create RGB converter");
     check(converter->Initialize(frame.Get(),GUID_WICPixelFormat24bppRGB,WICBitmapDitherTypeNone,
