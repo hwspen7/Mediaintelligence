@@ -13,11 +13,12 @@
 #include <cstdint>
 #include <iostream>
 #include <stdexcept>
+#include <string>
 #include <vector>
 namespace exr=OPENEXR_IMF_NAMESPACE;
 namespace imath=IMATH_NAMESPACE;
 namespace {
-exr::Header header(const char* name,const char* type){
+exr::Header header(const char* name,const std::string& type){
     exr::Header h(4,4);h.setName(name);h.setType(type);return h;
 }
 void flat_channels(exr::Header& h){
@@ -83,7 +84,7 @@ int main(int argc,char** argv){
             }
         }
         {exr::DeepScanLineOutputPart part(out,3);Deep data;part.setFrameBuffer(data.buffer);part.writePixels(4);}
-        {exr::DeepTiledOutputPart part(out,4);Deep data;part.setFrameBuffer(data.buffer);part.writeTiles(0,1,0,1);}
+        {exr::DeepTiledOutputPart part(out,4);Deep data;part.setFrameBuffer(data.buffer);part.writeTiles(0,1,0,1,0,0);}
         return 0;
     }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
 }
