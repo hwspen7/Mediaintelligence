@@ -130,7 +130,7 @@ if(WIN32)
   target_compile_definitions(media_bmp_worker PRIVATE _WIN32_WINNT=0x0A00 WINVER=0x0A00)
   target_include_directories(media_bmp_worker PRIVATE interfaces)
   target_include_directories(media_bmp_worker PRIVATE "${media_webp_SOURCE_DIR}/src")
-  target_link_libraries(media_bmp_worker PRIVATE advapi32 ole32 windowscodecs webpdemux)
+  target_link_libraries(media_bmp_worker PRIVATE advapi32 ole32 windowscodecs webpdemux d2d1 d3d11 shlwapi xmllite)
   if(MSVC)
     set_property(TARGET media_bmp_worker PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
     # These workers use only inherited mapping/event handles, never a console.
