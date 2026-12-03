@@ -39,6 +39,7 @@ add_library(media_core STATIC
   compute/image_processing/image_preprocess.cpp
   compute/video_processing/video_intelligence.cpp
   compute/image_processing/image_intelligence.cpp
+  compute/image_processing/image_sequence_analysis.cpp
 )
 target_include_directories(media_core PUBLIC interfaces)
 target_link_libraries(media_core PRIVATE Threads::Threads)
@@ -153,6 +154,11 @@ if(BUILD_TESTING)
   media_warnings(media_image_sequence_tests)
   add_test(NAME image_sequence_core COMMAND media_image_sequence_tests)
   set_tests_properties(image_sequence_core PROPERTIES TIMEOUT 60)
+  add_executable(media_image_sequence_analysis_tests tests/image_processing/image_sequence_analysis_tests.cpp)
+  target_link_libraries(media_image_sequence_analysis_tests PRIVATE media_core)
+  media_warnings(media_image_sequence_analysis_tests)
+  add_test(NAME image_sequence_analysis COMMAND media_image_sequence_analysis_tests)
+  set_tests_properties(image_sequence_analysis PROPERTIES TIMEOUT 60)
   if(WIN32)
     add_executable(media_webp_sequence_tests tests/image_processing/webp_sequence_tests.cpp)
     target_include_directories(media_webp_sequence_tests PRIVATE interfaces "${media_webp_SOURCE_DIR}/src")
