@@ -38,13 +38,14 @@ void Window::build_ribbon(QHBoxLayout* ribbon_layout){
         };
 
         auto* library_menu=popup(command("Library","commandLibrary",DesktopGlyph::Folder,"Media library"));
-        entry(library_menu,"Select library...",0,"chooseLibrary");
-        entry(library_menu,"Library workspace",0,QString());
+        entry(library_menu,"Select library...",6,"librarySelect");
+        entry(library_menu,"Library workspace",6,QString());
         auto* scan_menu=popup(command("Scan","commandScan",DesktopGlyph::Scan,"Start a media analysis"));
         entry(scan_menu,"Library scan...",1,"scanLibrary");
         entry(scan_menu,"Audio similarity scan...",3,"scanAudioLibrary");
         auto* review_menu=popup(command("Review","commandReview",DesktopGlyph::Review,"Review analysis evidence"));
         entry(review_menu,"Review workspace",1,QString());
+        entry(review_menu,"Match overview",0,QString());
         entry(review_menu,"Open library review...",1,"openReview");
         entry(review_menu,"Open audio review...",3,"openAudioEvidence");
         review_menu->addSeparator();

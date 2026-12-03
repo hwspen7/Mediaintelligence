@@ -133,9 +133,10 @@ Window::Window(){
         build_audio();
         build_file_operations();
         build_settings();
+        build_library();
         connect_navigation(folders,folder_title);
         build_ribbon(ribbon_layout);
-        pages->setCurrentIndex(0);
+        pages->setCurrentIndex(6);
         bind_tasks();
         bind_library_actions();
         bind_media_actions();

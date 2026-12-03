@@ -6,6 +6,7 @@ set(MEDIA_DESKTOP_SOURCES
   "${CMAKE_CURRENT_LIST_DIR}/shell/window_frame.cpp"
   "${CMAKE_CURRENT_LIST_DIR}/views/page_widgets.cpp"
   "${CMAKE_CURRENT_LIST_DIR}/views/overview.cpp"
+  "${CMAKE_CURRENT_LIST_DIR}/views/library.cpp"
   "${CMAKE_CURRENT_LIST_DIR}/views/review.cpp"
   "${CMAKE_CURRENT_LIST_DIR}/views/image.cpp"
   "${CMAKE_CURRENT_LIST_DIR}/views/audio.cpp"

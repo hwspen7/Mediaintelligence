@@ -195,6 +195,7 @@ void Window::clear_dashboard(){
         for(auto* label:dashboard_values_)label->setText(QString::fromUtf8("\xE2\x80\x94"));
         if(dashboard_chart_)dashboard_chart_->clear();
         if(dashboard_source_)dashboard_source_->setText("No completed review");
+        refresh_library_index();
     }
 
 void Window::refresh_dashboard(){
@@ -234,6 +235,7 @@ void Window::refresh_dashboard(){
         if(counts[1]>counts[0]||counts[2]>counts[0])return;
         for(int i=0;i<4;++i)dashboard_values_[i]->setText(QLocale().toString(counts[i]));
         dashboard_source_->setText("Completed review");
+        refresh_library_index();
         if(dashboard_chart_)dashboard_chart_->set_counts(counts[1],counts[2]);
         if(dashboard_animation_&&isVisible()&&!QApplication::arguments().contains("--self-test")){
             dashboard_chart_->set_fraction(0.0);

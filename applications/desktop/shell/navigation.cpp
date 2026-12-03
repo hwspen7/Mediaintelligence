@@ -14,8 +14,44 @@ void Window::connect_navigation(QListWidget* folders,QLabel* folder_title){
             item->setToolTip(title);
         };
         switch(index){
-        case 0:
+        case 6: {
             folder_title->setText("Library");
+            const auto caption=[folders](const QString& text){
+                auto* item=new QListWidgetItem(text,folders);
+                item->setFlags(Qt::NoItemFlags);
+                item->setSizeHint(QSize(0,25));
+                auto caption_font=item->font();
+                caption_font.setPointSize(8);
+                caption_font.setWeight(QFont::Medium);
+                item->setFont(caption_font);
+            };
+            const auto local=[&](const QString& title,DesktopGlyph glyph,LibraryView::Mode mode){
+                add(title,glyph,QString(),static_cast<int>(mode));
+            };
+            caption("COLLECTION");
+            local("All media",DesktopGlyph::Folder,LibraryView::Mode::All);
+            local("Images",DesktopGlyph::Image,LibraryView::Mode::Images);
+            local("Videos",DesktopGlyph::Video,LibraryView::Mode::Videos);
+            local("Audio",DesktopGlyph::Audio,LibraryView::Mode::Audio);
+            caption("LOCATIONS");
+            local("Folders",DesktopGlyph::Folder,LibraryView::Mode::Folders);
+            local("Indexed locations",DesktopGlyph::Archive,LibraryView::Mode::Indexed);
+            caption("FILTERS");
+            add("Recently added",DesktopGlyph::Recovery,QString());
+            auto* recent=folders->item(folders->count()-1);
+            recent->setFlags(Qt::NoItemFlags);
+            recent->setToolTip("Library addition timestamps are not recorded yet.");
+            local("File types",DesktopGlyph::Files,LibraryView::Mode::FileTypes);
+            for(int row=0;row<folders->count();++row){
+                auto* item=folders->item(row);
+                if(item->flags().testFlag(Qt::ItemIsSelectable)&&item->data(Qt::UserRole+1).toInt()==static_cast<int>(library_view_->mode())){
+                    folders->setCurrentRow(row);break;
+                }
+            }
+            break;
+        }
+        case 0:
+            folder_title->setText("Review overview");
             add("All matches",DesktopGlyph::Folder,QString(),0);
             add("Exact matches",DesktopGlyph::Duplicate,QString(),1);
             add("Similar matches",DesktopGlyph::Duplicate,QString(),2);
@@ -58,19 +94,24 @@ void Window::connect_navigation(QListWidget* folders,QLabel* folder_title){
             folder_title->clear();
             break;
         }
-        if(index!=0&&folders->count()>0)folders->setCurrentRow(0);
+        if(index!=0&&index!=6&&folders->count()>0)folders->setCurrentRow(0);
     };
     connect(pages_,&QStackedWidget::currentChanged,this,[this,rebuild](int index){
         if(index==0)refresh_overview_rows();
+        if(index==6)refresh_library_index();
         rebuild(index);
     });
     connect(folders,&QListWidget::currentRowChanged,this,[this,folders](int row){
-        if(row<0||pages_->currentIndex()!=0)return;
+        if(row<0||!folders->item(row)->flags().testFlag(Qt::ItemIsSelectable))return;
         const int filter=folders->item(row)->data(Qt::UserRole+1).toInt();
+        if(pages_->currentIndex()==6){
+            library_view_->select_mode(static_cast<LibraryView::Mode>(filter));return;
+        }
+        if(pages_->currentIndex()!=0)return;
         if(filter>=0&&filter<overview_filter_->count())overview_filter_->setCurrentIndex(filter);
     });
     const auto focus_section=[this](QListWidgetItem* item){
-        if(!item||pages_->currentIndex()==0)return;
+        if(!item||pages_->currentIndex()==0||pages_->currentIndex()==6)return;
         const auto key=item->data(Qt::UserRole).toString();
         auto* target=pages_->currentWidget()->findChild<QWidget*>(key);
         if(!target)return;
