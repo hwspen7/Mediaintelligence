@@ -82,17 +82,17 @@ std::uint32_t decode(HANDLE handle,std::uint64_t length,unsigned codec,Sink&& si
 #ifndef MEDIA_PROFESSIONAL_CODECS
         if(!icc.empty())throw std::runtime_error("WebP embedded ICC requires professional color engine");
 #endif
-        const auto stride=static_cast<std::size_t>(w)*3;
+        const auto stride=static_cast<std::size_t>(w)*4;
         const auto rows=std::min(h,std::max(1u,static_cast<unsigned>(typed::Limits{}.chunk_bytes/(stride*sizeof(double)))));
-        const typed::Page page{0,w,h,3,64,3,2,1,true,{},0,icc.empty()?typed::ColorDomain::assumed_srgb:typed::ColorDomain::icc_srgb};
+        const typed::Page page{0,w,h,4,64,3,2,1,true,{2},1,icc.empty()?typed::ColorDomain::assumed_srgb:typed::ColorDomain::icc_srgb};
         for(unsigned y=0;y<h;){
             const auto take=std::min(rows,h-y);
             const auto n=static_cast<std::size_t>(w)*take;
-            std::vector<double> precise(n*3);
+            std::vector<double> precise(n*4);
             if(icc.empty()){
                 for(std::size_t i=0;i<n;++i){
                     const auto at=(static_cast<std::size_t>(y)*w+i)*4;
-                    for(unsigned c=0;c<3;++c)precise[i*3+c]=media::color::composite_srgb(rgba[at+c]/255.,rgba[at+3]/255.);
+                    for(unsigned c=0;c<4;++c)precise[i*4+c]=rgba[at+c]/255.;
                 }
             }
 #ifdef MEDIA_PROFESSIONAL_CODECS
@@ -129,8 +129,8 @@ std::uint32_t decode(HANDLE handle,std::uint64_t length,unsigned codec,Sink&& si
             sink(page,typed::Region{0,y,w,static_cast<unsigned>(p.size()/w)},std::as_bytes(p));
         };
         const auto managed=[&](unsigned w,unsigned h,unsigned y,std::span<const double> p,unsigned domain){
-            const typed::Page page{0,w,h,3,64,3,2,1,true,{},0,static_cast<typed::ColorDomain>(domain)};
-            const auto stride=static_cast<std::size_t>(w)*3;
+            const typed::Page page{0,w,h,4,64,3,2,1,true,{2},1,static_cast<typed::ColorDomain>(domain)};
+            const auto stride=static_cast<std::size_t>(w)*4;
             const auto rows=static_cast<unsigned>(typed::Limits{}.chunk_bytes/(stride*sizeof(double)));
             if(!rows||p.empty()||p.size()%stride)throw std::runtime_error("Invalid managed still band");
             const auto height=static_cast<unsigned>(p.size()/stride);

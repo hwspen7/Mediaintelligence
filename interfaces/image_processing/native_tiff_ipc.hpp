@@ -5,7 +5,7 @@
 #include <functional>
 
 namespace media::native_tiff {
-inline constexpr std::uint32_t request_kind=8,response_kind=9,version=10;
+inline constexpr std::uint32_t request_kind=8,response_kind=9,version=11;
 inline constexpr std::size_t request_bytes=24,block_header=84,footer_bytes=16;
 inline constexpr std::size_t max_chunk_bytes=4u*1024u*1024u;
 inline constexpr std::uint32_t max_chunks=1048576;
@@ -18,7 +18,7 @@ inline BlockView read_block(std::span<const std::byte> raw){
         wire_read(raw,40)==1,{},wire_read(raw,44),static_cast<ColorDomain>(wire_read(raw,80))};
     const Region r{wire_read(raw,64),wire_read(raw,68),wire_read(raw,72),wire_read(raw,76)};
     if(static_cast<unsigned>(p.color_domain)>6||
-        (p.color_domain!=ColorDomain::native&&(p.channels!=3||p.bits!=64||p.sample_format!=3||p.photometric!=2||p.extra_count||p.orientation!=1))||
+        (p.color_domain!=ColorDomain::native&&(p.channels!=4||p.bits!=64||p.sample_format!=3||p.photometric!=2||p.extra_count!=1||p.orientation!=1))||
         wire_read(raw,40)>1||p.index>=Limits{}.pages||!p.width||!p.height||
         p.width>Limits{}.dimension||p.height>Limits{}.dimension||!p.channels||p.channels>8||
         ((p.sample_format==1||p.sample_format==2)?(p.bits!=8&&p.bits!=16&&p.bits!=32):
@@ -34,6 +34,7 @@ inline BlockView read_block(std::span<const std::byte> raw){
         if(value>2||(i>=p.extra_count&&value))throw std::runtime_error("Invalid TIFF extra sample metadata");
         p.extra[i]=static_cast<std::uint16_t>(value);
     }
+    if(p.color_domain!=ColorDomain::native&&p.extra[0]!=2)throw std::runtime_error("Managed transport requires straight alpha");
     const auto bytes=multiply(multiply(r.width,r.height),p.channels*(p.bits/8));
     if(bytes>max_chunk_bytes||bytes!=raw.size()-block_header)
         throw std::runtime_error("Typed TIFF block extent mismatch");

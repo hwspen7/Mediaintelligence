@@ -1,6 +1,8 @@
 #pragma once
 #include "perceptual_quality/native_tiff_statistics.hpp"
 #include "image_processing/visual_features.hpp"
+#include "image_processing/high_precision_color.hpp"
+#include <type_traits>
 
 namespace media {
 enum class ProjectionPolicy { integer_sample_space, floating_linear_review };
@@ -81,8 +83,9 @@ template<class Sink>void visit_typed_colors(const native_tiff::BlockView& block,
         }
         if(p.sample_format==3&&p.color_domain==ColorDomain::native)color=project_linear_review(color);
         const auto [dx,dy]=projected_position(p,r.x+x,r.y+y);
-        for(auto& v:color)v=std::clamp(v*a+1.-a,0.,1.);
-        sink(dx,dy,color);
+        for(auto& v:color)v=p.color_domain==ColorDomain::native?std::clamp(v*a+1.-a,0.,1.):media::color::composite_srgb(v,a);
+        if constexpr(std::is_invocable_v<Sink,unsigned,unsigned,const std::array<double,3>&,double>)sink(dx,dy,color,a);
+        else sink(dx,dy,color);
     }
 }
 inline void project_typed_block(const native_tiff::BlockView& block,std::span<std::byte> rgb){

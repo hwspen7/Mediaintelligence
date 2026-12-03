@@ -10,6 +10,10 @@
 namespace media {
 inline constexpr unsigned visual_grid_side=8;
 inline constexpr unsigned visual_dimensions=visual_grid_side*visual_grid_side*3;
+struct AlphaEvidence {
+    std::uint64_t pixels{},transparent{},partial{},opaque{};
+    double sum{};
+};
 struct RgbView {
     unsigned width{},height{};
     std::span<const std::byte> pixels;
@@ -20,6 +24,7 @@ struct RgbView {
     // Normalized, prequantization review-space samples. Raw sensor/HDR
     // scientific measurements remain in their separately reported native domains.
     std::span<const double> precise_rgb{};
+    AlphaEvidence alpha{};
 };
 inline void validate_review_rgb(const RgbView& image){
     if(!valid_analysis_geometry(image.width,image.height)||

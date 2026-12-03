@@ -34,6 +34,7 @@ inline void write_linear(std::span<std::byte> output,std::size_t index,RGB linea
 }
 inline void project_icc(std::span<const Pixel> rgba,std::span<const std::byte> profile,
     std::span<std::byte> output,std::span<double> precise={}){
+    if(!precise.empty()&&precise.size()!=rgba.size()*4)throw std::invalid_argument("ICC RGBA extent");
     const auto info=media::color::validate_icc(profile);
     const bool gray=media::color::signature_is(info.color_space,"GRAY");
     if(!gray&&!media::color::signature_is(info.color_space,"RGB "))
@@ -56,8 +57,10 @@ inline void project_icc(std::span<const Pixel> rgba,std::span<const std::byte> p
             RGB linear{};
             for(unsigned c=0;c<3;++c)linear[c]=media::color::srgb_linear(std::clamp(mapped[i*3+c],0.,1.));
             const auto alpha=rgba[at+i].a/65535.;
-            if(!precise.empty())for(unsigned c=0;c<3;++c)
-                precise[(at+i)*3+c]=media::color::composite_srgb(std::clamp(mapped[i*3+c],0.,1.),alpha);
+            if(!precise.empty()){
+                for(unsigned c=0;c<3;++c)precise[(at+i)*4+c]=std::clamp(mapped[i*3+c],0.,1.);
+                precise[(at+i)*4+3]=alpha;
+            }
             if(!output.empty())write_linear(output,at+i,linear,alpha);
         }
         at+=n;
@@ -69,7 +72,7 @@ inline void project_float_icc(std::span<const float> rgba,std::span<const std::b
     const bool gray=media::color::signature_is(info.color_space,"GRAY");
     if(!gray&&!media::color::signature_is(info.color_space,"RGB "))
         throw std::runtime_error("Float ICC requires RGB or gray");
-    if(rgba.empty()||rgba.size()%4||precise.size()!=rgba.size()/4*3)
+    if(rgba.empty()||rgba.size()%4||precise.size()!=rgba.size())
         throw std::invalid_argument("Float ICC raster extent");
     const unsigned channels=gray?1u:3u;
     media::color::LcmsTransform transform(profile,gray?media::color::Model::gray:media::color::Model::rgb,
@@ -84,8 +87,11 @@ inline void project_float_icc(std::span<const float> rgba,std::span<const std::b
             for(unsigned c=0;c<channels;++c)input[i*channels+c]=rgba[p+c];
         }
         transform.convert_float(std::span<const float>(input).first(n*channels),std::span(mapped).first(n*3));
-        for(std::size_t i=0;i<n;++i)for(unsigned c=0;c<3;++c)
-            precise[(at+i)*3+c]=media::color::composite_srgb(std::clamp(mapped[i*3+c],0.,1.),rgba[(at+i)*4+3]);
+        for(std::size_t i=0;i<n;++i){
+            for(unsigned c=0;c<3;++c)precise[(at+i)*4+c]=std::clamp(mapped[i*3+c],0.,1.);
+            const auto alpha=rgba[(at+i)*4+3];media::color::unit(alpha);
+            precise[(at+i)*4+3]=alpha;
+        }
         at+=n;
     }
 }
@@ -104,8 +110,9 @@ inline void project_nclx(std::span<const Pixel> rgba,media::color::Nclx spec,std
         // libheif already performed YCbCr range/matrix conversion to RGB.
         const RGB signal{p.r/65535.,p.g/65535.,p.b/65535.};
         if(!precise.empty()){
-            const auto review=media::color::nclx_review_rgb(signal,spec,p.a/65535.);
-            std::copy(review.begin(),review.end(),precise.begin()+static_cast<std::ptrdiff_t>(i*3));
+            const auto review=media::color::nclx_review_rgb(signal,spec);
+            std::copy(review.begin(),review.end(),precise.begin()+static_cast<std::ptrdiff_t>(i*4));
+            precise[i*4+3]=p.a/65535.;
         }
         if(output.empty())continue;
         auto nits=media::color::display_linear_nits(signal,spec);
@@ -218,7 +225,7 @@ media::DecodedDimensions heif_impl(std::span<const std::byte> input,Prepare&& pr
         }
         const auto band=std::span<const Pixel>(rgba).first(n);
         if(managed_band){
-            std::vector<double> precise(n*3);
+            std::vector<double> precise(n*4);
             if(!icc.empty())project_icc(band,icc,{},precise);
             else project_nclx(band,nclx,{},precise);
             managed_band(w,h,y,precise,!icc.empty()?1u:nclx.transfer==16?3u:nclx.transfer==18?4u:2u);
@@ -317,12 +324,12 @@ media::DecodedDimensions jxl_impl(std::span<const std::byte> input,Prepare&& pre
                         const auto start=static_cast<std::size_t>(y)*info.xsize;
                         const auto length=static_cast<std::size_t>(n)*info.xsize;
                         if(float_output&&managed_band){
-                            std::vector<double> precise(length*3);
+                            std::vector<double> precise(length*4);
                             project_float_icc(std::span<const float>(rgba_float).subspan(start*4,length*4),profile,precise);
                             managed_band(info.xsize,info.ysize,y,precise,1);
                         }else if(float_output)floating(info.xsize,info.ysize,y,std::span<const float>(rgba_float).subspan(start*4,length*4));
                         else if(managed_band){
-                            std::vector<double> precise(length*3);
+                            std::vector<double> precise(length*4);
                             project_icc(std::span<const Pixel>(rgba).subspan(start,length),profile,{},precise);
                             managed_band(info.xsize,info.ysize,y,precise,1);
                         }else native(info.xsize,info.ysize,y,std::span<const Pixel>(rgba).subspan(start,length));

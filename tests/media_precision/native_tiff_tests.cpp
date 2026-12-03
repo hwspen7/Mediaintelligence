@@ -85,8 +85,8 @@ PageStatistics analyze(const B& b){
 int main(){
     try{
         {
-            const Page p{0,1,1,3,64,3,2,1,true,{},0,ColorDomain::icc_srgb};
-            const std::array<double,3> samples{.125,.5,.75};
+            const Page p{0,1,1,4,64,3,2,1,true,{2},1,ColorDomain::icc_srgb};
+            const std::array<double,4> samples{.125,.5,.75,.5};
             std::array<std::byte,block_header+sizeof(samples)> raw{};
             const auto n=write_block(raw,p,{0,0,1,1},std::as_bytes(std::span(samples)));
             const auto block=read_block(std::span<const std::byte>(raw).first(n));

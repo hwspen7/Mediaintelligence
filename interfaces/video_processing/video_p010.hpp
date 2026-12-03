@@ -42,7 +42,7 @@ inline std::array<double,3> p010_encoded_rgb(unsigned y,unsigned u,unsigned v,Vi
 inline double hlg_scene(double x){
     constexpr double a=.17883277,b=.28466892,c=.55991073;
     x=std::clamp(x,0.,1.);
-    return x<=.5?x*x/3:(std::exp((x-c)/a)+b)/12;
+    return x<=.5?x*x/3:std::min(1.,(std::exp((x-c)/a)+b)/12);
 }
 inline std::array<double,3> p010_linear(std::array<double,3> rgb,VideoYuvMatrix matrix,VideoTransfer transfer){
     if(transfer==VideoTransfer::sdr)return rgb;

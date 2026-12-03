@@ -141,10 +141,10 @@ inline media::DecodedDimensions convert_lcms(IWICImagingFactory* factory,IWICBit
                 static_cast<double>(row[static_cast<std::size_t>(x)*4+3])/65535.:1.;
             for(unsigned c=0;c<3;++c){
                 const auto v=std::clamp(mapped[static_cast<std::size_t>(x)*3+c],0.,1.);
-                const auto composite=media::color::composite_srgb(v,alpha);
-                if(!precise.empty())precise[at+c]=composite;
+                if(!precise.empty())precise[(at/3)*4+c]=v;
                 if(!output.empty())output[at+c]=encode(media::color::srgb_linear(v)*alpha+1.-alpha);
             }
+            if(!precise.empty())precise[(at/3)*4+3]=alpha;
         }
     }
     return {size.width,size.height,static_cast<std::size_t>(w)*h*3};
@@ -154,7 +154,7 @@ inline media::DecodedDimensions convert(IWICImagingFactory* factory,IWICBitmapFr
     unsigned w,unsigned h,bool jpeg,bool tiff,std::span<std::byte> output,std::span<double> precise={},bool allow_missing=false,unsigned* domain=nullptr){
     const auto pixels=static_cast<std::uint64_t>(w)*h;
     if(!media::valid_analysis_geometry(w,h)||(!output.empty()&&pixels*3>output.size())||
-        (!precise.empty()&&pixels*3!=precise.size())||(output.empty()&&precise.empty()))
+        (!precise.empty()&&pixels*4!=precise.size())||(output.empty()&&precise.empty()))
         throw std::runtime_error("Color-managed raster budget exceeded");
     auto source=source_context(factory,frame,allow_missing);
     WICColorContextType kind{};
@@ -212,9 +212,10 @@ inline media::DecodedDimensions convert(IWICImagingFactory* factory,IWICBitmapFr
             const double alpha=static_cast<double>(rgba[src+3])/65535.;
             for(unsigned k=0;k<3;++k){
                 const double v=static_cast<double>(rgba[src+k])/65535.;
-                if(!precise.empty())precise[dst+k]=media::color::composite_srgb(v,alpha);
+                if(!precise.empty())precise[(dst/3)*4+k]=v;
                 if(!output.empty())output[dst+k]=encode(media::color::srgb_linear(v)*alpha+1.-alpha);
             }
+            if(!precise.empty())precise[(dst/3)*4+3]=alpha;
         }
     }
     return {size.width,size.height,static_cast<std::size_t>(pixels*3)};

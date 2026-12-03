@@ -109,6 +109,7 @@ void visit_image_pixels(const std::filesystem::path& workspace,
         std::unique_ptr<NativeEmbeddingBuilder> embedding;
         ResourceBudget::Lease precise_lease;
         std::vector<double> precise;
+        AlphaEvidence alpha;
         std::uint64_t covered=0;
         std::string_view domain=color_managed?"icc_managed_srgb8_white":raw_projection?"raw_demosaiced_review_rgb8":"native_rgb8";
         const auto pages=native_tiff::visit_in_worker(worker,artifact,layout.temporary,source,
@@ -141,7 +142,7 @@ void visit_image_pixels(const std::filesystem::path& workspace,
                             }
                         }else if(p.color_domain!=native_tiff::ColorDomain::native)
                             throw std::runtime_error("Unexpected managed color domain");
-                        if(p.bits>8||p.sample_format!=1){
+                        if(p.bits>8||p.sample_format!=1||p.extra_count){
                             precise_lease=precise_buffers().acquire_now(bytes*sizeof(double)+4u*1024u*1024u);
                             precise.resize(bytes);
                             embedding=std::make_unique<NativeEmbeddingBuilder>(w,h);
@@ -157,7 +158,11 @@ void visit_image_pixels(const std::filesystem::path& workspace,
                     std::memcpy(streamed.rgb.data()+static_cast<std::size_t>(covered)*3,
                         block.samples.data(),block.samples.size());
                 }else if(embedding){
-                    visit_typed_colors(block,[&](unsigned x,unsigned y,const std::array<double,3>& color){
+                    visit_typed_colors(block,[&](unsigned x,unsigned y,const std::array<double,3>& color,double a){
+                        if(p.extra_count&&std::any_of(p.extra.begin(),p.extra.begin()+p.extra_count,[](auto v){return v==1||v==2;})){
+                            ++alpha.pixels;alpha.sum+=a;
+                            if(a==0)++alpha.transparent;else if(a==1)++alpha.opaque;else ++alpha.partial;
+                        }
                         embedding->append(x,y,color);
                         const auto i=(static_cast<std::size_t>(y)*w+x)*3;
                         for(unsigned c=0;c<3;++c){
@@ -173,7 +178,7 @@ void visit_image_pixels(const std::filesystem::path& workspace,
             throw std::runtime_error("Incomplete or changed streamed RGB source");
         const auto pixel_digest=precise.empty()?sha256_bytes(streamed.rgb):sha256_bytes(std::as_writable_bytes(std::span(precise)));
         const auto tensor=embedding?embedding->finish():std::vector<float>{};
-        visitor({streamed.dimensions.width,streamed.dimensions.height,streamed.rgb,domain,tensor,precise},source_evidence.sha256,pixel_digest);
+        visitor({streamed.dimensions.width,streamed.dimensions.height,streamed.rgb,domain,tensor,precise,alpha},source_evidence.sha256,pixel_digest);
         if(stop.stop_requested())throw Cancelled{};
         if(reader.identity()!=before)throw std::runtime_error("Image changed during feature extraction");
         return;

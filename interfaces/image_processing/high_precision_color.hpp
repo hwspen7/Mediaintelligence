@@ -33,7 +33,7 @@ inline double pq_inverse_eotf(double nits){
 }
 inline double hlg_inverse_oetf(double signal){
     unit(signal);
-    return signal<=.5?signal*signal/3.:(std::exp((signal-hlg_c)/hlg_a)+hlg_b)/12.;
+    return signal<=.5?signal*signal/3.:std::min(1.,(std::exp((signal-hlg_c)/hlg_a)+hlg_b)/12.);
 }
 inline double hlg_oetf(double scene){
     unit(scene);

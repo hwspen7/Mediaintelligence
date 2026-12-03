@@ -159,15 +159,15 @@ std::uint32_t decode(HANDLE handle,std::uint64_t length,Read&& read,Sink&& sink,
         return 1;
     }
     if(precise_managed){
-        std::vector<double> rgb(static_cast<std::size_t>(w)*h*3);
+        std::vector<double> rgb(static_cast<std::size_t>(w)*h*4);
         unsigned domain=0;
         const auto d=managed::convert(factory.Get(),frame.Get(),w,h,is_jpeg,is_tiff,{},rgb,allow_missing,&domain);
-        if(!media::valid_analysis_geometry(d.width,d.height)||d.bytes!=rgb.size()||!domain)
+        if(!media::valid_analysis_geometry(d.width,d.height)||d.bytes/3*4!=rgb.size()||!domain)
             throw std::runtime_error("Precise managed WIC extent");
-        const auto stride=static_cast<std::size_t>(d.width)*3;
+        const auto stride=static_cast<std::size_t>(d.width)*4;
         const auto rows=static_cast<unsigned>(typed::Limits{}.chunk_bytes/(stride*sizeof(double)));
         if(!rows)throw std::runtime_error("Precise managed row budget");
-        const typed::Page page{0,d.width,d.height,3,64,3,2,1,true,{},0,static_cast<typed::ColorDomain>(domain)};
+        const typed::Page page{0,d.width,d.height,4,64,3,2,1,true,{2},1,static_cast<typed::ColorDomain>(domain)};
         for(unsigned y=0;y<d.height;){
             const auto take=std::min(rows,d.height-y);
             sink(page,typed::Region{0,y,d.width,take},std::as_bytes(std::span<const double>(rgb).subspan(static_cast<std::size_t>(y)*stride,take*stride)));
