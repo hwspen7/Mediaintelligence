@@ -1,4 +1,5 @@
 #include "image_processing/bmp_decode.hpp"
+#include "image_processing/image_sequence_ipc.hpp"
 #include "video_processing/video_intelligence.hpp"
 #include "video_processing/video_sampling_clock.hpp"
 #include "audio_processing/audio_intelligence.hpp"
@@ -256,13 +257,15 @@ std::vector<std::byte> exchange_worker(const std::filesystem::path& executable,
     if(source_handle)handles.push_back(reinterpret_cast<HANDLE>(source_handle));
     Handle page_ready,ack,child_page_ready,child_ack;
     if(on_page){
-        if(!source_handle||response_kind!=video_response_kind)throw std::invalid_argument("Invalid streaming worker request");
+        const bool video=source_handle&&response_kind==video_response_kind;
+        const bool image=!source_handle&&request_kind==sequence::request_kind&&response_kind==sequence::response_kind;
+        if(!video&&!image)throw std::invalid_argument("Invalid streaming worker request");
         page_ready.value=CreateEventW(nullptr,FALSE,FALSE,nullptr);
         ack.value=CreateEventW(nullptr,FALSE,FALSE,nullptr);
         if(!page_ready.value||!ack.value||
            !DuplicateHandle(GetCurrentProcess(),page_ready.value,GetCurrentProcess(),&child_page_ready.value,EVENT_MODIFY_STATE,TRUE,0)||
            !DuplicateHandle(GetCurrentProcess(),ack.value,GetCurrentProcess(),&child_ack.value,SYNCHRONIZE,TRUE,0))
-            fail("Create video streaming events");
+            fail("Create media streaming events");
         handles.push_back(child_page_ready.value);handles.push_back(child_ack.value);
     }
     SIZE_T attribute_size{};
@@ -359,11 +362,11 @@ std::vector<std::byte> exchange_worker(const std::filesystem::path& executable,
         const auto page=open_frame(raw,response_kind);
         if(page.size()<request_nonce_bytes||!std::equal(nonce.begin(),nonce.end(),page.begin())||
            page.size()-request_nonce_bytes>output_limit)
-            throw std::runtime_error("Invalid continuous video page frame");
+            throw std::runtime_error("Invalid continuous media page frame");
         // Copy and validate before acknowledging reuse of the shared mapping.
         const std::vector<std::byte> stable(page.begin()+request_nonce_bytes,page.end());
         on_page(stable);
-        if(!SetEvent(ack.value))fail("Acknowledge video page");
+        if(!SetEvent(ack.value))fail("Acknowledge media page");
     }
     if(wait==WAIT_TIMEOUT||wait==WAIT_OBJECT_0){
         if(!TerminateJobObject(job.value,1)||WaitForSingleObject(process.value,5000)!=WAIT_OBJECT_0)
@@ -380,7 +383,7 @@ std::vector<std::byte> exchange_worker(const std::filesystem::path& executable,
     if(!GetExitCodeProcess(process.value,&code))fail("Read decoder exit code");
     if(code!=0){
         std::string detail;
-        if((response_kind==video_response_kind||response_kind==rgb_frame_kind)&&code==3){
+        if((response_kind==video_response_kind||response_kind==rgb_frame_kind||response_kind==sequence::response_kind)&&code==3){
             try{
                 const std::span<const std::byte> raw(static_cast<const std::byte*>(out.value),response_size);
                 const auto error=open_frame(raw,worker_error_kind);
@@ -415,6 +418,38 @@ std::vector<std::byte> exchange_worker(const std::filesystem::path& executable,
     throw std::runtime_error("Native decoder IPC requires Windows");
 #endif
 }
+}
+sequence::Summary sequence::visit_in_worker(const std::filesystem::path& executable,
+    const ArtifactExpectation& expected,const std::filesystem::path& workspace,
+    std::span<const std::byte> input,const std::function<void(const PageView&)>& sink,
+    std::size_t page_limit,WorkerLimits worker_limits,std::stop_token stop){
+    if(!sink||page_limit<page_header+8||page_limit>bmp_ipc_limit||
+       worker_limits.isolation!=WorkerIsolation::app_container)
+        throw std::invalid_argument("Sequence requires bounded AppContainer streaming");
+    Limits limits;
+    limits.max_input_bytes=bmp_ipc_limit;
+    limits.max_canvas_pixels=std::min<std::uint64_t>(limits.max_canvas_pixels,
+        (page_limit-page_header)/8);
+    Kind kind{};
+    std::uint32_t count{},width{},height{};
+    PageBudget budget(limits);
+    const auto result=exchange_worker(executable,expected,workspace,input,page_limit,worker_limits,stop,
+        request_kind,response_kind,0,[&](std::span<const std::byte> raw){
+            const auto page=read_page(raw,limits);
+            if(page.index!=count)throw std::runtime_error("Sequence page order mismatch");
+            if(!count){kind=page.kind;width=page.width;height=page.height;}
+            if(page.kind!=kind||(kind==Kind::animation&&(page.width!=width||page.height!=height)))
+                throw std::runtime_error("Sequence page geometry or kind changed");
+            static_cast<void>(budget.accept(page.width,page.height));
+            if(stop.stop_requested())throw Cancelled{};
+            sink(page);
+            ++count;
+        });
+    const auto summary=read_summary(result,limits);
+    if(summary.frames!=count||summary.kind!=kind||
+       (kind==Kind::animation&&(summary.width!=width||summary.height!=height)))
+        throw std::runtime_error("Sequence completion does not match streamed pages");
+    return summary;
 }
 DecodedImage decode_bmp_in_worker(const std::filesystem::path& executable,
     const ArtifactExpectation& expected,const std::filesystem::path& workspace,
