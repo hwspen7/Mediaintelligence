@@ -137,7 +137,7 @@ void Window::open_advanced_analysis(int medium){
     const auto finish=[this,key,out,source](const QByteArray& bytes){
         QByteArray display=bytes;
         QFile report(out+".json");
-        if(report.isFile()&&report.size()<=8*1024*1024&&report.open(QIODevice::ReadOnly))display=report.readAll();
+        if(QFileInfo(out+".json").isFile()&&report.size()<=8*1024*1024&&report.open(QIODevice::ReadOnly))display=report.readAll();
         else if(QFileInfo(out).isDir()){
             QFile evidence(QDir(out).filePath("evidence.json"));
             if(evidence.size()<=8*1024*1024&&evidence.open(QIODevice::ReadOnly))display=evidence.readAll();
