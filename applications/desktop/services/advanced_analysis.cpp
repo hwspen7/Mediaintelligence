@@ -1,0 +1,253 @@
+#include "../shell/main_window.hpp"
+
+namespace {
+struct Workflow { const char* title; const char* key; };
+const QList<Workflow> image_workflows{
+    {"Version review (2–16 images)","version"}, {"C2PA provenance", "provenance"},
+    {"Compression evidence", "compression"}, {"Upscale evidence", "upscale"},
+    {"Forensic assessment", "forensics"}, {"Restoration preview", "restoration"}
+};
+const QList<Workflow> video_workflows{
+    {"All decoded frames: quality", "allframes"}, {"Streamed all-frame quality", "stream"},
+    {"Edit and timeline review", "edits"}, {"Variable speed review", "variable"},
+    {"Cross-rate review", "crossrate"}, {"Video and audio review", "audiovideo"}
+};
+const QList<Workflow> audio_workflows{
+    {"Semantic inference", "semantic"}, {"Index semantic reports", "semanticindex"},
+    {"Search semantic index", "semanticsearch"}, {"Source separation", "separation"},
+    {"Neural processing", "neural"}, {"Polyphonic comparison", "polyphonic"},
+    {"Edit comparison", "audioedit"}, {"Reference quality", "audioquality"}
+};
+QStringList pair_filter(int medium){
+    if(medium==0)return {"Images (*.png *.jpg *.jpeg *.bmp *.tif *.tiff *.webp)"};
+    if(medium==1)return {"Videos (*.mp4 *.mkv *.mov *.m4v *.webm *.avi *.wmv *.mpeg *.mpg *.mts *.m2ts *.3gp)"};
+    return {"Audio (*.wav *.flac *.mp3 *.m4a *.ogg *.opus *.aiff *.aif *.wma);;Video (*.mp4 *.mkv *.mov *.webm)"};
+}
+}
+
+void Window::open_advanced_analysis(int medium){
+    if(medium<0||medium>2||process_.state()!=QProcess::NotRunning)return;
+    if(!QFileInfo(path(workspace_)).isDir()||!QFileInfo(path(library_)).isDir()){
+        QMessageBox::warning(this,"Analysis","Configure a media library and private workspace in Settings.");return;
+    }
+    const auto& workflows=medium==0?image_workflows:medium==1?video_workflows:audio_workflows;
+    QDialog dialog(this);dialog.setWindowTitle(medium==0?"Image analysis":medium==1?"Video analysis":"Audio analysis");
+    dialog.resize(610,400);
+    auto* layout=new QVBoxLayout(&dialog);
+    auto* form=new QFormLayout;layout->addLayout(form);
+    auto* type=new QComboBox;type->setObjectName("analysisWorkflow");
+    for(const auto& item:workflows)type->addItem(QString::fromLatin1(item.title),QString::fromLatin1(item.key));
+    form->addRow("Analysis",type);
+    auto file_row=[&](const QString& label,const QString& filter,bool directory=false){
+        auto* row=new QWidget;auto* h=new QHBoxLayout(row);h->setContentsMargins(0,0,0,0);
+        auto* edit=new QLineEdit;edit->setReadOnly(true);h->addWidget(edit,1);
+        auto* browse=new QPushButton("Browse");h->addWidget(browse);
+        connect(browse,&QPushButton::clicked,&dialog,[this,edit,label,filter,directory]{
+            auto selected=directory?QFileDialog::getExistingDirectory(this,label,path(library_)):
+                QFileDialog::getOpenFileName(this,label,path(library_),filter);
+            if(!selected.isEmpty())edit->setText(selected);
+        });
+        form->addRow(label,row);return qMakePair(row,edit);
+    };
+    const auto primary=file_row("Source",medium==2?"All files (*)":pair_filter(medium).first());
+    const auto secondary=file_row("Reference",pair_filter(medium).first());
+    const auto model=file_row("Model or trust bundle","All files (*)");
+    const auto manifest=file_row("Manifest","JSON (*.json)");
+    const auto decoder=file_row("FFmpeg executable","Executables (*.exe);;All files (*)");
+    const auto probe=file_row("FFprobe executable","Executables (*.exe);;All files (*)");
+    auto* query=new QLineEdit;form->addRow("Search phrase",query);
+    auto* method=new QComboBox;form->addRow("Method",method);
+    auto* period_a=new QComboBox;auto* period_b=new QComboBox;
+    for(auto* p:{period_a,period_b})for(const auto& value:{"250","1000","5000"})p->addItem(value);
+    period_a->setCurrentText("1000");period_b->setCurrentText("1000");
+    form->addRow("Source period (ms)",period_a);form->addRow("Target period (ms)",period_b);
+    auto* note=new QLabel;note->setWordWrap(true);layout->addWidget(note);
+    auto* trusted=new QCheckBox("I selected trusted local inputs and any required model assets.");
+    layout->addWidget(trusted);
+    auto* buttons=new QDialogButtonBox(QDialogButtonBox::Cancel|QDialogButtonBox::Ok);
+    buttons->button(QDialogButtonBox::Ok)->setText("Analyze");layout->addWidget(buttons);
+    connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
+    const auto update=[=]{
+        const auto key=type->currentData().toString();
+        const bool pair=QStringList{"upscale","edits","variable","crossrate","audiovideo","polyphonic","audioedit","audioquality"}.contains(key);
+        primary.first->setVisible(key!="semanticindex"&&key!="version");
+        if(auto* label=qobject_cast<QLabel*>(form->labelForField(primary.first))){
+            label->setVisible(primary.first->isVisible());
+            label->setText(key=="semanticsearch"?"Evidence database":"Source");
+        }
+        secondary.first->setVisible(pair);
+        if(auto* label=form->labelForField(secondary.first))label->setVisible(pair);
+        model.first->setVisible(QStringList{"provenance","semantic","neural","separation"}.contains(key));
+        manifest.first->setVisible(QStringList{"semantic","semanticindex","neural","separation"}.contains(key));
+        for(auto* row:{model.first,manifest.first})
+            if(auto* label=form->labelForField(row))label->setVisible(row->isVisible());
+        decoder.first->setVisible(QStringList{"neural","separation","audioquality"}.contains(key));
+        probe.first->setVisible(decoder.first->isVisible());
+        for(auto* row:{decoder.first,probe.first})
+            if(auto* label=form->labelForField(row))label->setVisible(row->isVisible());
+        query->setVisible(key=="semanticsearch");
+        if(auto* label=form->labelForField(query))label->setVisible(query->isVisible());
+        method->clear();
+        if(key=="separation")method->addItems({"ica","hpss","onnx","hdemucs"});
+        if(key=="neural")method->addItems({"dpdfnet","waveform","hdemucs"});
+        method->setVisible(method->count()>0);
+        if(auto* label=form->labelForField(method))label->setVisible(method->isVisible());
+        const bool periods=key=="edits"||key=="crossrate";
+        for(auto* p:{period_a,period_b}){p->setVisible(periods);if(auto* label=form->labelForField(p))label->setVisible(periods);}
+        note->setText(key=="semanticsearch"?"Searches a completed local SQLite evidence index.":
+            key=="semanticindex"?"Select the JSON catalog manifest. Reports must already exist and be bound to the library.":
+            medium==1?"Isolated native decoding. Reports are evidence for review, not deletion authority.":
+            "Only select media and external assets you trust. Analysis creates new evidence in the private workspace; model results are not certified accuracy.");
+    };
+    connect(type,qOverload<int>(&QComboBox::currentIndexChanged),&dialog,[update](int){update();});update();
+    connect(buttons,&QDialogButtonBox::accepted,&dialog,[&]{
+        const auto key=type->currentData().toString();
+        const auto source=primary.second->text(),reference=secondary.second->text();
+        if(!trusted->isChecked()){QMessageBox::warning(&dialog,"Trusted inputs","Confirm the selected files are trusted local inputs.");return;}
+        if((key!="semanticindex"&&key!="version"&&source.isEmpty())||(secondary.first->isVisible()&&reference.isEmpty())||
+            (model.first->isVisible()&&model.second->text().isEmpty()&&key!="separation")||
+            (manifest.first->isVisible()&&manifest.second->text().isEmpty()&&key!="separation")||
+            (decoder.first->isVisible()&&(decoder.second->text().isEmpty()||probe.second->text().isEmpty()))||
+            (key=="semanticsearch"&&query->text().trimmed().isEmpty())){
+            QMessageBox::warning(&dialog,"Missing input","Select every required input for this workflow.");return;
+        }
+        if(key=="separation"&&(method->currentText()=="onnx"||method->currentText()=="hdemucs")&&model.second->text().isEmpty()){
+            QMessageBox::warning(&dialog,"Model required","This method requires an approved local checkpoint.");return;
+        }
+        if(key=="separation"&&method->currentText()=="onnx"&&manifest.second->text().isEmpty()){
+            QMessageBox::warning(&dialog,"Manifest required","Select the approved model manifest.");return;
+        }
+        if(key=="neural"&&method->currentText()=="waveform"&&manifest.second->text().isEmpty()){
+            QMessageBox::warning(&dialog,"Manifest required","Select the waveform model manifest.");return;
+        }
+        if(key=="semanticindex"&&manifest.second->text().isEmpty()){
+            QMessageBox::warning(&dialog,"Manifest required","Select the report catalog manifest.");return;
+        }
+        dialog.accept();
+    });
+    if(dialog.exec()!=QDialog::Accepted)return;
+    const auto key=type->currentData().toString();
+    const auto source=primary.second->text(),reference=secondary.second->text();
+    const auto selected_model=model.second->text(),selected_manifest=manifest.second->text();
+    const auto ffmpeg=decoder.second->text(),ffprobe=probe.second->text();
+    const auto algorithm=method->currentText();
+    const auto out=QDir(path(workspace_)).filePath("analysis-"+QUuid::createUuid().toString(QUuid::WithoutBraces));
+    const auto digest=[this](const QString& file){return evidence_hash(file,4ll*1024*1024*1024);};
+    const auto finish=[this,key,out](const QByteArray& bytes){
+        QByteArray display=bytes;
+        QFile report(out+".json");
+        if(report.isFile()&&report.size()<=8*1024*1024&&report.open(QIODevice::ReadOnly))display=report.readAll();
+        else if(QFileInfo(out).isDir()){
+            QFile evidence(QDir(out).filePath("evidence.json"));
+            if(evidence.size()<=8*1024*1024&&evidence.open(QIODevice::ReadOnly))display=evidence.readAll();
+        }
+        QDialog result(this);result.setWindowTitle("Analysis: "+key);result.resize(770,560);
+        auto* box=new QVBoxLayout(&result);
+        auto* location=new QLabel(key=="semanticsearch"||key=="allframes"||key=="stream"||key=="edits"||key=="variable"||key=="crossrate"||key=="audiovideo"?
+            "Read-only analysis result":"Evidence: "+(QFileInfo(out).isDir()?out:key=="semanticindex"?out+".sqlite":out+".json"));
+        location->setTextInteractionFlags(Qt::TextSelectableByMouse);location->setWordWrap(true);box->addWidget(location);
+        auto* view=new QPlainTextEdit;view->setReadOnly(true);
+        QJsonParseError error{};auto doc=QJsonDocument::fromJson(display,&error);
+        view->setPlainText(display.isEmpty()?"Completed. The evidence file is shown above.":
+            error.error==QJsonParseError::NoError?QString::fromUtf8(doc.toJson(QJsonDocument::Indented)):
+            QString::fromUtf8(display.left(1024*1024)));
+        box->addWidget(view);auto* close=new QDialogButtonBox(QDialogButtonBox::Close);box->addWidget(close);
+        connect(close,&QDialogButtonBox::rejected,&result,&QDialog::reject);result.exec();
+    };
+    if(medium==1){
+        auto args=worker_args(source);
+        if(args.size()!=6||args[0]!="video"||!QFileInfo(exe("media_cli")).isFile()){
+            QMessageBox::warning(this,"Video analysis","The isolated video runtime is unavailable.");return;
+        }
+        if(key=="allframes"||key=="stream")args[0]=key=="stream"?"video-quality-all-frames-stream-appcontainer":"video-quality-all-frames-appcontainer";
+        else{
+            if(reference==source||!QFileInfo(reference).isFile())return;
+            args[0]=key=="edits"?"video-edit-review-appcontainer":key=="crossrate"?"video-cross-rate-review-appcontainer":
+                key=="audiovideo"?"video-review-with-audio-appcontainer":"video-variable-review-appcontainer";
+            args<<reference;
+            if(key=="edits"||key=="crossrate")args<<period_a->currentText()<<period_b->currentText();
+        }
+        const auto left=digest(source),right=reference.isEmpty()?QString{}:digest(reference);
+        if(left.isEmpty()||(!reference.isEmpty()&&right.isEmpty()))return;
+        start(exe("media_cli"),args,[this,finish,source,reference,left,right,out](const QByteArray& bytes){
+            if(evidence_hash(source,4ll*1024*1024*1024)!=left||(!reference.isEmpty()&&evidence_hash(reference,4ll*1024*1024*1024)!=right)){
+                QMessageBox::warning(this,"Video analysis","Input changed during review.");return;
+            }
+            QJsonParseError error{};
+            const auto document=QJsonDocument::fromJson(bytes,&error);
+            if(error.error!=QJsonParseError::NoError||!document.isObject()){
+                QMessageBox::warning(this,"Video analysis","Native evidence is not a valid JSON report.");return;
+            }
+            QFile report(out+".json");
+            if(!report.open(QIODevice::WriteOnly|QIODevice::NewOnly)||report.write(bytes)!=bytes.size()||!report.flush()){
+                QMessageBox::warning(this,"Video analysis","Could not save the analysis evidence.");return;
+            }
+            finish(bytes);
+        });return;
+    }
+    if(!QFileInfo(path(python_)).isFile()||!QFileInfo(path(repo_)).isDir()){
+        QMessageBox::warning(this,"Analysis","Configure Python and the analysis repository in Settings.");return;
+    }
+    QString script;QStringList args;
+    const auto add=[&](const QString& flag,const QString& value){args<<"--"+flag<<value;};
+    if(medium==0){
+        script=key=="version"?"image_version_review.py":key=="provenance"?"image_provenance.py":
+            key=="compression"?"image_compression_forensics.py":key=="upscale"?"image_upscale_forensics.py":
+            key=="forensics"?"image_forensics.py":"image_restoration.py";
+        if(key=="version"){
+            const auto files=QFileDialog::getOpenFileNames(this,"Select 2–16 trusted versions",path(library_),pair_filter(0).first());
+            if(files.size()<2||files.size()>16){QMessageBox::warning(this,"Version review","Select 2 to 16 images.");return;}
+            args<<"--images";args<<files;add("output",out+".json");args<<"--trusted-images";
+        }else{
+            add("source",source);add("source-sha256",digest(source));
+            add("output",key=="restoration"?out+".png":out+".json");args<<"--trusted-images";
+            if(key=="upscale"&&!reference.isEmpty()){add("reference",reference);add("reference-sha256",digest(reference));}
+            if(key=="provenance"){add("anchors",selected_model);add("anchors-sha256",digest(selected_model));}
+            if(key=="restoration")add("report",out+".json");
+        }
+    }else{
+        script=key.startsWith("semantic")?"audio_semantics.py":key=="separation"?"audio_source_separation.py":
+            key=="neural"?"audio_neural_processing.py":key=="polyphonic"?"audio_polyphonic_review.py":
+            key=="audioedit"?"audio_edit_review.py":"audio_reference_quality.py";
+        if(key=="semantic"){
+            args<<"infer";add("model",selected_model);add("manifest",selected_manifest);add("manifest-sha256",digest(selected_manifest));
+            add("source",source);add("output",out+".json");args<<"--trusted-pcm";
+        }else if(key=="semanticindex"){
+            args<<"index";add("library",path(library_));add("manifest",selected_manifest);add("output",out+".sqlite");
+        }else if(key=="semanticsearch"){
+            args<<"search";add("database",source);add("query",query->text().trimmed());
+        }else if(key=="separation"){
+            add("ffmpeg",ffmpeg);add("ffprobe",ffprobe);add("source",source);add("output",out);
+            add("method",algorithm);args<<"--trusted-corpus";
+            if(!selected_model.isEmpty()){add("model",selected_model);add("model-sha256",digest(selected_model));}
+            if(!selected_manifest.isEmpty()){add("model-manifest",selected_manifest);add("model-manifest-sha256",digest(selected_manifest));}
+        }else if(key=="neural"){
+            add("source",source);add("source-sha256",digest(source));add("output",out);add("scratch",path(workspace_));
+            add("ffmpeg",ffmpeg);add("ffmpeg-sha256",digest(ffmpeg));add("ffprobe",ffprobe);add("ffprobe-sha256",digest(ffprobe));
+            add("model",selected_model);add("model-sha256",digest(selected_model));add("method",algorithm);args<<"--trusted-corpus";
+            if(!selected_manifest.isEmpty()){add("manifest",selected_manifest);add("manifest-sha256",digest(selected_manifest));}
+        }else if(key=="polyphonic"){
+            add("source",source);add("target",reference);add("output",out+".json");args<<"--trusted-pcm";
+        }else if(key=="audioedit"){
+            const auto runtime=worker_args("audio.mp4");
+            if(runtime.size()!=6){QMessageBox::warning(this,"Audio analysis","Isolated audio worker unavailable.");return;}
+            add("cli",exe("media_cli"));add("worker",runtime[2]);add("workspace",path(workspace_));
+            add("left",source);add("right",reference);add("output",out+".json");
+        }else{
+            add("ffmpeg",ffmpeg);add("ffprobe",ffprobe);add("reference",source);add("candidate",reference);
+            add("output",out+".json");args<<"--trusted-corpus";
+        }
+    }
+    if(args.contains(QString{})){
+        QMessageBox::warning(this,"Analysis","One of the input files could not be verified.");return;
+    }
+    const auto script_path=QDir(path(repo_)).filePath("intelligence/"+QString(medium==0?"image_forensics/":"audio_intelligence/")+script);
+    if(!QFileInfo(script_path).isFile()){
+        QMessageBox::warning(this,"Analysis","The analysis module is missing from the configured repository.");return;
+    }
+    args.prepend(script_path);
+    if(key=="version"||key=="semanticindex"){
+        // These workflows verify each input and its bound manifest inside the analysis module.
+    }
+    start(path(python_),args,finish);
+}

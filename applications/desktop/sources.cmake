@@ -20,6 +20,7 @@ set(MEDIA_DESKTOP_SOURCES
   "${CMAKE_CURRENT_LIST_DIR}/services/review_model.cpp"
   "${CMAKE_CURRENT_LIST_DIR}/services/library_actions.cpp"
   "${CMAKE_CURRENT_LIST_DIR}/services/media_service.cpp"
+  "${CMAKE_CURRENT_LIST_DIR}/services/advanced_analysis.cpp"
   "${CMAKE_CURRENT_LIST_DIR}/services/library_preview_runtime.cpp"
   "${CMAKE_CURRENT_LIST_DIR}/services/shell_thumbnail.cpp"
   "${CMAKE_CURRENT_LIST_DIR}/services/transaction_service.cpp"

@@ -7,6 +7,8 @@ void Window::build_audio(){
         mark_primary(audio_scan);
         create_action_button(audio_actions,"Audio evidence","openAudioEvidence",0,1);
         create_action_button(audio_actions,"Audio quality","audioQuality",1,0);
+        auto* advanced=create_action_button(audio_actions,"More audio analysis...","advancedAudio",2,0);
+        connect(advanced,&QPushButton::clicked,this,[this]{open_advanced_analysis(2);});
 #ifdef MEDIA_AUDIO_PLAYBACK
         create_action_button(audio_actions,"Audio A/B audition","audioAudition",1,1);
 #endif

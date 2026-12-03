@@ -63,8 +63,8 @@ bool Window::self_test(){
         const QList<QStringList> action_names{
             {"chooseLibrary","openSettings","startDashboardReview","openDashboardReview","overviewArchive"},
             {"scanLibrary","openReview","comparePreviews","selectedQuality","keeperRecommendations","archiveSelected","archiveExactGroup"},
-            {"imageHeatmaps","imagePrecision"},
-            {"scanAudioLibrary","openAudioEvidence","audioQuality"},
+            {"imageHeatmaps","imagePrecision","advancedImage"},
+            {"scanAudioLibrary","openAudioEvidence","audioQuality","advancedAudio"},
             {"batchRename","undoRename","undoArchive","recoveryStatus","crossVolumePlan","crossVolumeOperation"},
             {"initializeWorkspace","initializeQuarantine","openDiagnostics"},
             {}

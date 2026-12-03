@@ -59,15 +59,18 @@ void Window::build_ribbon(QHBoxLayout* ribbon_layout){
         entry(image_menu,"Evidence heatmaps...",2,"imageHeatmaps");
         entry(image_menu,"Native pixel precision...",2,"imagePrecision");
         connect(image_menu->addAction("Image quality..."),&QAction::triggered,this,[this]{inspect_quality(false);});
+        connect(image_menu->addAction("More image analysis..."),&QAction::triggered,this,[this]{open_advanced_analysis(0);});
         auto* video_menu=popup(command("Video","commandVideo",DesktopGlyph::Video,"Native video analysis"));
         connect(video_menu->addAction("Video quality..."),&QAction::triggered,this,[this]{inspect_quality(true);});
         connect(video_menu->addAction("Video contact sheet..."),&QAction::triggered,this,[this]{inspect_video_contact();});
+        connect(video_menu->addAction("Timeline and edit analysis..."),&QAction::triggered,this,[this]{open_advanced_analysis(1);});
         entry(video_menu,"Compare selected video frames",1,"comparePreviews","commandVideoCompare")->setEnabled(false);
         auto* audio_menu=popup(command("Audio","commandAudio",DesktopGlyph::Audio,"Audio analysis and evidence"));
         entry(audio_menu,"Audio workspace",3,QString());
         entry(audio_menu,"Audio similarity scan...",3,"scanAudioLibrary");
         entry(audio_menu,"Open audio review...",3,"openAudioEvidence");
         entry(audio_menu,"Audio quality...",3,"audioQuality");
+        entry(audio_menu,"More audio analysis...",3,"advancedAudio");
 #ifdef MEDIA_AUDIO_PLAYBACK
         entry(audio_menu,"A/B audition...",3,"audioAudition");
 #endif
