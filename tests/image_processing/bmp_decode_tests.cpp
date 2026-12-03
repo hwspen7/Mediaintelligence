@@ -114,6 +114,7 @@ int main(){
             "16010400010000000200000017010400010000000c0000001c010300010000000100000000000000080008000800"
             "2878c82878c82878c82878c8");
         for(const auto* encoded:{&gif,&tiff,&webp}){
+            std::cerr<<"Checking "<<(encoded==&gif?"GIF":encoded==&tiff?"TIFF":"WebP")<<" worker decode\n";
             const auto decoded=media::decode_bmp_in_worker(exe,artifact,workspace.path,*encoded,12);
             require(decoded.dimensions.width==2&&decoded.dimensions.height==2&&decoded.rgb.size()==12,
                 "GIF/TIFF/WebP geometry mismatch");

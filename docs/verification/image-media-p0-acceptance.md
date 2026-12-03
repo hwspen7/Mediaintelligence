@@ -23,7 +23,7 @@ native image path currently decodes only bounded 24-bit BMP.
 | P0-12 SVG sanitization | SVG is discovery-only and never sent to native image decoder. | Sandboxed safe rasterizer, deny external entities/URLs/scripts, complexity bounds and malicious fixture corpus. |
 | P0-13 Large images | Current image source and RGB IPC are bounded; width/height capped at 8192 in WIC path. | Tiled streaming decode, global resource accounting, edge-tile/orientation/color correctness and large real-file memory tests. |
 | P0-14 Format registry | Central extension registry and CLI capability report added here. | Windows CI and package-level checks must confirm actual codec availability and the full decode matrix. |
-| P0-15 Real-sample acceptance | Limited generated/native fixtures and some independent corpora exist. | Source-provenance manifest, hashes, rights, codec variants and reproducible per-format oracle results. Missing samples must fail acceptance. |
+| P0-15 Real-sample acceptance | Two public-domain/CC0 source photographs with pinned commits and hashes now feed Windows isolated RGB8 pixel comparisons. GIF/TIFF/WebP variants are derived encodings of those photos, not camera-origin codec files. | Broader real encoded corpus, source-provenance manifest, hashes, rights, high-depth/RAW/HDR/animation/audio/video variants and independent per-format oracle results. Missing samples must fail acceptance. |
 | P0-16 Dependencies and licensing | Direct component SPDX and risk report exist; transitive obligations remain unresolved. | Reproducible lock, transitive SBOM, redistribution rights for every codec/model, patch review and signed release artifacts. |
 
 These gates remain open until their stated evidence passes; adding an

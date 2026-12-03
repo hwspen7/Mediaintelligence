@@ -9,7 +9,10 @@
 #include <stdexcept>
 namespace {
 using Microsoft::WRL::ComPtr;
-void check(HRESULT result,const char* message){if(FAILED(result))throw std::runtime_error(message);}
+void check(HRESULT result,const char* message){
+    if(FAILED(result))throw std::runtime_error(std::string(message)+" (HRESULT "+
+        std::to_string(static_cast<unsigned long>(result))+")");
+}
 struct Com {
     Com(){check(CoInitializeEx(nullptr,COINIT_MULTITHREADED),"Initialize decoder COM");}
     ~Com(){CoUninitialize();}
