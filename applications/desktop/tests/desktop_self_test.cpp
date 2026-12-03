@@ -371,7 +371,7 @@ bool Window::self_test(){
                 qWarning().noquote()<<"Report expected:"<<expected<<"Report actual:"<<all;
                 return fail(__LINE__,"all native report fields in order");
             }
-            for(int i=forward.size()-2;i>=0;--i){
+            for(qsizetype i=forward.size()-2;i>=0;--i){
                 if(!report_previous->isEnabled())return fail(__LINE__,"reverse report pagination");
                 report_previous->click();
                 if(report_metrics->text()!=forward.at(i))return fail(__LINE__,"reverse report page contents");
