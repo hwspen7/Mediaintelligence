@@ -46,6 +46,11 @@ WebpInfo decode_webp_animation(std::span<const std::byte> input, Sink&& sink,
         throw std::runtime_error("WebP animation work exceeds policy");
     std::vector<int> durations;
     durations.reserve(info.frames);
+    std::vector<Frame> controls;
+    controls.reserve(info.frames);
+    const auto expand=[](std::uint32_t x) {return static_cast<std::uint16_t>((x&255u)*257u);};
+    const Pixel background{expand(info.background_argb>>16),expand(info.background_argb>>8),
+        expand(info.background_argb),expand(info.background_argb>>24)};
     std::int64_t total = 0;
     for (std::uint32_t i=0; i<info.frames; ++i) {
         if (i >= static_cast<unsigned>(INT_MAX)) throw std::runtime_error("WebP frame index overflow");
@@ -57,11 +62,18 @@ WebpInfo decode_webp_animation(std::span<const std::byte> input, Sink&& sink,
             static_cast<std::uint64_t>(it.x_offset)+static_cast<unsigned>(it.width) <= info.width &&
             static_cast<std::uint64_t>(it.y_offset)+static_cast<unsigned>(it.height) <= info.height;
         const int duration = it.duration;
+        const Frame control{{static_cast<std::uint32_t>(it.x_offset),static_cast<std::uint32_t>(it.y_offset),
+            static_cast<std::uint32_t>(it.width),static_cast<std::uint32_t>(it.height)},
+            {static_cast<std::uint32_t>(duration),1000},
+            it.blend_method==WEBP_MUX_BLEND?Blend::over:Blend::source,
+            it.dispose_method==WEBP_MUX_DISPOSE_BACKGROUND?Disposal::background:Disposal::keep,
+            background};
         WebPDemuxReleaseIterator(&it);
         if (!valid) throw std::runtime_error("Invalid WebP frame");
         total += duration;
         if (total > INT_MAX) throw std::runtime_error("WebP timeline exceeds decoder range");
         durations.push_back(duration);
+        controls.push_back(control);
     }
     demux.reset();
     WebPAnimDecoderOptions options{};
@@ -92,9 +104,7 @@ WebpInfo decode_webp_animation(std::span<const std::byte> input, Sink&& sink,
             frame[p] = {channel(0),channel(1),channel(2),channel(3)};
         }
         // Full canvas is already composited: do not apply blend/disposal again.
-        const Frame control{{0,0,info.width,info.height},
-            {static_cast<std::uint32_t>(durations[i]),1000},Blend::source,Disposal::keep};
-        sink(i,control,std::span<const Pixel>(frame));
+        sink(i,controls[i],std::span<const Pixel>(frame));
         previous = end;
     }
     if (WebPAnimDecoderHasMoreFrames(decoder.get()) || previous != total)
