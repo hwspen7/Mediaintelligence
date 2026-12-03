@@ -23,7 +23,7 @@ inline constexpr bool professional_raw_available=
     return e==u8".dng"||e==u8".cr2"||e==u8".cr3"||e==u8".nef"||e==u8".arw"||
         e==u8".raf"||e==u8".orf"||e==u8".rw2"||e==u8".pef";
 }
-inline constexpr std::array<ImageFormatEntry,31> image_format_registry{{
+inline constexpr std::array<ImageFormatEntry,32> image_format_registry{{
     ImageFormatEntry{u8".jpg","JPEG",true}, {u8".jpeg","JPEG",true},
     {u8".png","PNG",true}, {u8".apng","APNG",false}, {u8".bmp","BMP",true},
     {u8".gif","GIF",true}, {u8".tif","TIFF",true}, {u8".tiff","TIFF",true},
@@ -36,7 +36,7 @@ inline constexpr std::array<ImageFormatEntry,31> image_format_registry{{
     {u8".raf","Fujifilm RAW",professional_raw_available}, {u8".orf","Olympus RAW",professional_raw_available},
     {u8".rw2","Panasonic RAW",professional_raw_available}, {u8".pef","Pentax RAW",professional_raw_available},
     {u8".exr","OpenEXR",false}, {u8".hdr","Radiance HDR",false},
-    {u8".pfm","PFM",false}, {u8".psd","PSD",true},
+    {u8".pfm","PFM",false}, {u8".psd","PSD",true}, {u8".psb","PSB",true},
     {u8".svg","SVG",true}, {u8".jxr","JPEG XR",true}
 }};
 

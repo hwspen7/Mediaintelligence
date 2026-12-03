@@ -364,6 +364,16 @@ jobs:
             --exr-generator build/professional/Release/media_exr_fixture.exe `
             --output "$env:RUNNER_TEMP/professional-unified-image-entry.json"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Qualify all four PSD and PSB composite compressions
+        if: ${{ !cancelled() && steps.professional_build.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          python validation/media_precision/verify_psd_jxr.py `
+            --cli build/professional/Release/media_cli.exe `
+            --worker build/professional/Release/media_bmp_worker.exe `
+            --professional `
+            --output "$env:RUNNER_TEMP/professional-psd-psb.json"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Retain professional codec evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -372,6 +382,7 @@ jobs:
           path: |
             ${{ runner.temp }}/professional-unified-image-entry.json
             ${{ runner.temp }}/professional-exr.json
+            ${{ runner.temp }}/professional-psd-psb.json
             ${{ runner.temp }}/professional-tiff.json
             ${{ runner.temp }}/professional-icc.json
             ${{ runner.temp }}/professional-stills.json

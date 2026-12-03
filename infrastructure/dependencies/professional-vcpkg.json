@@ -42,6 +42,7 @@
         "libdeflate"
       ]
     },
-    "libflac"
+    "libflac",
+    "zlib"
   ]
 }

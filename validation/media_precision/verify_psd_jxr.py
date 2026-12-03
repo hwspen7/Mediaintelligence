@@ -5,6 +5,7 @@ import json
 import struct
 import subprocess
 import tempfile
+import zlib
 from pathlib import Path
 
 
@@ -17,7 +18,7 @@ def run(*args,good=True):
     return p.stdout
 
 
-def psd(w,h,bits,rle):
+def psd(w,h,bits,codec,version):
     # Independent planar composite writer, one repeated value per row/channel.
     sample_fmt={8:"B",16:"H",32:"f"}[bits]
     values=(3,67,131) if bits==8 else (257,16385,65533) if bits==16 else (-.5,1.25,4.5)
@@ -25,18 +26,28 @@ def psd(w,h,bits,rle):
     for c in range(3):
         for _ in range(h):
             row=struct.pack(">"+sample_fmt,values[c])*w
-            if rle:
+            if codec==3:
+                if bits==16:
+                    words=struct.unpack(">"+"H"*w,row)
+                    row=struct.pack(">"+"H"*w,words[0],*((words[i]-words[i-1])&65535 for i in range(1,w)))
+                else:
+                    if bits==32:
+                        row=b"".join(row[c::4] for c in range(4))
+                    row=bytes([row[0]])+bytes((row[i]-row[i-1])&255 for i in range(1,len(row)))
+            if codec==1:
                 row=b"".join(bytes([len(row[i:i+128])-1])+row[i:i+128] for i in range(0,len(row),128))
             rows.append(row)
-    header=b"8BPS"+struct.pack(">H6xHIIHH",1,3,h,w,bits,3)+bytes(12)+struct.pack(">H",int(rle))
-    table=struct.pack(">"+"H"*len(rows),*map(len,rows)) if rle else b""
-    return header+table+b"".join(rows),values
+    header=b"8BPS"+struct.pack(">H6xHIIHH",version,3,h,w,bits,3)+bytes(12 if version==1 else 16)+struct.pack(">H",codec)
+    table=struct.pack(">"+("H" if version==1 else "I")*len(rows),*map(len,rows)) if codec==1 else b""
+    data=b"".join(rows)
+    return header+table+(zlib.compress(data) if codec>=2 else data),values
 
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     for name in ("cli","worker","output"):
         parser.add_argument("--"+name,type=Path,required=True)
+    parser.add_argument("--professional",action="store_true")
     a=parser.parse_args()
     cli,worker=a.cli.resolve(strict=True),a.worker.resolve(strict=True)
     digest=hashlib.sha256(worker.read_bytes()).hexdigest()
@@ -45,28 +56,29 @@ def main():
         root=Path(directory);workspace=root/"workspace"
         run(cli,"workspace-init",workspace)
         w,h=64,48
-        for bits in (8,16,32):
-            for rle in (False,True):
-                source,values=psd(w,h,bits,rle)
-                path=root/"fixture.psd";path.write_bytes(source)
-                common=(workspace,worker,worker.stat().st_size,digest,path)
-                native=(cli,"image-native-psd-jsonl-appcontainer",*common)
-                page,footer=[json.loads(line) for line in run(*native).splitlines()]
-                if (page["bits"],page["width"],page["height"],page["channels"])!=(bits,w,h,3):
-                    raise RuntimeError("PSD native geometry")
-                if not footer["complete"] or footer["sample_domain"]!="psd_merged_native" or footer["source_sha256"]!=hashlib.sha256(source).hexdigest():
-                    raise RuntimeError("PSD source audit")
-                for s,value in zip(page["statistics"],values):
-                    if s["finite"]!=w*h or s["min"]!=value or s["max"]!=value or s["mean"]!=value or s["variance"]!=0:
-                        raise RuntimeError("PSD native sample oracle")
-                if bits!=32:
-                    head,rgb=run(cli,"image-rgb-appcontainer",*common).split(b"\n",1)
-                    meta=json.loads(head)
-                    expected=bytes(values if bits==8 else [(v+128)//257 for v in values])*(w*h)
-                    if (meta["width"],meta["height"])!=(w,h) or rgb!=expected:
-                        raise RuntimeError("PSD normal scan projection")
-                path.write_bytes(source[:-1]);run(*native,good=False)
-                cases.append({"format":"PSD","bits":bits,"rle":rle})
+        for version in (1,2):
+            for bits in (8,16,32):
+                for codec in range(4 if a.professional else 2):
+                    source,values=psd(w,h,bits,codec,version)
+                    path=root/("fixture.psd" if version==1 else "fixture.psb");path.write_bytes(source)
+                    common=(workspace,worker,worker.stat().st_size,digest,path)
+                    native=(cli,"image-native-psd-jsonl-appcontainer",*common)
+                    page,footer=[json.loads(line) for line in run(*native).splitlines()]
+                    if (page["bits"],page["width"],page["height"],page["channels"])!=(bits,w,h,3):
+                        raise RuntimeError("PSD native geometry")
+                    if not footer["complete"] or footer["sample_domain"]!="psd_merged_native" or footer["source_sha256"]!=hashlib.sha256(source).hexdigest():
+                        raise RuntimeError("PSD source audit")
+                    for s,value in zip(page["statistics"],values):
+                        if s["finite"]!=w*h or s["min"]!=value or s["max"]!=value or s["mean"]!=value or s["variance"]!=0:
+                            raise RuntimeError("PSD native sample oracle")
+                    if bits!=32:
+                        head,rgb=run(cli,"image-rgb-appcontainer",*common).split(b"\n",1)
+                        meta=json.loads(head)
+                        expected=bytes(values if bits==8 else [(v+128)//257 for v in values])*(w*h)
+                        if (meta["width"],meta["height"])!=(w,h) or rgb!=expected:
+                            raise RuntimeError("PSD normal scan projection")
+                    path.write_bytes(source[:-1]);run(*native,good=False)
+                    cases.append({"format":"PSD","bits":bits,"compression":codec,"version":version})
         # WPF invokes the OS JPEG XR encoder to create a real lossless image.
         # The known original RGB bytes are the pixel oracle; this does not
         # constitute independent implementation of the WIC codec itself.
