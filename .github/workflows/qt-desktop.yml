@@ -42,5 +42,12 @@ jobs:
           $env:PATH = "$qtRoot\bin;$env:PATH"
           $env:QT_PLUGIN_PATH = Join-Path $qtRoot 'plugins'
           $env:QT_QPA_PLATFORM = 'offscreen'
+          $env:MEDIA_DESKTOP_SNAPSHOT = 'build/desktop-ui/workspace.png'
           & build/desktop-ui/Release/media_desktop_ui.exe --self-test
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Retain Qt workspace preview
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: qt-workspace
+          path: build/desktop-ui/workspace.png
+          if-no-files-found: error

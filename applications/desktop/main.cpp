@@ -1594,6 +1594,13 @@ public:
             dashboard_values_.size()!=4||dashboard_values_[0]->text()!=QLocale().toString(202)||
             dashboard_values_[1]->text()!=QLocale().toString(1)||!dashboard_chart_->available()||
             dashboard_chart_->exact()!=1||dashboard_chart_->similar()!=0)return false;
+        const auto snapshot=qEnvironmentVariable("MEDIA_DESKTOP_SNAPSHOT");
+        if(!snapshot.isEmpty()){
+            navigation->setCurrentRow(0);
+            QApplication::processEvents();
+            if(!grab().save(snapshot))return false;
+            navigation->setCurrentRow(1);
+        }
         overview_filter_->setCurrentIndex(2);
         if(queue->count()!=0||overview_compare_->isEnabled())return false;
         overview_filter_->setCurrentIndex(0);
