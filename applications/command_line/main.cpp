@@ -89,8 +89,12 @@ int run(const std::vector<fs::path>& args) {
 #endif
             std::cout<<"\",\"hdr_color_preserved\":false,\"metadata_preserved\":false";
 #ifdef _WIN32
-            const bool sequence=value==u8".gif"||value==u8".png"||value==u8".apng"||
+            bool sequence=value==u8".gif"||value==u8".png"||value==u8".apng"||
                 value==u8".webp"||value==u8".tif"||value==u8".tiff";
+#ifdef MEDIA_SEQUENCE_EXTENDED_SDK
+            sequence=sequence||value==u8".jxl"||value==u8".heic"||value==u8".heif"||value==u8".avif"||
+                value==u8".heics"||value==u8".heifs"||value==u8".avifs";
+#endif
             std::cout<<",\"sequence_backend_implemented\":"<<(sequence?"true":"false");
 #else
             std::cout<<",\"sequence_backend_implemented\":false";
