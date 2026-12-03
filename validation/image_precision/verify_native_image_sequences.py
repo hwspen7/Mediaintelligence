@@ -166,11 +166,33 @@ def main():
             require(source.read_bytes() == encoded, "Sequence source changed")
             require([json.loads(line) for line in run(*command).splitlines()] == records,
                     "Repeated sequence evidence changed")
+            quality_command = (cli, "image-sequence-analysis-jsonl-appcontainer", *common, source)
+            quality = [json.loads(line) for line in run(*quality_command).splitlines()]
+            require(len(quality) == len(oracle) + 1 and quality[-1]["complete"] and
+                    quality[-1]["source_sha256"] == digest(encoded), "Incomplete quality evidence")
+            for actual, reference, frame in zip(quality[:-1], oracle, records[:-1]):
+                pixels = reference["pixels"]
+                count_pixels = len(pixels)
+                mean_alpha = sum(p[3] / 255 for p in pixels) / count_pixels
+                black = sum((77*p[0]+150*p[1]+29*p[2])*p[3]/(256*255*255)
+                            for p in pixels) / count_pixels
+                require(actual["rgba16le_sha256"] == frame["rgba16le_sha256"] and
+                        abs(actual["mean_alpha"] - mean_alpha) < 1e-12 and
+                        abs(actual["black_background"]["mean_luma"] - black) < 1e-12 and
+                        abs(actual["white_background"]["mean_luma"] - (black+1-mean_alpha)) < 1e-12,
+                        "Full-resolution alpha-aware quality oracle mismatch")
+            comparison = json.loads(run(cli, "image-sequence-compare-appcontainer", *common, source, source))
+            require(comparison["complete"] and comparison["comparable"] and
+                    comparison["exact_decoded_frames"] and comparison["same_repeat_model"] and
+                    abs(comparison["visual_similarity"]-1) < 1e-12 and
+                    abs(comparison["coverage"]-1) < 1e-12,
+                    "Sequence self-comparison mismatch")
             report["cases"].append({"name": name, "sha256": digest(encoded), "footer": footer,
                                     "frames": records[:-1]})
             invalid = base / ("truncated-" + name)
             invalid.write_bytes(encoded[:8] if codec == "TIFF" else encoded[:-1])
             run(cli, "image-sequence-jsonl-appcontainer", *common, invalid, success=False)
+            run(cli, "image-sequence-analysis-jsonl-appcontainer", *common, invalid, success=False)
             report["rejected"].append(invalid.name)
         malformed = base / "invalid-sequence.apng"
         malformed.write_bytes(apng(wrong_sequence=True))
