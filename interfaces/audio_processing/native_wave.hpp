@@ -117,6 +117,12 @@ Format parse(std::uint64_t length,Read&& read){
 inline double sample(std::span<const std::byte> bytes,const Format& f){
     static_assert(sizeof(float)==4&&sizeof(double)==8&&
         std::numeric_limits<float>::is_iec559&&std::numeric_limits<double>::is_iec559);
+    if(!f.valid_bits||f.valid_bits>f.container_bits||
+        (f.encoding==Encoding::ieee_float&&((f.container_bits!=32&&f.container_bits!=64)||f.valid_bits!=f.container_bits))||
+        (f.encoding==Encoding::unsigned_pcm8&&(f.container_bits!=8||f.valid_bits!=8))||
+        (f.encoding==Encoding::signed_pcm&&(f.container_bits!=16&&f.container_bits!=24&&f.container_bits!=32))||
+        (f.encoding!=Encoding::ieee_float&&f.encoding!=Encoding::unsigned_pcm8&&f.encoding!=Encoding::signed_pcm))
+        throw std::runtime_error("Invalid WAVE sample representation");
     if(f.encoding==Encoding::ieee_float){
         const auto raw=le(bytes,0,f.container_bits/8);
         const double v=f.container_bits==32?
