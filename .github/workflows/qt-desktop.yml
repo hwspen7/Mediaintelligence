@@ -3,11 +3,13 @@ on:
   push:
     paths:
       - applications/desktop/**
+      - CMakeLists.txt
       - tests/desktop_ui/**
       - .github/workflows/qt-desktop.yml
   pull_request:
     paths:
       - applications/desktop/**
+      - CMakeLists.txt
       - tests/desktop_ui/**
       - .github/workflows/qt-desktop.yml
 permissions:
@@ -25,7 +27,7 @@ jobs:
         run: |
           python -m pip install --disable-pip-version-check aqtinstall==3.3.0
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -m aqt install-qt windows desktop 6.8.3 win64_msvc2022_64 -O "$env:RUNNER_TEMP\Qt"
+          python -m aqt install-qt windows desktop 6.8.3 win64_msvc2022_64 -O "$env:RUNNER_TEMP\Qt" -m qtmultimedia
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Build Qt desktop
         shell: pwsh
@@ -43,8 +45,10 @@ jobs:
           $env:QT_PLUGIN_PATH = Join-Path $qtRoot 'plugins'
           $env:QT_QPA_PLATFORM = 'offscreen'
           $env:MEDIA_DESKTOP_SNAPSHOT = Join-Path (Get-Location).Path 'build\desktop-ui\workspace.png'
+          $env:MEDIA_DESKTOP_TEST_REPORT = Join-Path (Get-Location).Path 'build\desktop-ui\self-test.txt'
           $binary = (Resolve-Path 'build/desktop-ui/Release/media_desktop_ui.exe').Path
           $process = Start-Process -FilePath $binary -ArgumentList '--self-test' -WorkingDirectory (Get-Location).Path -Wait -PassThru
+          if (Test-Path $env:MEDIA_DESKTOP_TEST_REPORT) { Get-Content $env:MEDIA_DESKTOP_TEST_REPORT }
           if ($process.ExitCode -ne 0) { exit $process.ExitCode }
       - name: Retain Qt workspace preview
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

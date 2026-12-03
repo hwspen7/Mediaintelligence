@@ -1,0 +1,120 @@
+#pragma once
+#include <QtWidgets>
+#include <QtSql>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QJsonArray>
+#include <QElapsedTimer>
+#include <QTemporaryDir>
+#include <QProcess>
+#include <QRegularExpression>
+#include <QDir>
+#include <QFileInfo>
+#include <QCryptographicHash>
+#include <QImage>
+#include <QImageReader>
+#include <QPixmap>
+#include <QPropertyAnimation>
+#include <QVariantAnimation>
+#include <QLocale>
+#include <QUuid>
+#include <QTimer>
+#include <QCloseEvent>
+#include <functional>
+#include <algorithm>
+#include <utility>
+#include "../components/icons.hpp"
+#include "../components/match_chart.hpp"
+
+class Window final : public QMainWindow {
+    QWidget* panel_=new QWidget;
+    QLineEdit *python_=new QLineEdit,*repo_=new QLineEdit,*bin_=new QLineEdit,
+        *workspace_=new QLineEdit,*library_=new QLineEdit,*model_=new QLineEdit,
+        *sha_=new QLineEdit,*quarantine_=new QLineEdit,*count_=new QLineEdit("0"),
+        *tip_=new QLineEdit(QString(64,'0'));
+    QTreeWidget* groups_=new QTreeWidget;
+    QPlainTextEdit* log_=new QPlainTextEdit;
+    QProcess process_;
+    QByteArray output_;
+    QString database_,review_root_;
+    qint64 page_offset_{};
+    static constexpr int page_size_=200;
+    QPushButton *previous_=new QPushButton("Previous"),*next_=new QPushButton("Next");
+    QLabel* page_label_=new QLabel;
+    std::function<void(const QByteArray&)> completed_;
+    bool output_overflow_{};
+    QElapsedTimer task_clock_;
+    QTimer task_timer_;
+    QLabel* task_state_=new QLabel;
+    QDialog* diagnostics_=nullptr;
+    QList<QLabel*> dashboard_values_;
+    MatchChart* dashboard_chart_=nullptr;
+    QLabel* dashboard_source_=nullptr;
+    QVariantAnimation* dashboard_animation_=nullptr;
+    QListWidget* overview_queue_=new QListWidget;
+    QComboBox* overview_filter_=new QComboBox;
+    QToolButton* maximize_button_=nullptr;
+    QLabel* selected_title_=new QLabel("No review open");
+    QLabel* selected_candidate_=new QLabel;
+    QLabel* selected_keeper_=new QLabel;
+    QLabel* selected_hash_=new QLabel;
+    QPushButton* overview_compare_=new QPushButton("Compare");
+    QPushButton* overview_archive_=new QPushButton("Review archive");
+    QPushButton* overview_previous_=new QPushButton("Previous");
+    QPushButton* overview_next_=new QPushButton("Next");
+
+    QListWidget* navigation_=nullptr;
+    QStackedWidget* pages_=nullptr;
+    QPushButton* required_control(const QString& key) const;
+    QVBoxLayout* create_page(const QString& name,const QString& key,DesktopGlyph glyph);
+    static QGridLayout* create_section(QVBoxLayout* column,const QString& name);
+    static QPushButton* create_action_button(QGridLayout* grid,const QString& label,const QString& key,int row,int col);
+    static QVBoxLayout* create_surface(QVBoxLayout* parent_layout,const QString& name);
+    static void mark_primary(QPushButton* button);
+    void build_overview();
+    void build_review();
+    void build_image();
+    void build_audio();
+    void build_file_operations();
+    void build_settings();
+    void connect_navigation(QListWidget* navigation,QListWidget* folders,QLabel* folder_title);
+    void build_ribbon(QHBoxLayout* ribbon_layout,QListWidget* navigation);
+    void bind_tasks();
+    void bind_library_actions();
+    void bind_media_actions();
+    void bind_transaction_actions();
+    void update_overview_detail();
+    void refresh_overview_rows();
+    void clear_dashboard();
+    void refresh_dashboard();
+    static QString path(QLineEdit* e);
+    QString exe(const QString& name)const;
+    void append(const QString& value);
+    void field(QFormLayout* form,const QString& title,QLineEdit* edit,bool directory);
+    bool config()const;
+    void start(const QString& program,const QStringList& args,std::function<void(const QByteArray&)> done);
+    static QJsonObject json(const QByteArray& bytes);
+    void load_groups();
+    static bool audio_page(const QString& database,const QString& library,qint64 offset,
+        QList<QStringList>& rows,bool& more,QString& error);
+    static QString evidence_hash(const QString& path);
+    void show_image_maps(const QString& directory,const QString& expected);
+    void show_audio_database(const QString& database);
+    void invalidate_review();
+    static bool is_video(const QString& source);
+    QStringList worker_args(const QString& source)const;
+    void inspect_quality(bool video);
+    void preview_one(const QString& source,const QString& expected,std::function<void(QImage)> done);
+    void show_pair(const QImage& source,const QImage& keeper);
+    bool anchor()const;
+    void update_anchor(const QByteArray& bytes);
+public:
+    Window();
+    bool self_test();
+protected:
+    void changeEvent(QEvent* event) override;
+#ifdef Q_OS_WIN
+    bool nativeEvent(const QByteArray& event_type,void* message,qintptr* result) override;
+#endif
+    void closeEvent(QCloseEvent* event) override;
+};
