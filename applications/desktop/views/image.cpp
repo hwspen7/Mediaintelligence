@@ -5,6 +5,7 @@ void Window::build_image(){
         auto* image_actions=create_section(image,"Image evidence");
         auto* maps=create_action_button(image_actions,"Image heatmaps","imageHeatmaps",0,0);
         mark_primary(maps);
+        create_action_button(image_actions,"Native pixel precision","imagePrecision",0,1);
         auto* image_note=new QLabel("Analysis is read-only. Forensic scores and heatmaps do not establish authenticity.");
         image_note->setWordWrap(true);
         image->addWidget(image_note);

@@ -80,7 +80,7 @@ int run(const std::vector<fs::path>& args) {
 #ifdef _WIN32
     // Explicit single-source read-only commands only. Never stage mutations,
     // persistent scans, reference comparisons or recovery.
-    if((((args.size()==6||args.size()==7)&&(args[0]=="image-precision-appcontainer"||args[0]=="image-color-appcontainer"))||(args.size()==6&&(args[0]=="image-preview-appcontainer"||args[0]=="video-preview-appcontainer"||
+    if((((args.size()==6||args.size()==7)&&(args[0]=="image-precision-appcontainer"||args[0]=="image-color-appcontainer"))||(args.size()==9&&args[0]=="video-contact-page-appcontainer")||(args.size()==6&&(args[0]=="image-preview-appcontainer"||args[0]=="video-preview-appcontainer"||
         args[0]=="image-rgb-appcontainer"||args[0]=="image-quality-appcontainer"||
         args[0]=="video-quality-appcontainer"||args[0]=="video-quality-dense-appcontainer"||
         args[0]=="video-quality-with-audio-appcontainer"||args[0]=="audio-quality-appcontainer"||
@@ -219,6 +219,36 @@ int run(const std::vector<fs::path>& args) {
         constexpr char hex[]="0123456789abcdef";
         for(const auto b:rgb){const auto v=std::to_integer<unsigned>(b);std::cout<<hex[v>>4]<<hex[v&15];}
         std::cout<<"\"}\n";return 0;
+    }
+    if(args.size()==9&&args[0]=="video-contact-page-appcontainer"){
+        const auto period=unsigned_value(args[6]),first=unsigned_value(args[7]),count=unsigned_value(args[8]);
+        if(period!=1000||count<1||count>12||first>65536-count)
+            throw std::invalid_argument("Invalid video contact page request");
+        const auto layout=media::open_workspace_layout(args[1]);
+        const media::ArtifactExpectation expected{unsigned_value(args[3]),args[4].string()};
+        const auto before=media::fingerprint(args[5]);
+        const auto page=media::observe_video_page(args[2],expected,layout.temporary,args[5],
+            static_cast<unsigned>(period),static_cast<unsigned>(first),static_cast<unsigned>(count),
+            {256*1024*1024,120000,media::WorkerIsolation::app_container});
+        if(page.identity!=before.identity||page.samples.empty()||page.samples.size()>count||
+            media::FileReader(args[5]).identity()!=before.identity)
+            throw std::runtime_error("Video contact page identity or coverage invalid");
+        constexpr char hex[]="0123456789abcdef";
+        std::cout<<"{\"review_only\":true,\"period_ms\":1000,\"first\":"<<first
+            <<",\"more\":"<<(page.more?"true":"false")<<",\"width\":"<<media::detail_side
+            <<",\"height\":"<<media::detail_side<<",\"source_sha256\":";
+        json_string(before.sha256);std::cout<<",\"frames\":[";
+        for(std::size_t i=0;i<page.samples.size();++i){
+            if(i)std::cout<<',';
+            std::cout<<"{\"sample\":"<<(first+i)<<",\"time_ms\":"<<page.samples[i].actual_milliseconds
+                <<",\"rgb_hex\":\"";
+            for(const auto b:page.samples[i].rgb_detail){
+                const auto value=std::to_integer<unsigned>(b);
+                std::cout<<hex[value>>4]<<hex[value&15];
+            }
+            std::cout<<"\"}";
+        }
+        std::cout<<"]}\n";return 0;
     }
     if(args.size()==7&&args[0]=="image-reference-quality-appcontainer"){
         const auto layout=media::open_workspace_layout(args[1]);

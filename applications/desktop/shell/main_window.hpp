@@ -111,6 +111,8 @@ class Window final : public QMainWindow {
     static bool is_video(const QString& source);
     QStringList worker_args(const QString& source)const;
     void inspect_quality(bool video);
+    void inspect_image_precision();
+    void inspect_video_contact(const QString& selected=QString(),int first=0);
     void analyze_library_file(const QString& source,const QString& kind);
     void inspect_image_maps(const QString& selected=QString());
     void preview_one(const QString& source,const QString& expected,std::function<void(QImage)> done);

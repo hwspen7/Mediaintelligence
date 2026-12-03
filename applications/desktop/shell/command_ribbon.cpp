@@ -57,9 +57,11 @@ void Window::build_ribbon(QHBoxLayout* ribbon_layout){
         auto* image_menu=popup(command("Image","commandImage",DesktopGlyph::Image,"Image analysis and evidence"));
         entry(image_menu,"Image workspace",2,QString());
         entry(image_menu,"Evidence heatmaps...",2,"imageHeatmaps");
+        entry(image_menu,"Native pixel precision...",2,"imagePrecision");
         connect(image_menu->addAction("Image quality..."),&QAction::triggered,this,[this]{inspect_quality(false);});
         auto* video_menu=popup(command("Video","commandVideo",DesktopGlyph::Video,"Native video analysis"));
         connect(video_menu->addAction("Video quality..."),&QAction::triggered,this,[this]{inspect_quality(true);});
+        connect(video_menu->addAction("Video contact sheet..."),&QAction::triggered,this,[this]{inspect_video_contact();});
         entry(video_menu,"Compare selected video frames",1,"comparePreviews","commandVideoCompare")->setEnabled(false);
         auto* audio_menu=popup(command("Audio","commandAudio",DesktopGlyph::Audio,"Audio analysis and evidence"));
         entry(audio_menu,"Audio workspace",3,QString());

@@ -6,6 +6,7 @@
 #include "../shell/window_frame.hpp"
 #include "../components/ribbon_button.hpp"
 #include "../components/library_thumbnails.hpp"
+#include "../video_contact.hpp"
 #include <QEnterEvent>
 #include <QEventLoop>
 #include <QKeyEvent>
@@ -29,6 +30,20 @@ bool Window::self_test(){
         }
         return false;
     };
+        {
+            const QString digest(64,'a');
+            const QJsonObject frame{{"sample",0},{"time_ms",120},{"rgb_hex",QString(32*32*3*2,'a')}};
+            const QJsonObject evidence{{"review_only",true},{"period_ms",1000},{"first",0},
+                {"more",false},{"width",32},{"height",32},{"source_sha256",digest},
+                {"frames",QJsonArray{frame}}};
+            const auto bytes=QJsonDocument(evidence).toJson(QJsonDocument::Compact);
+            video_contact::Page page;
+            if(!video_contact::parse(bytes,digest,0,page)||page.frames.size()!=1||page.frames[0].image.size()!=QSize(32,32)||
+                video_contact::parse(bytes,QString(64,'b'),0,page)||video_contact::parse(bytes,digest,12,page))
+                return fail(__LINE__,"contact page identity and geometry");
+            auto invalid=evidence;invalid["frames"]=QJsonArray{QJsonObject{{"sample",0},{"time_ms",120},{"rgb_hex",QString(4,'a')}}};
+            if(video_contact::parse(QJsonDocument(invalid).toJson(),digest,0,page))return fail(__LINE__,"contact page truncated pixels");
+        }
         if(!desktop_frame::rounded_state(Qt::WindowNoState)||
             desktop_frame::rounded_state(Qt::WindowMaximized)||
             desktop_frame::rounded_state(Qt::WindowFullScreen))return fail(__LINE__,"window corner state policy");
@@ -48,7 +63,7 @@ bool Window::self_test(){
         const QList<QStringList> action_names{
             {"chooseLibrary","openSettings","startDashboardReview","openDashboardReview","overviewArchive"},
             {"scanLibrary","openReview","comparePreviews","selectedQuality","keeperRecommendations","archiveSelected","archiveExactGroup"},
-            {"imageHeatmaps"},
+            {"imageHeatmaps","imagePrecision"},
             {"scanAudioLibrary","openAudioEvidence","audioQuality"},
             {"batchRename","undoRename","undoArchive","recoveryStatus","crossVolumePlan","crossVolumeOperation"},
             {"initializeWorkspace","initializeQuarantine","openDiagnostics"},

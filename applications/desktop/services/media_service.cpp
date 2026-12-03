@@ -1,5 +1,6 @@
 #include "../shell/main_window.hpp"
 #include "library_preview_runtime.hpp"
+#include "../video_contact.hpp"
 
 #ifdef MEDIA_AUDIO_PLAYBACK
 #include "../audio_preview.hpp"
@@ -146,6 +147,107 @@ void Window::inspect_quality(bool video){
         });
     }
 
+void Window::inspect_image_precision(){
+    if(process_.state()!=QProcess::NotRunning)return;
+    const auto source=QFileDialog::getOpenFileName(this,"Native pixel precision",path(library_),
+        "Images (*.png *.jpg *.jpeg *.bmp *.tif *.tiff *.dng *.exr *.webp *.avif *.heic *.jxl)");
+    if(source.isEmpty())return;
+    auto args=worker_args(source);
+    if(args.size()!=6||args[0]!="image"){
+        QMessageBox::warning(this,"Native pixel precision","The isolated image decoder is unavailable.");return;
+    }
+    const QFileInfo original(source);
+    const auto size=original.size(),modified=original.lastModified().toMSecsSinceEpoch(),sha=evidence_hash(source);
+    if(sha.isEmpty())return;
+    args[0]="image-precision-appcontainer";
+    start(exe("media_cli"),args,[this,source,size,modified,sha](const QByteArray& bytes){
+        const QFileInfo current(source);
+        if(!current.isFile()||current.size()!=size||current.lastModified().toMSecsSinceEpoch()!=modified||evidence_hash(source)!=sha){
+            QMessageBox::warning(this,"Native pixel precision","The source changed during analysis.");return;
+        }
+        const auto report=json(bytes);
+        if(!report.value("review_only").toBool()||report.value("pixel_domain").toString().isEmpty()||
+            report.value("sample_statistics").toArray().isEmpty()){
+            QMessageBox::warning(this,"Native pixel precision","Invalid pixel evidence.");return;
+        }
+        QDialog dialog(this);dialog.setWindowTitle("Native pixel precision");dialog.resize(740,560);
+        auto* layout=new QVBoxLayout(&dialog);
+        auto* scope=new QLabel("Native sample statistics and color domain. Spatial heatmaps remain RGB8 previews.");
+        scope->setWordWrap(true);layout->addWidget(scope);
+        auto* detail=new QPlainTextEdit;detail->setReadOnly(true);
+        detail->setPlainText(QString::fromUtf8(QJsonDocument(report).toJson(QJsonDocument::Indented)));
+        layout->addWidget(detail);dialog.exec();
+    });
+}
+
+void Window::inspect_video_contact(const QString& selected,int first){
+    if(process_.state()!=QProcess::NotRunning||first<0||first>65524)return;
+    const auto source=selected.isEmpty()?QFileDialog::getOpenFileName(this,"Video contact sheet",path(library_),
+        "Video (*.mp4 *.mkv *.mov *.m4v *.webm *.avi *.wmv *.mpeg *.mpg *.mts *.m2ts *.3gp)"):selected;
+    if(source.isEmpty()||!is_video(source))return;
+    const QFileInfo original(source);
+    const auto size=original.size(),modified=original.lastModified().toMSecsSinceEpoch();
+    const auto sha=evidence_hash(source);
+    LibraryPreviewRuntime runtime;
+    auto args=runtime.command(source,true,bin_->text().trimmed());
+    if(sha.isEmpty()||args.size()!=7){QMessageBox::warning(this,"Video contact sheet","The source or isolated video runtime is unavailable.");return;}
+    const auto program=args.takeFirst();
+    args[0]="video-contact-page-appcontainer";
+    args<<"1000"<<QString::number(first)<<"12";
+    start(program,args,[this,source,sha,size,modified,first](const QByteArray& bytes){
+        const QFileInfo current(source);
+        if(!current.isFile()||current.size()!=size||current.lastModified().toMSecsSinceEpoch()!=modified||evidence_hash(source)!=sha){
+            QMessageBox::warning(this,"Video contact sheet","The source changed during decoding.");return;
+        }
+        video_contact::Page page;
+        if(!video_contact::parse(bytes,sha,first,page)){QMessageBox::warning(this,"Video contact sheet","Invalid isolated frame evidence.");return;}
+        QDialog dialog(this);dialog.setWindowTitle("Video contact sheet");dialog.resize(900,620);
+        auto* layout=new QVBoxLayout(&dialog);
+        auto* title=new QLabel("One-second sampled frames · read-only review");layout->addWidget(title);
+        auto* picture=new QLabel;picture->setAlignment(Qt::AlignCenter);picture->setMinimumHeight(280);layout->addWidget(picture,1);
+        auto* position=new QLabel;layout->addWidget(position);
+        auto* slider=new QSlider(Qt::Horizontal);slider->setRange(0,static_cast<int>(page.frames.size())-1);layout->addWidget(slider);
+        auto* grid=new QGridLayout;layout->addLayout(grid);
+        const auto display=[&](int index){
+            if(index<0||index>=page.frames.size())return;
+            const auto& frame=page.frames[index];
+            picture->setPixmap(QPixmap::fromImage(frame.image).scaled(320,320,Qt::KeepAspectRatio,Qt::FastTransformation));
+            position->setText(QString("Sample %1 · %2 s").arg(frame.sample+1).arg(frame.time_ms/1000.0,0,'f',2));
+        };
+        QTimer playback(&dialog);playback.setInterval(1000);
+        connect(slider,&QSlider::valueChanged,&dialog,display);
+        for(int i=0;i<page.frames.size();++i){
+            const auto& frame=page.frames[i];
+            auto* button=new QPushButton(QString::number(frame.time_ms/1000.0,'f',1)+" s");
+            button->setIcon(QPixmap::fromImage(frame.image).scaled(76,76,Qt::KeepAspectRatio,Qt::FastTransformation));
+            button->setIconSize(QSize(76,76));button->setMinimumHeight(83);
+            grid->addWidget(button,i/4,i%4);
+            connect(button,&QPushButton::clicked,&dialog,[slider,i]{slider->setValue(i);});
+        }
+        auto* controls=new QHBoxLayout;layout->addLayout(controls);
+        auto* previous=new QPushButton("Previous frame"),*play=new QPushButton("Play samples"),*next=new QPushButton("Next frame");
+        controls->addWidget(previous);controls->addWidget(play);controls->addWidget(next);
+        connect(previous,&QPushButton::clicked,&dialog,[slider]{slider->setValue(std::max(0,slider->value()-1));});
+        connect(next,&QPushButton::clicked,&dialog,[slider,&page]{slider->setValue(std::min(static_cast<int>(page.frames.size())-1,slider->value()+1));});
+        connect(play,&QPushButton::clicked,&dialog,[&]{
+            if(playback.isActive()){playback.stop();play->setText("Play samples");}
+            else{if(slider->value()==slider->maximum())slider->setValue(0);playback.start();play->setText("Pause");}
+        });
+        connect(&playback,&QTimer::timeout,&dialog,[&]{
+            if(slider->value()<slider->maximum())slider->setValue(slider->value()+1);
+            else{playback.stop();play->setText("Play samples");}
+        });
+        auto* previous_page=new QPushButton("Previous 12"),*next_page=new QPushButton("Next 12");
+        previous_page->setEnabled(first>0);next_page->setEnabled(page.more&&first+12<=65524);
+        controls->addWidget(previous_page);controls->addWidget(next_page);
+        int requested=first;
+        connect(previous_page,&QPushButton::clicked,&dialog,[&]{requested=first-12;dialog.accept();});
+        connect(next_page,&QPushButton::clicked,&dialog,[&]{requested=first+12;dialog.accept();});
+        display(0);dialog.exec();
+        if(requested!=first)QTimer::singleShot(0,this,[this,source,requested]{inspect_video_contact(source,requested);});
+    });
+}
+
 void Window::preview_one(const QString& source,const QString& expected,std::function<void(QImage)> done){
         auto args=worker_args(source);
         if(args.isEmpty()){append("Worker unavailable");return;}
@@ -224,6 +326,7 @@ void Window::bind_media_actions(){
         });
 #endif
         connect(required_control("imageHeatmaps"),&QPushButton::clicked,this,[this]{inspect_image_maps();});
+        connect(required_control("imagePrecision"),&QPushButton::clicked,this,[this]{inspect_image_precision();});
         connect(required_control("audioQuality"),&QPushButton::clicked,this,[this]{
             if(workspace_->text().trimmed().isEmpty())return;
             const auto source=QFileDialog::getOpenFileName(this,"Audio quality review",path(library_),"Audio (*.wav *.mp3 *.m4a);;Video (*.mp4 *.mov *.m4v)");
