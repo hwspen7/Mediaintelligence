@@ -31,7 +31,7 @@ jobs:
         shell: pwsh
         run: |
           $qtRoot = Join-Path $env:RUNNER_TEMP 'Qt\6.8.3\msvc2022_64'
-          cmake -S tests/desktop_ui -B build/desktop-ui -G 'Visual Studio 17 2022' -A x64 "-DCMAKE_PREFIX_PATH=$qtRoot"
+          cmake -S tests/desktop_ui -B build/desktop-ui "-DCMAKE_PREFIX_PATH=$qtRoot"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cmake --build build/desktop-ui --config Release --parallel 4
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
