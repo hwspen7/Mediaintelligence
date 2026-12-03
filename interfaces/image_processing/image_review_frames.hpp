@@ -70,7 +70,7 @@ inline std::optional<sequence::SequenceObservation> visit_review_frames(
             visit_image_pixels(workspace,source,worker,artifact,
                 [&](RgbView image,const std::string& sha,const std::string&){
                     entered=true;visitor(image,0,sha);
-                },stop,limits);
+                },stop,limits,false,true);
             return std::nullopt;
         }catch(const Cancelled&){throw;}
         catch(const std::bad_alloc&){throw;}

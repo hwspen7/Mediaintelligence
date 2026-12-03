@@ -12,6 +12,7 @@ using media::color::RGB;
 using media::sequence::Pixel;
 using NativeBand=std::function<void(unsigned,unsigned,unsigned,std::span<const Pixel>)>;
 using FloatBand=std::function<void(unsigned,unsigned,unsigned,std::span<const float>)>;
+using ManagedBand=std::function<void(unsigned,unsigned,unsigned,std::span<const double>,unsigned)>;
 inline constexpr std::uint64_t pixel_limit=media::rgb_analysis_pixels;
 inline std::size_t geometry(unsigned w,unsigned h){
     const auto count=static_cast<std::uint64_t>(w)*h;
@@ -32,7 +33,7 @@ inline void write_linear(std::span<std::byte> output,std::size_t index,RGB linea
         output[index*3+c]=encode_linear(std::clamp(linear[c],0.,1.)*alpha+1.-alpha);
 }
 inline void project_icc(std::span<const Pixel> rgba,std::span<const std::byte> profile,
-    std::span<std::byte> output){
+    std::span<std::byte> output,std::span<double> precise={}){
     const auto info=media::color::validate_icc(profile);
     const bool gray=media::color::signature_is(info.color_space,"GRAY");
     if(!gray&&!media::color::signature_is(info.color_space,"RGB "))
@@ -54,7 +55,10 @@ inline void project_icc(std::span<const Pixel> rgba,std::span<const std::byte> p
         for(std::size_t i=0;i<n;++i){
             RGB linear{};
             for(unsigned c=0;c<3;++c)linear[c]=media::color::srgb_linear(std::clamp(mapped[i*3+c],0.,1.));
-            write_linear(output,at+i,linear,rgba[at+i].a/65535.);
+            const auto alpha=rgba[at+i].a/65535.;
+            if(!precise.empty())for(unsigned c=0;c<3;++c)
+                precise[(at+i)*3+c]=media::color::composite_srgb(std::clamp(mapped[i*3+c],0.,1.),alpha);
+            if(!output.empty())write_linear(output,at+i,linear,alpha);
         }
         at+=n;
     }
@@ -68,11 +72,16 @@ inline void project_unmanaged(std::span<const Pixel> rgba,std::span<std::byte> o
 }
 // Explicit SDR review transform; preserve luminance ratios before the final
 // gamut clamp. This is not native HDR export or a calibrated display transform.
-inline void project_nclx(std::span<const Pixel> rgba,media::color::Nclx spec,std::span<std::byte> output){
+inline void project_nclx(std::span<const Pixel> rgba,media::color::Nclx spec,std::span<std::byte> output,std::span<double> precise={}){
     for(std::size_t i=0;i<rgba.size();++i){
         const auto& p=rgba[i];
         // libheif already performed YCbCr range/matrix conversion to RGB.
         const RGB signal{p.r/65535.,p.g/65535.,p.b/65535.};
+        if(!precise.empty()){
+            const auto review=media::color::nclx_review_rgb(signal,spec,p.a/65535.);
+            std::copy(review.begin(),review.end(),precise.begin()+static_cast<std::ptrdiff_t>(i*3));
+        }
+        if(output.empty())continue;
         auto nits=media::color::display_linear_nits(signal,spec);
         if(spec.transfer==16||spec.transfer==18)
             nits=media::color::tone_map(nits,spec.primaries,spec.transfer==16?10000.:1000.,100.,60.);
@@ -100,7 +109,7 @@ inline bool is_jxl(std::span<const std::byte> input){
     return signature==JXL_SIG_CODESTREAM||signature==JXL_SIG_CONTAINER;
 }
 template<class Prepare>
-media::DecodedDimensions heif_impl(std::span<const std::byte> input,Prepare&& prepare,bool managed,const NativeBand& native={}){
+media::DecodedDimensions heif_impl(std::span<const std::byte> input,Prepare&& prepare,bool managed,const NativeBand& native={},const ManagedBand& managed_band={}){
     using heif_sequence_detail::check;
     std::unique_ptr<heif_context,decltype(&heif_context_free)> context(heif_context_alloc(),&heif_context_free);
     if(!context||std::string_view(heif_get_version())!="1.23.7")
@@ -136,7 +145,7 @@ media::DecodedDimensions heif_impl(std::span<const std::byte> input,Prepare&& pr
     const auto count=geometry(w,h);
     if(native&&managed)throw std::invalid_argument("Native and managed HEIF output are separate domains");
     std::span<std::byte> output;
-    if(!native){output=prepare(w,h);if(output.size()!=count*3)throw std::runtime_error("HEIF output geometry");}
+    if(!native&&!managed_band){output=prepare(w,h);if(output.size()!=count*3)throw std::runtime_error("HEIF output geometry");}
     const auto r=heif_sequence_detail::plane(image.get(),heif_channel_R,w,h),
         g=heif_sequence_detail::plane(image.get(),heif_channel_G,w,h),
         b=heif_sequence_detail::plane(image.get(),heif_channel_B,w,h);
@@ -180,7 +189,12 @@ media::DecodedDimensions heif_impl(std::span<const std::byte> input,Prepare&& pr
             rgba[static_cast<std::size_t>(j)*w+x]=p;
         }
         const auto band=std::span<const Pixel>(rgba).first(n);
-        if(native)native(w,h,y,band);
+        if(managed_band){
+            std::vector<double> precise(n*3);
+            if(!icc.empty())project_icc(band,icc,{},precise);
+            else project_nclx(band,nclx,{},precise);
+            managed_band(w,h,y,precise,!icc.empty()?1u:nclx.transfer==16?3u:nclx.transfer==18?4u:2u);
+        }else if(native)native(w,h,y,band);
         else{
             const auto dst=output.subspan(static_cast<std::size_t>(y)*w*3,n*3);
             if(!managed)project_unmanaged(band,dst);
@@ -192,8 +206,8 @@ media::DecodedDimensions heif_impl(std::span<const std::byte> input,Prepare&& pr
     return {w,h,count*3};
 }
 template<class Prepare>
-media::DecodedDimensions jxl_impl(std::span<const std::byte> input,Prepare&& prepare,bool managed,const NativeBand& native={},const FloatBand& floating={}){
-    if(native&&managed)throw std::invalid_argument("Native and managed JPEG XL output are separate domains");
+media::DecodedDimensions jxl_impl(std::span<const std::byte> input,Prepare&& prepare,bool managed,const NativeBand& native={},const FloatBand& floating={},const ManagedBand& managed_band={}){
+    if(native&&managed&&!managed_band)throw std::invalid_argument("Native and managed JPEG XL output are separate domains");
     std::span<std::byte> output;
     if(JxlDecoderVersion()!=13000u)throw std::runtime_error("Unqualified JPEG XL SDK");
     std::unique_ptr<JxlDecoder,decltype(&JxlDecoderDestroy)> decoder(JxlDecoderCreate(nullptr),&JxlDecoderDestroy);
@@ -226,11 +240,11 @@ media::DecodedDimensions jxl_impl(std::span<const std::byte> input,Prepare&& pre
                 float_output=info.exponent_bits_per_sample||info.alpha_exponent_bits||
                     info.bits_per_sample>16||info.alpha_bits>16;
                 if(float_output){
-                    if(!native||!floating||managed)throw std::runtime_error("JPEG XL high-range samples require native float transport");
+                    if(!floating||(!native&&!managed_band))throw std::runtime_error("JPEG XL high-range samples require native float transport");
                     format.data_type=JXL_TYPE_FLOAT;
                 }
                 count=geometry(info.xsize,info.ysize);
-                if(!native){output=prepare(info.xsize,info.ysize);
+                if(!native&&!managed_band){output=prepare(info.xsize,info.ysize);
                     if(output.size()!=count*3)throw std::runtime_error("JPEG XL output geometry");}
                 basic=true;break;
             case JXL_DEC_COLOR_ENCODING:
@@ -268,14 +282,18 @@ media::DecodedDimensions jxl_impl(std::span<const std::byte> input,Prepare&& pre
                 complete=true;pending=false;break;
             case JXL_DEC_SUCCESS:
                 if(!complete||pending||!basic||!color)throw std::runtime_error("JPEG XL did not complete");
-                if(native){
-                    const auto rows=std::max(1u,262144u/info.xsize);
+                if(native||managed_band){
+                    const auto rows=std::max(1u,131072u/info.xsize);
                     for(unsigned y=0;y<info.ysize;){
                         const auto n=std::min(rows,info.ysize-y);
                         const auto start=static_cast<std::size_t>(y)*info.xsize;
                         const auto length=static_cast<std::size_t>(n)*info.xsize;
                         if(float_output)floating(info.xsize,info.ysize,y,std::span<const float>(rgba_float).subspan(start*4,length*4));
-                        else native(info.xsize,info.ysize,y,std::span<const Pixel>(rgba).subspan(start,length));
+                        else if(managed_band){
+                            std::vector<double> precise(length*3);
+                            project_icc(std::span<const Pixel>(rgba).subspan(start,length),profile,{},precise);
+                            managed_band(info.xsize,info.ysize,y,precise,1);
+                        }else native(info.xsize,info.ysize,y,std::span<const Pixel>(rgba).subspan(start,length));
                         y+=n;
                     }
                 }else if(managed)project_icc(rgba,profile,output);else project_unmanaged(rgba,output);

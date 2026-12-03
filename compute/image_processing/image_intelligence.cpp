@@ -49,7 +49,7 @@ ImageSignature expand(std::span<const float> values,unsigned w,unsigned h){
 }
 void visit_image_pixels(const std::filesystem::path& workspace,
     const std::filesystem::path& source,const std::filesystem::path& worker,
-    const ArtifactExpectation& artifact,const ImagePixelVisitor& visitor,std::stop_token stop,WorkerLimits limits,bool color_managed){
+    const ArtifactExpectation& artifact,const ImagePixelVisitor& visitor,std::stop_token stop,WorkerLimits limits,bool color_managed,bool analysis_color){
     if(color_managed&&limits.isolation!=WorkerIsolation::app_container)throw std::invalid_argument("Managed decode requires AppContainer");
     if(!visitor)throw std::invalid_argument("Image pixel visitor required");
     if(stop.stop_requested())throw Cancelled{};
@@ -69,6 +69,10 @@ void visit_image_pixels(const std::filesystem::path& workspace,
     const auto ext=format->extension;
     const bool managed_wic=color_managed&&(ext==u8".png"||ext==u8".jpg"||ext==u8".jpeg"||ext==u8".tif"||ext==u8".tiff");
     const bool raw_projection=route.typed_codec==15;
+    const bool auto_wic=analysis_color&&limits.isolation==WorkerIsolation::app_container&&
+        (ext==u8".png"||ext==u8".jpg"||ext==u8".jpeg");
+    const bool auto_professional=analysis_color&&professional_still&&limits.isolation==WorkerIsolation::app_container;
+    const bool managed_transport=managed_wic||auto_wic||auto_professional||(color_managed&&professional_still);
     if(!color_managed&&route.still==ImageRoute::typed&&limits.isolation!=WorkerIsolation::app_container){
         // Retain the existing low-depth PNG compatibility path, but do not
         // silently send an explicitly high-precision image through RGB8.
@@ -92,7 +96,7 @@ void visit_image_pixels(const std::filesystem::path& workspace,
         // Bound concurrent high-memory worker reservations across callers.
         static ResourceBudget worker_budget(large_still_worker_memory);
         auto worker_lease=worker_budget.acquire_now(limits.memory_bytes);
-        const auto codec=managed_wic?11u:color_managed?8u:route.typed_codec;
+        const auto codec=managed_wic?17u:auto_wic?18u:(auto_professional||color_managed)?19u:route.typed_codec;
         if(worker.empty()||artifact.sha256.empty())throw std::invalid_argument("Trusted decoder worker required");
         const auto source_evidence=fingerprint(source,stop);
         if(source_evidence.identity!=before)throw std::runtime_error("Image changed before streaming");
@@ -113,11 +117,26 @@ void visit_image_pixels(const std::filesystem::path& workspace,
                     const auto bytes=static_cast<std::size_t>(w)*h*3;
                     lease=image_buffers().acquire_now(bytes+16u*1024u*1024u);
                     streamed.dimensions={w,h,bytes};streamed.rgb.resize(bytes);
-                    if(route.still==ImageRoute::typed&&!managed_wic&&!color_managed){
+                    if(route.still==ImageRoute::typed||managed_transport){
                         domain=raw_projection?"raw_demosaiced_rgb16_review":professional_still?
                             (p.sample_format==3?"decoded_rgba_float32_review":"decoded_rgba16_review"):
                             route.typed_codec==16&&p.bits==8?"native_rgb8":
                             p.sample_format==3?"floating_linear_review_rgb8":"integer_sample_space_rgb8";
+                        if(managed_transport){
+                            switch(p.color_domain){
+                            case native_tiff::ColorDomain::icc_srgb:domain="icc_srgb_prequantization";break;
+                            case native_tiff::ColorDomain::nclx_sdr:domain="nclx_sdr_srgb_prequantization";break;
+                            case native_tiff::ColorDomain::nclx_pq:domain="nclx_pq_sdr_review_prequantization";break;
+                            case native_tiff::ColorDomain::nclx_hlg:domain="nclx_hlg_sdr_review_prequantization";break;
+                            case native_tiff::ColorDomain::exif_srgb:domain="exif_srgb_prequantization";break;
+                            case native_tiff::ColorDomain::assumed_srgb:domain="assumed_srgb_prequantization";break;
+                            case native_tiff::ColorDomain::native:
+                                if(color_managed||!auto_professional||p.sample_format!=3)
+                                    throw std::runtime_error("Expected explicit managed color transport");
+                                domain="unmanaged_jxl_float_review";break;
+                            }
+                        }else if(p.color_domain!=native_tiff::ColorDomain::native)
+                            throw std::runtime_error("Unexpected managed color domain");
                         if(p.bits>8||p.sample_format!=1){
                             precise_lease=precise_buffers().acquire_now(bytes*sizeof(double)+4u*1024u*1024u);
                             precise.resize(bytes);
@@ -127,7 +146,7 @@ void visit_image_pixels(const std::filesystem::path& workspace,
                 }
                 if(streamed.dimensions.width!=w||streamed.dimensions.height!=h)
                     throw std::runtime_error("Streamed RGB geometry changed");
-                if(route.still==ImageRoute::scanlines||managed_wic||color_managed){
+                if(route.still==ImageRoute::scanlines&&!managed_transport){
                     if(p.channels!=3||p.bits!=8||p.sample_format!=1||p.photometric!=2||p.orientation!=1||
                         p.extra_count||r.x||r.width!=p.width||r.y*p.width!=covered)
                         throw std::runtime_error("Unexpected scanline sample layout");
@@ -232,7 +251,7 @@ ImageObservation observe_image(const std::filesystem::path& workspace,
         const std::array records{FeatureRecord{pixel_digest,flatten(observation.signature)}};
         cache.store_features(key,records,64ull*1024*1024,stop);
     }
-    },stop,limits);
+    },stop,limits,false,true);
     return observation;
 }
 }

@@ -6,7 +6,7 @@ inline constexpr unsigned embedding_side=224;
 inline constexpr std::size_t embedding_input_count=3ull*embedding_side*embedding_side;
 // Exact pixel-area integration in RGB8, followed by CLIP channel normalization.
 // A distinct cache key is mandatory: this is not the Pillow reference resize.
-inline constexpr std::string_view embedding_preprocessing="rgb224-nchw-area-clip-prequantization";
+inline constexpr std::string_view embedding_preprocessing="rgb224-nchw-color-review-prequantization";
 // Area integration of bounded, prequantization review-space RGB values.
 // This is a model-domain projection, not a substitute for raw/HDR statistics.
 class NativeEmbeddingBuilder {

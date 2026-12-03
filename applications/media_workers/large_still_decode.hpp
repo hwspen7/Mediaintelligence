@@ -59,7 +59,7 @@ std::uint32_t decode(HANDLE handle,std::uint64_t length,unsigned codec,Sink&& si
     };
     media::DecodedDimensions result{};
 #ifdef MEDIA_PROFESSIONAL_CODECS
-    if(codec==14){
+    if(codec==14||codec==19){
         // The SDK produces normalized RGB(A)16, not original compressed YUV
         // or codestream coefficients. Keep alpha and label that domain.
         const auto band=[&](unsigned w,unsigned h,unsigned y,std::span<const media::sequence::Pixel> p){
@@ -68,7 +68,22 @@ std::uint32_t decode(HANDLE handle,std::uint64_t length,unsigned codec,Sink&& si
                 throw std::runtime_error("Invalid professional native band");
             sink(page,typed::Region{0,y,w,static_cast<unsigned>(p.size()/w)},std::as_bytes(p));
         };
-        if(professional_still::is_heif(in))static_cast<void>(professional_still::heif_impl(in,prepare,false,band));
+        const auto managed=[&](unsigned w,unsigned h,unsigned y,std::span<const double> p,unsigned domain){
+            const typed::Page page{0,w,h,3,64,3,2,1,true,{},0,static_cast<typed::ColorDomain>(domain)};
+            const auto stride=static_cast<std::size_t>(w)*3;
+            const auto rows=static_cast<unsigned>(typed::Limits{}.chunk_bytes/(stride*sizeof(double)));
+            if(!rows||p.empty()||p.size()%stride)throw std::runtime_error("Invalid managed still band");
+            const auto height=static_cast<unsigned>(p.size()/stride);
+            for(unsigned row=0;row<height;){
+                const auto n=std::min(rows,height-row);
+                sink(page,typed::Region{0,y+row,w,n},std::as_bytes(p.subspan(static_cast<std::size_t>(row)*stride,n*stride)));
+                row+=n;
+            }
+        };
+        if(professional_still::is_heif(in)){
+            if(codec==19)static_cast<void>(professional_still::heif_impl(in,prepare,true,{},managed));
+            else static_cast<void>(professional_still::heif_impl(in,prepare,false,band));
+        }
         else if(professional_still::is_jxl(in)){
             const auto float_band=[&](unsigned w,unsigned h,unsigned y,std::span<const float> p){
                 const typed::Page page{0,w,h,4,32,3,2,1,true,{2},1};
@@ -76,7 +91,8 @@ std::uint32_t decode(HANDLE handle,std::uint64_t length,unsigned codec,Sink&& si
                     throw std::runtime_error("Invalid JPEG XL float band");
                 sink(page,typed::Region{0,y,w,static_cast<unsigned>(p.size()/(static_cast<std::size_t>(w)*4))},std::as_bytes(p));
             };
-            static_cast<void>(professional_still::jxl_impl(in,prepare,false,band,float_band));
+            if(codec==19)static_cast<void>(professional_still::jxl_impl(in,prepare,true,{},float_band,managed));
+            else static_cast<void>(professional_still::jxl_impl(in,prepare,false,band,float_band));
         }
         else throw std::runtime_error("Not a professional still image");
         return 1;

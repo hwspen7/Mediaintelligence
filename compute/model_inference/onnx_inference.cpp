@@ -156,7 +156,7 @@ EmbeddingObservation observe_embedding(CpuEmbeddingModel& model,
         };
         observe(model,result.key,result.values,result.cache_hit);
         if(secondary)observe(*secondary,result.secondary_key,result.secondary_values,result.secondary_cache_hit);
-    },stop,limits);
+    },stop,limits,false,true);
     return result;
 }
 }

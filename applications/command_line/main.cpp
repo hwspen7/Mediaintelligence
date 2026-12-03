@@ -531,13 +531,13 @@ int run(const std::vector<fs::path>& args) {
             [&](media::RgbView image,const std::string& sha,const std::string&){
                 if(sha!=left.sha256)throw std::runtime_error("Reference content changed");
                 w=image.width;h=image.height;a=media::reference_luma64(image);
-            },{},limits);
+            },{},limits,false,true);
         media::visit_image_pixels(layout.root,args[6],args[2],expected,
             [&](media::RgbView image,const std::string& sha,const std::string&){
                 if(sha!=right.sha256||image.width!=w||image.height!=h)
                     throw std::runtime_error("Reference identity or geometry mismatch");
                 b=media::reference_luma64(image);
-            },{},limits);
+            },{},limits,false,true);
         const auto q=media::compare_luma_quality64(a,b,w,h);
         if(media::FileReader(args[5]).identity()!=left.identity||media::FileReader(args[6]).identity()!=right.identity)
             throw std::runtime_error("Reference identity changed");
@@ -766,7 +766,8 @@ int run(const std::vector<fs::path>& args) {
             }
             std::cout<<"{\"review_only\":true,\"complete\":"<<((typed||raw)&&native_pages.empty()?"false":"true")<<",\"quality_scope\":\"single_full_image\",\"width\":"<<w
                 <<",\"height\":"<<h<<",\"source_sha256\":\""<<source_sha<<"\",\"sample_domain\":";
-            json_string(domain);std::cout<<",\"quality\":";
+            json_string(domain);
+            std::cout<<",\"color_managed\":"<<((domain.starts_with("icc_")||domain.starts_with("nclx_")||domain.starts_with("exif_"))?"true":"false")<<",\"quality\":";
             print_quality(quality);std::cout<<",\"natural_statistics\":";print_nss(nss);
             std::cout<<",\"quality_pyramid\":";print_pyramid(pyramid,w,h,1.);
             std::cout<<",\"visual_projection_complete\":true,\"quality_precision\":\""<<(prequantization?"float64_prequantization_review":"rgb8_review")<<"\"";print_native();std::cout<<"}\n";return 0;
