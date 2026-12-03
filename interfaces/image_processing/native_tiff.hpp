@@ -17,6 +17,8 @@ struct Limits {
     std::uint32_t dimension{262144},pages{4096},blocks{1048576};
     std::size_t chunk_bytes{4u*1024u*1024u};
 };
+// Explicit review transport provenance. Zero means native/unmanaged codes.
+enum class ColorDomain : std::uint32_t { native=0,icc_srgb=1,nclx_sdr=2,nclx_pq=3,nclx_hlg=4,exif_srgb=5,assumed_srgb=6 };
 struct Page {
     std::uint32_t index{},width{},height{},channels{},bits{},sample_format{},photometric{},orientation{};
     bool little_endian{};
@@ -24,6 +26,7 @@ struct Page {
     // channels are retained verbatim; they are not interpreted as color.
     std::array<std::uint16_t,8> extra{};
     std::uint32_t extra_count{};
+    ColorDomain color_domain{};
 };
 struct Region {std::uint32_t x{},y{},width{},height{};};
 inline std::uint64_t multiply(std::uint64_t a,std::uint64_t b){

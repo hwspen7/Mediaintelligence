@@ -180,6 +180,25 @@ inline RGB tone_map(RGB nits,std::uint16_t primaries,double source_peak,double t
     finite(nits);
     return nits;
 }
+inline double srgb_signal(double linear){
+    unit(linear);
+    return std::clamp(linear<=.0031308?12.92*linear:1.055*std::pow(linear,1./2.4)-.055,0.,1.);
+}
+// Composite in linear light, not in gamma-coded sample space.
+inline double composite_srgb(double signal,double alpha,double background=1.){
+    unit(alpha);unit(background);
+    if(alpha==1.){unit(signal);return signal;}
+    return srgb_signal(srgb_linear(signal)*alpha+srgb_linear(background)*(1.-alpha));
+}
+inline RGB nclx_review_rgb(RGB signal,Nclx spec,double alpha=1.){
+    unit(alpha);
+    auto nits=display_linear_nits(signal,spec);
+    if(spec.transfer==16||spec.transfer==18)
+        nits=tone_map(nits,spec.primaries,spec.transfer==16?10000.:1000.,100.,60.);
+    auto linear=convert_to_bt709(nits,spec.primaries);
+    for(auto& c:linear)c=srgb_signal(std::clamp(c/100.,0.,1.)*alpha+1.-alpha);
+    return linear;
+}
 inline RGBA unpremultiply(RGBA pixel){
     for(auto v:pixel)if(!std::isfinite(v))throw std::invalid_argument("Nonfinite alpha sample");
     unit(pixel[3]);

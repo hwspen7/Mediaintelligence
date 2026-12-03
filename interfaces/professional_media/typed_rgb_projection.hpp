@@ -79,7 +79,7 @@ template<class Sink>void visit_typed_colors(const native_tiff::BlockView& block,
             if(associated)v=a>0?v/a:0.;
             color[c]=v;
         }
-        if(p.sample_format==3)color=project_linear_review(color);
+        if(p.sample_format==3&&p.color_domain==ColorDomain::native)color=project_linear_review(color);
         const auto [dx,dy]=projected_position(p,r.x+x,r.y+y);
         for(auto& v:color)v=std::clamp(v*a+1.-a,0.,1.);
         sink(dx,dy,color);

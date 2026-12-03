@@ -21,7 +21,7 @@ struct Com {
 // The host sees full-resolution RGB8 rows, not an implicit thumbnail.
 // Original high-depth samples use the separate typed sample domain.
 template<class Read,class Sink>
-std::uint32_t decode(HANDLE handle,std::uint64_t length,Read&& read,Sink&& sink,bool managed_mode=false,bool native_jxr=false,bool native_png=false){
+std::uint32_t decode(HANDLE handle,std::uint64_t length,Read&& read,Sink&& sink,bool managed_mode=false,bool native_jxr=false,bool native_png=false,bool precise_managed=false,bool allow_missing=false){
     namespace typed=media::native_tiff;
     if(length<12||length>1024ull*1024*1024)throw std::runtime_error("Streaming image source extent");
     std::array<std::byte,12> header{};read(0,header);
@@ -154,6 +154,23 @@ std::uint32_t decode(HANDLE handle,std::uint64_t length,Read&& read,Sink&& sink,
                 std::memcpy(ordered.data()+(i*f.channels+c)*bytes,original.data()+(i*f.padded+input_channel)*bytes,bytes);
             }
             sink(page,typed::Region{0,y,w,take},std::span<const std::byte>(ordered).first(static_cast<std::size_t>(take)*target_stride));
+            y+=take;
+        }
+        return 1;
+    }
+    if(precise_managed){
+        std::vector<double> rgb(static_cast<std::size_t>(w)*h*3);
+        unsigned domain=0;
+        const auto d=managed::convert(factory.Get(),frame.Get(),w,h,is_jpeg,is_tiff,{},rgb,allow_missing,&domain);
+        if(!media::valid_analysis_geometry(d.width,d.height)||d.bytes!=rgb.size()||!domain)
+            throw std::runtime_error("Precise managed WIC extent");
+        const auto stride=static_cast<std::size_t>(d.width)*3;
+        const auto rows=static_cast<unsigned>(typed::Limits{}.chunk_bytes/(stride*sizeof(double)));
+        if(!rows)throw std::runtime_error("Precise managed row budget");
+        const typed::Page page{0,d.width,d.height,3,64,3,2,1,true,{},0,static_cast<typed::ColorDomain>(domain)};
+        for(unsigned y=0;y<d.height;){
+            const auto take=std::min(rows,d.height-y);
+            sink(page,typed::Region{0,y,d.width,take},std::as_bytes(std::span<const double>(rgb).subspan(static_cast<std::size_t>(y)*stride,take*stride)));
             y+=take;
         }
         return 1;

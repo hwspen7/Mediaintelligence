@@ -40,6 +40,13 @@ int main(){
             require(mapped>=previous&&mapped<=100.+1e-9,"Monotonic HDR shoulder");
             previous=mapped;
         }
+        near(composite_srgb(0.,.5),.7353569830524495,1e-12,"Linear-light alpha over white");
+        near(composite_srgb(0.,.5,0.),0.,1e-15,"Linear-light alpha over black");
+        near(composite_srgb(.123456789,1.),.123456789,0.,"Opaque samples unchanged");
+        const auto pq_review=nclx_review_rgb({.508078421517399,.508078421517399,.508078421517399},{9,16,9,true});
+        require(pq_review[0]>.7&&pq_review[0]<1.&&std::abs(pq_review[0]-pq_review[1])<1e-12,"PQ review conversion");
+        const auto hlg_review=nclx_review_rgb({.5,.5,.5},{9,18,9,true});
+        require(hlg_review[0]>0.&&hlg_review[0]<1.,"HLG review conversion");
         const auto alpha=unpremultiply({.1,.2,.3,.5});
         near(alpha[0],.2,1e-14,"Unassociated alpha");
         require(unpremultiply({.1,.2,.3,0.})==RGBA{},"Zero alpha policy");

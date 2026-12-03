@@ -5,8 +5,8 @@
 #include <functional>
 
 namespace media::native_tiff {
-inline constexpr std::uint32_t request_kind=8,response_kind=9,version=9;
-inline constexpr std::size_t request_bytes=24,block_header=80,footer_bytes=16;
+inline constexpr std::uint32_t request_kind=8,response_kind=9,version=10;
+inline constexpr std::size_t request_bytes=24,block_header=84,footer_bytes=16;
 inline constexpr std::size_t max_chunk_bytes=4u*1024u*1024u;
 inline constexpr std::uint32_t max_chunks=1048576;
 struct BlockView {Page page;Region region;std::span<const std::byte> samples;};
@@ -15,9 +15,11 @@ inline BlockView read_block(std::span<const std::byte> raw){
         throw std::runtime_error("Unknown typed TIFF block protocol");
     Page p{wire_read(raw,8),wire_read(raw,12),wire_read(raw,16),wire_read(raw,20),
         wire_read(raw,24),wire_read(raw,28),wire_read(raw,32),wire_read(raw,36),
-        wire_read(raw,40)==1,{},wire_read(raw,44)};
+        wire_read(raw,40)==1,{},wire_read(raw,44),static_cast<ColorDomain>(wire_read(raw,80))};
     const Region r{wire_read(raw,64),wire_read(raw,68),wire_read(raw,72),wire_read(raw,76)};
-    if(wire_read(raw,40)>1||p.index>=Limits{}.pages||!p.width||!p.height||
+    if(static_cast<unsigned>(p.color_domain)>6||
+        (p.color_domain!=ColorDomain::native&&(p.channels!=3||p.bits!=64||p.sample_format!=3||p.photometric!=2||p.extra_count||p.orientation!=1))||
+        wire_read(raw,40)>1||p.index>=Limits{}.pages||!p.width||!p.height||
         p.width>Limits{}.dimension||p.height>Limits{}.dimension||!p.channels||p.channels>8||
         ((p.sample_format==1||p.sample_format==2)?(p.bits!=8&&p.bits!=16&&p.bits!=32):
           (p.sample_format!=3||(p.bits!=16&&p.bits!=32&&p.bits!=64)))||
@@ -41,13 +43,13 @@ inline std::size_t write_block(std::span<std::byte> target,const Page& p,const R
     std::span<const std::byte> samples){
     if(target.size()<block_header||samples.size()>target.size()-block_header)
         throw std::runtime_error("Typed TIFF output exceeds mapping");
-    const std::array<std::uint32_t,20> fields{version,1,p.index,p.width,p.height,p.channels,p.bits,
+    const std::array<std::uint32_t,21> fields{version,1,p.index,p.width,p.height,p.channels,p.bits,
         p.sample_format,p.photometric,p.orientation,p.little_endian?1u:0u,p.extra_count,
         static_cast<std::uint32_t>(p.extra[0])|(static_cast<std::uint32_t>(p.extra[1])<<16),
         static_cast<std::uint32_t>(p.extra[2])|(static_cast<std::uint32_t>(p.extra[3])<<16),
         static_cast<std::uint32_t>(p.extra[4])|(static_cast<std::uint32_t>(p.extra[5])<<16),
         static_cast<std::uint32_t>(p.extra[6])|(static_cast<std::uint32_t>(p.extra[7])<<16),
-        r.x,r.y,r.width,r.height};
+        r.x,r.y,r.width,r.height,static_cast<std::uint32_t>(p.color_domain)};
     for(std::size_t i=0;i<fields.size();++i)wire_write(target,i*4,fields[i]);
     std::copy(samples.begin(),samples.end(),target.begin()+block_header);
     const auto bytes=block_header+samples.size();
@@ -58,7 +60,7 @@ inline bool same_page(const Page& a,const Page& b){
     return a.index==b.index&&a.width==b.width&&a.height==b.height&&a.channels==b.channels&&
         a.bits==b.bits&&a.sample_format==b.sample_format&&a.photometric==b.photometric&&
         a.orientation==b.orientation&&a.little_endian==b.little_endian&&
-        a.extra_count==b.extra_count&&a.extra==b.extra;
+        a.extra_count==b.extra_count&&a.extra==b.extra&&a.color_domain==b.color_domain;
 }
 // Validates exact coverage, ordering and completion, without retaining pixels.
 class Coverage {

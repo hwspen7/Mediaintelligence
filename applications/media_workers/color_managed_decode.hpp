@@ -31,9 +31,10 @@ inline unsigned orientation(IWICBitmapFrameDecode* frame,bool jpeg,bool tiff){
     if(v.vt!=VT_UI2||v.uiVal<1||v.uiVal>8)throw std::runtime_error("Invalid EXIF orientation");
     return v.uiVal;
 }
-inline ComPtr<IWICColorContext> source_context(IWICImagingFactory* factory,IWICBitmapFrameDecode* frame){
+inline ComPtr<IWICColorContext> source_context(IWICImagingFactory* factory,IWICBitmapFrameDecode* frame,bool allow_missing=false){
     UINT count=0;
     check(frame->GetColorContexts(0,nullptr,&count),"Read embedded color context count");
+    if(!count&&allow_missing)return {};
     if(!count||count>8)throw std::runtime_error("Explicit supported source color context required");
     std::vector<ComPtr<IWICColorContext>> contexts(count);
     std::vector<IWICColorContext*> raw(count);
@@ -78,7 +79,7 @@ inline ComPtr<IWICColorContext> source_context(IWICImagingFactory* factory,IWICB
 
 #ifdef MEDIA_PROFESSIONAL_CODECS
 inline media::DecodedDimensions convert_lcms(IWICImagingFactory* factory,IWICBitmapFrameDecode* frame,
-    IWICColorContext* source,unsigned w,unsigned h,bool jpeg,bool tiff,std::span<std::byte> output){
+    IWICColorContext* source,unsigned w,unsigned h,bool jpeg,bool tiff,std::span<std::byte> output,std::span<double> precise={}){
     UINT bytes=0,got=0;
     check(source->GetProfileBytes(0,nullptr,&bytes),"Read ICC profile size");
     if(bytes<132||bytes>4u*1024u*1024u)throw std::runtime_error("ICC profile size exceeds policy");
@@ -140,7 +141,9 @@ inline media::DecodedDimensions convert_lcms(IWICImagingFactory* factory,IWICBit
                 static_cast<double>(row[static_cast<std::size_t>(x)*4+3])/65535.:1.;
             for(unsigned c=0;c<3;++c){
                 const auto v=std::clamp(mapped[static_cast<std::size_t>(x)*3+c],0.,1.);
-                output[at+c]=encode(media::color::srgb_linear(v)*alpha+1.-alpha);
+                const auto composite=media::color::composite_srgb(v,alpha);
+                if(!precise.empty())precise[at+c]=composite;
+                if(!output.empty())output[at+c]=encode(media::color::srgb_linear(v)*alpha+1.-alpha);
             }
         }
     }
@@ -148,25 +151,37 @@ inline media::DecodedDimensions convert_lcms(IWICImagingFactory* factory,IWICBit
 }
 #endif
 inline media::DecodedDimensions convert(IWICImagingFactory* factory,IWICBitmapFrameDecode* frame,
-    unsigned w,unsigned h,bool jpeg,bool tiff,std::span<std::byte> output){
+    unsigned w,unsigned h,bool jpeg,bool tiff,std::span<std::byte> output,std::span<double> precise={},bool allow_missing=false,unsigned* domain=nullptr){
     const auto pixels=static_cast<std::uint64_t>(w)*h;
-    if(!media::valid_analysis_geometry(w,h)||pixels*3>output.size())
+    if(!media::valid_analysis_geometry(w,h)||(!output.empty()&&pixels*3>output.size())||
+        (!precise.empty()&&pixels*3!=precise.size())||(output.empty()&&precise.empty()))
         throw std::runtime_error("Color-managed raster budget exceeded");
-    auto source=source_context(factory,frame);
+    auto source=source_context(factory,frame,allow_missing);
+    WICColorContextType kind{};
+    if(source)check(source->GetType(&kind),"Read source color type");
+    if(domain)*domain=!source?6u:kind==WICColorContextProfile?1u:5u;
 #ifdef MEDIA_PROFESSIONAL_CODECS
-    WICColorContextType type{};
-    check(source->GetType(&type),"Read ICC source type");
-    if(type==WICColorContextProfile)return convert_lcms(factory,frame,source.Get(),w,h,jpeg,tiff,output);
+    if(source&&kind==WICColorContextProfile)return convert_lcms(factory,frame,source.Get(),w,h,jpeg,tiff,output,precise);
 #endif
     ComPtr<IWICColorContext> destination;
     check(factory->CreateColorContext(destination.GetAddressOf()),"Create sRGB destination");
     // The EXIF value 1 denotes sRGB. Do not silently use the user's
     // installed monitor profile or infer an unknown source profile.
     check(destination->InitializeFromExifColorSpace(1),"Initialize sRGB destination");
-    ComPtr<IWICColorTransform> transform;
-    check(factory->CreateColorTransformer(transform.GetAddressOf()),"Create ICC transform");
-    check(transform->Initialize(frame,source.Get(),destination.Get(),GUID_WICPixelFormat64bppRGBA),
-        "Initialize embedded color transform");
+    ComPtr<IWICBitmapSource> converted;
+    if(source){
+        ComPtr<IWICColorTransform> transform;
+        check(factory->CreateColorTransformer(transform.GetAddressOf()),"Create ICC transform");
+        check(transform->Initialize(frame,source.Get(),destination.Get(),GUID_WICPixelFormat64bppRGBA),
+            "Initialize embedded color transform");
+        check(transform.As(&converted),"Read color-transformed source");
+    }else{
+        ComPtr<IWICFormatConverter> converter;
+        check(factory->CreateFormatConverter(converter.GetAddressOf()),"Create untagged RGB converter");
+        check(converter->Initialize(frame,GUID_WICPixelFormat64bppRGBA,WICBitmapDitherTypeNone,nullptr,0.,WICBitmapPaletteTypeCustom),
+            "Convert untagged source under explicit sRGB assumption");
+        check(converter.As(&converted),"Read assumed sRGB source");
+    }
     std::vector<std::uint16_t> rgba(static_cast<std::size_t>(w)*4);
     const auto orient=orientation(frame,jpeg,tiff);
     const auto size=media::color::oriented_geometry(w,h,orient);
@@ -176,7 +191,7 @@ inline media::DecodedDimensions convert(IWICImagingFactory* factory,IWICBitmapFr
     };
     for(unsigned y=0;y<h;++y){
         const WICRect rect{0,static_cast<INT>(y),static_cast<INT>(w),1};
-        check(transform->CopyPixels(&rect,w*8,w*8,reinterpret_cast<BYTE*>(rgba.data())),
+        check(converted->CopyPixels(&rect,w*8,w*8,reinterpret_cast<BYTE*>(rgba.data())),
             "Convert source row to sRGB16 RGBA");
         for(unsigned x=0;x<w;++x){
             const auto dest=[&]()->std::array<unsigned,2>{
@@ -193,7 +208,8 @@ inline media::DecodedDimensions convert(IWICImagingFactory* factory,IWICBitmapFr
             const double alpha=static_cast<double>(rgba[src+3])/65535.;
             for(unsigned k=0;k<3;++k){
                 const double v=static_cast<double>(rgba[src+k])/65535.;
-                output[dst+k]=encode(media::color::srgb_linear(v)*alpha+1.-alpha);
+                if(!precise.empty())precise[dst+k]=media::color::composite_srgb(v,alpha);
+                if(!output.empty())output[dst+k]=encode(media::color::srgb_linear(v)*alpha+1.-alpha);
             }
         }
     }
