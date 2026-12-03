@@ -209,7 +209,7 @@ jobs:
           if-no-files-found: error
   professional-codecs:
     runs-on: windows-latest
-    timeout-minutes: 90
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -386,6 +386,18 @@ jobs:
             --professional `
             --output "$env:RUNNER_TEMP/professional-psd-psb.json"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Qualify actual extended audio and video codec matrix
+        if: ${{ !cancelled() && steps.professional_build.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          $encoder = Get-ChildItem "$env:RUNNER_TEMP/media-professional-sdk/installed/x64-windows-static/tools/ffmpeg" -Filter ffmpeg.exe -Recurse | Select-Object -First 1
+          if (-not $encoder) { throw "Pinned fixture encoder missing" }
+          python validation/media_precision/verify_professional_av.py `
+            --encoder $encoder.FullName `
+            --cli build/professional/Release/media_cli.exe `
+            --worker build/professional/Release/media_video_worker.exe `
+            --output "$env:RUNNER_TEMP/professional-av.json"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Retain professional codec evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -395,6 +407,7 @@ jobs:
             ${{ runner.temp }}/professional-unified-image-entry.json
             ${{ runner.temp }}/professional-exr.json
             ${{ runner.temp }}/professional-psd-psb.json
+            ${{ runner.temp }}/professional-av.json
             ${{ runner.temp }}/professional-tiff.json
             ${{ runner.temp }}/professional-icc.json
             ${{ runner.temp }}/professional-stills.json

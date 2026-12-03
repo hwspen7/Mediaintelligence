@@ -675,7 +675,7 @@ int run(const std::vector<fs::path>& args) {
             const auto audio=media::observe_audio(args[2],expected,layout.temporary,args[5],limits);
             std::cout<<"{\"review_only\":true,\"audio\":";print_audio(media::analyze_audio(audio));
             const auto& cq=audio.channel_quality;
-            std::cout<<",\"channel_quality\":{\"scope\":\"decoded_pcm16_diagnostics_not_subjective_mos\",\"frames\":"<<cq.frames
+            std::cout<<",\"channel_quality\":{\"scope\":\"decoded_normalized_pcm_diagnostics_not_subjective_mos\",\"frames\":"<<cq.frames
                 <<",\"downmix_rms\":"<<cq.downmix_rms<<",\"cancellation_ratio\":"<<cq.cancellation_ratio<<",\"channels\":[";
             for(unsigned j=0;j<cq.channels;++j){
                 if(j)std::cout<<',';
