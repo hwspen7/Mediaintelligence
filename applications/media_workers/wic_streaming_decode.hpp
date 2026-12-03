@@ -1,6 +1,7 @@
 #pragma once
 #include "video_stream.hpp"
 #include "image_processing/native_tiff.hpp"
+#include "image_processing/bmp_decode.hpp"
 #include <wincodec.h>
 #include <wrl/client.h>
 #include <string_view>
@@ -64,7 +65,7 @@ std::uint32_t decode(HANDLE handle,std::uint64_t length,Read&& read,Sink&& sink)
     ComPtr<IWICBitmapFrameDecode> frame;
     check(decoder->GetFrame(0,frame.GetAddressOf()),"Read image frame");
     UINT w=0,h=0;check(frame->GetSize(&w,&h),"Read image geometry");
-    if(!w||!h||w>32768||h>32768||static_cast<std::uint64_t>(w)*h>64ull*1024*1024)
+    if(!media::valid_analysis_geometry(w,h))
         throw std::runtime_error("Streaming RGB pixel budget");
     ComPtr<IWICFormatConverter> converter;
     check(factory->CreateFormatConverter(converter.GetAddressOf()),"Create streaming RGB converter");

@@ -3,6 +3,14 @@
 #include <vector>
 namespace media {
 inline constexpr std::size_t bmp_ipc_limit=32*1024*1024;
+// Analysis limits are independent of the size of a single IPC message.
+inline constexpr std::uint32_t rgb_analysis_dimension=32768;
+inline constexpr std::uint64_t rgb_analysis_pixels=64ull*1024*1024;
+inline constexpr std::size_t rgb_analysis_bytes=static_cast<std::size_t>(rgb_analysis_pixels)*3;
+inline constexpr bool valid_analysis_geometry(unsigned w,unsigned h) noexcept{
+    return w&&h&&w<=rgb_analysis_dimension&&h<=rgb_analysis_dimension&&
+        static_cast<std::uint64_t>(w)*h<=rgb_analysis_pixels;
+}
 inline constexpr std::size_t bmp_response_header=40;
 struct DecodedDimensions{std::uint32_t width{},height{};std::size_t bytes{};};
 struct DecodedImage{

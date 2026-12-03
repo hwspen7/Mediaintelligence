@@ -458,7 +458,7 @@ int run(const std::vector<fs::path>& args) {
                 if(sha!=before.sha256||!rgb.empty())throw std::runtime_error("RGB source identity or multiple callbacks");
                 w=image.width;h=image.height;
                 const auto pixels=static_cast<std::uint64_t>(w)*h;
-                if(w<32||h<32||pixels>24000000||image.pixels.size()!=pixels*3)
+                if(!media::valid_analysis_geometry(w,h)||image.pixels.size()!=pixels*3)
                     throw std::runtime_error("RGB export geometry budget");
                 rgb.assign(image.pixels.begin(),image.pixels.end());
             },{},limits,managed);

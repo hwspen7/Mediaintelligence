@@ -29,9 +29,9 @@ struct Plane {
     }
 };
 inline Plane plane(RgbView image,std::stop_token stop){
-    if(!image.width||!image.height||image.width>8192||image.height>8192||
+    if(!valid_analysis_geometry(image.width,image.height)||
         static_cast<std::uint64_t>(image.width)*image.height*3!=image.pixels.size()||
-        image.pixels.size()>bmp_ipc_limit)throw std::invalid_argument("Invalid local image extent");
+        image.pixels.size()>rgb_analysis_bytes)throw std::invalid_argument("Invalid local image extent");
     const auto longest=std::max(image.width,image.height);
     const auto divisor=std::max(192u,longest);
     Plane p{std::max(1u,image.width*192/divisor),std::max(1u,image.height*192/divisor),{}};
@@ -103,7 +103,7 @@ inline unsigned distance(const LocalPoint& a,const LocalPoint& b){
     return sum;
 }
 inline void validate(const LocalFeatures& f){
-    if(!f.width||!f.height||f.width>8192||f.height>8192||f.points.size()>local_limit)
+    if(!valid_analysis_geometry(f.width,f.height)||f.points.size()>local_limit)
         throw std::invalid_argument("Invalid local feature extent");
     for(const auto& p:f.points)
         if(!std::isfinite(p.x)||!std::isfinite(p.y)||!std::isfinite(p.scale)||

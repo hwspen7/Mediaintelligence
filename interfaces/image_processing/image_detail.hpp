@@ -9,9 +9,9 @@ struct ImageDetail {
     std::array<float,detail_side*detail_side> luma{};
 };
 inline ImageDetail describe_detail(RgbView image,std::stop_token stop={}){
-    if(!image.width||!image.height||image.width>8192||image.height>8192||
+    if(!valid_analysis_geometry(image.width,image.height)||
        static_cast<std::uint64_t>(image.width)*image.height*3!=image.pixels.size()||
-       image.pixels.size()>bmp_ipc_limit)throw std::invalid_argument("Invalid detail image");
+       image.pixels.size()>rgb_analysis_bytes)throw std::invalid_argument("Invalid detail image");
     ImageDetail result;
     for(unsigned gy=0;gy<detail_side;++gy){
         if(stop.stop_requested())throw Cancelled{};

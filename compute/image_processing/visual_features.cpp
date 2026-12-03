@@ -9,7 +9,7 @@ constexpr auto side=visual_grid_side;
 struct Region{unsigned x,y,w,h;};
 void cancel(std::stop_token stop){if(stop.stop_requested())throw Cancelled{};}
 void validate(const VisualGrid& grid){
-    if(!grid.width||!grid.height||grid.width>8192||grid.height>8192)
+    if(!valid_analysis_geometry(grid.width,grid.height))
         throw std::invalid_argument("Invalid visual grid geometry");
     for(const auto value:grid.values)
         if(!std::isfinite(value)||value<0||value>1)throw std::invalid_argument("Invalid visual grid sample");
@@ -79,9 +79,9 @@ double fraction(std::uint64_t a,std::uint64_t b) noexcept{
 }
 }
 ImageSignature describe_image(RgbView view,std::stop_token stop){
-    if(!view.width||!view.height||view.width>8192||view.height>8192||
+    if(!valid_analysis_geometry(view.width,view.height)||
        static_cast<std::uint64_t>(view.width)*view.height*3!=view.pixels.size()||
-       view.pixels.size()>bmp_ipc_limit)throw std::invalid_argument("Invalid RGB extent");
+       view.pixels.size()>rgb_analysis_bytes)throw std::invalid_argument("Invalid RGB extent");
     const auto w=view.width,h=view.height,half_w=std::max(1u,w/2),half_h=std::max(1u,h/2);
     const std::array<Region,6> regions{{{0,0,w,h},{(w-half_w)/2,(h-half_h)/2,half_w,half_h},
         {0,0,half_w,half_h},{w-half_w,0,half_w,half_h},

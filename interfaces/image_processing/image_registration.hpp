@@ -76,7 +76,7 @@ inline ImageRegistration register_image(const ImageDetail& a,const ImageDetail& 
     unsigned aw,unsigned ah,unsigned bw,unsigned bh,bool crops=true,std::stop_token stop={}){
     using namespace registration_detail;
     perceptual_detail::validate(a);perceptual_detail::validate(b);
-    if(!aw||!ah||!bw||!bh||aw>8192||ah>8192||bw>8192||bh>8192)
+    if(!valid_analysis_geometry(aw,ah)||!valid_analysis_geometry(bw,bh))
         throw std::invalid_argument("Invalid registration geometry");
     ImageRegistration best;
     const auto consider=[&](const ImageRegistration& e){

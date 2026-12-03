@@ -15,7 +15,7 @@ struct PerceptualDiagnostics {
 // proof of codec damage. Flat/low-information images are not ranked.
 template<class Pixel>
 PerceptualDiagnostics perceptual_diagnostics(unsigned w,unsigned h,Pixel at,std::stop_token stop={}){
-    if(!w||!h||w>8192||h>8192)throw std::invalid_argument("Invalid perceptual extent");
+    if(!valid_analysis_geometry(w,h))throw std::invalid_argument("Invalid perceptual extent");
     PerceptualDiagnostics out;
     std::array<double,2> variation{},removed{};
     std::array<std::uint64_t,2> gradient_count{};

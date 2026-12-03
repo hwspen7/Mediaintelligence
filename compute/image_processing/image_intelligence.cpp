@@ -79,7 +79,7 @@ void visit_image_pixels(const std::filesystem::path& workspace,
                         (p.bits==8||p.bits==16)&&p.sample_format==1:
                     p.channels==3&&p.bits==8&&p.sample_format==1&&p.photometric==2;
                 if(p.index||!valid_samples||p.orientation!=1||p.extra_count||r.x||r.y!=rows||r.width!=p.width||
-                    bytes>192ull*1024*1024)
+                    !valid_analysis_geometry(p.width,p.height)||bytes>rgb_analysis_bytes)
                     throw std::runtime_error("Invalid streamed RGB geometry");
                 if(!rows){
                     lease=image_buffers().acquire_now(static_cast<std::size_t>(bytes)+16u*1024u*1024u);

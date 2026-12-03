@@ -3,9 +3,9 @@
 #include <stdexcept>
 namespace media {
 std::vector<float> preprocess_embedding(RgbView image,std::stop_token stop){
-    if(!image.width||!image.height||image.width>8192||image.height>8192||
+    if(!valid_analysis_geometry(image.width,image.height)||
        static_cast<std::uint64_t>(image.width)*image.height*3!=image.pixels.size()||
-       image.pixels.size()>bmp_ipc_limit)throw std::invalid_argument("Invalid embedding RGB extent");
+       image.pixels.size()>rgb_analysis_bytes)throw std::invalid_argument("Invalid embedding RGB extent");
     if(stop.stop_requested())throw Cancelled{};
     constexpr unsigned side=embedding_side;
     constexpr std::array<double,3> mean{0.48145466,0.4578275,0.40821073};

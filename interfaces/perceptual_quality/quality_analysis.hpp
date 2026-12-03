@@ -10,7 +10,7 @@ struct PixelQuality {
 };
 namespace quality_detail {
 template<class Sample> PixelQuality analyze(unsigned w,unsigned h,Sample at,std::stop_token stop){
-    if(!w||!h||w>8192||h>8192)throw std::invalid_argument("Invalid quality extent");
+    if(!valid_analysis_geometry(w,h))throw std::invalid_argument("Invalid quality extent");
     PixelQuality q;
     q.pixels=static_cast<std::uint64_t>(w)*h;
     double sum{},sq{},clip{},lap{},edge{},noise{},block{},interior{};
@@ -51,7 +51,7 @@ template<class Sample> PixelQuality analyze(unsigned w,unsigned h,Sample at,std:
 }
 }
 inline PixelQuality analyze_pixels(RgbView image,std::stop_token stop={}){
-    if(static_cast<std::uint64_t>(image.width)*image.height*3!=image.pixels.size()||image.pixels.size()>bmp_ipc_limit)
+    if(static_cast<std::uint64_t>(image.width)*image.height*3!=image.pixels.size()||image.pixels.size()>rgb_analysis_bytes)
         throw std::invalid_argument("Invalid RGB quality extent");
     return quality_detail::analyze(image.width,image.height,[&](unsigned x,unsigned y){
         const auto i=(static_cast<std::size_t>(y)*image.width+x)*3;
@@ -67,7 +67,7 @@ struct ScaleDiagnostics {
 };
 using QualityPyramid=std::array<ScaleDiagnostics,2>;
 template<class Sample> inline QualityPyramid analyze_quality_pyramid(unsigned w,unsigned h,Sample at,std::stop_token stop={}){
-    if(!w||!h||w>8192||h>8192)throw std::invalid_argument("Invalid quality pyramid extent");
+    if(!valid_analysis_geometry(w,h))throw std::invalid_argument("Invalid quality pyramid extent");
     QualityPyramid result{};
     for(unsigned k=0;k<2;++k){
         const auto factor=2u<<k,nw=(w+factor-1)/factor,nh=(h+factor-1)/factor;
@@ -94,7 +94,7 @@ template<class Sample> inline QualityPyramid analyze_quality_pyramid(unsigned w,
     return result;
 }
 inline QualityPyramid analyze_image_pyramid(RgbView image,std::stop_token stop={}){
-    if(static_cast<std::uint64_t>(image.width)*image.height*3!=image.pixels.size()||image.pixels.size()>bmp_ipc_limit)
+    if(static_cast<std::uint64_t>(image.width)*image.height*3!=image.pixels.size()||image.pixels.size()>rgb_analysis_bytes)
         throw std::invalid_argument("Invalid RGB pyramid extent");
     return analyze_quality_pyramid(image.width,image.height,[&](unsigned x,unsigned y){
         const auto i=(static_cast<std::size_t>(y)*image.width+x)*3;
