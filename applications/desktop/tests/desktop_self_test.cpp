@@ -87,7 +87,9 @@ bool Window::self_test(){
             if(library_view_->mode()!=static_cast<LibraryView::Mode>(folders->item(row)->data(Qt::UserRole+1).toInt()))return fail(__LINE__,"library mode dispatch");
         }
         if(!LibraryView::patterns(LibraryView::Mode::Images).contains("*.png")||LibraryView::patterns(LibraryView::Mode::Images).contains("*.mp4")||
-            !LibraryView::patterns(LibraryView::Mode::Videos).contains("*.mp4")||!LibraryView::patterns(LibraryView::Mode::Audio).contains("*.wav"))return fail(__LINE__,"library type filters");
+            !LibraryView::patterns(LibraryView::Mode::Videos).contains("*.mp4")||!LibraryView::patterns(LibraryView::Mode::Audio).contains("*.wav")||
+            !LibraryView::patterns(LibraryView::Mode::Images).contains("*.jxr")||!LibraryView::patterns(LibraryView::Mode::Images).contains("*.cr3")||
+            !LibraryView::patterns(LibraryView::Mode::Audio).contains("*.flac")||!LibraryView::patterns(LibraryView::Mode::Audio).contains("*.mka"))return fail(__LINE__,"library type filters");
         if(!findChild<QFrame*>("workspaceSurface")||!findChild<QWidget*>("workspaceBand"))return fail(__LINE__,"rounded workspace surface");
         auto* ribbon=findChild<QFrame*>("commandRibbon");
         if(!ribbon||findChild<QFrame*>("menuRow"))return fail(__LINE__, "single ribbon");

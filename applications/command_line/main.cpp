@@ -17,6 +17,8 @@
 #include "perceptual_quality/perceptual_reference.hpp"
 #include "system_security/path_policy.hpp"
 #include "storage_engine/file_reader.hpp"
+#include <algorithm>
+#include <iterator>
 #include <iomanip>
 #include <charconv>
 #include <iostream>
@@ -96,7 +98,8 @@ int run(const std::vector<fs::path>& args) {
             if(audio_inventory){
                 auto ext=file.path.extension().u8string();
                 for(auto& ch:ext)if(ch>=u8'A'&&ch<=u8'Z')ch=static_cast<char8_t>(ch-u8'A'+u8'a');
-                if(ext!=u8".wav"&&ext!=u8".mp3"&&ext!=u8".m4a")return true;
+                constexpr std::u8string_view formats[]{u8".wav",u8".flac",u8".mp3",u8".aac",u8".adts",u8".m4a",u8".m4b",u8".ogg",u8".oga",u8".opus",u8".wma",u8".aiff",u8".aif",u8".alac",u8".ac3",u8".eac3",u8".dts",u8".ape",u8".wv",u8".amr",u8".mka",u8".caf",u8".au",u8".snd",u8".mp2",u8".mpa",u8".tta",u8".tak",u8".dsf",u8".dff",u8".m4p",u8".mid",u8".midi"};
+                if(std::ranges::find(formats,ext)==std::end(formats))return true;
             }else if(file.kind==media::MediaKind::other)return true;
             const auto fp=media::fingerprint(file.path);
             if(fp.identity.size!=file.size)throw std::runtime_error("Discovery identity changed");

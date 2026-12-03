@@ -8,6 +8,7 @@
 #include <array>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 namespace {
 using Microsoft::WRL::ComPtr;
 void check(HRESULT result,const char* message){if(FAILED(result))throw std::runtime_error(std::string(message)+" (HRESULT "+std::to_string(static_cast<unsigned long>(result))+")");}
@@ -19,13 +20,50 @@ struct Com {
 media::DecodedDimensions decode_image_rgb(std::span<const std::byte> input,std::span<std::byte> output){
     if(input.empty()||input.size()>media::bmp_ipc_limit||output.empty()||output.size()>media::bmp_ipc_limit)
         throw std::invalid_argument("Image buffer exceeds policy");
-    constexpr std::array png{std::byte{0x89},std::byte{0x50},std::byte{0x4e},std::byte{0x47},
-        std::byte{0x0d},std::byte{0x0a},std::byte{0x1a},std::byte{0x0a}};
-    if(input.size()>=2&&input[0]==std::byte{0x42}&&input[1]==std::byte{0x4d})
-        return media::decode_bmp_rgb(input,output);
-    const bool is_png=input.size()>=png.size()&&std::equal(png.begin(),png.end(),input.begin());
-    const bool is_jpeg=input.size()>=3&&input[0]==std::byte{0xff}&&input[1]==std::byte{0xd8}&&input[2]==std::byte{0xff};
-    if(!is_png&&!is_jpeg)throw std::invalid_argument("Unsupported image format: expected BMP, PNG or JPEG signature");
+    const std::string_view data(reinterpret_cast<const char*>(input.data()),input.size());
+    const auto has=[&](std::size_t offset,std::string_view value){
+        return offset<=data.size()&&value.size()<=data.size()-offset&&data.substr(offset,value.size())==value;
+    };
+    const auto byte=[&](std::size_t at){return std::to_integer<unsigned>(input[at]);};
+    const CLSID* codec=nullptr;
+    const char* format="image";
+    // Explicit Microsoft codec CLSIDs; extension-based discovery and arbitrary
+    // installed third-party decoder activation remain disabled.
+    constexpr CLSID webp_codec{0x7693e886,0x51c9,0x4070,{0x84,0x19,0x9f,0x70,0x73,0x8e,0xc8,0xfa}};
+    constexpr CLSID heif_codec{0xe9a4a80a,0x44fe,0x4de4,{0x89,0x71,0x71,0x50,0xb1,0x0a,0x51,0x99}};
+    if(has(0,"BM")){
+        // Do not route a malformed strict 24-bit BMP around its validator.
+        if(input.size()>=54&&byte(14)==40&&!byte(15)&&!byte(16)&&!byte(17)&&byte(28)==24&&!byte(29)&&
+           !byte(30)&&!byte(31)&&!byte(32)&&!byte(33)&&byte(10)==54&&!byte(11)&&!byte(12)&&!byte(13))
+            return media::decode_bmp_rgb(input,output);
+        codec=&CLSID_WICBmpDecoder;format="BMP";
+    }else if(has(0,std::string_view("\x89PNG\r\n\x1a\n",8))){
+        codec=&CLSID_WICPngDecoder;format="PNG";
+    }else if(input.size()>=3&&byte(0)==255&&byte(1)==216&&byte(2)==255){
+        codec=&CLSID_WICJpegDecoder;format="JPEG";
+    }else if(has(0,"GIF87a")||has(0,"GIF89a")){
+        codec=&CLSID_WICGifDecoder;format="GIF";
+    }else if(has(0,std::string_view("II\x2a\x00",4))||has(0,std::string_view("MM\x00\x2a",4))){
+        codec=&CLSID_WICTiffDecoder;format="TIFF";
+    }else if(has(0,std::string_view("\x00\x00\x01\x00",4))){
+        codec=&CLSID_WICIcoDecoder;format="ICO";
+    }else if(has(0,std::string_view("II\xbc\x01",4))){
+        codec=&CLSID_WICWmpDecoder;format="JPEG XR";
+    }else if(has(0,"RIFF")&&has(8,"WEBP")){
+        codec=&webp_codec;format="WebP";
+    }else if(input.size()>=16&&has(4,"ftyp")){
+        const auto box=(byte(0)<<24)|(byte(1)<<16)|(byte(2)<<8)|byte(3);
+        if(box>=16&&box<=input.size()&&box<=4096){
+            constexpr std::array<std::string_view,10> brands{"heic","heix","hevc","hevx","heim","heis","mif1","msf1","avif","avis"};
+            const auto recognized=[&](std::size_t at){
+                return std::find(brands.begin(),brands.end(),data.substr(at,4))!=brands.end();
+            };
+            bool match=recognized(8);
+            for(std::size_t at=16;!match&&at+4<=box;at+=4)match=recognized(at);
+            if(match){codec=&heif_codec;format="HEIF/AVIF";}
+        }
+    }
+    if(!codec)throw std::invalid_argument("Unsupported image format: no trusted native decoder route");
     // Keep the input writable for the WIC stream API, but never expose paths.
     std::vector<std::byte> copy(input.begin(),input.end());
     Com com;
@@ -37,15 +75,12 @@ media::DecodedDimensions decode_image_rgb(std::span<const std::byte> input,std::
     check(stream->InitializeFromMemory(reinterpret_cast<BYTE*>(copy.data()),static_cast<DWORD>(copy.size())),
         "Initialize image stream");
     ComPtr<IWICBitmapDecoder> decoder;
-    // Explicit Microsoft codec classes. No extension-based auto discovery,
-    // filename input, external codec registration or URL access.
-    const auto& clsid=is_png?CLSID_WICPngDecoder:CLSID_WICJpegDecoder;
-    check(CoCreateInstance(clsid,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(decoder.GetAddressOf())),
-        "Create built-in image codec");
+    const auto created=CoCreateInstance(*codec,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(decoder.GetAddressOf()));
+    if(FAILED(created))throw std::runtime_error(std::string(format)+" decoder unavailable (HRESULT "+std::to_string(static_cast<unsigned long>(created))+")");
     check(decoder->Initialize(stream.Get(),WICDecodeMetadataCacheOnDemand),"Initialize image codec");
     UINT count{};
     check(decoder->GetFrameCount(&count),"Read frame count");
-    if(count!=1)throw std::runtime_error("Only single-frame images supported");
+    if(count!=1)throw std::runtime_error("Multi-frame image requires a frame-aware analysis engine");
     ComPtr<IWICBitmapFrameDecode> frame;
     check(decoder->GetFrame(0,frame.GetAddressOf()),"Open image frame");
     UINT w{},h{};

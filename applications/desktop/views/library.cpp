@@ -15,9 +15,9 @@
 #include <utility>
 
 QStringList LibraryView::patterns(Mode mode){
-    const QStringList images{"*.jpg","*.jpeg","*.png","*.bmp","*.gif","*.webp","*.tif","*.tiff","*.heic","*.heif","*.avif","*.raw","*.dng"};
+    const QStringList images{"*.jpg","*.jpeg","*.jpe","*.jfif","*.png","*.apng","*.bmp","*.dib","*.gif","*.webp","*.tif","*.tiff","*.heic","*.heif","*.avif","*.ico","*.jxr","*.wdp","*.hdp","*.raw","*.dng","*.cr2","*.cr3","*.nef","*.arw","*.orf","*.raf","*.rw2","*.pef","*.srw","*.jxl","*.jp2","*.j2k","*.tga","*.psd","*.exr","*.hdr","*.ppm","*.pgm","*.pbm","*.svg"};
     const QStringList videos{"*.mp4","*.mkv","*.mov","*.m4v","*.webm","*.avi","*.wmv","*.mpeg","*.mpg","*.mts","*.m2ts","*.3gp"};
-    const QStringList audio{"*.wav","*.flac","*.mp3","*.aac","*.m4a","*.ogg","*.opus","*.wma","*.aiff","*.aif","*.alac"};
+    const QStringList audio{"*.wav","*.flac","*.mp3","*.aac","*.adts","*.m4a","*.m4b","*.ogg","*.oga","*.opus","*.wma","*.aiff","*.aif","*.alac","*.ac3","*.eac3","*.dts","*.ape","*.wv","*.amr","*.mka","*.caf","*.au","*.snd","*.mp2","*.mpa","*.tta","*.tak","*.dsf","*.dff","*.m4p","*.mid","*.midi"};
     switch(mode){
     case Mode::Images:return images;
     case Mode::Videos:return videos;

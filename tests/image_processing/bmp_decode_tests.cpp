@@ -111,6 +111,17 @@ int main(){
         try{static_cast<void>(media::decode_bmp_in_worker(exe,artifact,workspace.path,unsupported,768));}
         catch(const std::runtime_error& e){image_diagnostic=std::string_view(e.what()).find("Unsupported image format")!=std::string_view::npos;}
         require(image_diagnostic,"Image worker must return authenticated decoder diagnostic");
+        const auto gif=from_hex("474946383761040004008100002878c80000000000000000002c00000000040004000008090001081c48b0208080003b");
+        const auto tiff=from_hex("49492a00080000000a0000010400010000000400000001010400010000000400000002010300030000008600000003010300010000000100000006010300010000000200000011010400010000008c0000001501030001000000030000001601040001000000040000001701040001000000300000001c0103000100000001000000000000000800080008002878c82878c82878c82878c82878c82878c82878c82878c82878c82878c82878c82878c82878c82878c82878c82878c8");
+        const auto indexed_bmp=from_hex("424d4a000000000000003a000000280000000400000004000000010008000000000010000000c40e0000c40e00000100000001000000c878280000000000000000000000000000000000");
+        for(const auto* encoded:{&gif,&tiff,&indexed_bmp}){
+            const auto decoded=media::decode_bmp_in_worker(exe,artifact,workspace.path,*encoded,48);
+            require(decoded.dimensions.width==4&&decoded.dimensions.height==4&&decoded.rgb.size()==48,"Extended image geometry");
+            const std::array<unsigned,3> expected_rgb{40,120,200};
+            for(std::size_t k=0;k<decoded.rgb.size();++k)
+                require(std::to_integer<unsigned>(decoded.rgb[k])==expected_rgb[k%3],"Extended image pixel oracle");
+            rejects([&]{static_cast<void>(media::decode_bmp_in_worker(exe,artifact,workspace.path,*encoded,47));});
+        }
         const auto abnormal=std::filesystem::path(argv[2]);
         const auto abnormal_fp=media::fingerprint(abnormal);
         const media::ArtifactExpectation abnormal_artifact{abnormal_fp.identity.size,abnormal_fp.sha256};
