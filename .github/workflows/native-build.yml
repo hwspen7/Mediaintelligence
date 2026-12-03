@@ -302,7 +302,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
   quality-math:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -319,7 +319,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends ffmpeg
           python -m venv build/quality-env
-          build/quality-env/bin/python -m pip install --only-binary=:all: numpy==2.3.5 scipy==1.15.3 onnx==1.18.0 onnxruntime==1.22.1 opencv-python-headless==4.11.0.86 Pillow==11.2.1
+          build/quality-env/bin/python -m pip install --timeout 90 --retries 6 --only-binary=:all: numpy==2.3.5 scipy==1.15.3 onnx==1.18.0 onnxruntime==1.22.1 opencv-python-headless==4.11.0.86 Pillow==11.2.1
           ffmpeg -version
           ffprobe -version
           build/quality-env/bin/python -m py_compile intelligence/perceptual_quality/quality_reference_review.py intelligence/perceptual_quality/quality_mos_calibration.py intelligence/perceptual_quality/quality_joint_recommendation.py intelligence/perceptual_quality/quality_keeper_review.py intelligence/perceptual_quality/quality_playback_trace.py validation/quality_calibration/verify_perceptual_quality_gaps.py

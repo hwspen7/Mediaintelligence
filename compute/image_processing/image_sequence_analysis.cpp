@@ -5,7 +5,8 @@
 namespace media::sequence {
 SequenceObservation observe_sequence(const std::filesystem::path& workspace,
     const std::filesystem::path& source,const std::filesystem::path& worker,
-    const ArtifactExpectation& artifact,std::stop_token stop,WorkerLimits worker_limits){
+    const ArtifactExpectation& artifact,std::stop_token stop,WorkerLimits worker_limits,
+    const std::function<void(const PageView&)>& visitor){
     if(stop.stop_requested())throw Cancelled{};
     if(worker.empty()||artifact.sha256.empty()||worker_limits.isolation!=WorkerIsolation::app_container)
         throw std::invalid_argument("Trusted AppContainer worker required for sequence analysis");
@@ -32,6 +33,7 @@ SequenceObservation observe_sequence(const std::filesystem::path& workspace,
     result.summary=visit_in_worker(worker,artifact,layout.temporary,input,[&](const PageView& page){
         if(page.index!=result.frames.size())throw std::runtime_error("Sequence frame order changed");
         result.frames.push_back(analyze_frame(page,stop));
+        if(visitor)visitor(page);
     },bmp_ipc_limit,worker_limits,stop);
     if(stop.stop_requested())throw Cancelled{};
     if(reader.identity()!=identity||!audit_unchanged(source,{identity,result.source_sha256},stop)||

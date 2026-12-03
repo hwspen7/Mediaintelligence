@@ -181,5 +181,6 @@ inline SequenceMatch compare_sequences(const SequenceObservation& a,const Sequen
 [[nodiscard]] SequenceObservation observe_sequence(const std::filesystem::path& workspace,
     const std::filesystem::path& source,const std::filesystem::path& worker,
     const ArtifactExpectation& artifact,std::stop_token stop={},
-    WorkerLimits worker_limits={256*1024*1024,120000,WorkerIsolation::app_container});
+    WorkerLimits worker_limits={256*1024*1024,120000,WorkerIsolation::app_container},
+    const std::function<void(const PageView&)>& visitor={});
 } // namespace media::sequence

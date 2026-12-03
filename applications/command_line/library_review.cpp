@@ -6,6 +6,7 @@
 #include "image_processing/image_registration.hpp"
 #include "image_processing/projective_geometry.hpp"
 #include "model_inference/onnx_inference.hpp"
+#include "model_inference/sequence_semantics.hpp"
 #include "system_security/path_policy.hpp"
 #include "system_security/private_workspace.hpp"
 #include "similarity_search/review_grouping.hpp"
@@ -429,6 +430,49 @@ void require_identity(const Item& item){
 }
 int wmain(int argc,wchar_t** argv){
     try{
+        if((argc==12||argc==13)&&std::wstring_view(argv[1])==L"--sequence-semantic"){
+            namespace seq=media::sequence;
+            const media::ArtifactExpectation expected{number(argv[9]),fs::path(argv[10]).string()};
+            media::CpuEmbeddingModel model(argv[3],{number(argv[4]),fs::path(argv[5]).string()},number(argv[6]),number(argv[7]));
+            const auto left=seq::observe_semantics(model,argv[2],argv[11],argv[8],expected);
+            std::optional<seq::SemanticObservation> right;
+            std::optional<seq::SemanticMatch> comparison;
+            if(argc==13){
+                right=seq::observe_semantics(model,argv[2],argv[12],argv[8],expected);
+                comparison=seq::compare_semantics(left,*right);
+            }
+            // Collect all evidence before emitting success or any provisional rows.
+            std::vector<std::string> digests;
+            digests.reserve(left.features.size());
+            for(const auto& vector:left.features)
+                digests.push_back(stable_digest(media::encode_feature(left.key,vector)));
+            std::cout<<std::setprecision(17);
+            for(std::size_t i=0;i<left.features.size();++i){
+                const auto& frame=left.sequence.frames[i];
+                std::cout<<"{\"schema\":1,\"kind\":\"frame\",\"index\":"<<i
+                    <<",\"width\":"<<frame.width<<",\"height\":"<<frame.height<<",\"rgba16le_sha256\":\""
+                    <<frame.rgba_sha256<<"\",\"embedding_sha256\":\""<<digests[i]<<"\",\"mean_alpha\":"<<frame.mean_alpha
+                    <<",\"duration\":";
+                if(left.sequence.summary.kind==seq::Kind::pages)std::cout<<"null";
+                else std::cout<<"{\"numerator\":"<<frame.duration.numerator<<",\"denominator\":"<<frame.duration.denominator<<"}";
+                std::cout<<",\"previous_cosine\":";
+                if(i)std::cout<<media::cosine_similarity(left.features[i-1],left.features[i]);else std::cout<<"null";
+                std::cout<<"}\n";
+            }
+            std::cout<<"{\"schema\":1,\"kind\":\"footer\",\"complete\":true,\"review_only\":true,\"mutation_authorized\":false"
+                <<",\"frames\":"<<left.features.size()<<",\"source_sha256\":\""<<left.sequence.source_sha256
+                <<"\",\"model_sha256\":\""<<left.key.model_sha256<<"\",\"embedding_dimensions\":"<<left.key.dimensions
+                <<",\"color_managed\":false,\"preprocessing\":";
+            write_json_string(left.key.preprocessing);
+            if(comparison){
+                std::cout<<",\"comparison\":{\"source_sha256\":\""<<right->sequence.source_sha256
+                    <<"\",\"frames\":"<<right->features.size()<<",\"comparable\":"<<(comparison->visual.comparable?"true":"false")
+                    <<",\"visual_similarity\":"<<comparison->visual.visual_similarity<<",\"coverage\":"<<comparison->visual.coverage
+                    <<",\"semantic_similarity\":"<<comparison->semantic_similarity<<",\"mean_aligned_cosine\":"<<comparison->mean_aligned_cosine
+                    <<",\"exact_decoded_frames\":"<<(comparison->visual.exact_decoded_frames?"true":"false")<<"}";
+            }
+            std::cout<<"}\n";return 0;
+        }
         const bool streaming=argc==15&&std::wstring_view(argv[14])==L"--stream-images";
         const bool streaming_video=argc==15&&(std::wstring_view(argv[14])==L"--stream-videos"||std::wstring_view(argv[14])==L"--stream-video-grid");
         const bool streaming_edit=argc==15&&std::wstring_view(argv[14])==L"--stream-video-edit-keys";
