@@ -59,10 +59,10 @@ inline bool is_raw_candidate(std::span<const std::byte> input){
         if(count>4096||entries_seen+count>16384)throw std::invalid_argument("TIFF/RAW metadata budget exceeded");
         entries_seen+=count;
         const auto first=offset+count_size;
-        const auto bytes=count*entry_size;
-        if(first>input.size()||bytes>input.size()-first||offset_size>input.size()-first-bytes)
+        const auto entry_bytes=count*entry_size;
+        if(first>input.size()||entry_bytes>input.size()-first||offset_size>input.size()-first-entry_bytes)
             throw std::invalid_argument("Truncated TIFF/RAW directory");
-        const auto next=first+bytes;
+        const auto next=first+entry_bytes;
         for(auto pos=first;pos<next;pos+=entry_size){
             const auto tag=read(pos,2),type=read(pos+2,2),length=read(pos+4,offset_size);
             const auto value=pos+4+offset_size;
