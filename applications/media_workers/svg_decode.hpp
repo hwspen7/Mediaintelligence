@@ -121,8 +121,9 @@ inline Document sanitize(std::span<const std::byte> input){
                     }
                     if(str.find_first_of("\"'<>&\\;:@")!=std::string::npos)
                         throw std::runtime_error("Unsafe SVG attribute value");
-                    if(str.find("url")!=std::string::npos||str.find("URL")!=std::string::npos||
-                        key==L"clip-path"){
+                    const bool paint=allowed(key,{L"fill",L"stroke",L"stop-color",L"clip-path"});
+                    const bool local_url=str.starts_with("url(#");
+                    if(local_url||key==L"clip-path"){
                         if(key==L"clip-path"&&str=="none"){}
                         else{
                             if(!allowed(key,{L"fill",L"stroke",L"clip-path"})||!str.starts_with("url(#")||
@@ -136,6 +137,20 @@ inline Document sanitize(std::span<const std::byte> input){
                             })||allowed(name,{L"defs",L"linearGradient",L"radialGradient",L"clipPath"}))
                                 throw std::runtime_error("Recursive SVG resource graph prohibited");
                         }
+                    }
+                    if(paint&&!local_url&&key!=L"clip-path"){
+                        const auto valid_simple=std::all_of(str.begin(),str.end(),[](char ch){
+                            return (ch>='a'&&ch<='z')||(ch>='A'&&ch<='Z')||
+                                (ch>='0'&&ch<='9')||ch=='#'||ch==' '||ch==','||
+                                ch=='.'||ch=='%'||ch=='('||ch==')';
+                        });
+                        const bool functional=str.starts_with("rgb(")&&str.ends_with(")")&&
+                            std::all_of(str.begin()+4,str.end()-1,[](char ch){
+                                return (ch>='0'&&ch<='9')||ch==' '||ch==','||ch=='.'||ch=='%';
+                            });
+                        if(str.empty()||!valid_simple||
+                            ((str.find('(')!=std::string::npos||str.find(')')!=std::string::npos)&&!functional))
+                            throw std::runtime_error("Unsupported SVG paint expression");
                     }
                     // Bound every numeric token, including path/transform
                     // coordinates and scientific notation.
