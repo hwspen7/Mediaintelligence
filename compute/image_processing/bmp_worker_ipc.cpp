@@ -1,5 +1,6 @@
 #include "image_processing/bmp_decode.hpp"
 #include "image_processing/image_sequence_ipc.hpp"
+#include "image_processing/native_tiff_ipc.hpp"
 #include "video_processing/video_intelligence.hpp"
 #include "video_processing/video_sampling_clock.hpp"
 #include "audio_processing/audio_intelligence.hpp"
@@ -259,7 +260,8 @@ std::vector<std::byte> exchange_worker(const std::filesystem::path& executable,
     if(on_page){
         const bool video=source_handle&&response_kind==video_response_kind;
         const bool image=!source_handle&&request_kind==sequence::request_kind&&response_kind==sequence::response_kind;
-        if(!video&&!image)throw std::invalid_argument("Invalid streaming worker request");
+        const bool typed=source_handle&&request_kind==native_tiff::request_kind&&response_kind==native_tiff::response_kind;
+        if(!video&&!image&&!typed)throw std::invalid_argument("Invalid streaming worker request");
         page_ready.value=CreateEventW(nullptr,FALSE,FALSE,nullptr);
         ack.value=CreateEventW(nullptr,FALSE,FALSE,nullptr);
         if(!page_ready.value||!ack.value||
@@ -383,7 +385,7 @@ std::vector<std::byte> exchange_worker(const std::filesystem::path& executable,
     if(!GetExitCodeProcess(process.value,&code))fail("Read decoder exit code");
     if(code!=0){
         std::string detail;
-        if((response_kind==video_response_kind||response_kind==rgb_frame_kind||response_kind==sequence::response_kind)&&code==3){
+        if((response_kind==video_response_kind||response_kind==rgb_frame_kind||response_kind==sequence::response_kind||response_kind==native_tiff::response_kind)&&code==3){
             try{
                 const std::span<const std::byte> raw(static_cast<const std::byte*>(out.value),response_size);
                 const auto error=open_frame(raw,worker_error_kind);
@@ -450,6 +452,44 @@ sequence::Summary sequence::visit_in_worker(const std::filesystem::path& executa
        (kind==Kind::animation&&(summary.width!=width||summary.height!=height)))
         throw std::runtime_error("Sequence completion does not match streamed pages");
     return summary;
+}
+std::uint32_t native_tiff::visit_in_worker(const std::filesystem::path& worker,
+    const ArtifactExpectation& expected,const std::filesystem::path& workspace,
+    const std::filesystem::path& source,const std::function<void(const BlockView&)>& sink,
+    WorkerLimits limits,std::stop_token stop){
+    if(!sink||limits.isolation!=WorkerIsolation::app_container)
+        throw std::invalid_argument("Typed TIFF requires isolated streaming");
+#ifdef _WIN32
+    if(stop.stop_requested())throw Cancelled{};
+    FileReader reader(source);
+    const auto before=reader.identity();
+    if(before.size<8||before.size>Limits{}.source_bytes)throw std::invalid_argument("Typed TIFF source size");
+    Handle held{reinterpret_cast<HANDLE>(reader.duplicate_worker_read_handle())};
+    const auto value=static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(held.value));
+    std::array<std::byte,request_bytes> request{};
+    wire_write(request,0,version);
+    wire_write(request,4,static_cast<std::uint32_t>(value));
+    wire_write(request,8,static_cast<std::uint32_t>(value>>32));
+    wire_write(request,12,static_cast<std::uint32_t>(before.size));
+    wire_write(request,16,static_cast<std::uint32_t>(before.size>>32));
+    Coverage coverage;
+    const auto result=exchange_worker(worker,expected,workspace,request,block_header+max_chunk_bytes,
+        limits,stop,request_kind,response_kind,reinterpret_cast<std::uintptr_t>(held.value),
+        [&](std::span<const std::byte> raw){
+            const auto block=read_block(raw);
+            coverage.accept(block);
+            if(stop.stop_requested())throw Cancelled{};
+            sink(block);
+        });
+    coverage.finish(result);
+    if(stop.stop_requested())throw Cancelled{};
+    if(reader.identity()!=before)throw std::runtime_error("Typed TIFF source changed");
+    return coverage.pages();
+#else
+    static_cast<void>(worker);static_cast<void>(expected);static_cast<void>(workspace);
+    static_cast<void>(source);static_cast<void>(stop);
+    throw std::runtime_error("Typed TIFF worker requires Windows");
+#endif
 }
 DecodedImage decode_bmp_in_worker(const std::filesystem::path& executable,
     const ArtifactExpectation& expected,const std::filesystem::path& workspace,
