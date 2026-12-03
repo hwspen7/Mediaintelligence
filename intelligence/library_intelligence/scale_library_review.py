@@ -130,7 +130,11 @@ def ingest(db, report, expected, root, tile_i, tile_j, block, sparse=False):
             edge(a,b,"exact",1,{"kind":"exact"})
     for p in report["pairs"]:
         evidence=dict(p,catalog_left=ids[p["left"]],catalog_right=ids[p["right"]])
-        edge(p["left"],p["right"],p["kind"],p["visual"],evidence)
+        kind=p["kind"]
+        if kind=="sequence_candidate" and p["sequence"].get("full_review_match"):
+            require(p["sequence"]["coverage"]==1 and p["sequence"]["same_repeat_model"] and p["sequence"]["exact_decoded_frames"],"Invalid full sequence evidence")
+            kind="sequence_full_review"
+        edge(p["left"],p["right"],kind,p["visual"],evidence)
 
 def sparse_candidates(db, review, common, root, log, budget,edit_postings=20000000,edit_join_work=100000000):
     db.executescript("""
@@ -138,6 +142,7 @@ def sparse_candidates(db, review, common, root, log, budget,edit_postings=200000
       CREATE TABLE node(node_id TEXT PRIMARY KEY,file_id INTEGER NOT NULL);
       CREATE TABLE hit(source TEXT NOT NULL,target TEXT NOT NULL,PRIMARY KEY(source,target));
       CREATE TABLE exr_native(file_id INTEGER PRIMARY KEY,layout_sha TEXT NOT NULL);
+      CREATE TABLE sequence_native(file_id INTEGER PRIMARY KEY,timeline_sha TEXT NOT NULL);
     """)
     def node(nid,file_id,hits):
         require(isinstance(nid,str) and len(nid)==64,"Invalid graph node")
@@ -162,6 +167,7 @@ def sparse_candidates(db, review, common, root, log, budget,edit_postings=200000
                 owner=None
                 owner_record=None
                 pending=frame_index=frame_nodes=0
+                last_source_index=-1
                 db.execute("CREATE TEMP TABLE seen_stream(file_id INTEGER PRIMARY KEY)")
                 for raw in proc.stdout:
                     require(not footer and len(raw)<=262144,"Invalid streaming response")
@@ -169,7 +175,8 @@ def sparse_candidates(db, review, common, root, log, budget,edit_postings=200000
                     if row["kind"]=="header":
                         require(not header and row["scope"]==media+"_candidates" and row["review_only"] and
                                 not row["mutation_authorized"],"Wrong graph stream")
-                        frame_schema=flag=="--stream-images" and row.get("frame_index_schema")==2
+                        frame_schema=media=="image" and row.get("frame_index_schema")==3
+                        require(media!="image" or frame_schema,"Missing all-frame index schema")
                         header=True
                     elif row["kind"]=="footer":
                         require(header and not pending and row["complete"] and row[media+"s"]==count,"Incomplete graph stream")
@@ -179,6 +186,9 @@ def sparse_candidates(db, review, common, root, log, budget,edit_postings=200000
                     elif row["kind"]=="image_frame":
                         require(header and frame_schema and pending>0 and row["owner"]==owner and
                                 row["index"]==frame_index,"Unexpected image frame record")
+                        source_index=row.get("source_index",row["index"])
+                        require(type(source_index) is int and source_index>last_source_index,"Frame source index order")
+                        last_source_index=source_index
                         node(row["id"],owner_record,row["candidates"])
                         pending-=1
                         frame_index+=1
@@ -196,6 +206,13 @@ def sparse_candidates(db, review, common, root, log, budget,edit_postings=200000
                                 pending=row["sequence_frames"]
                                 require(type(pending) is int and 0<=pending<=4096,"Invalid sequence frame count")
                                 owner,owner_record,frame_index=row["id"],record[0],0
+                                last_source_index=-1
+                                require(row["owner_type"] in ("still","sequence","exr"),"Unknown image owner type")
+                                timeline=row.get("sequence_review_sha256")
+                                if timeline is not None:
+                                    require(row["owner_type"]=="sequence" and pending>0 and isinstance(timeline,str) and len(timeline)==64 and all(c in "0123456789abcdef" for c in timeline),"Invalid timeline digest")
+                                    db.execute("INSERT OR IGNORE INTO sequence_native VALUES(?,?)",(record[0],timeline))
+                                    require(db.execute("SELECT timeline_sha FROM sequence_native WHERE file_id=?",record).fetchone()==(timeline,),"Timeline evidence changed")
                                 native=row.get("native_exr_layout_sha256")
                                 if native is not None:
                                     require(isinstance(native,str) and len(native)==64 and all(c in "0123456789abcdef" for c in native)
@@ -205,7 +222,7 @@ def sparse_candidates(db, review, common, root, log, budget,edit_postings=200000
                                             "EXR native evidence changed between streams")
                                 if pending:
                                     require(not row["candidates"],"Sequence owner must not masquerade as a still node")
-                                elif native is None:
+                                elif row.get("owner_indexed",row["owner_type"]=="still"):
                                     frame_nodes+=1
                         else:
                             for anchor in row["anchors"]:
@@ -237,6 +254,12 @@ def sparse_candidates(db, review, common, root, log, budget,edit_postings=200000
                "ON a.layout_sha=b.layout_sha AND a.file_id<b.file_id WHERE NOT EXISTS "
                "(SELECT 1 FROM candidate c WHERE c.a=a.file_id AND c.b=b.file_id) LIMIT ?",(remaining+1,))
     require(db.execute("SELECT count(*) FROM candidate").fetchone()[0]<=budget,"EXR candidate budget exceeded")
+    db.execute("CREATE INDEX sequence_native_timeline ON sequence_native(timeline_sha)")
+    remaining=budget-db.execute("SELECT count(*) FROM candidate").fetchone()[0]
+    db.execute("INSERT INTO candidate SELECT a.file_id,b.file_id FROM sequence_native a JOIN sequence_native b "
+               "ON a.timeline_sha=b.timeline_sha AND a.file_id<b.file_id WHERE NOT EXISTS "
+               "(SELECT 1 FROM candidate c WHERE c.a=a.file_id AND c.b=b.file_id) LIMIT ?",(remaining+1,))
+    require(db.execute("SELECT count(*) FROM candidate").fetchone()[0]<=budget,"Sequence timeline candidate budget exceeded")
     stream_index(db,review,common[:13],root,log,budget,edit_postings,edit_join_work)
     db.execute("CREATE INDEX file_sha ON file(sha)")
     remaining=budget-db.execute("SELECT count(*) FROM candidate").fetchone()[0]
@@ -349,9 +372,10 @@ def main():
         require(observed==n and db.execute("SELECT count(*) FROM tile").fetchone()[0]==total,"Incomplete tile coverage")
         exact=groups(db,"exact",("exact",))
         near=groups(db,"near",tuple(sorted(FULL)))
+        sequence_groups=groups(db,"sequence",("sequence_full_review",))
         result={"complete":True,"review_only":True,"mutation_authorized":False,"exhaustive_near_search":False,
                 "files":n,"tiles":total,"block":a.block,"mode":a.mode,"retrieval_channels":channels,"exact_groups":exact,"review_groups":near,
-                "edges":db.execute("SELECT count(*) FROM edge").fetchone()[0],
+                "edges":db.execute("SELECT count(*) FROM edge").fetchone()[0],"sequence_review_groups":sequence_groups,
                 "adaptive_cadence_unavailable":adaptive_cadence_unavailable,
                 "adaptive_cross_rate_count":adaptive_cross_rate_count}
         result["image_precision"]=precision

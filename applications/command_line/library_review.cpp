@@ -255,106 +255,100 @@ int stream_images(const media::WorkspaceLayout& layout,const fs::path& library,
 int stream_image_visual(const media::WorkspaceLayout& layout,const fs::path& library,
     const fs::path& worker,const media::ArtifactExpectation& artifact,
     const media::RuntimeSettings& settings,bool hashes){
-    const media::FeatureKey key{std::string(64,'0'),hashes?"stream-image-hash-v2-frames":"stream-image-grid-v2-frames",
+    const media::FeatureKey key{std::string(64,'0'),hashes?"stream-image-hash-v3-all-frames":"stream-image-grid-v3-all-frames",
         hashes?127u:static_cast<unsigned>(1+media::visual_dimensions)};
     const auto scope=stable_digest(path_text(library)+":"+key.preprocessing);
     media::PersistentGraphIndex graph(layout.cache/("stream-visual-"+scope+".sqlite"),key,settings.database_pages);
     const auto limits=media::large_image_limits();
-    std::size_t indexed{},informative{};
+    struct Node {std::string id;std::size_t source_index;std::vector<std::vector<float>> queries;};
     const auto visit=[&](const auto& consumer){
         const auto scan=media::scan_stream(library,[&](const media::MediaFile& file){
             if(file.kind!=media::MediaKind::image)return true;
             const auto source=media::fingerprint(file.path);
             if(source.identity.size!=file.size)throw std::runtime_error("Visual image changed after discovery");
             const auto id=stable_digest(path_text(file.path)+":"+source.sha256);
-            if(media::is_exr_source(file.path)){
-                const auto native=media::observe_exr_structure(layout.root,file.path,worker,artifact,{}, {},limits);
-                if(native.source_sha256!=source.sha256)throw std::runtime_error("EXR visual source mismatch");
-                // The semantic stream owns projected part nodes and exact
-                // native-layout candidates. No false single-image hash.
-                const std::vector<std::vector<float>> no_queries;
-                consumer(file,source,id,no_queries);return true;
-            }
-            std::vector<std::vector<float>> queries;
-            std::vector<double> mean(key.dimensions);std::size_t count=0;
-            const auto sequence=media::visit_review_frames(layout.root,file.path,worker,artifact,
-                [&](media::RgbView view,std::size_t,const std::string& sha){
-                    if(sha!=source.sha256)throw std::runtime_error("Visual frame identity changed");
-                    std::vector<std::vector<float>> frame_queries;
-                    if(hashes){
-                        const auto h=media::perceptual_image(media::describe_detail(view));
-                        if(h.informative)for(unsigned turn=0;turn<4;++turn)frame_queries.push_back(media::hash_vector(h,turn));
-                    }else{
-                        const auto signature=media::describe_image(view);
-                        for(const auto& region:signature.regions)
-                            for(unsigned turn=0;turn<4;++turn)frame_queries.push_back(frame_vector(region,turn));
-                    }
-                    if(!frame_queries.empty()){
-                        for(std::size_t i=0;i<mean.size();++i)mean[i]+=frame_queries.front()[i];
-                        ++count;
-                    }
-                    if(queries.empty())queries=std::move(frame_queries);
-                },{},limits);
-            if(sequence){
-                // Do not index a sequence's first frame as a still image.
-                queries.clear();
-                if(count){
-                    std::vector<float> centroid(mean.size());
-                    double norm=0;
-                    for(std::size_t i=0;i<mean.size();++i){
-                        centroid[i]=static_cast<float>(mean[i]/static_cast<double>(count));
-                        norm+=static_cast<double>(centroid[i])*centroid[i];
-                    }
-                    if(norm>0)queries.push_back(std::move(centroid));
+            std::vector<Node> nodes;
+            std::size_t work{};
+            const auto append=[&](media::RgbView view,std::size_t index){
+                std::vector<std::vector<float>> queries;
+                if(hashes){
+                    const auto h=media::perceptual_image(media::describe_detail(view));
+                    if(h.informative)for(unsigned turn=0;turn<4;++turn)queries.push_back(media::hash_vector(h,turn));
+                }else{
+                    const auto signature=media::describe_image(view);
+                    for(const auto& region:signature.regions)
+                        for(unsigned turn=0;turn<4;++turn)queries.push_back(frame_vector(region,turn));
                 }
+                if(queries.empty())return;
+                const auto bytes=queries.size()*key.dimensions*sizeof(float);
+                if(nodes.size()>=4096||bytes>128u*1024u*1024u-work)
+                    throw std::runtime_error("Visual frame query budget");
+                work+=bytes;
+                nodes.push_back({stable_digest(key.preprocessing+":"+id+":"+std::to_string(index)),index,std::move(queries)});
+            };
+            std::string type="still";
+            if(media::is_exr_source(file.path)){
+                type="exr";
+                const auto native=media::observe_exr_structure(layout.root,file.path,worker,artifact,
+                    [&](unsigned part,media::RgbView view){append(view,part);},{},limits);
+                if(native.source_sha256!=source.sha256)throw std::runtime_error("EXR visual source mismatch");
+            }else{
+                const auto sequence=media::visit_review_frames(layout.root,file.path,worker,artifact,
+                    [&](media::RgbView view,std::size_t index,const std::string& sha){
+                        if(sha!=source.sha256)throw std::runtime_error("Visual frame identity changed");
+                        append(view,index);
+                    },{},limits);
+                if(sequence)type="sequence";
             }
-            consumer(file,source,id,queries);
+            consumer(file,source,id,type,nodes);
             if(media::FileReader(file.path).identity()!=source.identity)throw std::runtime_error("Visual image identity changed");
             return true;
         });
         if(!scan.complete())throw std::runtime_error("Incomplete visual image stream");
     };
+    std::size_t indexed{},indexed_nodes{};
     const auto update=graph.synchronize_stream([&](const media::PersistentGraphIndex::Emitter& emit){
-        visit([&](const auto&,const auto&,const std::string& id,const auto& queries){
-            if(!queries.empty()){
-                emit(id,[&]{return queries.front();});
-                ++informative;
-            }
+        visit([&](const auto&,const auto&,const auto&,const auto&,const auto& nodes){
+            for(const auto& node:nodes){emit(node.id,[&]{return node.queries.front();});++indexed_nodes;}
             ++indexed;
         });
     });
-    if(graph.size()!=informative)throw std::runtime_error("Visual graph size mismatch");
+    if(graph.size()!=indexed_nodes)throw std::runtime_error("Visual graph size mismatch");
     const auto version=graph.data_version();
-    std::cout<<std::setprecision(17)<<"{\"kind\":\"header\",\"review_only\":true,\"mutation_authorized\":false,\"scope\":\"image_candidates\",\"exhaustive\":false}\n";
-    std::size_t queried{},queried_informative{};
-    visit([&](const media::MediaFile& file,const media::Fingerprint& source,const std::string& id,const auto& queries){
-        std::map<std::string,double> matches;
-        if(!queries.empty()){
-            ++queried_informative;
-            if(!graph.load(id))throw std::runtime_error("Visual graph member changed");
-            for(const auto& q:queries)for(const auto& hit:graph.search(q,33,64)){
-                // 127 signed hash components: cosine >= .62 corresponds to
-                // approximately 24 differing bits. Final Hamming and spatial
-                // verification remains in the original native review.
-                if(hit.content_sha256!=id&&hit.similarity>=(hashes?.62:.95))
-                    matches[hit.content_sha256]=std::max(matches[hit.content_sha256],hit.similarity);
-            }
-        }
+    std::cout<<std::setprecision(17)<<"{\"kind\":\"header\",\"review_only\":true,\"mutation_authorized\":false,\"scope\":\"image_candidates\",\"exhaustive\":false,\"frame_index_schema\":3}\n";
+    std::size_t queried{},queried_nodes{};
+    visit([&](const media::MediaFile& file,const media::Fingerprint& source,const std::string& id,const std::string& type,const auto& nodes){
+        // Owner records have no feature vector in these channels. Even a
+        // still uses a distinct node so channels never alias one another.
         std::cout<<"{\"kind\":\"image\",\"id\":";write_json_string(id);
         std::cout<<",\"path\":";path_json(file.path);
         std::cout<<",\"source_sha256\":";write_json_string(source.sha256);
-        std::cout<<",\"candidates\":[";
-        bool first=true;
-        for(const auto& [other,score]:matches){
-            if(!first)std::cout<<',';
-            first=false;
-            std::cout<<"{\"id\":";write_json_string(other);std::cout<<",\"cosine\":"<<score<<'}';
+        std::cout<<",\"owner_type\":";write_json_string(type);
+        std::cout<<",\"sequence_frames\":"<<nodes.size()<<",\"owner_indexed\":false,\"candidates\":[]}\n";
+        for(std::size_t i=0;i<nodes.size();++i){
+            const auto& node=nodes[i];
+            if(!graph.load(node.id))throw std::runtime_error("Visual graph member changed");
+            std::map<std::string,double> matches;
+            for(const auto& q:node.queries)for(const auto& hit:graph.search(q,33,64)){
+                if(hit.content_sha256!=node.id&&hit.similarity>=(hashes?.62:.95))
+                    matches[hit.content_sha256]=std::max(matches[hit.content_sha256],hit.similarity);
+            }
+            std::cout<<"{\"kind\":\"image_frame\",\"owner\":";write_json_string(id);
+            std::cout<<",\"index\":"<<i<<",\"source_index\":"<<node.source_index<<",\"id\":";write_json_string(node.id);
+            std::cout<<",\"candidates\":[";
+            bool first=true;
+            for(const auto& [other,score]:matches){
+                if(!first)std::cout<<',';
+                first=false;
+                std::cout<<"{\"id\":";write_json_string(other);std::cout<<",\"cosine\":"<<score<<'}';
+            }
+            std::cout<<"]}\n";++queried_nodes;
         }
-        std::cout<<"]}\n";++queried;
+        ++queried;
     });
-    if(indexed!=queried||informative!=queried_informative||graph.size()!=informative||graph.data_version()!=version)
+    if(indexed!=queried||indexed_nodes!=queried_nodes||graph.size()!=indexed_nodes||graph.data_version()!=version)
         throw std::runtime_error("Visual graph membership changed");
-    std::cout<<"{\"kind\":\"footer\",\"complete\":true,\"images\":"<<queried
+    std::cout<<"{\"kind\":\"footer\",\"complete\":true,\"images\":"<<queried<<",\"frame_nodes\":"<<queried_nodes
         <<",\"inserted\":"<<update.inserted<<",\"retained\":"<<update.retained<<",\"removed\":"<<update.removed<<"}\n";
     return 0;
 }
