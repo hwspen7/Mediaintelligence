@@ -55,11 +55,17 @@ Window::Window(){
         shell->addWidget(header);
         auto* ribbon=new QFrame;
         ribbon->setObjectName("commandRibbon");
-        ribbon->setFixedHeight(76);
+        ribbon->setFixedHeight(78);
         auto* ribbon_layout=new QHBoxLayout(ribbon);
-        ribbon_layout->setContentsMargins(12,4,12,4);
-        ribbon_layout->setSpacing(4);
-        shell->addWidget(ribbon);
+        ribbon_layout->setContentsMargins(8,5,8,5);
+        ribbon_layout->setSpacing(3);
+        auto* ribbon_band=new QWidget;
+        ribbon_band->setObjectName("ribbonBand");
+        auto* ribbon_band_layout=new QVBoxLayout(ribbon_band);
+        ribbon_band_layout->setContentsMargins(6,5,6,5);
+        ribbon_band_layout->setSpacing(0);
+        ribbon_band_layout->addWidget(ribbon);
+        shell->addWidget(ribbon_band);
 
         auto* body=new QWidget;
         auto* body_layout=new QHBoxLayout(body);

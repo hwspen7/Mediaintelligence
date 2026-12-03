@@ -1,3 +1,19 @@
+# Script mode: keep the semicolon-separated Windows PATH out of MSBuild arguments.
+if(DEFINED MEDIA_QT_DEPLOY_TOOL)
+  unset(ENV{QT_PLUGIN_PATH})
+  unset(ENV{QT_QPA_PLATFORM_PLUGIN_PATH})
+  set(ENV{PATH} "${MEDIA_QT_BIN};$ENV{PATH}")
+  execute_process(
+    COMMAND "${MEDIA_QT_DEPLOY_TOOL}" "${MEDIA_QT_DEPLOY_MODE}"
+      --force --no-translations --no-compiler-runtime
+      --plugindir "${MEDIA_QT_PLUGIN_DIR}" "${MEDIA_QT_EXECUTABLE}"
+    RESULT_VARIABLE deployment_result)
+  if(NOT deployment_result STREQUAL "0")
+    message(FATAL_ERROR "Qt runtime deployment failed: ${deployment_result}")
+  endif()
+  return()
+endif()
+
 # Deploy the Qt runtime from the SDK selected by find_package, not from PATH.
 function(media_deploy_desktop_runtime target)
   if(NOT WIN32)
@@ -14,12 +30,13 @@ function(media_deploy_desktop_runtime target)
   add_custom_command(TARGET ${target} POST_BUILD
     COMMAND "${CMAKE_COMMAND}" -E make_directory
       "${plugin_dir}/platforms" "${plugin_dir}/sqldrivers"
-    COMMAND "${CMAKE_COMMAND}" -E env
-      --unset=QT_PLUGIN_PATH --unset=QT_QPA_PLATFORM_PLUGIN_PATH
-      "PATH=${qt_bin};$ENV{PATH}"
-      "${qt_deploy}" "$<IF:$<CONFIG:Debug>,--debug,--release>"
-      --force --no-translations --no-compiler-runtime
-      --plugindir "${plugin_dir}" "$<TARGET_FILE:${target}>"
+    COMMAND "${CMAKE_COMMAND}"
+      "-DMEDIA_QT_DEPLOY_TOOL=${qt_deploy}"
+      "-DMEDIA_QT_BIN=${qt_bin}"
+      "-DMEDIA_QT_DEPLOY_MODE=$<IF:$<CONFIG:Debug>,--debug,--release>"
+      "-DMEDIA_QT_PLUGIN_DIR=${plugin_dir}"
+      "-DMEDIA_QT_EXECUTABLE=$<TARGET_FILE:${target}>"
+      -P "${CMAKE_CURRENT_FUNCTION_LIST_FILE}"
     COMMAND "${CMAKE_COMMAND}" -E copy_if_different
       "${qt_sdk}/plugins/sqldrivers/qsqlite${plugin_suffix}.dll"
       "${plugin_dir}/sqldrivers/"

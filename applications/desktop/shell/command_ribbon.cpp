@@ -1,4 +1,5 @@
 #include "main_window.hpp"
+#include "../components/ribbon_button.hpp"
 
 void Window::build_ribbon(QHBoxLayout* ribbon_layout,QListWidget* navigation){
         const auto invoke=[this,navigation](int page_index,const QString& key){
@@ -8,16 +9,12 @@ void Window::build_ribbon(QHBoxLayout* ribbon_layout,QListWidget* navigation){
             }
         };
         const auto command=[ribbon_layout](const QString& label,const QString& object,DesktopGlyph glyph,const QString& description){
-            auto* button=new QToolButton;
+            auto* button=new RibbonButton;
             button->setObjectName(object);
             button->setText(label);
             button->setToolTip(description);
             button->setAccessibleName(label);
             button->setIcon(desktop_icon(glyph,QColor("#771719")));
-            button->setIconSize(QSize(26,26));
-            button->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
-            button->setProperty("role","command");
-            button->setFixedSize(76,66);
             ribbon_layout->addWidget(button);
             return button;
         };
@@ -36,7 +33,7 @@ void Window::build_ribbon(QHBoxLayout* ribbon_layout,QListWidget* navigation){
         const auto divider=[ribbon_layout]{
             auto* line=new QFrame;
             line->setObjectName("ribbonDivider");
-            line->setFixedSize(1,48);
+            line->setFixedSize(1,42);
             ribbon_layout->addWidget(line);
         };
 

@@ -1,4 +1,7 @@
 #include "../shell/main_window.hpp"
+#include "../components/ribbon_button.hpp"
+#include <QEnterEvent>
+#include <QEventLoop>
 
 #include <cstdio>
 
@@ -61,8 +64,29 @@ bool Window::self_test(){
         for(int i=0;i<command_names.size();++i){
             auto* button=commands[i];
             if(button->text()!=command_names[i]||button->icon().isNull()||button->iconSize()!=QSize(26,26))return fail(__LINE__, "ribbon label and icon");
-            if(i!=3&&i!=8&&(!button->menu()||button->menu()->actions().isEmpty()))return fail(__LINE__, "ribbon popup contents");
+            if(!dynamic_cast<RibbonButton*>(button)||button->size()!=QSize(80,66)||button->focusPolicy()!=Qt::StrongFocus)return fail(__LINE__,"rounded ribbon component");
+            if(i!=3&&i!=8&&(!button->menu()||button->menu()->actions().isEmpty()||button->popupMode()!=QToolButton::InstantPopup))return fail(__LINE__, "ribbon popup contents");
+            if((i==3||i==8)&&button->menu())return fail(__LINE__,"direct command behavior");
         }
+        auto* hover_button=dynamic_cast<RibbonButton*>(commands.first());
+        const auto settle_hover=[]{
+            QEventLoop loop;
+            QTimer::singleShot(210,&loop,&QEventLoop::quit);
+            loop.exec();
+        };
+        QEnterEvent hover_enter(QPointF(12,12),QPointF(12,12),QPointF(12,12));
+        QApplication::sendEvent(hover_button,&hover_enter);
+        settle_hover();
+        if(hover_button->hover_progress()<0.99)return fail(__LINE__,"ribbon hover transition");
+        QEvent hover_leave(QEvent::Leave);
+        QApplication::sendEvent(hover_button,&hover_leave);
+        settle_hover();
+        if(hover_button->hover_progress()>0.01)return fail(__LINE__,"ribbon hover reset");
+        hover_button->setEnabled(false);
+        QApplication::sendEvent(hover_button,&hover_enter);
+        if(hover_button->hover_progress()!=0.0)return fail(__LINE__,"disabled ribbon hover");
+        hover_button->setEnabled(true);
+        QApplication::sendEvent(hover_button,&hover_leave);
         auto* archive_selected_action=findChild<QAction*>("commandArchiveSelected");
         auto* archive_exact_action=findChild<QAction*>("commandArchiveExact");
         auto* video_compare_action=findChild<QAction*>("commandVideoCompare");

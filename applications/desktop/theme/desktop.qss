@@ -4,19 +4,16 @@ QFrame#appHeader QLabel { background: transparent; color: white; font-weight: 60
 QToolButton[role="captionButton"] { background: transparent; border: 0; border-radius: 0; color: white; font-size: 15px; }
 QToolButton[role="captionButton"]:hover { background: #944044; }
 QToolButton#windowClose:hover { background: #bb2428; }
-QFrame#commandRibbon { background: white; border: 0; border-bottom: 1px solid #dedede; }
-QToolButton[role="command"] { background: transparent; border: 1px solid transparent; border-radius: 4px; color: #383838; padding: 5px 3px; font-size: 12px; }
-QToolButton[role="command"]:hover { background: #f5eeee; border-color: #eee3e3; }
-QToolButton[role="command"]:pressed { background: #eedddd; }
-QToolButton[role="command"]:focus { border-color: #a56b6c; }
-QToolButton[role="command"]:disabled { color: #aaa; }
-QToolButton[role="command"]::menu-indicator { subcontrol-origin: padding; subcontrol-position: bottom right; width: 9px; right: 3px; bottom: 5px; }
+QWidget#ribbonBand { background: #f5f3f3; }
+QFrame#commandRibbon { background: #ffffff; border: 1px solid #e5dfdf; border-radius: 10px; }
+QToolButton[role="command"] { background: transparent; border: 0; border-radius: 9px; color: #383333; font-size: 12px; padding: 0; }
+QToolButton[role="command"]::menu-indicator, QToolButton[role="command"]::menu-arrow, QToolButton[role="command"]::menu-button { image: none; border: 0; width: 0px; height: 0px; }
 QMenu { background: white; border: 1px solid #dedede; padding: 5px; }
 QMenu::item { padding: 7px 25px 7px 12px; }
 QMenu::item:selected { background: #f5eeee; color: #771719; }
 QMenu::item:disabled { color: #aaa; }
 QMenu::separator { height: 1px; background: #e5e0e0; margin: 4px 6px; }
-QFrame#ribbonDivider { background: #e5e5e5; border: 0; }
+QFrame#ribbonDivider { background: #eae4e4; border: 0; }
 QWidget#rail { background: #fafafa; border-right: 1px solid #e5e5e5; }
 QListWidget#desktopNavigation { background: transparent; border: 0; outline: 0; }
 QListWidget#desktopNavigation::item { border-left: 3px solid transparent; padding: 5px; }

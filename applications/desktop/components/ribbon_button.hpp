@@ -1,0 +1,20 @@
+#pragma once
+#include <QToolButton>
+#include <QVariantAnimation>
+
+// The entire surface is a standard Qt command or InstantPopup menu.
+// Painting is independent of the native menu-indicator style.
+class RibbonButton final : public QToolButton {
+public:
+    explicit RibbonButton(QWidget* parent=nullptr);
+    qreal hover_progress() const noexcept { return hover_progress_; }
+protected:
+    void enterEvent(QEnterEvent* event) override;
+    void leaveEvent(QEvent* event) override;
+    void changeEvent(QEvent* event) override;
+    void paintEvent(QPaintEvent* event) override;
+private:
+    void animate_hover(qreal target);
+    QVariantAnimation hover_animation_;
+    qreal hover_progress_{};
+};
