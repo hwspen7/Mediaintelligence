@@ -55,10 +55,15 @@ inline bool archive_category(const QString& v){return v=="exact"||v=="near";}
 inline QString item_name(const QString& key,const QJsonValue& v,qsizetype i){
     const auto o=v.toObject();
     if(key=="frames")return QString("Frame / page %1").arg(o.value("index").toInteger(i)+1);
+    if(key=="correlation")return QString("Channel %1").arg(i+1);
     if(key=="pages")return QString("Page %1").arg(o.value("index").toInteger(i)+1);
     if(key=="parts"||key=="visual_projections")return QString("Part %1").arg(o.value("part").toInteger(i));
     if(key=="channels"||key=="statistics")return QString("Channel %1").arg(o.value("index").toInteger(i)+1);
     if(key=="quality_pyramid")return QString("Scale %1").arg(o.value("factor").toInt());
+    if(key=="natural_statistics"&&i<6){
+        static const QStringList names{"32 × 32 normalized variance / 8","32 × 32 normalized fourth moment / 32","32 × 32 adjacent correlation (mapped)","16 × 16 normalized variance / 8","16 × 16 normalized fourth moment / 32","16 × 16 adjacent correlation (mapped)"};
+        return names[i];
+    }
     if(key=="chromaticities"&&i<8){
         static const QStringList names{"Red x","Red y","Green x","Green y","Blue x","Blue y","White x","White y"};
         return names[i];

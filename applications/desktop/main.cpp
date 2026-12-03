@@ -32,6 +32,7 @@ class Window final : public QMainWindow {
         *workspace_=new QLineEdit,*library_=new QLineEdit,*model_=new QLineEdit,
         *sha_=new QLineEdit,*quarantine_=new QLineEdit,*count_=new QLineEdit("0"),
         *tip_=new QLineEdit(QString(64,'0'));
+    QComboBox* model_dimensions_=new QComboBox;
     QTreeWidget* groups_=new QTreeWidget;
     QPlainTextEdit* log_=new QPlainTextEdit;
     QProcess process_;
@@ -215,6 +216,94 @@ class Window final : public QMainWindow {
         QSqlDatabase::removeDatabase(connection);
         if(!ok){rows.clear();more=false;}
         return ok;
+    }
+    struct CatalogRow {QString path,media,sha;};
+    static bool catalog_page(const QString& database,const QString& library,qint64 offset,
+        const QString& media,QList<CatalogRow>& rows,bool& more,QString& error){
+        rows.clear();more=false;error.clear();
+        const auto connection="catalog-"+QUuid::createUuid().toString(QUuid::WithoutBraces);
+        bool ok=false;
+        {
+            auto db=QSqlDatabase::addDatabase("QSQLITE",connection);
+            db.setConnectOptions("QSQLITE_OPEN_READONLY");db.setDatabaseName(database);
+            if(!db.open())error=db.lastError().text();
+            else{
+                QSqlQuery q(db);const auto root=QFileInfo(library).canonicalFilePath();
+                if(!q.exec("SELECT value FROM metadata WHERE key='status'")||!q.next()||q.value(0).toString()!="complete")
+                    error="Incomplete review database";
+                else if(!q.exec("SELECT value FROM metadata WHERE key='library'")||!q.next()||root.isEmpty()||
+                    QFileInfo(q.value(0).toString()).canonicalFilePath()!=root)error="Review library mismatch";
+                else{
+                    q.prepare("SELECT path,media,sha FROM file WHERE (?='' OR media=?) ORDER BY id LIMIT ? OFFSET ?");
+                    q.addBindValue(media);q.addBindValue(media);q.addBindValue(page_size_+1);q.addBindValue(offset);
+                    if(!q.exec())error=q.lastError().text();
+                    else{
+                        ok=true;
+                        while(q.next()){
+                            if(rows.size()==page_size_){more=true;break;}
+                            const auto p=q.value(0).toString(),m=q.value(1).toString(),sha=q.value(2).toString();
+                            if(p.isEmpty()||QDir::isAbsolutePath(p)||QDir::cleanPath(p)==".."||
+                                QDir::cleanPath(p).startsWith("../")||!analysis_review::digest(sha)||
+                                (m!="image"&&m!="video")){
+                                error="Invalid catalog entry";ok=false;break;
+                            }
+                            rows.push_back({p,m,sha});
+                        }
+                    }
+                }
+            }
+        }
+        QSqlDatabase::removeDatabase(connection);
+        if(!ok){rows.clear();more=false;}
+        return ok;
+    }
+    void show_catalog(){
+        if(database_.isEmpty()){append("Open a completed media review first");return;}
+        QDialog dialog(this);dialog.setWindowTitle("Library files");dialog.resize(860,580);
+        auto* layout=new QVBoxLayout(&dialog);
+        auto* filter=new QComboBox;filter->addItems({"All media","Images","Videos"});layout->addWidget(filter);
+        auto* table=new QTableWidget;table->setColumnCount(3);table->setHorizontalHeaderLabels({"File","Media","SHA-256"});
+        table->setEditTriggers(QAbstractItemView::NoEditTriggers);table->setSelectionBehavior(QAbstractItemView::SelectRows);
+        table->setSelectionMode(QAbstractItemView::SingleSelection);table->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
+        layout->addWidget(table,1);
+        auto* controls=new QHBoxLayout;layout->addLayout(controls);
+        auto* prev=new QPushButton("Previous");auto* next=new QPushButton("Next");auto* page=new QLabel;
+        auto* analyze=new QPushButton("Analyze");analyze->setEnabled(false);
+        controls->addWidget(prev);controls->addWidget(next);controls->addWidget(page);controls->addStretch();controls->addWidget(analyze);
+        qint64 offset{};QList<CatalogRow> rows;CatalogRow selected;
+        const auto load=[&]{
+            bool more{};QString error;table->setRowCount(0);analyze->setEnabled(false);
+            const QString media=filter->currentIndex()==1?"image":filter->currentIndex()==2?"video":"";
+            if(!catalog_page(database_,review_root_,offset,media,rows,more,error)){
+                page->setText(error);prev->setEnabled(false);next->setEnabled(false);return;
+            }
+            table->setRowCount(static_cast<int>(rows.size()));
+            for(qsizetype i=0;i<rows.size();++i){
+                const auto& r=rows[i];const QStringList cells{r.path,r.media,r.sha};
+                for(int c=0;c<3;++c)table->setItem(static_cast<int>(i),c,new QTableWidgetItem(cells[c]));
+            }
+            prev->setEnabled(offset>0);next->setEnabled(more);
+            page->setText(QString("Rows %1–%2").arg(rows.isEmpty()?0:offset+1).arg(offset+rows.size()));
+        };
+        const auto pick=[&]{
+            const auto i=table->currentRow();if(i<0||i>=rows.size())return;
+            selected=rows[i];dialog.accept();
+        };
+        connect(filter,qOverload<int>(&QComboBox::currentIndexChanged),&dialog,[&](int){offset=0;load();});
+        connect(prev,&QPushButton::clicked,&dialog,[&]{offset=std::max<qint64>(0,offset-page_size_);load();});
+        connect(next,&QPushButton::clicked,&dialog,[&]{offset+=page_size_;load();});
+        connect(analyze,&QPushButton::clicked,&dialog,pick);
+        connect(table,&QTableWidget::cellDoubleClicked,&dialog,[&](int,int){pick();});
+        connect(table,&QTableWidget::currentCellChanged,&dialog,[&](int row,int,int,int){analyze->setEnabled(row>=0&&row<rows.size());});
+        load();
+        if(dialog.exec()!=QDialog::Accepted||selected.path.isEmpty())return;
+        const auto source=QDir(review_root_).filePath(selected.path);
+        const auto root=QFileInfo(review_root_).canonicalFilePath();
+        const auto canonical=QFileInfo(source).canonicalFilePath();
+        if(root.isEmpty()||canonical.isEmpty()||!canonical.startsWith(root+"/",Qt::CaseInsensitive)){
+            append("Catalog source unavailable or outside the library");return;
+        }
+        inspect_quality(source,selected.sha);
     }
     void show_matches(){
         if(database_.isEmpty()){append("Open a completed media review first");return;}
@@ -442,7 +531,9 @@ public:
         root->addLayout(form_);
         field("Python executable",python_,false);field("Repository",repo_,true);field("Release binaries",bin_,true);
         field("Private workspace",workspace_,true);field("Media library",library_,true);field("Primary ONNX",model_,false);
-        form_->addRow("Trusted model SHA-256",sha_);field("Private quarantine",quarantine_,true);
+        form_->addRow("Trusted model SHA-256",sha_);
+        model_dimensions_->addItems({"512","576","768","960"});model_dimensions_->setCurrentText("576");
+        form_->addRow("Model output dimensions",model_dimensions_);field("Private quarantine",quarantine_,true);
         form_->addRow("History anchor count",count_);form_->addRow("History anchor tip",tip_);
         auto* actions=new QHBoxLayout;root->addLayout(actions);
         auto* init=new QPushButton("Initialize workspace");actions->addWidget(init);
@@ -457,6 +548,7 @@ public:
         auto* analysis_menu=new QMenu(quality);
         auto* selected_quality=analysis_menu->addAction("Selected media");
         auto* open_quality=analysis_menu->addAction("Open media...");
+        auto* library_catalog=analysis_menu->addAction("Library files...");
         auto* video_quality=analysis_menu->addAction("All video frames...");
         auto* reference_quality=analysis_menu->addAction("Reference image quality...");
         quality->setMenu(analysis_menu);
@@ -539,7 +631,7 @@ public:
             start(path(python_),{script,"--cli",exe("media_cli"),"--review",exe("media_library_review"),
                 "--image-worker",exe("media_bmp_worker"),"--video-worker",exe("media_video_worker"),
                 "--workspace",path(workspace_),"--library",path(library_),"--model",path(model_),
-                "--model-sha256",sha_->text(),"--output",out,"--mode","sparse"},
+                "--model-sha256",sha_->text(),"--dimensions",model_dimensions_->currentText(),"--output",out,"--mode","sparse"},
                 [this](const QByteArray& b){if(json(b).value("complete").toBool())load_groups();});
         });
         connect(reopen,&QPushButton::clicked,this,[this]{
@@ -560,6 +652,7 @@ public:
             const auto* item=groups_->currentItem();if(!item)return;
             inspect_quality(item->data(0,Qt::UserRole).toString(),item->data(2,Qt::UserRole).toString());
         });
+        connect(library_catalog,&QAction::triggered,this,[this]{show_catalog();});
         connect(open_quality,&QAction::triggered,this,[this]{
             const auto source=QFileDialog::getOpenFileName(this,"Analyze media",path(library_));
             if(source.isEmpty())return;
@@ -660,10 +753,7 @@ public:
             const auto reference=QFileDialog::getOpenFileName(this,"Reference sequence",path(library_),filter);
             if(reference.isEmpty())return;
             const auto reference_sha=evidence_hash(reference);if(reference_sha.isEmpty())return;
-            bool ok=false;
-            const auto dimensions=QInputDialog::getItem(this,"Embedding dimensions","Model output dimensions",
-                {"512","576","768","960"},0,false,&ok);
-            if(!ok)return;
+            const auto dimensions=model_dimensions_->currentText();
             const QStringList command{"--sequence-semantic",args[1],model,QString::number(size),model_sha,dimensions,"1",
                 args[2],args[3],args[4],source,reference};
             start(exe("media_library_review"),command,[this,source_sha,reference_sha,model_sha](const QByteArray& data){
@@ -968,15 +1058,15 @@ public:
                 QSqlQuery q(db);
                 built=q.exec("CREATE TABLE metadata(key TEXT,value TEXT)")&&
                     q.exec("INSERT INTO metadata VALUES('status','complete')")&&
-                    q.exec("CREATE TABLE file(id INTEGER PRIMARY KEY,path TEXT,sha TEXT)")&&
+                    q.exec("CREATE TABLE file(id INTEGER PRIMARY KEY,path TEXT,sha TEXT,media TEXT)")&&
                     q.exec("CREATE TABLE grouped(category TEXT,representative INTEGER,member INTEGER)")&&
                     q.exec("CREATE TABLE edge(a INTEGER,b INTEGER,kind TEXT,score REAL,evidence TEXT)")&&
                     q.exec("INSERT INTO edge VALUES(1,2,'still_sequence_frame_candidate',0.95,'{\"catalog_left\":1,\"catalog_right\":2,\"still_sequence\":{\"full_file_match\":false}} ')");
                 if(built){
                     q.prepare("INSERT INTO metadata VALUES('library',?)");q.addBindValue(review_root_);built=q.exec();
                     for(int i=1;built&&i<=202;++i){
-                        q.prepare("INSERT INTO file VALUES(?,?,?)");q.addBindValue(i);
-                        q.addBindValue(QString("%1.png").arg(i));q.addBindValue(QString(64,'a'));built=q.exec();
+                        q.prepare("INSERT INTO file VALUES(?,?,?,?)");q.addBindValue(i);
+                        q.addBindValue(QString("%1.png").arg(i));q.addBindValue(QString(64,'a'));q.addBindValue("image");built=q.exec();
                         if(built&&i>1){q.prepare("INSERT INTO grouped VALUES('exact',1,?)");q.addBindValue(i);built=q.exec();}
                     }
                 }
@@ -989,6 +1079,10 @@ public:
         if(!match_page(database_,review_root_,0,match_rows,match_more,match_error)||match_rows.size()!=1||match_more||
             match_rows.front().kind!="still_sequence_frame_candidate"||match_rows.front().evidence.value("still_sequence").toObject().value("full_file_match").toBool(true))return false;
         if(match_page(database_,temp.filePath("missing"),0,match_rows,match_more,match_error))return false;
+        QList<CatalogRow> catalog_rows;bool catalog_more{};QString catalog_error;
+        if(!catalog_page(database_,review_root_,0,"image",catalog_rows,catalog_more,catalog_error)||catalog_rows.size()!=200||!catalog_more||
+            !catalog_page(database_,review_root_,200,"image",catalog_rows,catalog_more,catalog_error)||catalog_rows.size()!=2||catalog_more||
+            !catalog_page(database_,review_root_,0,"video",catalog_rows,catalog_more,catalog_error)||!catalog_rows.isEmpty())return false;
         load_groups();
         if(groups_->topLevelItemCount()!=200||!next_->isEnabled()||previous_->isEnabled())return false;
         next_->click();
