@@ -22,15 +22,43 @@
 #include <QUuid>
 #include <QTimer>
 #include <QCloseEvent>
+#include <QWindow>
 #include <functional>
 #include <algorithm>
 #include <utility>
+#ifdef Q_OS_WIN
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <windowsx.h>
+#endif
 #ifdef MEDIA_AUDIO_PLAYBACK
 #include "audio_preview.hpp"
 #endif
 
 namespace {
 enum class DesktopGlyph { Home, Duplicate, Image, Audio, Files, Settings, Folder, Arrow };
+
+class TitleBar final : public QFrame {
+protected:
+    void mousePressEvent(QMouseEvent* event) override {
+        if(event->button()==Qt::LeftButton){
+            if(auto* handle=window()->windowHandle();handle&&handle->startSystemMove()){
+                event->accept();return;
+            }
+        }
+        QFrame::mousePressEvent(event);
+    }
+    void mouseDoubleClickEvent(QMouseEvent* event) override {
+        if(event->button()==Qt::LeftButton){
+            if(window()->isMaximized())window()->showNormal();
+            else window()->showMaximized();
+            event->accept();return;
+        }
+        QFrame::mouseDoubleClickEvent(event);
+    }
+};
 
 QIcon desktop_icon(DesktopGlyph glyph,const QColor& ink=QColor("#414b5b")){
     QPixmap canvas(64,64);
@@ -161,8 +189,8 @@ class Window final : public QMainWindow {
     QLabel* dashboard_source_=nullptr;
     QVariantAnimation* dashboard_animation_=nullptr;
     QListWidget* overview_queue_=new QListWidget;
-    QLineEdit* overview_search_=new QLineEdit;
     QComboBox* overview_filter_=new QComboBox;
+    QToolButton* maximize_button_=nullptr;
     QLabel* selected_title_=new QLabel("No review open");
     QLabel* selected_candidate_=new QLabel;
     QLabel* selected_keeper_=new QLabel;
@@ -197,13 +225,10 @@ class Window final : public QMainWindow {
         overview_queue_->clear();
         const bool valid=dashboard_source_&&dashboard_source_->text()=="Completed review";
         if(valid){
-            const auto needle=overview_search_->text().trimmed();
             const int category=overview_filter_->currentIndex();
             for(int i=0;i<groups_->topLevelItemCount();++i){
                 auto* row=groups_->topLevelItem(i);
                 if((category==1&&row->text(0)!="exact")||(category==2&&row->text(0)!="near"))continue;
-                if(!needle.isEmpty()&&!row->text(2).contains(needle,Qt::CaseInsensitive)&&
-                   !row->text(3).contains(needle,Qt::CaseInsensitive))continue;
                 auto* entry=new QListWidgetItem(desktop_icon(DesktopGlyph::Duplicate,QColor("#771719")),
                     QString("%1\n%2  ·  %3").arg(QFileInfo(row->text(2)).fileName(),
                         row->text(0)=="near"?"Similar":row->text(0),QFileInfo(row->text(3)).fileName()),overview_queue_);
@@ -543,6 +568,7 @@ class Window final : public QMainWindow {
 public:
     Window(){
         setWindowTitle("MediaIntelligence");
+        setWindowFlag(Qt::FramelessWindowHint);
         resize(1280,760);
         setMinimumSize(1000,650);
         setFont(QFont("Segoe UI",9));
@@ -551,8 +577,9 @@ public:
             QWidget#desktopShell, QStackedWidget#desktopPages, QWidget#settingsContent { background: white; color: #292929; }
             QFrame#appHeader { background: #771719; border: 0; }
             QFrame#appHeader QLabel { background: transparent; color: white; font-weight: 600; }
-            QLineEdit#overviewSearch { background: #934346; color: white; border: 0; border-radius: 3px; padding: 5px 10px; selection-background-color: #b87474; }
-            QLineEdit#overviewSearch:focus { border: 1px solid white; }
+            QToolButton[role="captionButton"] { background: transparent; border: 0; border-radius: 0; color: white; font-size: 15px; }
+            QToolButton[role="captionButton"]:hover { background: #944044; }
+            QToolButton#windowClose:hover { background: #bb2428; }
             QFrame#menuRow, QFrame#commandRibbon { background: white; border: 0; border-bottom: 1px solid #dedede; }
             QToolButton[role="menu"] { background: transparent; border: 0; padding: 7px 12px; color: #383838; }
             QToolButton[role="menu"]:hover { background: #f4eded; }
@@ -607,21 +634,37 @@ public:
         auto* shell=new QVBoxLayout(panel_);
         shell->setContentsMargins(0,0,0,0);
         shell->setSpacing(0);
-        auto* header=new QFrame;
+        auto* header=new TitleBar;
         header->setObjectName("appHeader");
         header->setFixedHeight(40);
         auto* header_layout=new QHBoxLayout(header);
-        header_layout->setContentsMargins(14,0,14,0);
-        header_layout->setSpacing(12);
+        header_layout->setContentsMargins(14,0,0,0);
+        header_layout->setSpacing(0);
         auto* brand=new QLabel("▣   MediaIntelligence");
         brand->setObjectName("brand");
+        brand->setAttribute(Qt::WA_TransparentForMouseEvents);
         header_layout->addWidget(brand);
-        overview_search_->setObjectName("overviewSearch");
-        overview_search_->setPlaceholderText("Search groups");
-        overview_search_->setFixedWidth(270);
-        header_layout->addSpacing(65);
-        header_layout->addWidget(overview_search_);
         header_layout->addStretch();
+        const auto caption_button=[header_layout](const QString& symbol,const char* name,const QString& label){
+            auto* button=new QToolButton;
+            button->setObjectName(name);
+            button->setProperty("role","captionButton");
+            button->setText(symbol);
+            button->setToolTip(label);
+            button->setAccessibleName(label);
+            button->setFixedSize(46,40);
+            header_layout->addWidget(button);
+            return button;
+        };
+        auto* minimize=caption_button("−","windowMinimize","Minimize");
+        maximize_button_=caption_button("□","windowMaximize","Maximize");
+        auto* close=caption_button("×","windowClose","Close");
+        connect(minimize,&QToolButton::clicked,this,&QWidget::showMinimized);
+        connect(maximize_button_,&QToolButton::clicked,this,[this]{
+            if(isMaximized())showNormal();
+            else showMaximized();
+        });
+        connect(close,&QToolButton::clicked,this,&QWidget::close);
         shell->addWidget(header);
         auto* menu_row=new QFrame;
         menu_row->setObjectName("menuRow");
@@ -1023,7 +1066,6 @@ public:
             if(row!=0&&folders->currentRow()!=folder_row){const QSignalBlocker blocked(folders);folders->setCurrentRow(folder_row);}
             folder_title->setText(row==2?"Images":row==3?"Audio":row==4?"Files":row==5?"Settings":"Library");
         });
-        connect(overview_search_,&QLineEdit::textChanged,this,[this]{refresh_overview_rows();});
         connect(overview_filter_,qOverload<int>(&QComboBox::currentIndexChanged),this,[this](int){refresh_overview_rows();});
         connect(overview_queue_,&QListWidget::currentItemChanged,this,[this](QListWidgetItem* current,QListWidgetItem*){
             groups_->setCurrentItem(current?groups_->topLevelItem(current->data(Qt::UserRole).toInt()):nullptr);
@@ -1544,7 +1586,10 @@ public:
         if(!pages->widget(1)->isAncestorOf(groups_)||!log_->isReadOnly()||panel_->isAncestorOf(log_)||
             !diagnostics||!diagnostics->isAncestorOf(log_)||diagnostics->isVisible()||
             !task_state_->isHidden()||findChild<QStatusBar*>()||!queue||!folders||folders->count()!=10||
-            !findChild<QLineEdit*>("overviewSearch")||!findChild<QToolButton*>("commandCompare"))return false;
+            !(windowFlags()&Qt::FramelessWindowHint)||!findChild<QFrame*>("appHeader")||
+            !findChild<QToolButton*>("windowMinimize")||!findChild<QToolButton*>("windowMaximize")||
+            !findChild<QToolButton*>("windowClose")||findChild<QLineEdit*>("overviewSearch")||
+            !findChild<QToolButton*>("commandCompare"))return false;
         navigation->setCurrentRow(0);
         if(!pages->widget(0)->findChild<QPushButton*>("startDashboardReview")||
             !pages->widget(0)->findChild<QPushButton*>("openDashboardReview")||!dashboard_chart_)return false;
@@ -1605,10 +1650,6 @@ public:
         if(queue->count()!=0||overview_compare_->isEnabled())return false;
         overview_filter_->setCurrentIndex(0);
         if(queue->count()!=200||!overview_compare_->isEnabled())return false;
-        overview_search_->setText("no-such-candidate");
-        if(queue->count()!=0||overview_compare_->isEnabled())return false;
-        overview_search_->clear();
-        if(queue->count()!=200||!overview_compare_->isEnabled())return false;
         queue->setCurrentRow(1);
         if(groups_->currentItem()!=groups_->topLevelItem(1))return false;
         next_->click();
@@ -1646,6 +1687,40 @@ public:
             !audio_page(audio_db,temp.filePath("missing"),0,rows,more,error);
     }
 protected:
+    void changeEvent(QEvent* event) override {
+        QMainWindow::changeEvent(event);
+        if(event->type()==QEvent::WindowStateChange&&maximize_button_){
+            const bool maximized=isMaximized();
+            maximize_button_->setText(maximized?"❐":"□");
+            maximize_button_->setToolTip(maximized?"Restore":"Maximize");
+            maximize_button_->setAccessibleName(maximized?"Restore":"Maximize");
+        }
+    }
+#ifdef Q_OS_WIN
+    bool nativeEvent(const QByteArray& event_type,void* message,qintptr* result) override {
+        if(event_type=="windows_generic_MSG"&&!isMaximized()&&!isFullScreen()){
+            const auto* msg=static_cast<MSG*>(message);
+            if(msg->message==WM_NCHITTEST){
+                RECT bounds{};
+                if(::GetWindowRect(msg->hwnd,&bounds)){
+                    const int border=std::max(6,qRound(6*devicePixelRatioF()));
+                    const int x=GET_X_LPARAM(msg->lParam),y=GET_Y_LPARAM(msg->lParam);
+                    const bool left=x>=bounds.left&&x<bounds.left+border;
+                    const bool right=x<bounds.right&&x>=bounds.right-border;
+                    const bool top=y>=bounds.top&&y<bounds.top+border;
+                    const bool bottom=y<bounds.bottom&&y>=bounds.bottom-border;
+                    if(left||right||top||bottom){
+                        *result=top?(left?HTTOPLEFT:right?HTTOPRIGHT:HTTOP):
+                            bottom?(left?HTBOTTOMLEFT:right?HTBOTTOMRIGHT:HTBOTTOM):
+                            left?HTLEFT:HTRIGHT;
+                        return true;
+                    }
+                }
+            }
+        }
+        return QMainWindow::nativeEvent(event_type,message,result);
+    }
+#endif
     void closeEvent(QCloseEvent* event)override{
         if(process_.state()!=QProcess::NotRunning){
             append("Active task: close is disabled until completion; do not interrupt a mutation.");
