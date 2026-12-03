@@ -28,9 +28,9 @@ LibraryThumbnails::LibraryThumbnails(QListView* view,QFileSystemModel* model)
         if(previous_hover_.isValid())view_->viewport()->update(view_->visualRect(previous_hover_));
     });
     dispatch_.setSingleShot(true);
-    dispatch_.setInterval(35);
+    dispatch_.setInterval(5);
     deadline_.setSingleShot(true);
-    deadline_.setInterval(20000);
+    deadline_.setInterval(26000);
     connect(&dispatch_,&QTimer::timeout,this,[this]{pump();});
     connect(&deadline_,&QTimer::timeout,this,[this]{overflow_=true;process_.kill();});
     connect(&process_,&QProcess::readyReadStandardOutput,this,[this]{
@@ -101,6 +101,16 @@ QString LibraryThumbnails::identity(const QString& path){
     const auto resolved=info.canonicalFilePath();
     if(resolved.isEmpty())return {};
     return resolved+'\n'+QString::number(info.size())+'\n'+QString::number(info.lastModified().toMSecsSinceEpoch());
+}
+
+QPixmap LibraryThumbnails::thumbnail(const QString& source)const{
+    const auto* value=cache_.object(identity(source));return value?*value:QPixmap();
+}
+void LibraryThumbnails::remember(const QString& source,const QPixmap& pixmap){
+    const auto key=identity(source);
+    if(key.isEmpty()||pixmap.isNull())return;
+    cache_.insert(key,new QPixmap(pixmap),qMax(1,pixmap.width()*pixmap.height()*4+512));
+    view_->viewport()->update();
 }
 
 bool LibraryThumbnails::has_thumbnail(const QString& source)const{
@@ -198,7 +208,7 @@ void LibraryThumbnails::paint(QPainter* painter,const QStyleOptionViewItem& opti
 }
 
 void LibraryThumbnails::enqueue(const QString& path,const QString& key){
-    if(!active_||pending_.contains(key)||queue_.size()>=48)return;
+    if(!active_||path==priority_source_||pending_.contains(key)||queue_.size()>=48)return;
     pending_.insert(key);queue_.enqueue({path,key});
     if(!dispatch_.isActive()&&process_.state()==QProcess::NotRunning)dispatch_.start();
 }
@@ -208,7 +218,7 @@ void LibraryThumbnails::pump(){
     if(!active_||!view_->isVisible()){queue_.clear();pending_.clear();return;}
     while(!queue_.isEmpty()){
         const auto request=queue_.dequeue();
-        if(!allow_||!allow_(request.path)||identity(request.path)!=request.key){pending_.remove(request.key);continue;}
+        if(request.path==priority_source_||cache_.contains(request.key)||!allow_||!allow_(request.path)||identity(request.path)!=request.key){pending_.remove(request.key);continue;}
         const auto index=model_->index(request.path);
         if(!index.isValid()||index.parent()!=view_->rootIndex()||
             !view_->visualRect(index).intersects(view_->viewport()->rect())){pending_.remove(request.key);continue;}
@@ -225,9 +235,10 @@ void LibraryThumbnails::finish(int code,QProcess::ExitStatus status){
     deadline_.stop();
     const auto tail=process_.readAllStandardOutput();
     if(output_.size()+tail.size()>1024*1024)overflow_=true;else output_+=tail;
-    if(!discard_&&identity(running_.path)==running_.key){
+    if(!discard_&&identity(running_.path)==running_.key&&!has_thumbnail(running_.path)){
         const auto image=!overflow_&&code==0&&status==QProcess::NormalExit?parse_preview(output_):QImage();
-        cache_.insert(running_.key,new QPixmap(image.isNull()?QPixmap():QPixmap::fromImage(image)));
+        if(!image.isNull())remember(running_.path,QPixmap::fromImage(image));
+        else if(!cache_.contains(running_.key))cache_.insert(running_.key,new QPixmap(),512);
     }
     pending_.remove(running_.key);running_={};output_.clear();
     if(active_){view_->viewport()->update();dispatch_.start();}

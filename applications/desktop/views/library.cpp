@@ -317,6 +317,10 @@ void LibraryView::set_indexed_location(const QString& root,const QString& count)
 
 void LibraryView::set_preview_command(LibraryDetails::PreviewCommand command){
     details_->set_preview_command(command);
+    details_->set_preview_cache([this](const QString& source){return thumbnails_->thumbnail(source);},
+        [this](const QString& source,const QPixmap& pixmap){thumbnails_->remember(source,pixmap);},
+        [this](const QString& source){return thumbnails_->in_flight(source);},
+        [this](const QString& source){thumbnails_->reserve(source);});
     thumbnails_->configure(std::move(command),[this](const QString& source){
         const auto suffix="*."+QFileInfo(source).suffix().toLower();
         return (patterns(Mode::Images).contains(suffix)||patterns(Mode::Videos).contains(suffix))&&within_root(root_,source);
@@ -463,11 +467,16 @@ void Window::build_library(){
     library_view_=new LibraryView;
     layout->addWidget(library_view_,1);
     auto* detail_panel=library_view_->findChild<QFrame*>("libraryDetails");
-    if(auto* detail=dynamic_cast<LibraryDetails*>(detail_panel))detail->set_analysis_action([this](const QString& source,const QString& kind){analyze_library_file(source,kind);});
+    if(auto* detail=dynamic_cast<LibraryDetails*>(detail_panel)){
+        detail->set_analysis_action([this](const QString& source,const QString& kind){analyze_library_file(source,kind);});
+        detail->set_analysis_command([this](const QString& source,const QString& kind){
+            if(!LibraryView::within_root(library_->text(),source))return QStringList();
+            return QStringList{QCoreApplication::applicationFilePath(),"--library-analysis",source,kind,bin_->text().trimmed()};
+        });
+    }
     library_view_->set_preview_command([this](const QString& source){
         const auto extension="*."+QFileInfo(source).suffix().toLower();
         if(!LibraryView::patterns(LibraryView::Mode::Images).contains(extension)&&!is_video(source))return QStringList();
-        if(process_.state()!=QProcess::NotRunning)return QStringList();
         return QStringList{QCoreApplication::applicationFilePath(),"--library-thumbnail",source,
             is_video(source)?"video":"image",bin_->text().trimmed()};
     });

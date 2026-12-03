@@ -325,15 +325,42 @@ bool Window::self_test(){
         library_view_->select_file(temp.filePath("sample.png"));
         if(!wait_grid(6))return fail(__LINE__,"six columns with details");
         auto* detail_component=dynamic_cast<LibraryDetails*>(details);
-        auto* quality_button=details->findChild<QPushButton*>("libraryAnalyzeQuality");
-        auto* advanced_button=details->findChild<QPushButton*>("libraryAnalyzeAdvanced");
-        auto* audio_button=details->findChild<QPushButton*>("libraryAnalyzeAudio");
+        auto* next_page=details->findChild<QPushButton*>("libraryDetailNext");
+        auto* previous_page=details->findChild<QPushButton*>("libraryDetailPrevious");
+        auto* page_number=details->findChild<QLabel*>("libraryDetailPageNumber");
         auto* metrics=details->findChild<QLabel*>("libraryAnalysisMetrics");
-        if(!detail_component||!quality_button||!advanced_button||!audio_button||!metrics||quality_button->text()!="Image quality"||advanced_button->isHidden()||!audio_button->isHidden())return fail(__LINE__,"contextual image analysis controls");
+        if(!detail_component||!next_page||!previous_page||!page_number||!metrics||detail_component->page_count()!=3||
+            page_number->text()!="1 / 3"||previous_page->isEnabled()||details->findChild<QScrollArea*>())return fail(__LINE__,"fixed paginated inspector");
+        next_page->click();
         detail_component->show_analysis(temp.filePath("sample.png"),"image",QJsonObject{{"review_only",true},{"width",32},{"height",24}});
-        if(metrics->isHidden()||!metrics->text().contains("Width: 32")||!metrics->text().contains("Height: 24")||details->findChild<QTreeWidget*>("libraryAnalysisMetrics"))return fail(__LINE__,"flat analysis evidence rendering");
+        if(metrics->isHidden()||!metrics->text().contains("Width: 32")||!metrics->text().contains("Height: 24"))return fail(__LINE__,"page evidence rendering");
         detail_component->show_analysis_error(temp.filePath("sample.png"),"Read file identity failed");
         if(!metrics->isHidden()||!details->findChild<QLabel*>("libraryAnalysisScope")->text().contains("Read file identity"))return fail(__LINE__,"inline analysis error");
+        next_page->click();
+        if(page_number->text()!="3 / 3"||next_page->isEnabled())return fail(__LINE__,"last analysis page");
+        previous_page->click();previous_page->click();
+        {
+            LibraryDetails automatic;
+            QStringList requested;
+            automatic.set_analysis_command([&requested](const QString&,const QString& kind){
+                requested<<kind;return QStringList();
+            });
+            automatic.select_file(temp.filePath("sample.mp4"));
+            QElapsedTimer schedule_timer;schedule_timer.start();
+            while(requested.size()<3&&schedule_timer.elapsed()<1600){
+                QEventLoop loop;QTimer::singleShot(25,&loop,&QEventLoop::quit);loop.exec();
+            }
+            if(requested!=QStringList{"video","video-dense","audio"}||automatic.page_count()!=4)return fail(__LINE__,"automatic video analysis scheduling");
+            automatic.clear();requested.clear();
+            automatic.select_file(temp.filePath("sample.png"));
+            automatic.select_file(temp.filePath("sample.wav"));
+            schedule_timer.restart();
+            while(requested.isEmpty()&&schedule_timer.elapsed()<1600){
+                QEventLoop loop;QTimer::singleShot(25,&loop,&QEventLoop::quit);loop.exec();
+            }
+            if(requested!=QStringList{"audio"}||automatic.page_count()!=2)return fail(__LINE__,"latest selection analysis dispatch");
+            automatic.clear();
+        }
 #ifdef MEDIA_DESKTOP_NATIVE_PREVIEW
         auto* preview=details->findChild<QLabel*>("libraryPreview");
         auto* thumbnail_delegate=dynamic_cast<LibraryThumbnails*>(items->itemDelegate());
@@ -351,6 +378,15 @@ bool Window::self_test(){
             QEventLoop loop;QTimer::singleShot(40,&loop,&QEventLoop::quit);loop.exec();
         }
         if(!real_preview_loaded())return fail(__LINE__,"native PNG grid thumbnail and details preview");
+        QProcess analysis_probe;
+        analysis_probe.start(QCoreApplication::applicationFilePath(),{"--library-analysis",temp.filePath("sample.png"),"image",QString()});
+        if(!analysis_probe.waitForStarted(1500)||!analysis_probe.waitForFinished(12000)){
+            analysis_probe.kill();analysis_probe.waitForFinished(1000);return fail(__LINE__,"automatic PNG analysis timeout");
+        }
+        const auto automatic_evidence=QJsonDocument::fromJson(analysis_probe.readAllStandardOutput()).object();
+        if(analysis_probe.exitCode()!=0||!automatic_evidence.value("review_only").toBool()||automatic_evidence.value("width").toInt()!=32){
+            qWarning().noquote()<<QString::fromUtf8(analysis_probe.readAllStandardError());return fail(__LINE__,"automatic native image quality evidence");
+        }
 #endif
         QKeyEvent escape(QEvent::KeyPress,Qt::Key_Escape,Qt::NoModifier);
         QApplication::sendEvent(items,&escape);

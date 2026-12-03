@@ -29,6 +29,10 @@ public:
     void set_active(bool active);
     static QImage parse_preview(const QByteArray& bytes);
     bool has_thumbnail(const QString& source)const;
+    QPixmap thumbnail(const QString& source)const;
+    void remember(const QString& source,const QPixmap& pixmap);
+    bool in_flight(const QString& source)const{return running_.path==source&&!running_.key.isEmpty();}
+    void reserve(const QString& source){priority_source_=source;}
     QSize sizeHint(const QStyleOptionViewItem& option,const QModelIndex& index)const override;
     void paint(QPainter* painter,const QStyleOptionViewItem& option,const QModelIndex& index) const override;
 protected:
@@ -47,10 +51,11 @@ private:
     QFileSystemModel* model_;
     Command command_;
     Allow allow_;
-    mutable QCache<QString,QPixmap> cache_{256};
+    mutable QCache<QString,QPixmap> cache_{32*1024*1024};
     QQueue<Request> queue_;
     QSet<QString> pending_;
     Request running_;
+    QString priority_source_;
     QProcess process_;
     QTimer dispatch_,deadline_;
     QByteArray output_;
