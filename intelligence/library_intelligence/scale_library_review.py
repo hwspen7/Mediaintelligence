@@ -137,6 +137,7 @@ def sparse_candidates(db, review, common, root, log, budget,edit_postings=200000
       CREATE TABLE candidate(a INTEGER NOT NULL,b INTEGER NOT NULL,PRIMARY KEY(a,b),CHECK(a<b));
       CREATE TABLE node(node_id TEXT PRIMARY KEY,file_id INTEGER NOT NULL);
       CREATE TABLE hit(source TEXT NOT NULL,target TEXT NOT NULL,PRIMARY KEY(source,target));
+      CREATE TABLE exr_native(file_id INTEGER PRIMARY KEY,layout_sha TEXT NOT NULL);
     """)
     def node(nid,file_id,hits):
         require(isinstance(nid,str) and len(nid)==64,"Invalid graph node")
@@ -195,9 +196,16 @@ def sparse_candidates(db, review, common, root, log, budget,edit_postings=200000
                                 pending=row["sequence_frames"]
                                 require(type(pending) is int and 0<=pending<=4096,"Invalid sequence frame count")
                                 owner,owner_record,frame_index=row["id"],record[0],0
+                                native=row.get("native_exr_layout_sha256")
+                                if native is not None:
+                                    require(isinstance(native,str) and len(native)==64 and all(c in "0123456789abcdef" for c in native)
+                                            and not row["candidates"],"Invalid native EXR evidence")
+                                    db.execute("INSERT OR IGNORE INTO exr_native VALUES(?,?)",(record[0],native))
+                                    require(db.execute("SELECT layout_sha FROM exr_native WHERE file_id=?",record).fetchone()==(native,),
+                                            "EXR native evidence changed between streams")
                                 if pending:
                                     require(not row["candidates"],"Sequence owner must not masquerade as a still node")
-                                else:
+                                elif native is None:
                                     frame_nodes+=1
                         else:
                             for anchor in row["anchors"]:
@@ -223,6 +231,12 @@ def sparse_candidates(db, review, common, root, log, budget,edit_postings=200000
                "FROM hit h JOIN node l ON l.node_id=h.source JOIN node r ON r.node_id=h.target "
                "WHERE l.file_id<>r.file_id LIMIT ?",(budget+1,))
     require(db.execute("SELECT count(*) FROM candidate").fetchone()[0]<=budget,"Graph candidate budget exceeded")
+    db.execute("CREATE INDEX exr_native_layout ON exr_native(layout_sha)")
+    remaining=budget-db.execute("SELECT count(*) FROM candidate").fetchone()[0]
+    db.execute("INSERT INTO candidate SELECT a.file_id,b.file_id FROM exr_native a JOIN exr_native b "
+               "ON a.layout_sha=b.layout_sha AND a.file_id<b.file_id WHERE NOT EXISTS "
+               "(SELECT 1 FROM candidate c WHERE c.a=a.file_id AND c.b=b.file_id) LIMIT ?",(remaining+1,))
+    require(db.execute("SELECT count(*) FROM candidate").fetchone()[0]<=budget,"EXR candidate budget exceeded")
     stream_index(db,review,common[:13],root,log,budget,edit_postings,edit_join_work)
     db.execute("CREATE INDEX file_sha ON file(sha)")
     remaining=budget-db.execute("SELECT count(*) FROM candidate").fetchone()[0]

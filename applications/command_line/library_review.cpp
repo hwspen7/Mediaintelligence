@@ -10,6 +10,7 @@
 #include "storage_engine/image_format_registry.hpp"
 #include "image_processing/image_route.hpp"
 #include "image_processing/image_review_frames.hpp"
+#include "image_processing/exr_structured_review.hpp"
 #include "system_security/path_policy.hpp"
 #include "system_security/private_workspace.hpp"
 #include "similarity_search/review_grouping.hpp"
@@ -75,6 +76,10 @@ bool contains(const fs::path& parent,fs::path child){
         child=std::move(next);
     }
 }
+struct ExrReview {
+    media::ExrStructuredReview native;
+    std::map<unsigned,std::vector<float>> embeddings;
+};
 struct Item {
     media::MediaFile file;
     media::FileIdentity identity;
@@ -82,6 +87,7 @@ struct Item {
     std::optional<media::VideoObservation> video;
     std::string issue;
     std::optional<media::sequence::SemanticObservation> sequence{};
+    std::optional<ExrReview> exr{};
 };
 struct Evidence {
     Pair pair;
@@ -97,6 +103,8 @@ struct Evidence {
     std::optional<media::ProjectiveEvidence> projective;
     std::optional<media::EditReview> edit_forward{},edit_backward{};
     std::optional<media::sequence::SemanticMatch> sequence{};
+    bool exr_native_equal{};
+    double exr_visual_coverage{};
 };
 std::vector<float> frame_vector(const media::VisualGrid& g,unsigned turn=0){
     std::vector<float> result;result.reserve(1+media::visual_dimensions);
@@ -135,7 +143,7 @@ int stream_images(const media::WorkspaceLayout& layout,const fs::path& library,
     media::CpuEmbeddingModel& model,const fs::path& worker,const media::ArtifactExpectation& artifact,
     const media::RuntimeSettings& settings){
     auto key=model.rgb_feature_key();
-    key.preprocessing+="-all-frame-retrieval-v2";
+    key.preprocessing+="-all-frame-retrieval-v3";
     const auto scope=stable_digest(path_text(library)+":"+key.model_sha256+":"+key.preprocessing);
     media::PersistentGraphIndex graph(layout.cache/("stream-ann-"+scope+".sqlite"),key,settings.database_pages);
     const media::WorkerLimits limits{256u*1024u*1024u,600000,media::WorkerIsolation::app_container};
@@ -159,6 +167,15 @@ int stream_images(const media::WorkspaceLayout& layout,const fs::path& library,
     };
     const auto update=graph.synchronize_stream([&](const media::PersistentGraphIndex::Emitter& emit){
         visit([&](const media::MediaFile& file,const media::Fingerprint& source,const std::string& id){
+            if(media::is_exr_source(file.path)){
+                std::size_t parts=0;
+                const auto native=media::observe_exr_structure(layout.root,file.path,worker,artifact,
+                    [&](unsigned part,media::RgbView view){
+                        emit(frame_id(id,part),[&]{return media::normalize_feature(model.infer_rgb(view));});++parts;
+                    },{},limits);
+                if(native.source_sha256!=source.sha256)throw std::runtime_error("EXR stream source mismatch");
+                ++indexed;indexed_frames+=parts;return;
+            }
             std::size_t frames=0;
             const auto seq=media::visit_review_frames(layout.root,file.path,worker,artifact,
                 [&](media::RgbView view,std::size_t index,const std::string& sha){
@@ -189,6 +206,23 @@ int stream_images(const media::WorkspaceLayout& layout,const fs::path& library,
         std::cout<<']';
     };
     visit([&](const media::MediaFile& file,const media::Fingerprint& source,const std::string& id){
+        if(media::is_exr_source(file.path)){
+            std::vector<std::string> nodes;
+            const auto native=media::observe_exr_structure(layout.root,file.path,worker,artifact,
+                [&](unsigned part,media::RgbView){nodes.push_back(frame_id(id,part));}, {},limits);
+            if(native.source_sha256!=source.sha256)throw std::runtime_error("EXR query source mismatch");
+            std::cout<<"{\"kind\":\"image\",\"id\":";write_json_string(id);
+            std::cout<<",\"path\":";path_json(file.path);
+            std::cout<<",\"source_sha256\":";write_json_string(source.sha256);
+            std::cout<<",\"native_exr_layout_sha256\":";write_json_string(native.native_layout_sha256);
+            std::cout<<",\"sequence_frames\":"<<nodes.size()<<",\"candidates\":[]}\n";
+            for(std::size_t i=0;i<nodes.size();++i){
+                std::cout<<"{\"kind\":\"image_frame\",\"owner\":";write_json_string(id);
+                std::cout<<",\"index\":"<<i<<",\"id\":";write_json_string(nodes[i]);
+                std::cout<<",\"candidates\":";hits_for(nodes[i]);std::cout<<"}\n";
+            }
+            ++queried;queried_frames+=nodes.size();return;
+        }
         std::vector<std::string> nodes;
         const auto seq=media::visit_review_frames(layout.root,file.path,worker,artifact,
             [&](media::RgbView view,std::size_t index,const std::string& sha){
@@ -231,6 +265,14 @@ int stream_image_visual(const media::WorkspaceLayout& layout,const fs::path& lib
             const auto source=media::fingerprint(file.path);
             if(source.identity.size!=file.size)throw std::runtime_error("Visual image changed after discovery");
             const auto id=stable_digest(path_text(file.path)+":"+source.sha256);
+            if(media::is_exr_source(file.path)){
+                const auto native=media::observe_exr_structure(layout.root,file.path,worker,artifact,{}, {},limits);
+                if(native.source_sha256!=source.sha256)throw std::runtime_error("EXR visual source mismatch");
+                // The semantic stream owns projected part nodes and exact
+                // native-layout candidates. No false single-image hash.
+                const std::vector<std::vector<float>> no_queries;
+                consumer(file,source,id,no_queries);return true;
+            }
             std::vector<std::vector<float>> queries;
             std::vector<double> mean(key.dimensions);std::size_t count=0;
             const auto sequence=media::visit_review_frames(layout.root,file.path,worker,artifact,
@@ -612,7 +654,7 @@ int wmain(int argc,wchar_t** argv){
         media::WorkerLimits image_limits{256u*1024u*1024u,30000,media::WorkerIsolation::app_container};
         media::WorkerLimits video_limits{256u*1024u*1024u,120000,media::WorkerIsolation::app_container};
         std::size_t images{},frames{},videos{},issues{},cache_hits{},secondary_hits{};
-        std::size_t sequences{},sequence_frames{};
+        std::size_t sequences{},sequence_frames{},exr_files{},exr_parts{},exr_visual_parts{};
         const auto sequence_limit=std::min<std::size_t>(8192,64u*1024u*1024u/(model_key.dimensions*sizeof(float)));
         const auto can_sequence=[](const fs::path& path){
             const auto* f=media::image_format_for_path(path);
@@ -621,7 +663,17 @@ int wmain(int argc,wchar_t** argv){
         for(auto& item:items){
             require_identity(item);
             try{
-                if(item.file.kind==media::MediaKind::image){
+                if(item.file.kind==media::MediaKind::image&&media::is_exr_source(item.file.path)){
+                    ExrReview observation;
+                    observation.native=media::observe_exr_structure(layout.root,item.file.path,iw,ie,
+                        [&](unsigned part,media::RgbView view){
+                            if(exr_visual_parts+observation.embeddings.size()>=8192)
+                                throw std::runtime_error("EXR visual feature budget");
+                            observation.embeddings.emplace(part,media::normalize_feature(model.infer_rgb(view)));
+                        },{},image_limits);
+                    exr_visual_parts+=observation.embeddings.size();exr_parts+=observation.native.parts.size();++exr_files;
+                    item.exr=std::move(observation);
+                }else if(item.file.kind==media::MediaKind::image){
                     try{
                         item.embedding=media::observe_embedding(model,layout.root,item.file.path,iw,ie,{},image_limits,secondary.get());
                         if(item.embedding->key!=model_key)
@@ -655,7 +707,7 @@ int wmain(int argc,wchar_t** argv){
                     frames+=item.video->samples.size();++videos;
                 }
             }catch(const std::bad_alloc&){throw;}
-            catch(const std::exception& e){item.embedding.reset();item.video.reset();item.sequence.reset();item.issue=e.what();++issues;}
+            catch(const std::exception& e){item.embedding.reset();item.video.reset();item.sequence.reset();item.exr.reset();item.issue=e.what();++issues;}
             require_identity(item);
         }
         std::set<Pair> pairs;
@@ -863,6 +915,51 @@ int wmain(int argc,wchar_t** argv){
             }
         }
         const auto image_pairs=pairs.size();pairs.clear();
+        // Structured EXR equality never authorizes source mutation: header
+        // metadata and alternative chunk layouts are outside this digest.
+        std::map<std::string,std::vector<std::size_t>> native_exr_groups;
+        std::set<Pair> exr_candidates;
+        std::vector<media::FeatureRecord> exr_records;
+        std::vector<std::size_t> exr_owners;
+        std::map<std::string,std::size_t> exr_lookup;
+        auto exr_key=model_key;exr_key.preprocessing+="-exr-part-review-v1";
+        for(std::size_t i=0;i<items.size();++i)if(items[i].exr){
+            const auto& x=*items[i].exr;
+            auto& same=native_exr_groups[x.native.native_layout_sha256];
+            for(auto j:same)if(eligible(i,j))add_pair(exr_candidates,i,j);
+            same.push_back(i);
+            for(const auto& [part,feature]:x.embeddings){
+                const auto id=stable_digest(path_text(items[i].file.path)+":"+x.native.source_sha256+":"+std::to_string(part));
+                exr_lookup.emplace(id,i);exr_owners.push_back(i);exr_records.push_back({id,feature});
+            }
+        }
+        if(!exr_records.empty()){
+            const auto search=media::search_sharded(exr_key,exr_records);
+            for(std::size_t k=0;k<exr_records.size();++k)for(const auto& hit:search.matches[k]){
+                const auto i=exr_owners[k],j=exr_lookup.at(hit.content_sha256);
+                if(hit.similarity>=cnn_candidate&&eligible(i,j))add_pair(exr_candidates,i,j);
+            }
+        }
+        if(force_subset)for(std::size_t i=0;i<items.size();++i)if(items[i].exr)
+            for(std::size_t j=i+1;j<items.size();++j)if(items[j].exr&&eligible(i,j))add_pair(exr_candidates,i,j);
+        for(const auto& pair:exr_candidates){
+            const auto& a=*items[pair.first].exr;const auto& b=*items[pair.second].exr;
+            const bool equal=a.native.native_layout_sha256==b.native.native_layout_sha256;
+            double sum=0;std::size_t matched=0;
+            for(const auto& [part,feature]:a.embeddings){
+                const auto it=b.embeddings.find(part);
+                if(it!=b.embeddings.end()&&a.native.parts[part].storage==b.native.parts[part].storage){
+                    sum+=std::clamp(media::cosine_similarity(feature,it->second),0.,1.);++matched;
+                }
+            }
+            const auto total=std::max(a.native.parts.size(),b.native.parts.size());
+            const auto coverage=static_cast<double>(matched)/static_cast<double>(total);
+            const auto score=sum/static_cast<double>(total);
+            if(!equal&&score<cnn_candidate)continue;
+            Evidence row{};row.pair=pair;row.kind="exr_structured_candidate";
+            row.exr_native_equal=equal;row.exr_visual_coverage=coverage;row.cnn=score;row.visual=equal?1.:score;
+            evidence.push_back(std::move(row));
+        }
         std::size_t sequence_pairs{},sequence_nodes{};
         media::PersistentGraphUpdate sequence_update;
         if(sequences){
@@ -1257,7 +1354,8 @@ int wmain(int argc,wchar_t** argv){
         std::cout<<",\"subset_only\":"<<(subset?"true":"false")<<",\"verification_only\":"<<(force_subset?"true":"false");
         std::cout<<",\"secondary_model_sha256\":";
         if(secondary)write_json_string(secondary->rgb_feature_key().model_sha256);else std::cout<<"null";
-        std::cout<<",\"images\":"<<(images+sequences)<<",\"still_images\":"<<images<<",\"sequences\":"<<sequences
+        std::cout<<",\"images\":"<<(images+sequences+exr_files)<<",\"exr_files\":"<<exr_files<<",\"exr_parts\":"<<exr_parts
+            <<",\"exr_visual_parts\":"<<exr_visual_parts<<",\"still_images\":"<<images<<",\"sequences\":"<<sequences
             <<",\"sequence_frames\":"<<sequence_frames<<",\"sequence_pairs\":"<<sequence_pairs
             <<",\"sequence_graph_nodes\":"<<sequence_nodes<<",\"sequence_inserted\":"<<sequence_update.inserted
             <<",\"sequence_retained\":"<<sequence_update.retained<<",\"sequence_removed\":"<<sequence_update.removed
@@ -1326,7 +1424,11 @@ int wmain(int argc,wchar_t** argv){
                     <<",\"mean_aligned_cosine\":"<<match.mean_aligned_cosine
                     <<",\"color_managed\":false,\"review_only\":true}";
             }
-            if(!e.video&&!e.sequence){
+            if(e.kind=="exr_structured_candidate"){
+                std::cout<<",\"exr\":{\"same_native_block_layout\":"<<(e.exr_native_equal?"true":"false")
+                    <<",\"visual_part_coverage\":"<<e.exr_visual_coverage<<",\"review_only\":true,\"metadata_equivalence\":false}";
+            }
+            if(!e.video&&!e.sequence&&e.kind!="exr_structured_candidate"){
                 std::cout<<",\"secondary_cnn\":"<<e.secondary_cnn<<",\"phash_distance\":"<<e.hash.p_distance
                     <<",\"dhash_distance\":"<<e.hash.d_distance<<",\"hash_turn\":"<<e.hash.turn
                     <<",\"hash_informative\":"<<(e.hash.informative?"true":"false");
