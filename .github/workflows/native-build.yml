@@ -303,6 +303,18 @@ jobs:
             --manifest datasets/reference_corpora/raw-media.json `
             --output "$env:RUNNER_TEMP/professional-raw.json"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Qualify pinned twelve-camera RAW matrix
+        if: ${{ !cancelled() && steps.professional_build.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          python -m pip install --timeout 90 --retries 6 rawpy==0.28.0
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python validation/media_precision/verify_camera_raw_matrix.py `
+            --cli build/professional/Release/media_cli.exe `
+            --worker build/professional/Release/media_bmp_worker.exe `
+            --manifest datasets/reference_corpora/real-camera-raw.json `
+            --output "$env:RUNNER_TEMP/real-camera-raw.json"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Qualify same-build SVG
         if: ${{ !cancelled() && steps.professional_build.outcome == 'success' }}
         shell: pwsh
@@ -388,6 +400,7 @@ jobs:
             ${{ runner.temp }}/professional-stills.json
             ${{ runner.temp }}/large-professional-stills.json
             ${{ runner.temp }}/professional-raw.json
+            ${{ runner.temp }}/real-camera-raw.json
             ${{ runner.temp }}/native-svg.json
             ${{ runner.temp }}/native-float-raster.json
             ${{ runner.temp }}/native-dng-blocks.json

@@ -1,0 +1,81 @@
+{
+  "schema": 1,
+  "license": "CC0-1.0",
+  "source": "https://raw.pixls.us/",
+  "release": "https://github.com/tellodaniel/revelraw-sample-raw-files/releases/tag/v1",
+  "source_note": "Release asset digests and sizes pinned from GitHub API; each file licensed CC0 by original photographer per release.",
+  "samples": [
+    {
+      "name": "Canon-5D-Mark-IV.CR2",
+      "size": 33900585,
+      "sha256": "02b23f9cc6dc4c99fb39aa4d1f65ac227804d06461ac1bd0f842aa2f3beb8fe4",
+      "url": "https://github.com/tellodaniel/revelraw-sample-raw-files/releases/download/v1/Canon-5D-Mark-IV.CR2"
+    },
+    {
+      "name": "Canon-EOS-D60.CRW",
+      "size": 8591234,
+      "sha256": "2b98659ecff170af1dfe44f89b493139e75e995b2979686f6ff0847cfb56b97f",
+      "url": "https://github.com/tellodaniel/revelraw-sample-raw-files/releases/download/v1/Canon-EOS-D60.CRW"
+    },
+    {
+      "name": "Canon-EOS-R.CR3",
+      "size": 29045112,
+      "sha256": "cfd118af4477ef37538eb953421572a7a5c80694e59764049223107cc0c9ae83",
+      "url": "https://github.com/tellodaniel/revelraw-sample-raw-files/releases/download/v1/Canon-EOS-R.CR3"
+    },
+    {
+      "name": "Fujifilm-X-T4.RAF",
+      "size": 26971008,
+      "sha256": "871836938ffa695f4c41765ddb107c2703ce755f7f3ced7e10f9e04746f1734e",
+      "url": "https://github.com/tellodaniel/revelraw-sample-raw-files/releases/download/v1/Fujifilm-X-T4.RAF"
+    },
+    {
+      "name": "Nikon-Coolpix-P1000.NRW",
+      "size": 26472704,
+      "sha256": "1d9470ee083f914e51aa0be782161b432f27f87dbef551a59ec435f5dbc289dd",
+      "url": "https://github.com/tellodaniel/revelraw-sample-raw-files/releases/download/v1/Nikon-Coolpix-P1000.NRW"
+    },
+    {
+      "name": "Nikon-Z6.NEF",
+      "size": 25994889,
+      "sha256": "8ca94584578b35a422744c1a610174ce37df0691588edfdecaec3111b3fbbb02",
+      "url": "https://github.com/tellodaniel/revelraw-sample-raw-files/releases/download/v1/Nikon-Z6.NEF"
+    },
+    {
+      "name": "OM-System-OM-1.ORF",
+      "size": 21820729,
+      "sha256": "bf2eef6becc0851e48231617c3e2eac27a2cdb44c75b93035c561d837952c18b",
+      "url": "https://github.com/tellodaniel/revelraw-sample-raw-files/releases/download/v1/OM-System-OM-1.ORF"
+    },
+    {
+      "name": "Panasonic-G9.RW2",
+      "size": 24272896,
+      "sha256": "cfb015a89d7af92306328868e6d87ac7974c427612608016821dfb336e8e3faa",
+      "url": "https://github.com/tellodaniel/revelraw-sample-raw-files/releases/download/v1/Panasonic-G9.RW2"
+    },
+    {
+      "name": "Ricoh-GR-III.DNG",
+      "size": 33374940,
+      "sha256": "05513ee72f7cac4165534c9f64995412084f414a033c80c473c79fd94154292e",
+      "url": "https://github.com/tellodaniel/revelraw-sample-raw-files/releases/download/v1/Ricoh-GR-III.DNG"
+    },
+    {
+      "name": "Sony-a7III.ARW",
+      "size": 25639680,
+      "sha256": "250784580ea527442c09004417bb0eead484f2bf3ee8f9121a776ac65bb50d0f",
+      "url": "https://github.com/tellodaniel/revelraw-sample-raw-files/releases/download/v1/Sony-a7III.ARW"
+    },
+    {
+      "name": "Sony-DSC-F828.SRF",
+      "size": 17393344,
+      "sha256": "07739f94bcab0c7e198d418ac65172d0dce04bb84a7683ecffd0bfe4b32f6d79",
+      "url": "https://github.com/tellodaniel/revelraw-sample-raw-files/releases/download/v1/Sony-DSC-F828.SRF"
+    },
+    {
+      "name": "Sony-DSC-R1.SR2",
+      "size": 21035488,
+      "sha256": "921c5f2513dd1671a9089e73fc778fc3573bc4cb70a3a555d0414661d0e62274",
+      "url": "https://github.com/tellodaniel/revelraw-sample-raw-files/releases/download/v1/Sony-DSC-R1.SR2"
+    }
+  ]
+}
