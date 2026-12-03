@@ -135,11 +135,20 @@ int main(int argc,char** argv){
         if(external){
             const auto private_dir=media::create_private_workspace(fixture.path/"private");
             media::FingerprintCache cache(private_dir/"external.sqlite");
-            if(count>1000000){
+            // The generated million-file fixture can exceed the normal
+            // 262144-page policy, particularly with long absolute Windows paths.
+            // Provision an explicit bounded test budget, never change the
+            // production default or the exact-membership and memory oracles.
+            if(count>=1000000){
                 auto settings=cache.load_settings();
-                settings.value.database_pages=8388608;
+                settings.value.database_pages=count>1000000?8388608:1048576;
+                const auto usage=cache.database_usage();
+                media::require_storage_capacity(media::discover_storage(private_dir),
+                    settings.value.database_pages*usage.page_bytes,64ull*1024*1024);
                 static_cast<void>(cache.save_settings(settings.value,settings.generation));
             }
+            const auto page_budget=cache.load_settings().value.database_pages;
+            const auto page_bytes=cache.database_usage().page_bytes;
             if(large_media){
                 auto settings=cache.load_settings();
                 settings.value.workers=workers;
@@ -149,10 +158,28 @@ int main(int argc,char** argv){
                 std::vector<char>().swap(pixels);
             }
             start=std::chrono::steady_clock::now();
-            const auto result=cache.refresh_external_duplicates(library);
+            std::uint64_t staged{},verified_groups{},members_before_commit{};
+            auto phase="candidate_staging";
+            const auto result=cache.refresh_external_duplicates(library,{},[&](auto checkpoint,std::uint64_t n){
+                switch(checkpoint){
+                case media::ExternalCheckpoint::candidate_staged: staged=n;break;
+                case media::ExternalCheckpoint::member_verified: phase="member_verification";verified_groups=n;break;
+                case media::ExternalCheckpoint::before_commit: phase="namespace_recheck_and_commit";members_before_commit=n;break;
+                }
+            });
             const auto compute_seconds=seconds(start);
-            if(!result.published||result.files!=count||result.groups!=count/2||result.members!=count)
+            if(!result.published||result.files!=count||result.groups!=count/2||result.members!=count){
+                std::cerr<<"External benchmark counts mismatch: expected_files="<<count
+                         <<" expected_groups="<<count/2<<" expected_members="<<count
+                         <<" published="<<result.published<<" cancelled="<<result.cancelled
+                         <<" files="<<result.files<<" groups="<<result.groups<<" members="<<result.members
+                         <<" aliases="<<result.aliases<<" phase="<<phase<<" staged="<<staged
+                         <<" verified_groups="<<verified_groups<<" members_before_commit="<<members_before_commit
+                         <<" database_page_budget="<<page_budget<<" page_bytes="<<page_bytes
+                         <<" compute_seconds="<<compute_seconds<<'\n';
+                for(const auto& issue:result.issues)std::cerr<<"External index issue: "<<issue.message<<'\n';
                 throw std::runtime_error("External benchmark counts mismatch");
+            }
             start=std::chrono::steady_clock::now();
             // Independent membership oracle, not the algorithm's group count.
             std::vector<bool> seen(count);
@@ -190,6 +217,9 @@ int main(int argc,char** argv){
                      <<",\"hash_workers\":"<<result.hash_workers
                      <<",\"input_bytes\":"<<(large_media?static_cast<std::uint64_t>(count)*(54u+1024u*1024u*3u):0u)
                      <<",\"queue_input_peak\":"<<result.queued_input_bytes<<",\"queue_result_peak\":"<<result.queued_result_bytes
+                     <<",\"database_page_budget\":"<<page_budget
+                     <<",\"database_page_bytes\":"<<page_bytes
+                     <<",\"database_allocated_pages\":"<<cache.database_usage().allocated_pages
                      <<",\"peak_rss_bytes\":"<<peak_rss_bytes()<<"}\n";
             return 0;
         }
