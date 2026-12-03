@@ -57,6 +57,9 @@ int main(){
         for(unsigned k=0;k<3;++k)near(custom_red[k],ref_red[k],2e-6,"EXR declared BT2020 oracle");
         const auto aces=chromaticities_to_bt709({.7347f,.2653f,0.f,1.f,.0001f,-.077f,.32168f,.33767f});
         for(auto v:multiply(aces,{1.,1.,1.}))near(v,1.,1e-6,"ACES white adaptation");
+        const auto grid_a=media::p010_review_signal({.5000,.5000,.5000},media::VideoTransfer::sdr);
+        const auto grid_b=media::p010_review_signal({.5001,.5001,.5001},media::VideoTransfer::sdr);
+        require(grid_a!=grid_b&&media::video_review_rgb8(grid_a)==media::video_review_rgb8(grid_b),"Sub-RGB8 video detail");
         const auto alpha=unpremultiply({.1,.2,.3,.5});
         near(alpha[0],.2,1e-14,"Unassociated alpha");
         require(unpremultiply({.1,.2,.3,0.})==RGBA{},"Zero alpha policy");

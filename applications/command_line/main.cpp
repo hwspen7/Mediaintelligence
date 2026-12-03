@@ -902,7 +902,7 @@ int run(const std::vector<fs::path>& args) {
         const auto td=temporal.finish();
         std::cout<<",\"color_profile\":"<<color_profile
             <<",\"quality_sample_domain\":\""<<(color_profile?"native_normalized_y_prime":"decoded_sdr_luma")<<"\""
-            <<",\"visual_sample_domain\":\""<<(color_profile>=2?"hdr_tone_mapped_srgb8_grid":color_profile?"p010_sdr_rgb8_grid":"decoded_sdr_rgb8_grid")<<"\""
+            <<",\"visual_sample_domain\":\""<<(color_profile>=2?"hdr_tone_mapped_srgb16_detail":color_profile?"p010_sdr_rgb16_detail":"decoded_sdr_rgb8_grid")<<"\""
             <<",\"temporal_quality\":{\"p90_blur\":"<<p90(quality_hist[0],blur_frames)
             <<",\"p90_noise\":"<<p90(quality_hist[1],robust_noise_frames)<<",\"p90_weak_grid\":"<<p90(quality_hist[2],video.samples)
             <<",\"near_identical_sample_transitions\":"<<td.near_repeats<<",\"sample_transitions\":"<<td.transitions

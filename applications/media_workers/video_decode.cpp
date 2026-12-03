@@ -128,9 +128,9 @@ void write_detail(std::span<std::byte> item,const std::array<std::byte,32*32*3>&
         item[media::video_detail_offset+i]=static_cast<std::byte>((value+128)/256);
     }
 }
-void write_geometry(std::span<std::byte> item,const std::array<std::byte,media::video_geometry_side*media::video_geometry_side*3>& rgb){
+void write_geometry(std::span<std::byte> item,const std::array<std::byte,media::video_geometry_side*media::video_geometry_side*3>& rgb,std::span<const double> precise={}){
     if(item.size()!=media::video_geometry_sample_wire_bytes)throw std::runtime_error("Invalid geometry packet extent");
-    const auto features=media::describe_local({media::video_geometry_side,media::video_geometry_side,rgb});
+    const auto features=media::describe_local({media::video_geometry_side,media::video_geometry_side,rgb,"video_review",{},precise});
     std::array<unsigned,3> per_scale{};
     std::vector<std::size_t> selected;
     std::vector<bool> used(features.points.size());
@@ -277,9 +277,17 @@ void samples_from_p010(IMFSample* sample,IMFMediaType* native,IMFMediaType* curr
     ComPtr<IMFMediaBuffer> buffer;check(sample->ConvertToContiguousBuffer(buffer.GetAddressOf()),"P010 buffer");
     const auto emit=[&](std::span<const std::byte> bytes,std::size_t pitch){
         const auto grid=media::video_p010_grid(bytes,pitch,geometry,color,transfer);
-        const auto detail=media::video_p010_grid<32>(bytes,pitch,geometry,color,transfer);
-        if(item.size()==media::video_geometry_sample_wire_bytes)
-            write_geometry(item,media::video_p010_grid<media::video_geometry_side>(bytes,pitch,geometry,color,transfer));
+        const auto precise=media::video_p010_precise_grid<32>(bytes,pitch,geometry,color,transfer);
+        const auto detail=media::video_review_rgb8(precise);
+        for(std::size_t i=0;i<precise.size();++i){
+            const auto code=static_cast<unsigned>(std::lround(precise[i]*65535.));
+            const auto at=media::video_precise_offset+i*2;
+            item[at]=static_cast<std::byte>(code&255u);item[at+1]=static_cast<std::byte>(code>>8);
+        }
+        if(item.size()==media::video_geometry_sample_wire_bytes){
+            const auto geometric=media::video_p010_precise_grid<media::video_geometry_side>(bytes,pitch,geometry,color,transfer);
+            write_geometry(item,media::video_review_rgb8(geometric),geometric);
+        }
         if(quality)write_quality(item,geometry,[&](unsigned x,unsigned y){
             const auto i=y*pitch+2u*x;
             const auto l=(std::to_integer<unsigned>(bytes[i])|(std::to_integer<unsigned>(bytes[i+1])<<8))>>6;

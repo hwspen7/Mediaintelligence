@@ -21,9 +21,11 @@ inline constexpr std::size_t video_detail_offset=16+visual_dimensions;
 inline constexpr std::size_t video_rgb_detail_offset=video_detail_offset+detail_side*detail_side;
 inline constexpr std::size_t video_color_offset=video_rgb_detail_offset+detail_side*detail_side*3;
 inline constexpr std::size_t video_quality_offset=video_color_offset+4;
-inline constexpr std::size_t video_sample_wire_bytes=video_quality_offset+68;
+inline constexpr std::size_t video_precise_offset=video_quality_offset+68;
+inline constexpr std::size_t video_precise_channels=detail_side*detail_side*3;
+inline constexpr std::size_t video_sample_wire_bytes=video_precise_offset+2*video_precise_channels;
 // Versioned worker request: stale workers cannot silently produce the old wire shape.
-inline constexpr std::uint32_t video_wire_version=11;
+inline constexpr std::uint32_t video_wire_version=12;
 inline constexpr unsigned video_geometry_side=96;
 inline constexpr std::size_t video_geometry_point_limit=48;
 inline constexpr std::size_t video_geometry_point_bytes=76;
@@ -39,11 +41,19 @@ struct VideoSample {
     ImageDetail detail{};
     bool has_detail{};
     std::array<std::byte,detail_side*detail_side*3> rgb_detail{};
+    std::array<std::uint16_t,video_precise_channels> precise_rgb16{};
     unsigned color_profile{}; // 0 SDR8, 1 P010 SDR, 2 P010 PQ, 3 P010 HLG
     std::optional<PixelQuality> pixel_quality{};
     std::optional<LocalFeatures> geometry{};
     std::optional<QualityPyramid> quality_pyramid{};
 };
+// Only high-depth qualified packets carry independent 16-bit review values.
+inline std::vector<double> video_precise_rgb(const VideoSample& sample){
+    if(!sample.color_profile)return {};
+    std::vector<double> out;out.reserve(sample.precise_rgb16.size());
+    for(auto v:sample.precise_rgb16)out.push_back(v/65535.);
+    return out;
+}
 struct VideoObservation {
     FileIdentity identity;
     unsigned period_ms{};

@@ -69,14 +69,19 @@ inline std::array<double,3> p010_linear(std::array<double,3> rgb,VideoYuvMatrix 
     }
     return rgb;
 }
-inline std::array<unsigned,3> p010_encode_proxy(std::array<double,3> rgb,VideoTransfer transfer){
+inline std::array<double,3> p010_review_signal(std::array<double,3> rgb,VideoTransfer transfer){
     if(transfer!=VideoTransfer::sdr){
         rgb=color::tone_map(rgb,9,transfer==VideoTransfer::pq?10000.:1000.,100.,60.);
         rgb=color::convert_to_bt709(rgb,9);
         for(auto& x:rgb)x=color::srgb_signal(std::clamp(x/100.,0.,1.));
     }
+    for(auto& v:rgb)v=std::clamp(v,0.,1.);
+    return rgb;
+}
+inline std::array<unsigned,3> p010_encode_proxy(std::array<double,3> rgb,VideoTransfer transfer){
+    rgb=p010_review_signal(rgb,transfer);
     std::array<unsigned,3> out{};
-    for(unsigned i=0;i<3;++i)out[i]=static_cast<unsigned>(std::lround(std::clamp(rgb[i],0.,1.)*255));
+    for(unsigned i=0;i<3;++i)out[i]=static_cast<unsigned>(std::lround(rgb[i]*255));
     return out;
 }
 inline std::array<unsigned,3> p010_proxy(std::array<double,3> rgb,VideoYuvMatrix matrix,VideoTransfer transfer){
@@ -85,7 +90,7 @@ inline std::array<unsigned,3> p010_proxy(std::array<double,3> rgb,VideoYuvMatrix
 // P010 little endian words, upper 10 bits, same positive pitch on both planes.
 // Bin averages retain 10-bit precision and HDR linear-light energy before tone compression.
 template<unsigned side=8>
-inline std::array<std::byte,side*side*3> video_p010_grid(std::span<const std::byte> bytes,
+inline std::array<double,side*side*3> video_p010_precise_grid(std::span<const std::byte> bytes,
     std::size_t pitch,const VideoGeometry& geometry,VideoYuvColor color,VideoTransfer transfer){
     const auto checked=video_geometry(geometry.width,geometry.height,geometry.visible);
     const auto w=checked.width,h=checked.height;const auto& r=checked.visible;
@@ -98,7 +103,7 @@ inline std::array<std::byte,side*side*3> video_p010_grid(std::span<const std::by
         return v>>6;
     };
     static_assert(side==8||side==32||side==96);
-    std::array<std::byte,side*side*3> out{};
+    std::array<double,side*side*3> out{};
     for(unsigned gy=0;gy<side;++gy)for(unsigned gx=0;gx<side;++gx){
         const auto x0=r.x+gx*r.width/side,x1=r.x+std::max(gx*r.width/side+1,(gx+1)*r.width/side);
         const auto y0=r.y+gy*r.height/side,y1=r.y+std::max(gy*r.height/side+1,(gy+1)*r.height/side);
@@ -110,9 +115,18 @@ inline std::array<std::byte,side*side*3> video_p010_grid(std::span<const std::by
         }
         const auto n=static_cast<double>(x1-x0)*(y1-y0);
         for(auto& v:sums)v/=n;
-        const auto rgb=p010_encode_proxy(sums,transfer);
-        for(unsigned c=0;c<3;++c)out[(gy*side+gx)*3+c]=static_cast<std::byte>(rgb[c]);
+        const auto rgb=p010_review_signal(sums,transfer);
+        for(unsigned c=0;c<3;++c)out[(gy*side+gx)*3+c]=rgb[c];
     }
     return out;
+}
+template<std::size_t N> inline std::array<std::byte,N> video_review_rgb8(const std::array<double,N>& grid){
+    std::array<std::byte,N> out{};
+    for(std::size_t i=0;i<N;++i)out[i]=static_cast<std::byte>(static_cast<unsigned>(std::lround(grid[i]*255.)));
+    return out;
+}
+template<unsigned side=8> inline std::array<std::byte,side*side*3> video_p010_grid(std::span<const std::byte> bytes,
+    std::size_t pitch,const VideoGeometry& geometry,VideoYuvColor color,VideoTransfer transfer){
+    return video_review_rgb8(video_p010_precise_grid<side>(bytes,pitch,geometry,color,transfer));
 }
 }

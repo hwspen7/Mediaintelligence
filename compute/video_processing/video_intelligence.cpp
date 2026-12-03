@@ -35,6 +35,18 @@ std::vector<VideoSample> parse_video_samples(std::span<const std::byte> payload,
         }
         sample.color_profile=wire_read(item,video_color_offset);
         if(sample.color_profile>3)throw std::invalid_argument("Invalid video color profile");
+        for(std::size_t k=0;k<sample.precise_rgb16.size();++k){
+            const auto at=video_precise_offset+k*2;
+            const auto v=std::to_integer<unsigned>(item[at])|(std::to_integer<unsigned>(item[at+1])<<8);
+            if(!sample.color_profile&&v)throw std::invalid_argument("Unexpected high-depth video payload");
+            if(sample.color_profile&&std::abs(static_cast<int>((v+128)/257)-static_cast<int>(std::to_integer<unsigned>(sample.rgb_detail[k])))>1)
+                throw std::invalid_argument("Inconsistent high-depth video preview");
+            sample.precise_rgb16[k]=static_cast<std::uint16_t>(v);
+        }
+        if(sample.color_profile)for(std::size_t i=0;i<sample.detail.luma.size();++i){
+            const auto at=i*3;
+            sample.detail.luma[i]=static_cast<float>((77.*sample.precise_rgb16[at]+150.*sample.precise_rgb16[at+1]+29.*sample.precise_rgb16[at+2])/(256.*65535.));
+        }
         const auto quality=wire_read(item,video_quality_offset);
         if(quality>1)throw std::invalid_argument("Invalid video quality flag");
         if(quality){

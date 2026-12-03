@@ -388,14 +388,16 @@ int stream_videos(const media::WorkspaceLayout& layout,const fs::path& library,
         if(!sample.has_detail)throw std::runtime_error("Missing actual decoded thumbnail");
         // Include actual pixel identity and nominal time in the node key.
         auto rgb=sample.rgb_detail;
-        return stable_digest(id+":"+std::to_string(sample.frame.milliseconds)+":"+media::sha256_bytes(rgb));
+        auto high=sample.precise_rgb16;
+        const auto digest=sample.color_profile?media::sha256_bytes(std::as_writable_bytes(std::span(high))):media::sha256_bytes(rgb);
+        return stable_digest(id+":"+std::to_string(sample.frame.milliseconds)+":"+digest);
     };
     const auto update=graph.synchronize_stream([&](const media::PersistentGraphIndex::Emitter& emit){
         visit([&](const auto&,const auto&,const std::string& id,const auto& observation,const auto& selected){
             for(auto i:selected){
                 const auto& sample=observation.samples[i];
                 emit(anchor_id(id,sample),[&]{return visual?frame_vector(sample.frame.grid):
-                    media::normalize_feature(model.infer_rgb({32,32,sample.rgb_detail}));});
+                    media::normalize_feature(model.infer_rgb({32,32,sample.rgb_detail,"video_review",{},media::video_precise_rgb(sample)}));});
                 ++anchors;
             }
             ++indexed;
@@ -1087,7 +1089,7 @@ int wmain(int argc,wchar_t** argv){
                         if(anchors.size()==anchor_budget){++video_cnn_deferred;continue;}
                         auto& sample=observation.samples[j];
                         if(!sample.has_detail)throw std::runtime_error("Missing video RGB thumbnail");
-                        const auto digest=media::sha256_bytes(sample.rgb_detail);
+                        const auto digest=sample.color_profile?media::sha256_bytes(std::as_writable_bytes(std::span(sample.precise_rgb16))):media::sha256_bytes(sample.rgb_detail);
                         auto cached=cache.load_feature(digest,key);
                         std::vector<float> values;
                         if(cached){
@@ -1097,7 +1099,7 @@ int wmain(int argc,wchar_t** argv){
                                     throw std::runtime_error("Invalid cached video embedding");
                             values=std::move(*cached);++video_cnn_cache_hits;
                         }else{
-                            values=media::normalize_feature(model.infer_rgb({32,32,sample.rgb_detail}));
+                            values=media::normalize_feature(model.infer_rgb({32,32,sample.rgb_detail,"video_review",{},media::video_precise_rgb(sample)}));
                             const std::array records{media::FeatureRecord{digest,values}};
                             cache.store_features(key,records,64ull*1024*1024);
                         }
@@ -1286,7 +1288,7 @@ int wmain(int argc,wchar_t** argv){
                                 for(const auto& sample:page){
                                     auto& old=observation.samples.at(pos++);
                                     if(sample.frame.milliseconds!=old.frame.milliseconds||sample.actual_milliseconds!=old.actual_milliseconds||
-                                       sample.rgb_detail!=old.rgb_detail||sample.color_profile!=old.color_profile||!sample.geometry)
+                                       sample.rgb_detail!=old.rgb_detail||sample.precise_rgb16!=old.precise_rgb16||sample.color_profile!=old.color_profile||!sample.geometry)
                                         throw std::runtime_error("Geometry re-decode evidence mismatch");
                                     old.geometry=sample.geometry;
                                 }
