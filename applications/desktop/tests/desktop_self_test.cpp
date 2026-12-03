@@ -438,6 +438,15 @@ bool Window::self_test(){
             if(report_number->text()!="1 / 1"||report_next->isEnabled()||report_previous->isEnabled())return fail(__LINE__,"single category pagination");
             file_tab->click();
             if(report_number->text()!="1 / 1"||!file_tab->isChecked())return fail(__LINE__,"return to properties");
+            report_fixture.select_file(temp.filePath("sample.png"));
+            auto* precision_tab=report_fixture.findChild<QPushButton*>("libraryDetailCategory2");
+            if(!precision_tab||precision_tab->isVisible())return fail(__LINE__,"precision initially hidden");
+            report_fixture.show_analysis(temp.filePath("sample.png"),"precision",QJsonObject{{"review_only",true},{"sample_bits",16}});
+            if(precision_tab->isVisible())return fail(__LINE__,"invalid precision remains hidden");
+            report_fixture.show_analysis(temp.filePath("sample.png"),"precision",QJsonObject{{"review_only",true},{"pixel_domain","unsigned_code"},{"sample_bits",16},{"channel_count",1},{"width",32},{"height",32},{"sample_statistics",QJsonArray{QJsonObject{{"channel_index",0},{"sample_count",1024},{"minimum",65534},{"maximum",65535},{"mean",65534.5},{"variance",.25}}}}});
+            if(!precision_tab->isVisible()||precision_tab->text()!="Precision")return fail(__LINE__,"valid precision category");
+            precision_tab->click();
+            if(!precision_tab->isChecked()||!report_fixture.exact_report().contains("65534.5"))return fail(__LINE__,"precision exact report");
             report_fixture.select_file(temp.filePath("sample.mp4"));
             auto* audio_tab=report_fixture.findChild<QPushButton*>("libraryDetailCategory3");
             if(!audio_tab||!frames_tab->isVisible()||audio_tab->isVisible()||report_fixture.page_count()!=3)return fail(__LINE__,"unverified audio hidden");

@@ -20,6 +20,7 @@
 namespace {
 constexpr qsizetype result_limit=1024*1024;
 QString title_for(const QString& key){
+    if(key=="precision")return "Native sample statistics";
     if(key=="image")return "Image quality";
     if(key=="video")return "Video quality";
     if(key=="video-dense")return "Dense video analysis";
@@ -221,7 +222,7 @@ void LibraryDetails::update_categories(){
         auto* button=category_buttons_.at(i);
         const auto key=page_keys_.value(i);
         button->setVisible(!key.isEmpty());
-        button->setText(key=="properties"?"File":key=="video-dense"?"Frames":key=="audio"&&kind=="video"?"Audio":"Quality");
+        button->setText(key=="properties"?"File":key=="video-dense"?"Frames":key=="precision"?"Precision":key=="audio"&&kind=="video"?"Audio":"Quality");
         button->setAccessibleName(title_for(key));button->setToolTip(title_for(key));
     }
     category_bar_->setVisible(page_keys_.size()>1);
@@ -379,6 +380,12 @@ void LibraryDetails::schedule_analysis(){
     if(!isVisible()||selected_.isEmpty()||!analysis_command_||analysis_process_.state()!=QProcess::NotRunning||!analysis_kind_.isEmpty())return;
     auto order=page_keys_;
     if(media_kind(selected_)=="video"&&!order.contains("audio"))order<<"audio";
+    if(media_kind(selected_)=="image"&&!order.contains("precision")){
+        // Extension is only a scheduling hint. The worker validates the
+        // actual content and native sample layout before showing evidence.
+        static const QStringList candidates{"png","apng","tif","tiff","dng","raw","cr2","cr3","nef","arw","orf","raf","rw2","pef","srw","x3f","mrw"};
+        if(candidates.contains(QFileInfo(selected_).suffix().toLower()))order<<"precision";
+    }
     const auto current=page_keys_.value(page_number_->property("index").toInt());
     if(order.removeOne(current))order.prepend(current);
     for(const auto& kind:order){
@@ -410,7 +417,7 @@ void LibraryDetails::finish_analysis(int code,QProcess::ExitStatus status){
         }else{
             const auto error=QString::fromUtf8(analysis_error_).trimmed();
             if(kind=="audio"&&media_kind(selected_)=="video")qWarning().noquote()<<"Library audio:"<<error.left(240);
-            if(kind=="image")qWarning().noquote()<<"Library image:"<<error.left(512);
+            if(kind=="image"||kind=="precision")qWarning().noquote()<<"Library image:"<<error.left(512);
             set_result(kind,{"",analysis_overflow_?"Analysis output exceeded limit":error.isEmpty()?"Analysis failed":error.left(240)});
         }
     }
@@ -462,6 +469,23 @@ void LibraryDetails::show_analysis(const QString& source,const QString& kind,con
         }
         if(!page_keys_.contains(kind)){page_keys_<<kind;update_categories();}
     }
+    if(kind=="precision"&&media_kind(selected_)=="image"){
+        const auto domain=result.value("pixel_domain").toString();
+        const auto bits=result.value("sample_bits").toInt();
+        const auto channels=result.value("channel_count").toInt();
+        const auto fields=result.value("sample_statistics").toArray();
+        const bool native_domain=domain=="unsigned_code"||domain=="signed_code"||domain=="floating_code"||domain=="raw_unsigned_sensor"||domain=="raw_float_sensor";
+        if(!native_domain||(bits!=8&&bits!=16&&bits!=32)||channels<1||channels>4||fields.size()!=channels||
+            result.value("width").toInt()<=0||result.value("height").toInt()<=0){
+            set_result(kind,{"","Invalid precision evidence"});return;
+        }
+        // Ordinary 8-bit raster images already have a quality report; avoid
+        // an unnecessary duplicate tab unless the rendered analysis failed.
+        if(bits==8&&!results_.value("image").report.isEmpty()){
+            set_result(kind,{"","Not needed for 8-bit raster"});return;
+        }
+        if(!page_keys_.contains(kind)){page_keys_<<kind;update_categories();}
+    }
     if(!page_keys_.contains(kind))return;
     // Present every field returned by the native engine, including metadata,
     // booleans and array elements. Keep exact JSON scalar representations.
@@ -492,7 +516,7 @@ void LibraryDetails::show_analysis(const QString& source,const QString& kind,con
                     const auto factor=array.at(i).toObject().value("factor").toInt();
                     append(factor>0?QString("Downsample x%1").arg(factor):QString("Scale %1").arg(i+1),array.at(i),depth+1);
                 }
-            }else if(key=="Channels"||key=="Correlation"){
+            }else if(key=="Channels"||key=="Correlation"||key=="Sample statistics"){
                 for(qsizetype i=0;i<array.size();++i)append(QString("Channel %1").arg(i+1),array.at(i),depth+1);
             }else{
                 for(qsizetype i=0;i<array.size();++i)append(QString("[%1]").arg(i+1),array.at(i),depth+1);

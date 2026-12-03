@@ -74,11 +74,15 @@ media::PrecisionImage sensor(std::span<const std::byte> bytes,unsigned frame){
     return result;
 }
 #endif
-struct Format{unsigned channels{},bits{};bool floating{};};
+struct Format{unsigned channels{},bits{};bool floating{};bool bgr{};unsigned stored_channels{};};
 Format pixel_format(const WICPixelFormatGUID& pixel){
     if(pixel==GUID_WICPixelFormat8bppGray)return {1,8,false};
     if(pixel==GUID_WICPixelFormat16bppGray)return {1,16,false};
     if(pixel==GUID_WICPixelFormat24bppRGB)return {3,8,false};
+    if(pixel==GUID_WICPixelFormat24bppBGR)return {3,8,false,true};
+    if(pixel==GUID_WICPixelFormat32bppBGR)return {3,8,false,true,4};
+    if(pixel==GUID_WICPixelFormat32bppBGRA)return {4,8,false,true};
+    if(pixel==GUID_WICPixelFormat32bppRGBA)return {4,8,false};
     if(pixel==GUID_WICPixelFormat48bppRGB)return {3,16,false};
     if(pixel==GUID_WICPixelFormat64bppRGBA)return {4,16,false};
     if(pixel==GUID_WICPixelFormat32bppGrayFloat)return {1,32,true};
@@ -118,7 +122,8 @@ media::PrecisionImage wic(std::span<const std::byte> bytes,const std::shared_ptr
     WICPixelFormatGUID pixel{};check(frame->GetPixelFormat(&pixel),"Read native pixel layout");
     const auto format=pixel_format(pixel);
     const auto sample_bytes=format.bits/8;
-    const auto stride=w*format.channels*sample_bytes;
+    const auto stored=format.stored_channels?format.stored_channels:format.channels;
+    const auto stride=w*stored*sample_bytes;
     const auto rows=std::max(1u,std::min(128u,(1024u*1024u)/stride));
     std::vector<std::byte> block(static_cast<std::size_t>(stride)*rows);
     std::array<media::SampleAccumulator,4> stats;
@@ -127,7 +132,8 @@ media::PrecisionImage wic(std::span<const std::byte> bytes,const std::shared_ptr
         WICRect rect{0,static_cast<INT>(y),static_cast<INT>(w),static_cast<INT>(height)};
         check(frame->CopyPixels(&rect,stride,stride*height,reinterpret_cast<BYTE*>(block.data())),"Read native precision rows");
         for(std::size_t p=0;p<static_cast<std::size_t>(w)*height;++p)for(unsigned c=0;c<format.channels;++c){
-            const auto* sample=block.data()+(p*format.channels+c)*sample_bytes;
+            const auto source_channel=format.bgr&&c<3?2u-c:c;
+            const auto* sample=block.data()+(p*stored+source_channel)*sample_bytes;
             if(format.floating){float value{};std::memcpy(&value,sample,sizeof(value));stats[c].append(value);}
             else if(format.bits==16){std::uint16_t value{};std::memcpy(&value,sample,sizeof(value));stats[c].append(value);}
             else stats[c].append(std::to_integer<unsigned>(*sample));

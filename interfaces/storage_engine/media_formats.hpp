@@ -38,6 +38,8 @@ inline constexpr std::array media_formats{
     FormatEntry{u8".rw2",FormatFamily::image,FormatRoute::specialized},
     FormatEntry{u8".pef",FormatFamily::image,FormatRoute::specialized},
     FormatEntry{u8".srw",FormatFamily::image,FormatRoute::specialized},
+    FormatEntry{u8".x3f",FormatFamily::image,FormatRoute::specialized},
+    FormatEntry{u8".mrw",FormatFamily::image,FormatRoute::specialized},
     FormatEntry{u8".jxl",FormatFamily::image,FormatRoute::extended_codec},
     FormatEntry{u8".jp2",FormatFamily::image,FormatRoute::extended_codec},
     FormatEntry{u8".j2k",FormatFamily::image,FormatRoute::extended_codec},
