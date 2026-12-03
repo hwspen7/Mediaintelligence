@@ -1,6 +1,7 @@
 #pragma once
 #include "image_processing/bmp_decode.hpp"
 #include "image_processing/native_tiff.hpp"
+#include "professional_media/large_bmp_rows.hpp"
 #include "execution_runtime/binary_protocol.hpp"
 #include <windows.h>
 #include <webp/decode.h>
@@ -43,34 +44,11 @@ std::uint32_t decode(HANDLE handle,std::uint64_t length,unsigned codec,Sink&& si
     ReadOnlyView map(handle,length);
     const std::span<const std::byte> in(static_cast<const std::byte*>(map.data),static_cast<std::size_t>(length));
     if(codec==9){
-        // Preserve the strict BI_RGB 24-bit subset. Only the transfer and
-        // raster extent have changed; no external BMP metadata is interpreted.
-        const auto le=[&](unsigned at,unsigned n){return typed::integer(in,at,n,true);};
-        if(in.size()<54||le(0,2)!=0x4d42||le(2,4)!=length||le(6,4)||le(10,4)!=54||
-            le(14,4)!=40||le(26,2)!=1||le(28,2)!=24||le(30,4)||le(46,4))
-            throw std::runtime_error("Unsupported BMP layout");
-        const auto w=static_cast<unsigned>(le(18,4)),raw_h=static_cast<unsigned>(le(22,4));
-        const bool top=(raw_h&0x80000000u)!=0;
-        const auto h=top?0u-raw_h:raw_h;
-        if(!media::valid_analysis_geometry(w,h))throw std::runtime_error("BMP geometry");
-        const auto stride=(static_cast<std::size_t>(w)*3+3)&~std::size_t{3};
-        if(stride*h!=length-54||(le(34,4)&&le(34,4)!=stride*h))throw std::runtime_error("BMP extent");
-        const auto row=static_cast<std::size_t>(w)*3;
-        const auto rows=static_cast<unsigned>(typed::Limits{}.chunk_bytes/row);
-        std::vector<std::byte> pixels(static_cast<std::size_t>(rows)*row);
-        const typed::Page page{0,w,h,3,8,1,2,1,true,{},0};
-        for(unsigned y=0;y<h;){
-            const auto take=std::min(rows,h-y);
-            for(unsigned j=0;j<take;++j){
-                const auto src=54+(top?y+j:h-1-y-j)*stride;
-                const auto dst=static_cast<std::size_t>(j)*row;
-                for(std::size_t x=0;x<row;x+=3){
-                    pixels[dst+x]=in[src+x+2];pixels[dst+x+1]=in[src+x+1];pixels[dst+x+2]=in[src+x];
-                }
-            }
-            sink(page,typed::Region{0,y,w,take},std::span<const std::byte>(pixels).first(take*row));
-            y+=take;
-        }
+        media::large_bmp::decode(in,typed::Limits{}.chunk_bytes,media::valid_analysis_geometry,
+            [&](unsigned w,unsigned h,unsigned y,unsigned rows,std::span<const std::byte> pixels){
+                const typed::Page page{0,w,h,3,8,1,2,1,true,{},0};
+                sink(page,typed::Region{0,y,w,rows},pixels);
+            });
         return 1;
     }
     std::vector<std::byte> rgb;
