@@ -1,4 +1,5 @@
 #include "image_decode.hpp"
+#include "image_processing/apng_sequence.hpp"
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
@@ -27,6 +28,25 @@ media::DecodedDimensions decode_image_rgb(std::span<const std::byte> input,std::
     if(input.size()>=2&&input[0]==std::byte{0x42}&&input[1]==std::byte{0x4d})
         return media::decode_bmp_rgb(input,output);
     const bool is_png=input.size()>=png.size()&&std::equal(png.begin(),png.end(),input.begin());
+    if(is_png){
+        // WIC can expose only the PNG default image for APNG. Reject sequence
+        // control chunks before invoking the single-frame RGB path.
+        std::size_t pos=png.size();
+        while(pos<input.size()){
+            if(input.size()-pos<12)throw std::runtime_error("Truncated PNG chunk");
+            const auto length=media::sequence::apng_detail::be(input,pos);
+            if(length>0x7fffffffu||length>input.size()-pos-12)
+                throw std::runtime_error("Invalid PNG chunk extent");
+            const std::string_view kind(reinterpret_cast<const char*>(input.data()+pos+4),4);
+            if(kind=="acTL"||kind=="fcTL"||kind=="fdAT")
+                throw std::runtime_error("APNG requires sequence decoding");
+            pos+=12ull+length;
+            if(kind=="IEND"){
+                if(length||pos!=input.size())throw std::runtime_error("Invalid PNG IEND");
+                break;
+            }
+        }
+    }
     const bool is_jpeg=input.size()>=3&&input[0]==std::byte{0xff}&&input[1]==std::byte{0xd8}&&input[2]==std::byte{0xff};
     const bool is_gif=input.size()>=6&&input[0]==std::byte{'G'}&&input[1]==std::byte{'I'}&&
         input[2]==std::byte{'F'}&&input[3]==std::byte{'8'}&&
