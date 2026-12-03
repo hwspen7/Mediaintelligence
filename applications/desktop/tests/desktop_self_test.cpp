@@ -1,3 +1,4 @@
+#include <QTextDocument>
 #include <QRegularExpression>
 #include <QJsonArray>
 #include <QFileSystemModel>
@@ -326,6 +327,13 @@ bool Window::self_test(){
         if(!wait_grid(8))return fail(__LINE__,"eight columns without details");
         library_view_->select_file(temp.filePath("sample.png"));
         if(!wait_grid(6))return fail(__LINE__,"six columns with details");
+        auto* folder_panel=findChild<QWidget*>("folderPane");
+        auto* arrangements=library_view_->findChild<QStackedWidget*>("libraryArrangements");
+        if(!folder_panel||!arrangements)return fail(__LINE__,"workspace panels");
+        const auto top=[this](QWidget* widget){return widget->mapTo(this,QPoint()).y();};
+        const auto bottom=[&top](QWidget* widget){return top(widget)+widget->height();};
+        if(qAbs(top(folder_panel)-top(arrangements))>1||qAbs(top(details)-top(arrangements))>1||
+            qAbs(bottom(folder_panel)-bottom(arrangements))>1||qAbs(bottom(details)-bottom(arrangements))>1)return fail(__LINE__,"aligned library panel edges");
         auto* detail_component=dynamic_cast<LibraryDetails*>(details);
         auto* next_page=details->findChild<QPushButton*>("libraryDetailNext");
         auto* previous_page=details->findChild<QPushButton*>("libraryDetailPrevious");
@@ -345,7 +353,12 @@ bool Window::self_test(){
             auto* report_metrics=report_fixture.findChild<QLabel*>("libraryAnalysisMetrics");
             auto* scope=report_fixture.findChild<QLabel*>("libraryAnalysisScope");
             if(!report_next||!report_previous||!report_number||!report_metrics||!scope)return fail(__LINE__,"report fixture controls");
-            report_next->click();
+            auto* file_tab=report_fixture.findChild<QPushButton*>("libraryDetailCategory0");
+            auto* quality_tab=report_fixture.findChild<QPushButton*>("libraryDetailCategory1");
+            auto* frames_tab=report_fixture.findChild<QPushButton*>("libraryDetailCategory2");
+            if(!file_tab||!quality_tab||!frames_tab||!file_tab->isChecked()||frames_tab->isVisible())return fail(__LINE__,"image inspector categories");
+            quality_tab->click();
+            if(!quality_tab->isChecked()||report_number->text()!="2 / 2")return fail(__LINE__,"direct quality category");
             QJsonObject quality;
             for(int i=0;i<40;++i)quality.insert(QString("metric_%1").arg(i,2,10,QChar('0')),i);
             report_fixture.show_analysis(temp.filePath("sample.png"),"image",QJsonObject{{"review_only",true},{"width",32},{"height",24},{"quality",quality},{"nested",QJsonArray{true,false,QJsonObject{{"last_field","complete"}}}}});
@@ -363,7 +376,14 @@ bool Window::self_test(){
             const auto compact=[](QString text){
                 text.remove(QRegularExpression("\\s+"));return text;
             };
-            const auto all=compact(forward.join('\n'));
+            QStringList rendered;
+            for(const auto& html:forward){
+                QTextDocument document;document.setDefaultFont(report_metrics->font());document.setDocumentMargin(0);
+                document.setHtml(html);document.setTextWidth(report_metrics->contentsRect().width());
+                if(document.size().height()>report_metrics->contentsRect().height()+1)return fail(__LINE__,"report table fits fixed page");
+                rendered<<document.toPlainText();
+            }
+            const auto all=compact(rendered.join('\n'));
             QString expected="Width:32Height:24Nested:[1]:true[2]:false[3]:Lastfield:\"complete\"Quality:";
             for(int i=0;i<40;++i)expected+=QString("Metric%1:%2").arg(i,2,10,QChar('0')).arg(i);
             expected+="Reviewonly:true";
@@ -381,6 +401,13 @@ bool Window::self_test(){
             if(report_number->text()!="2 / 2"||report_next->isEnabled())return fail(__LINE__,"last analysis page");
             report_previous->click();
             if(report_number->text()!="1 / 2")return fail(__LINE__,"return to properties");
+            report_fixture.select_file(temp.filePath("sample.mp4"));
+            auto* audio_tab=report_fixture.findChild<QPushButton*>("libraryDetailCategory3");
+            if(!audio_tab||!frames_tab->isVisible()||!audio_tab->isVisible())return fail(__LINE__,"video inspector categories");
+            audio_tab->click();
+            if(!audio_tab->isChecked()||report_number->text()!="4 / 4")return fail(__LINE__,"direct audio category");
+            file_tab->click();
+            if(!file_tab->isChecked()||report_number->text()!="1 / 4")return fail(__LINE__,"direct file category");
             report_fixture.clear();
         }
         {

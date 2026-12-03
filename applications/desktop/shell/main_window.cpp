@@ -81,15 +81,15 @@ Window::Window(){
         body_band->set_surface(body);
         auto* body_layout=new QHBoxLayout(body);
         body_layout->setContentsMargins(3,3,3,3);
-        body_layout->setSpacing(4);
+        body_layout->setSpacing(3);
         band_layout->addWidget(body,1);
         shell->addWidget(body_band,1);
         auto* folder_pane=new QWidget;
         folder_pane->setObjectName("folderPane");
         folder_pane->setFixedWidth(212);
         auto* folder_layout=new QVBoxLayout(folder_pane);
-        folder_layout->setContentsMargins(12,15,12,12);
-        folder_layout->setSpacing(9);
+        folder_layout->setContentsMargins(10,10,10,9);
+        folder_layout->setSpacing(6);
         auto* folder_title=new QLabel("Library");
         folder_title->setObjectName("folderTitle");
         folder_layout->addWidget(folder_title);

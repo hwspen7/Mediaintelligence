@@ -32,8 +32,8 @@ LibraryDetails::LibraryDetails(QWidget* parent):QFrame(parent){
     setFixedWidth(300);
     setSizePolicy(QSizePolicy::Fixed,QSizePolicy::Expanding);
     auto* outer=new QVBoxLayout(this);
-    outer->setContentsMargins(12,10,12,10);
-    outer->setSpacing(8);
+    outer->setContentsMargins(9,8,9,8);
+    outer->setSpacing(5);
     auto* header=new QHBoxLayout;
     auto* title=new QLabel("Details");
     title->setObjectName("sectionTitle");
@@ -43,7 +43,7 @@ LibraryDetails::LibraryDetails(QWidget* parent):QFrame(parent){
     header->addWidget(close);outer->addLayout(header);
     preview_=new QLabel;
     preview_->setObjectName("libraryPreview");preview_->setAlignment(Qt::AlignCenter);
-    preview_->setFixedHeight(144);preview_->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Fixed);
+    preview_->setFixedHeight(132);preview_->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Fixed);
     preview_->setMinimumWidth(0);preview_->setWordWrap(true);
     outer->addWidget(preview_);
     const auto wrapped=[](const QString& key,int height){
@@ -55,32 +55,53 @@ LibraryDetails::LibraryDetails(QWidget* parent):QFrame(parent){
         edit->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Fixed);edit->document()->setDocumentMargin(0);
         edit->setFixedHeight(height);return edit;
     };
-    name_=wrapped("libraryDetailName",40);
+    name_=wrapped("libraryDetailName",36);
     auto name_font=name_->font();name_font.setBold(true);name_->setFont(name_font);outer->addWidget(name_);
-    page_title_=new QLabel("Properties");page_title_->setObjectName("sectionTitle");outer->addWidget(page_title_);
+    category_bar_=new QWidget;
+    category_bar_->setObjectName("libraryDetailCategories");
+    auto* category_layout=new QHBoxLayout(category_bar_);
+    category_layout->setContentsMargins(3,3,3,3);
+    category_layout->setSpacing(2);
+    auto* group=new QButtonGroup(category_bar_);
+    group->setExclusive(true);
+    for(int i=0;i<4;++i){
+        auto* button=new QPushButton;
+        button->setObjectName(QString("libraryDetailCategory%1").arg(i));
+        button->setProperty("detailCategory",true);
+        button->setCheckable(true);
+        button->setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Fixed);
+        button->setMinimumWidth(0);button->setFixedHeight(27);
+        group->addButton(button,i);category_buttons_.append(button);
+        category_layout->addWidget(button,1);
+        connect(button,&QPushButton::clicked,this,[this,i]{show_page(i);});
+    }
+    outer->addWidget(category_bar_);
+    page_title_=new QLabel("Properties");
+    page_title_->setObjectName("libraryDetailSection");
+    outer->addWidget(page_title_);
     pages_=new QStackedWidget;pages_->setObjectName("libraryDetailPages");pages_->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Ignored);
-    auto* properties=new QWidget;auto* column=new QVBoxLayout(properties);column->setContentsMargins(0,0,0,0);column->setSpacing(5);
-    auto* form=new QFormLayout;form->setContentsMargins(0,0,0,0);form->setHorizontalSpacing(12);form->setVerticalSpacing(5);
+    auto* properties=new QWidget;auto* column=new QVBoxLayout(properties);column->setContentsMargins(0,0,0,0);column->setSpacing(4);
+    auto* form=new QFormLayout;form->setContentsMargins(0,0,0,0);form->setHorizontalSpacing(8);form->setVerticalSpacing(3);
     form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
     const auto field=[form](const QString& label){
         auto* value=new QLabel;value->setTextFormat(Qt::PlainText);value->setTextInteractionFlags(Qt::TextSelectableByMouse);
-        value->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);form->addRow(label,value);return value;
+        value->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);value->setAlignment(Qt::AlignRight|Qt::AlignVCenter);form->addRow(label,value);return value;
     };
     type_=field("Type");size_=field("Size");modified_=field("Modified");column->addLayout(form);
     column->addWidget(new QLabel("Location"));path_=wrapped("libraryDetailPath",54);column->addWidget(path_);column->addStretch();
     pages_->addWidget(properties);
-    auto* analysis=new QWidget;auto* analysis_layout=new QVBoxLayout(analysis);analysis_layout->setContentsMargins(0,0,0,0);analysis_layout->setSpacing(6);
+    auto* analysis=new QWidget;auto* analysis_layout=new QVBoxLayout(analysis);analysis_layout->setContentsMargins(0,0,0,0);analysis_layout->setSpacing(3);
     analysis_scope_=new QLabel;analysis_scope_->setObjectName("libraryAnalysisScope");analysis_scope_->setWordWrap(true);analysis_scope_->setTextFormat(Qt::PlainText);
     analysis_scope_->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);analysis_layout->addWidget(analysis_scope_);
-    metrics_=new QLabel;metrics_->setObjectName("libraryAnalysisMetrics");metrics_->setTextFormat(Qt::PlainText);metrics_->setWordWrap(false);
+    metrics_=new QLabel;metrics_->setObjectName("libraryAnalysisMetrics");metrics_->setTextFormat(Qt::RichText);metrics_->setWordWrap(false);
     metrics_->setMargin(0);metrics_->setIndent(0);metrics_->installEventFilter(this);
     pages_->installEventFilter(this);
     metrics_->setAlignment(Qt::AlignTop|Qt::AlignLeft);metrics_->setTextInteractionFlags(Qt::TextSelectableByMouse);
     metrics_->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Ignored);analysis_layout->addWidget(metrics_,1);
     pages_->addWidget(analysis);outer->addWidget(pages_,1);
     auto* footer=new QHBoxLayout;footer->setSpacing(8);
-    previous_=new QPushButton;previous_->setObjectName("libraryDetailPrevious");previous_->setText(QString::fromUtf8("\xE2\x80\xB9"));previous_->setAccessibleName("Previous analysis page");previous_->setFixedSize(34,28);
-    next_=new QPushButton;next_->setObjectName("libraryDetailNext");next_->setText(QString::fromUtf8("\xE2\x80\xBA"));next_->setAccessibleName("Next analysis page");next_->setFixedSize(34,28);
+    previous_=new QPushButton;previous_->setObjectName("libraryDetailPrevious");previous_->setText(QString::fromUtf8("\xE2\x80\xB9"));previous_->setAccessibleName("Previous analysis page");previous_->setFixedSize(30,25);
+    next_=new QPushButton;next_->setObjectName("libraryDetailNext");next_->setText(QString::fromUtf8("\xE2\x80\xBA"));next_->setAccessibleName("Next analysis page");next_->setFixedSize(30,25);
     page_number_=new QLabel;page_number_->setObjectName("libraryDetailPageNumber");page_number_->setAlignment(Qt::AlignCenter);
     footer->addWidget(previous_);footer->addWidget(page_number_,1);footer->addWidget(next_);outer->addLayout(footer);
     connect(previous_,&QPushButton::clicked,this,[this]{turn_page(-1);});
@@ -161,11 +182,20 @@ void LibraryDetails::select_file(const QString& source){
     page_keys_=QStringList{"properties"};
     if(!kind.isEmpty())page_keys_<<kind;
     if(kind=="video")page_keys_<<"video-dense"<<"audio";
+    for(qsizetype i=0;i<category_buttons_.size();++i){
+        auto* button=category_buttons_.at(i);
+        const auto key=page_keys_.value(i);
+        button->setVisible(!key.isEmpty());
+        button->setText(key=="properties"?"File":key=="video-dense"?"Frames":key=="audio"&&kind=="video"?"Audio":"Quality");
+        button->setAccessibleName(title_for(key));
+        button->setToolTip(title_for(key));
+    }
+    category_bar_->setVisible(page_keys_.size()>1);
     preview_->clear();preview_->setPixmap(desktop_icon(DesktopGlyph::Files,QColor("#771719")).pixmap(48,48));
     show_page(0);show();
     if(kind=="image"||kind=="video"){
         const auto cached=lookup_?lookup_(selected_):QPixmap();
-        if(!cached.isNull())preview_->setPixmap(cached.scaled(254,134,Qt::KeepAspectRatio,Qt::SmoothTransformation));
+        if(!cached.isNull())preview_->setPixmap(cached.scaled(268,122,Qt::KeepAspectRatio,Qt::SmoothTransformation));
         else debounce_.start();
     }
     if(!kind.isEmpty()&&analysis_command_)analysis_debounce_.start();
@@ -184,6 +214,7 @@ void LibraryDetails::show_page(int index,bool last){
     if(index<0||index>=page_keys_.size())return;
     report_index_=0;paginated_kind_.clear();report_pages_.clear();
     page_number_->setProperty("index",index);
+    category_buttons_.at(index)->setChecked(true);
     page_title_->setText(title_for(page_keys_.at(index)));pages_->setCurrentIndex(index==0?0:1);
     refresh_page();
     if(last&&!report_pages_.isEmpty()){report_index_=static_cast<int>(report_pages_.size())-1;refresh_page();}
@@ -201,25 +232,50 @@ void LibraryDetails::turn_page(int direction){
 void LibraryDetails::paginate(const QString& report){
     report_pages_.clear();
     const QFontMetrics font(metrics_->font());
-    const int width=qMax(1,pages_->contentsRect().width()-8);
-    const int rows=qMax(1,(pages_->contentsRect().height()-8)/qMax(1,font.lineSpacing()));
+    const int width=qMax(20,pages_->contentsRect().width()-10);
+    const int left=qMax(8,width*55/100-8);
+    const int right=qMax(8,width-width*55/100-8);
+    // Reserve actual HTML cell padding, plus a conservative footer gutter.
+    const int rows=qMax(1,(pages_->contentsRect().height()-14)/qMax(1,font.lineSpacing()+5));
     QTextOption options;options.setWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
-    QStringList current;
-    const auto append=[&](const QString& line){
-        current<<line;
-        if(current.size()>=rows){report_pages_<<current.join('\n');current.clear();}
-    };
-    for(const auto& paragraph:report.split('\n')){
-        if(paragraph.isEmpty()){append(QString());continue;}
-        QTextLayout layout(paragraph,metrics_->font());layout.setTextOption(options);layout.beginLayout();
+    const auto wrap=[&](const QString& text,int limit){
+        QStringList parts;
+        if(text.isEmpty()){parts<<QString();return parts;}
+        QTextLayout layout(text,metrics_->font());layout.setTextOption(options);layout.beginLayout();
         for(;;){
             auto line=layout.createLine();if(!line.isValid())break;
-            line.setLineWidth(width);
-            append(paragraph.mid(line.textStart(),line.textLength()));
+            line.setLineWidth(limit);parts<<text.mid(line.textStart(),line.textLength());
         }
-        layout.endLayout();
+        layout.endLayout();return parts;
+    };
+    const auto escape=[](const QString& text){
+        auto html=text.toHtmlEscaped();html.replace(' ',QString("&nbsp;"));return html;
+    };
+    QStringList current;
+    const auto flush=[&]{
+        if(current.isEmpty())return;
+        report_pages_<<QString("<table width='%1' cellspacing='0' cellpadding='1'>%2</table>").arg(width).arg(current.join(QString()));
+        current.clear();
+    };
+    const auto append=[&](const QString& key,const QString& value,bool heading){
+        const auto shade=current.size()%2==0?"#ffffff":"#f5f2f2";
+        const auto key_color=heading?"#30292a":"#655b5c";
+        current<<QString("<tr><td width='%1' bgcolor='%2' style='color:%3;'>%4</td><td width='%5' bgcolor='%2' align='right' style='color:#292929;'>%6</td></tr>")
+            .arg(width*55/100).arg(shade).arg(key_color).arg(escape(key)).arg(width-width*55/100).arg(escape(value));
+        if(current.size()>=rows)flush();
+    };
+    for(const auto& paragraph:report.split('\n')){
+        const auto split=paragraph.indexOf(':');
+        const auto key=split<0?paragraph:paragraph.left(split+1);
+        const auto value=split<0?QString():paragraph.mid(split+1).trimmed();
+        const auto keys=wrap(key,left);
+        const auto values=wrap(value,right);
+        // Keep text in source order: all key fragments precede value fragments.
+        for(qsizetype i=0;i+1<keys.size();++i)append(keys.at(i),QString(),value.isEmpty());
+        append(keys.value(keys.size()-1),values.value(0),value.isEmpty());
+        for(qsizetype i=1;i<values.size();++i)append(QString(),values.at(i),false);
     }
-    if(!current.isEmpty())report_pages_<<current.join('\n');
+    flush();
     if(report_pages_.isEmpty())report_pages_<<QString();
     report_index_=qBound(0,report_index_,static_cast<int>(report_pages_.size())-1);
 }
@@ -303,7 +359,7 @@ void LibraryDetails::request_preview(){
     const auto kind=media_kind(selected_);
     if(kind!="image"&&kind!="video")return;
     const auto cached=lookup_?lookup_(selected_):QPixmap();
-    if(!cached.isNull()){preview_->setPixmap(cached.scaled(254,134,Qt::KeepAspectRatio,Qt::SmoothTransformation));return;}
+    if(!cached.isNull()){preview_->setPixmap(cached.scaled(268,122,Qt::KeepAspectRatio,Qt::SmoothTransformation));return;}
     if(busy_&&busy_(selected_)){debounce_.start();return;}
     const auto invocation=command_(selected_);
     if(invocation.size()<2){preview_->setText("Preview unavailable");return;}
@@ -322,7 +378,7 @@ void LibraryDetails::finish_preview(int code,QProcess::ExitStatus status){
     const auto image=valid&&code==0&&status==QProcess::NormalExit&&!overflow_?LibraryThumbnails::parse_preview(output_):QImage();
     if(!image.isNull()){
         const auto pixmap=QPixmap::fromImage(image);if(store_)store_(running_,pixmap);
-        if(selected_==running_)preview_->setPixmap(pixmap.scaled(254,134,Qt::KeepAspectRatio,Qt::SmoothTransformation));
+        if(selected_==running_)preview_->setPixmap(pixmap.scaled(268,122,Qt::KeepAspectRatio,Qt::SmoothTransformation));
     }else if(selected_==running_)preview_->setText("Preview unavailable");
     const bool pending=!selected_.isEmpty()&&selected_!=running_;
     running_.clear();output_.clear();if(pending&&isVisible())debounce_.start();

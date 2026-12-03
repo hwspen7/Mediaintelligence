@@ -101,3 +101,15 @@ QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: trans
 QStackedWidget#libraryDetailPages { background: transparent; border: 0; }
 QLabel#libraryDetailPageNumber { color: #655858; }
 QPushButton#libraryDetailPrevious,QPushButton#libraryDetailNext { font-size: 19px; padding: 0; border-radius: 8px; }
+
+/* Compact library workspace and inspector. */
+QTreeView#libraryFiles { border-radius: 8px; alternate-background-color: #fcfafa; }
+QTreeView#libraryFiles QHeaderView::section { padding: 5px 8px; background: #f7f5f5; border-right: 1px solid #ebe6e6; border-bottom: 1px solid #e9e4e4; }
+QWidget#libraryDetailCategories { background: #efeaea; border: 1px solid #e8e2e2; border-radius: 7px; }
+QFrame#libraryDetails QPushButton[detailCategory="true"] { padding: 0 2px; min-height: 0; border: 1px solid transparent; border-radius: 5px; background: transparent; color: #625758; font-size: 11px; }
+QFrame#libraryDetails QPushButton[detailCategory="true"]:hover { background: #f8f3f3; color: #771719; }
+QFrame#libraryDetails QPushButton[detailCategory="true"]:checked { background: #ffffff; border-color: #ddd1d1; color: #771719; font-weight: 600; }
+QLabel#libraryDetailSection { font-size: 13px; font-weight: 600; color: #30292a; padding: 1px 0; }
+QFrame#libraryDetails { border-radius: 8px; }
+QTextEdit#libraryDetailName { font-size: 12px; }
+QLabel#libraryAnalysisMetrics { font-size: 12px; }

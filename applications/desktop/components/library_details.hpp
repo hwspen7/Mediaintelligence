@@ -53,6 +53,8 @@ private:
     QStackedWidget* pages_=nullptr;
     QLabel *page_title_=nullptr,*page_number_=nullptr,*metrics_=nullptr,*analysis_scope_=nullptr;
     QPushButton *previous_=nullptr,*next_=nullptr;
+    QList<QPushButton*> category_buttons_;
+    QWidget* category_bar_=nullptr;
     QStringList report_pages_;
     QString paginated_kind_;
     QSize paginated_size_;
