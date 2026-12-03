@@ -200,7 +200,7 @@ ApngInfo extract_apng(std::span<const std::byte> input,Sink&& sink,Limits limits
                 if(color==0||color==4||!length||length%3||length>768||transparency)
                     throw std::runtime_error("Invalid PNG palette");
                 palette_entries=length/3;
-                if(color==3&&palette_entries>(1u<<depth)) throw std::runtime_error("Oversized PNG palette");
+                if(color==3&&palette_entries>(std::size_t{1}<<depth)) throw std::runtime_error("Oversized PNG palette");
                 palette=true;
             } else if(kind=="tRNS") {
                 if((color==0&&length!=2)||(color==2&&length!=6)||
