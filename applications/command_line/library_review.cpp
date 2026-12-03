@@ -555,7 +555,7 @@ int wmain(int argc,wchar_t** argv){
                 std::cout<<"{\"schema\":1,\"kind\":\"frame\",\"index\":"<<i
                     <<",\"width\":"<<frame.width<<",\"height\":"<<frame.height<<",\"rgba16le_sha256\":\""
                     <<frame.rgba_sha256<<"\",\"embedding_sha256\":\""<<digests[i]<<"\",\"mean_alpha\":"<<frame.mean_alpha
-                    <<",\"duration\":";
+                    <<",\"color_domain\":"<<static_cast<unsigned>(frame.color)<<",\"duration\":";
                 if(left.sequence.summary.kind==seq::Kind::pages)std::cout<<"null";
                 else std::cout<<"{\"numerator\":"<<frame.duration.numerator<<",\"denominator\":"<<frame.duration.denominator<<"}";
                 std::cout<<",\"previous_cosine\":";
@@ -565,14 +565,15 @@ int wmain(int argc,wchar_t** argv){
             std::cout<<"{\"schema\":1,\"kind\":\"footer\",\"complete\":true,\"review_only\":true,\"mutation_authorized\":false"
                 <<",\"frames\":"<<left.features.size()<<",\"source_sha256\":\""<<left.sequence.source_sha256
                 <<"\",\"model_sha256\":\""<<left.key.model_sha256<<"\",\"embedding_dimensions\":"<<left.key.dimensions
-                <<",\"color_managed\":false,\"preprocessing\":";
+                <<",\"color_policy\":\"per_frame\",\"preprocessing\":";
             write_json_string(left.key.preprocessing);
             if(comparison){
                 std::cout<<",\"comparison\":{\"source_sha256\":\""<<right->sequence.source_sha256
                     <<"\",\"frames\":"<<right->features.size()<<",\"comparable\":"<<(comparison->visual.comparable?"true":"false")
                     <<",\"visual_similarity\":"<<comparison->visual.visual_similarity<<",\"coverage\":"<<comparison->visual.coverage
                     <<",\"semantic_similarity\":"<<comparison->semantic_similarity<<",\"mean_aligned_cosine\":"<<comparison->mean_aligned_cosine
-                    <<",\"exact_decoded_frames\":"<<(comparison->visual.exact_decoded_frames?"true":"false")<<"}";
+                    <<",\"exact_decoded_frames\":"<<(comparison->visual.exact_decoded_frames?"true":"false")
+                    <<",\"full_review_match\":"<<(comparison->visual.full_review_match()?"true":"false")<<"}";
             }
             std::cout<<"}\n";return 0;
         }

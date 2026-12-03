@@ -4,6 +4,7 @@
 #include <QJsonObject>
 #include <QRegularExpression>
 #include <cmath>
+#include "analysis_review.hpp"
 
 namespace sequence_review {
 struct Evidence {
@@ -51,8 +52,13 @@ inline bool parse(const QByteArray& data,const QString& source,const QString& mo
         candidate.frames.push_back(row);
     }
     const auto& f=candidate.footer;
+    const bool managed=f.value("color_policy").toString()=="per_frame";
+    if(managed){
+        for(const auto& frame:candidate.frames){const auto v=frame.value("color_domain");
+            if(!v.isDouble()||v.toInt(-1)<1||v.toInt(-1)>6||v.toDouble()!=v.toInt())return false;}
+    }
     if(candidate.frames.isEmpty()||f.value("frames").toInteger(-1)!=candidate.frames.size()||
-        !f.value("complete").toBool()||!f.value("review_only").toBool()||f.value("color_managed").toBool(true)||
+        !f.value("complete").toBool()||!f.value("review_only").toBool()||(!managed&&f.value("color_managed").toBool(true))||
         f.value("source_sha256").toString()!=source)return false;
     if(!model.isEmpty()){
         if(f.value("model_sha256").toString()!=model||f.value("mutation_authorized").toBool(true)||
@@ -80,8 +86,8 @@ inline void show(QWidget* parent,const Evidence& e,bool semantic){
         else summary->setText(summary->text()+"    Incompatible sequence types");
     }
     summary->setTextInteractionFlags(Qt::TextSelectableByMouse);layout->addWidget(summary);
-    auto* table=new QTableWidget(static_cast<int>(e.frames.size()),semantic?6:8);
-    table->setHorizontalHeaderLabels(semantic?QStringList{"Frame","Size","Duration","Alpha","Previous cosine","Embedding SHA-256"}:
+    auto* table=new QTableWidget(static_cast<int>(e.frames.size()),semantic?7:8);
+    table->setHorizontalHeaderLabels(semantic?QStringList{"Frame","Size","Duration","Alpha","Color","Previous cosine","Embedding SHA-256"}:
         QStringList{"Frame","Size","Duration","Alpha","Transparent","Black luma","White luma","RGBA SHA-256"});
     table->setEditTriggers(QAbstractItemView::NoEditTriggers);
     table->setSelectionBehavior(QAbstractItemView::SelectRows);table->setAlternatingRowColors(true);
@@ -92,14 +98,14 @@ inline void show(QWidget* parent,const Evidence& e,bool semantic){
             QString("%1 x %2").arg(f.value("width").toInt()).arg(f.value("height").toInt()),
             duration.isEmpty()?QString("-"):QString::number(duration.value("numerator").toDouble()/duration.value("denominator").toDouble(),'f',4)+" s",
             decimal(f.value("mean_alpha"))};
-        if(semantic)cells<<decimal(f.value("previous_cosine"))<<f.value("embedding_sha256").toString();
+        if(semantic)cells<<(f.contains("color_domain")?analysis_review::color_domain(f.value("color_domain").toInt(-1)):QString("Not reported"))<<decimal(f.value("previous_cosine"))<<f.value("embedding_sha256").toString();
         else cells<<decimal(f.value("transparent_fraction"))<<decimal(f.value("black_background").toObject().value("mean_luma"))
             <<decimal(f.value("white_background").toObject().value("mean_luma"))<<f.value("rgba16le_sha256").toString();
         for(int col=0;col<cells.size();++col)table->setItem(i,col,new QTableWidgetItem(cells[col]));
     }
     table->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
     table->horizontalHeader()->setStretchLastSection(true);layout->addWidget(table);
-    auto* note=new QLabel("Read-only evidence. Sample-space projection; not color-managed. No archive authorization.");
+    auto* note=new QLabel(e.footer.value("color_policy").toString()=="per_frame"?"Read-only. Per-frame color policy.":"Read-only. Native sample-space projection.");
     layout->addWidget(note);
     auto* close=new QDialogButtonBox(QDialogButtonBox::Close);
     QObject::connect(close,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);layout->addWidget(close);

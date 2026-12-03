@@ -159,6 +159,109 @@ class Window final : public QMainWindow {
         QSqlDatabase::removeDatabase(name);
         return ok;
     }
+    struct MatchRow {QString kind,left,right;double score{};QJsonObject evidence;};
+    static bool match_page(const QString& database,const QString& library,qint64 offset,
+        QList<MatchRow>& rows,bool& more,QString& error){
+        rows.clear();more=false;error.clear();
+        const auto connection="matches-"+QUuid::createUuid().toString(QUuid::WithoutBraces);
+        bool ok=false;
+        {
+            auto db=QSqlDatabase::addDatabase("QSQLITE",connection);
+            db.setConnectOptions("QSQLITE_OPEN_READONLY");db.setDatabaseName(database);
+            if(!db.open())error=db.lastError().text();
+            else{
+                QSqlQuery q(db);
+                const auto root=QFileInfo(library).canonicalFilePath();
+                if(!q.exec("SELECT value FROM metadata WHERE key='status'")||!q.next()||q.value(0).toString()!="complete")
+                    error="Incomplete review database";
+                else if(!q.exec("SELECT value FROM metadata WHERE key='library'")||!q.next()||root.isEmpty()||
+                    QFileInfo(q.value(0).toString()).canonicalFilePath()!=root)
+                    error="Review library mismatch";
+                else{
+                    q.prepare("SELECT e.kind,f.path,g.path,e.score,e.evidence,e.a,e.b,f.sha,g.sha FROM edge e JOIN file f ON f.id=e.a JOIN file g ON g.id=e.b ORDER BY e.a,e.b LIMIT ? OFFSET ?");
+                    q.addBindValue(page_size_+1);q.addBindValue(offset);
+                    if(!q.exec())error=q.lastError().text();
+                    else{
+                        ok=true;
+                        while(q.next()){
+                            if(rows.size()==page_size_){more=true;break;}
+                            const auto kind=q.value(0).toString();
+                            const auto raw=q.value(4).toByteArray();
+                            const auto score=q.value(3).toDouble();
+                            const auto e=json(raw);
+                            const auto a=q.value(5).toLongLong(),b=q.value(6).toLongLong();
+                            const auto left=e.value("catalog_left").toInteger(-1),right=e.value("catalog_right").toInteger(-1);
+                            const auto path_a=q.value(1).toString(),path_b=q.value(2).toString();
+                            if(raw.size()>1024*1024||e.isEmpty()||!std::isfinite(score)||score<0||score>1||
+                                !analysis_review::digest(q.value(7).toString())||!analysis_review::digest(q.value(8).toString())||
+                                QDir::isAbsolutePath(path_a)||QDir::isAbsolutePath(path_b)||
+                                QDir::cleanPath(path_a).startsWith("../")||QDir::cleanPath(path_b).startsWith("../")||
+                                (kind!="exact"&&!((left==a&&right==b)||(left==b&&right==a)))){
+                                error="Invalid match evidence";ok=false;break;
+                            }
+                            auto record=e;
+                            record.insert("catalog_file_a",path_a);
+                            record.insert("catalog_file_b",path_b);
+                            record.insert("catalog_sha256_a",q.value(7).toString());
+                            record.insert("catalog_sha256_b",q.value(8).toString());
+                            record.insert("catalog_kind",kind);
+                            record.insert("catalog_score",score);
+                            rows.push_back({kind,path_a,path_b,score,record});
+                        }
+                    }
+                }
+            }
+        }
+        QSqlDatabase::removeDatabase(connection);
+        if(!ok){rows.clear();more=false;}
+        return ok;
+    }
+    void show_matches(){
+        if(database_.isEmpty()){append("Open a completed media review first");return;}
+        QDialog dialog(this);dialog.setWindowTitle("Match evidence");dialog.resize(960,620);
+        auto* layout=new QVBoxLayout(&dialog);
+        auto* table=new QTableWidget;table->setColumnCount(4);
+        table->setHorizontalHeaderLabels({"Match type","File A","File B","Score"});
+        table->setEditTriggers(QAbstractItemView::NoEditTriggers);table->setSelectionBehavior(QAbstractItemView::SelectRows);
+        table->setSelectionMode(QAbstractItemView::SingleSelection);table->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
+        layout->addWidget(table,1);
+        auto* controls=new QHBoxLayout;layout->addLayout(controls);
+        auto* prev=new QPushButton("Previous");auto* next=new QPushButton("Next");auto* page=new QLabel;
+        auto* details=new QPushButton("Details");details->setEnabled(false);
+        controls->addWidget(prev);controls->addWidget(next);controls->addWidget(page);controls->addStretch();controls->addWidget(details);
+        qint64 offset{};QList<MatchRow> rows;
+        const auto load=[&]{
+            bool more{};QString error;
+            table->setRowCount(0);details->setEnabled(false);
+            if(!match_page(database_,review_root_,offset,rows,more,error)){
+                page->setText(error);prev->setEnabled(false);next->setEnabled(false);return;
+            }
+            table->setRowCount(static_cast<int>(rows.size()));
+            for(qsizetype i=0;i<rows.size();++i){
+                const auto& r=rows[i];QString type=r.kind;
+                if(type=="sequence_full_review")type="Complete sequence";
+                else if(type=="sequence_candidate")type="Similar sequence";
+                else if(type=="still_sequence_frame_candidate")type="Partial frame";
+                else if(type=="exr_structured_candidate")type="EXR structure";
+                else type=analysis_review::label(type);
+                const QStringList cells{type,r.left,r.right,QString::number(r.score,'f',6)};
+                for(int c=0;c<4;++c)table->setItem(static_cast<int>(i),c,new QTableWidgetItem(cells[c]));
+            }
+            prev->setEnabled(offset>0);next->setEnabled(more);
+            page->setText(QString("Rows %1–%2").arg(rows.isEmpty()?0:offset+1).arg(offset+rows.size()));
+        };
+        const auto open=[&]{
+            const auto i=table->currentRow();
+            if(i<0||i>=rows.size())return;
+            analysis_review::show(&dialog,"Recorded match evidence (read-only)",rows[i].evidence);
+        };
+        connect(prev,&QPushButton::clicked,&dialog,[&]{offset=std::max<qint64>(0,offset-page_size_);load();});
+        connect(next,&QPushButton::clicked,&dialog,[&]{offset+=page_size_;load();});
+        connect(details,&QPushButton::clicked,&dialog,open);
+        connect(table,&QTableWidget::cellDoubleClicked,&dialog,[&](int,int){open();});
+        connect(table,&QTableWidget::currentCellChanged,&dialog,[&](int row,int,int,int){details->setEnabled(row>=0&&row<rows.size());});
+        load();dialog.exec();
+    }
     static QString evidence_hash(const QString& path){
         QFile f(path);
         if(!f.open(QIODevice::ReadOnly)||f.size()>qint64(512)*1024*1024)return {};
@@ -360,7 +463,9 @@ public:
         auto* maps=new QPushButton("Image heatmaps");inspect->addWidget(maps);
         auto* sequences=new QPushButton("Sequences");inspect->addWidget(sequences);
         auto* sequence_menu=new QMenu(sequences);
-        auto* sequence_quality=sequence_menu->addAction("Frame quality");
+        auto* sequence_quality=sequence_menu->addAction("Native frame quality");
+        auto* sequence_managed=sequence_menu->addAction("Color-managed frame quality");
+        auto* match_evidence=sequence_menu->addAction("Library match evidence");
         auto* sequence_semantic=sequence_menu->addAction("Semantic comparison");
         sequences->setMenu(sequence_menu);
         auto* status=new QPushButton("Recovery status");inspect->addWidget(status);
@@ -568,6 +673,11 @@ public:
             });
         };
         connect(sequence_quality,&QAction::triggered,this,[sequence_action]{sequence_action(false);});
+        connect(sequence_managed,&QAction::triggered,this,[this]{
+            const auto source=QFileDialog::getOpenFileName(this,"Sequence or multilayer image",path(library_));
+            if(!source.isEmpty())inspect_quality(source);
+        });
+        connect(match_evidence,&QAction::triggered,this,[this]{show_matches();});
         connect(sequence_semantic,&QAction::triggered,this,[sequence_action]{sequence_action(true);});
         connect(maps,&QPushButton::clicked,this,[this]{
             if(python_->text().trimmed().isEmpty()||repo_->text().trimmed().isEmpty())return;
@@ -859,7 +969,9 @@ public:
                 built=q.exec("CREATE TABLE metadata(key TEXT,value TEXT)")&&
                     q.exec("INSERT INTO metadata VALUES('status','complete')")&&
                     q.exec("CREATE TABLE file(id INTEGER PRIMARY KEY,path TEXT,sha TEXT)")&&
-                    q.exec("CREATE TABLE grouped(category TEXT,representative INTEGER,member INTEGER)");
+                    q.exec("CREATE TABLE grouped(category TEXT,representative INTEGER,member INTEGER)")&&
+                    q.exec("CREATE TABLE edge(a INTEGER,b INTEGER,kind TEXT,score REAL,evidence TEXT)")&&
+                    q.exec("INSERT INTO edge VALUES(1,2,'still_sequence_frame_candidate',0.95,'{\"catalog_left\":1,\"catalog_right\":2,\"still_sequence\":{\"full_file_match\":false}} ')");
                 if(built){
                     q.prepare("INSERT INTO metadata VALUES('library',?)");q.addBindValue(review_root_);built=q.exec();
                     for(int i=1;built&&i<=202;++i){
@@ -873,6 +985,10 @@ public:
         }
         QSqlDatabase::removeDatabase(connection);
         if(!built)return false;
+        QList<MatchRow> match_rows;bool match_more{};QString match_error;
+        if(!match_page(database_,review_root_,0,match_rows,match_more,match_error)||match_rows.size()!=1||match_more||
+            match_rows.front().kind!="still_sequence_frame_candidate"||match_rows.front().evidence.value("still_sequence").toObject().value("full_file_match").toBool(true))return false;
+        if(match_page(database_,temp.filePath("missing"),0,match_rows,match_more,match_error))return false;
         load_groups();
         if(groups_->topLevelItemCount()!=200||!next_->isEnabled()||previous_->isEnabled())return false;
         next_->click();

@@ -4,6 +4,8 @@
 #include <QJsonObject>
 #include <QJsonArray>
 #include <QRegularExpression>
+#include <QFile>
+#include <QFileInfo>
 #include <cmath>
 namespace analysis_review {
 inline bool digest(const QString& v){return QRegularExpression("^[0-9a-f]{64}$").match(v).hasMatch();}
