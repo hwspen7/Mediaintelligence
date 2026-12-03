@@ -42,8 +42,9 @@ void Window::open_advanced_analysis(int medium){
         auto* row=new QWidget;auto* h=new QHBoxLayout(row);h->setContentsMargins(0,0,0,0);
         auto* edit=new QLineEdit;edit->setReadOnly(true);h->addWidget(edit,1);
         auto* browse=new QPushButton("Browse");h->addWidget(browse);
-        connect(browse,&QPushButton::clicked,&dialog,[this,edit,label,filter,directory]{
-            auto selected=directory?QFileDialog::getExistingDirectory(this,label,path(library_)):
+        connect(browse,&QPushButton::clicked,&dialog,[this,edit,label,filter,directory,type]{
+            const bool choose_directory=directory||(label=="Model or trust bundle"&&type->currentData().toString()=="semantic");
+            auto selected=choose_directory?QFileDialog::getExistingDirectory(this,label,path(library_)):
                 QFileDialog::getOpenFileName(this,label,path(library_),filter);
             if(!selected.isEmpty())edit->setText(selected);
         });
@@ -143,8 +144,8 @@ void Window::open_advanced_analysis(int medium){
         }
         QDialog result(this);result.setWindowTitle("Analysis: "+key);result.resize(770,560);
         auto* box=new QVBoxLayout(&result);
-        auto* location=new QLabel(key=="semanticsearch"||key=="allframes"||key=="stream"||key=="edits"||key=="variable"||key=="crossrate"||key=="audiovideo"?
-            "Read-only analysis result":"Evidence: "+(QFileInfo(out).isDir()?out:key=="semanticindex"?out+".sqlite":out+".json"));
+        auto* location=new QLabel(key=="semanticsearch"?"Read-only search result":
+            "Evidence: "+(QFileInfo(out).isDir()?out:key=="semanticindex"?out+".sqlite":out+".json"));
         location->setTextInteractionFlags(Qt::TextSelectableByMouse);location->setWordWrap(true);box->addWidget(location);
         auto* view=new QPlainTextEdit;view->setReadOnly(true);
         QJsonParseError error{};auto doc=QJsonDocument::fromJson(display,&error);
