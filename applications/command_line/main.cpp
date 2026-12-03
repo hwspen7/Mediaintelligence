@@ -19,6 +19,8 @@
 #include "storage_engine/image_format_registry.hpp"
 #include "image_processing/image_sequence_ipc.hpp"
 #include "image_processing/image_sequence_analysis.hpp"
+#include "perceptual_quality/native_tiff_statistics.hpp"
+#include <memory>
 #include <sstream>
 #include <iomanip>
 #include <charconv>
@@ -164,6 +166,51 @@ int run(const std::vector<fs::path>& args) {
             std::cout<<"{\"disk_number\":"<<disk.disk_number<<",\"medium\":\""<<medium<<"\"}";
         }
         std::cout<<"]}\n";
+        return 0;
+    }
+    if(args.size()==6&&args[0]=="image-native-tiff-jsonl-appcontainer"){
+        namespace tiff=media::native_tiff;
+        const auto layout=media::open_workspace_layout(args[1]);
+        const media::ArtifactExpectation expected{unsigned_value(args[3]),args[4].string()};
+        const auto before=media::fingerprint(args[5]);
+        std::unique_ptr<tiff::StatisticsBuilder> current;
+        std::vector<tiff::PageStatistics> pages;
+        const auto count=tiff::visit_in_worker(args[2],expected,layout.temporary,args[5],
+            [&](const tiff::BlockView& block){
+                if(!current||block.page.index!=pages.size()){
+                    if(current)pages.push_back(current->finish());
+                    if(block.page.index!=pages.size())throw std::runtime_error("TIFF statistics page order");
+                    current=std::make_unique<tiff::StatisticsBuilder>(block.page);
+                }
+                current->append(block);
+            });
+        if(current)pages.push_back(current->finish());
+        if(pages.size()!=count||!media::audit_unchanged(args[5],before))
+            throw std::runtime_error("Native TIFF evidence incomplete or source changed");
+        std::cout<<std::setprecision(17);
+        for(const auto& stats:pages){
+            const auto& p=stats.page;
+            std::cout<<"{\"schema\":1,\"kind\":\"page\",\"index\":"<<p.index
+                <<",\"width\":"<<p.width<<",\"height\":"<<p.height<<",\"channels\":"<<p.channels
+                <<",\"bits\":"<<p.bits<<",\"sample_format\":"<<p.sample_format<<",\"orientation\":"<<p.orientation
+                <<",\"photometric\":"<<p.photometric<<",\"little_endian\":"<<(p.little_endian?"true":"false")
+                <<",\"pixels\":"<<stats.pixels<<",\"native_bytes\":"<<stats.bytes<<",\"statistics\":[";
+            for(unsigned c=0;c<p.channels;++c){
+                if(c)std::cout<<',';
+                const auto& s=stats.channel[c];
+                std::cout<<"{\"finite\":"<<s.finite<<",\"nonfinite\":"<<s.nonfinite<<",\"nan\":"<<s.nan
+                    <<",\"positive_infinity\":"<<s.positive_infinity<<",\"negative_infinity\":"<<s.negative_infinity;
+                if(s.finite)std::cout<<",\"min\":"<<s.minimum<<",\"max\":"<<s.maximum
+                    <<",\"mean\":"<<s.mean<<",\"variance\":"<<s.variance;
+                else std::cout<<",\"min\":null,\"max\":null,\"mean\":null,\"variance\":null";
+                std::cout<<",\"horizontal_mad\":"<<s.horizontal_mean_absolute_difference
+                    <<",\"vertical_mad\":"<<s.vertical_mean_absolute_difference
+                    <<",\"horizontal_pairs\":"<<s.horizontal_pairs<<",\"vertical_pairs\":"<<s.vertical_pairs<<"}";
+            }
+            std::cout<<"]}\n";
+        }
+        std::cout<<"{\"schema\":1,\"kind\":\"footer\",\"complete\":true,\"review_only\":true,\"pages\":"<<count
+            <<",\"source_sha256\":\""<<before.sha256<<"\",\"color_managed\":false,\"sample_domain\":\"native_tiff\"}\n";
         return 0;
     }
     if(args.size()==7&&args[0]=="image-sequence-compare-appcontainer"){
