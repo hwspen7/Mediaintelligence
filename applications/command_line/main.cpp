@@ -18,6 +18,7 @@
 #include "system_security/path_policy.hpp"
 #include "storage_engine/image_format_registry.hpp"
 #include "image_processing/image_sequence_ipc.hpp"
+#include "image_processing/image_sequence_analysis.hpp"
 #include <sstream>
 #include <iomanip>
 #include <charconv>
@@ -159,6 +160,52 @@ int run(const std::vector<fs::path>& args) {
             std::cout<<"{\"disk_number\":"<<disk.disk_number<<",\"medium\":\""<<medium<<"\"}";
         }
         std::cout<<"]}\n";
+        return 0;
+    }
+    if(args.size()==7&&args[0]=="image-sequence-compare-appcontainer"){
+        namespace seq=media::sequence;
+        const media::ArtifactExpectation expected{unsigned_value(args[3]),args[4].string()};
+        const auto left=seq::observe_sequence(args[1],args[5],args[2],expected);
+        const auto right=seq::observe_sequence(args[1],args[6],args[2],expected);
+        const auto match=seq::compare_sequences(left,right);
+        std::cout<<std::setprecision(17)
+            <<"{\"schema\":1,\"complete\":true,\"review_only\":true,\"comparable\":"<<(match.comparable?"true":"false")
+            <<",\"exact_decoded_frames\":"<<(match.exact_decoded_frames?"true":"false")
+            <<",\"same_repeat_model\":"<<(match.same_repeat_model?"true":"false")
+            <<",\"visual_similarity\":"<<match.visual_similarity<<",\"duration_similarity\":"<<match.duration_similarity
+            <<",\"coverage\":"<<match.coverage<<",\"left_frames\":"<<left.frames.size()
+            <<",\"right_frames\":"<<right.frames.size()<<",\"left_sha256\":\""<<left.source_sha256
+            <<"\",\"right_sha256\":\""<<right.source_sha256<<"\",\"color_managed\":false}\n";
+        return 0;
+    }
+    if(args.size()==6&&args[0]=="image-sequence-analysis-jsonl-appcontainer"){
+        namespace seq=media::sequence;
+        const media::ArtifactExpectation expected{unsigned_value(args[3]),args[4].string()};
+        const auto observation=seq::observe_sequence(args[1],args[5],args[2],expected);
+        const auto quality=[](const media::PixelQuality& q){
+            std::cout<<"{\"mean_luma\":"<<q.mean_luma<<",\"luma_stddev\":"<<q.luma_stddev
+                <<",\"laplacian_energy\":"<<q.laplacian_energy<<",\"edge_energy\":"<<q.edge_energy
+                <<",\"flat_noise\":"<<q.flat_noise<<",\"clipped_fraction\":"<<q.clipped_fraction
+                <<",\"block_ratio\":"<<q.block_ratio<<",\"blur\":"<<q.perceptual.blur
+                <<",\"blur_support\":"<<q.perceptual.blur_support<<",\"noise_mad\":"<<q.perceptual.noise_mad
+                <<",\"weak_grid\":"<<q.perceptual.weak_grid<<",\"ringing\":"<<q.perceptual.ringing<<"}";
+        };
+        std::cout<<std::setprecision(17);
+        for(std::size_t i=0;i<observation.frames.size();++i){
+            const auto& f=observation.frames[i];
+            std::cout<<"{\"schema\":1,\"kind\":\"frame\",\"index\":"<<i<<",\"width\":"<<f.width
+                <<",\"height\":"<<f.height<<",\"rgba16le_sha256\":\""<<f.rgba_sha256
+                <<"\",\"mean_alpha\":"<<f.mean_alpha<<",\"transparent_fraction\":"<<f.transparent_fraction
+                <<",\"duration\":";
+            if(observation.summary.kind==seq::Kind::pages)std::cout<<"null";
+            else std::cout<<"{\"numerator\":"<<f.duration.numerator<<",\"denominator\":"<<f.duration.denominator<<"}";
+            std::cout<<",\"black_background\":";quality(f.black_background);
+            std::cout<<",\"white_background\":";quality(f.white_background);
+            std::cout<<"}\n";
+        }
+        std::cout<<"{\"schema\":1,\"kind\":\"footer\",\"complete\":true,\"review_only\":true"
+            <<",\"frames\":"<<observation.frames.size()<<",\"source_sha256\":\""<<observation.source_sha256
+            <<"\",\"color_managed\":false,\"quality_domain\":\"rgba16_sample_space\"}\n";
         return 0;
     }
     if(args.size()==6&&args[0]=="image-sequence-jsonl-appcontainer"){
