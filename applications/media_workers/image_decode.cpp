@@ -6,6 +6,7 @@
 #include <wincodec.h>
 #include <wrl/client.h>
 #include <webp/decode.h>
+#include "svg_decode.hpp"
 #include <algorithm>
 #include <array>
 #include <stdexcept>
@@ -23,6 +24,23 @@ struct Com {
 media::DecodedDimensions decode_image_rgb(std::span<const std::byte> input,std::span<std::byte> output){
     if(input.empty()||input.size()>media::bmp_ipc_limit||output.empty()||output.size()>media::bmp_ipc_limit)
         throw std::invalid_argument("Image buffer exceeds policy");
+    // XML is accepted only through the sanitizer and only in an AppContainer.
+    std::size_t xml_offset=0;
+    if(input.size()>=3&&input[0]==std::byte{0xef}&&input[1]==std::byte{0xbb}&&input[2]==std::byte{0xbf})
+        xml_offset=3;
+    while(xml_offset<input.size()&&(input[xml_offset]==std::byte{' '}||input[xml_offset]==std::byte{'\n'}||
+        input[xml_offset]==std::byte{'\r'}||input[xml_offset]==std::byte{'\t'}))++xml_offset;
+    if(xml_offset<input.size()&&input[xml_offset]==std::byte{'<'}){
+        HANDLE token{};
+        if(!OpenProcessToken(GetCurrentProcess(),TOKEN_QUERY,&token))
+            throw std::runtime_error("SVG requires AppContainer");
+        DWORD container{},size{};
+        const auto ok=GetTokenInformation(token,TokenIsAppContainer,&container,sizeof(container),&size);
+        CloseHandle(token);
+        if(!ok||!container)throw std::runtime_error("SVG requires AppContainer");
+        Com com;
+        return media_worker::svg::render(input,output);
+    }
     constexpr std::array png{std::byte{0x89},std::byte{0x50},std::byte{0x4e},std::byte{0x47},
         std::byte{0x0d},std::byte{0x0a},std::byte{0x1a},std::byte{0x0a}};
     if(input.size()>=2&&input[0]==std::byte{0x42}&&input[1]==std::byte{0x4d})
