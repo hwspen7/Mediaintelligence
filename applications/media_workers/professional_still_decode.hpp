@@ -5,10 +5,12 @@
 #include "image_sequence_heif.hpp"
 #include <jxl/decode.h>
 #include <memory>
+#include <functional>
 
 namespace media_worker::professional_still {
 using media::color::RGB;
 using media::sequence::Pixel;
+using NativeBand=std::function<void(unsigned,unsigned,unsigned,std::span<const Pixel>)>;
 inline constexpr std::uint64_t pixel_limit=media::rgb_analysis_pixels;
 inline std::size_t geometry(unsigned w,unsigned h){
     const auto count=static_cast<std::uint64_t>(w)*h;
@@ -97,7 +99,7 @@ inline bool is_jxl(std::span<const std::byte> input){
     return signature==JXL_SIG_CODESTREAM||signature==JXL_SIG_CONTAINER;
 }
 template<class Prepare>
-media::DecodedDimensions heif_impl(std::span<const std::byte> input,Prepare&& prepare,bool managed){
+media::DecodedDimensions heif_impl(std::span<const std::byte> input,Prepare&& prepare,bool managed,const NativeBand& native={}){
     using heif_sequence_detail::check;
     std::unique_ptr<heif_context,decltype(&heif_context_free)> context(heif_context_alloc(),&heif_context_free);
     if(!context||std::string_view(heif_get_version())!="1.23.7")
@@ -131,7 +133,9 @@ media::DecodedDimensions heif_impl(std::span<const std::byte> input,Prepare&& pr
     if(width<=0||height<=0)throw std::runtime_error("Invalid HEIF dimensions");
     const auto w=static_cast<unsigned>(width),h=static_cast<unsigned>(height);
     const auto count=geometry(w,h);
-    auto output=prepare(w,h);if(output.size()!=count*3)throw std::runtime_error("HEIF output geometry");
+    if(native&&managed)throw std::invalid_argument("Native and managed HEIF output are separate domains");
+    std::span<std::byte> output;
+    if(!native){output=prepare(w,h);if(output.size()!=count*3)throw std::runtime_error("HEIF output geometry");}
     const auto r=heif_sequence_detail::plane(image.get(),heif_channel_R,w,h),
         g=heif_sequence_detail::plane(image.get(),heif_channel_G,w,h),
         b=heif_sequence_detail::plane(image.get(),heif_channel_B,w,h);
@@ -175,16 +179,20 @@ media::DecodedDimensions heif_impl(std::span<const std::byte> input,Prepare&& pr
             rgba[static_cast<std::size_t>(j)*w+x]=p;
         }
         const auto band=std::span<const Pixel>(rgba).first(n);
-        const auto dst=output.subspan(static_cast<std::size_t>(y)*w*3,n*3);
-        if(!managed)project_unmanaged(band,dst);
-        else if(!icc.empty())project_icc(band,icc,dst);
-        else project_nclx(band,nclx,dst);
+        if(native)native(w,h,y,band);
+        else{
+            const auto dst=output.subspan(static_cast<std::size_t>(y)*w*3,n*3);
+            if(!managed)project_unmanaged(band,dst);
+            else if(!icc.empty())project_icc(band,icc,dst);
+            else project_nclx(band,nclx,dst);
+        }
         y+=take;
     }
     return {w,h,count*3};
 }
 template<class Prepare>
-media::DecodedDimensions jxl_impl(std::span<const std::byte> input,Prepare&& prepare,bool managed){
+media::DecodedDimensions jxl_impl(std::span<const std::byte> input,Prepare&& prepare,bool managed,const NativeBand& native={}){
+    if(native&&managed)throw std::invalid_argument("Native and managed JPEG XL output are separate domains");
     std::span<std::byte> output;
     if(JxlDecoderVersion()!=13000u)throw std::runtime_error("Unqualified JPEG XL SDK");
     std::unique_ptr<JxlDecoder,decltype(&JxlDecoderDestroy)> decoder(JxlDecoderCreate(nullptr),&JxlDecoderDestroy);
@@ -212,8 +220,9 @@ media::DecodedDimensions jxl_impl(std::span<const std::byte> input,Prepare&& pre
                 if(info.have_animation||!info.bits_per_sample||info.bits_per_sample>16||info.exponent_bits_per_sample||
                     info.alpha_bits>16||info.alpha_exponent_bits||info.num_extra_channels>(info.alpha_bits?1u:0u))
                     throw std::runtime_error("JPEG XL requires a single integer image with optional alpha");
-                count=geometry(info.xsize,info.ysize);output=prepare(info.xsize,info.ysize);
-                if(output.size()!=count*3)throw std::runtime_error("JPEG XL output geometry");
+                count=geometry(info.xsize,info.ysize);
+                if(!native){output=prepare(info.xsize,info.ysize);
+                    if(output.size()!=count*3)throw std::runtime_error("JPEG XL output geometry");}
                 basic=true;break;
             case JXL_DEC_COLOR_ENCODING:
                 if(!basic||color)throw std::runtime_error("Unexpected JPEG XL color information");
@@ -244,7 +253,15 @@ media::DecodedDimensions jxl_impl(std::span<const std::byte> input,Prepare&& pre
                 complete=true;pending=false;break;
             case JXL_DEC_SUCCESS:
                 if(!complete||pending||!basic||!color)throw std::runtime_error("JPEG XL did not complete");
-                if(managed)project_icc(rgba,profile,output);else project_unmanaged(rgba,output);
+                if(native){
+                    const auto rows=std::max(1u,262144u/info.xsize);
+                    for(unsigned y=0;y<info.ysize;){
+                        const auto n=std::min(rows,info.ysize-y);
+                        native(info.xsize,info.ysize,y,std::span<const Pixel>(rgba).subspan(
+                            static_cast<std::size_t>(y)*info.xsize,static_cast<std::size_t>(n)*info.xsize));
+                        y+=n;
+                    }
+                }else if(managed)project_icc(rgba,profile,output);else project_unmanaged(rgba,output);
                 return {info.xsize,info.ysize,count*3};
             default:throw std::runtime_error("JPEG XL still decoding failed");
         }

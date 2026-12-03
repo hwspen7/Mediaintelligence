@@ -64,10 +64,10 @@ void visit_image_pixels(const std::filesystem::path& workspace,
     const auto before=reader.identity();
 #ifdef _WIN32
     const auto route=image_route(format->extension,professional_raw_available);
-    const bool professional_still=route.still==ImageRoute::scanlines&&route.typed_codec==7;
+    const bool professional_still=route.typed_codec==14;
     const auto ext=format->extension;
     const bool managed_wic=color_managed&&(ext==u8".png"||ext==u8".jpg"||ext==u8".jpeg"||ext==u8".tif"||ext==u8".tiff");
-    const bool raw_projection=route.typed_codec==12;
+    const bool raw_projection=route.typed_codec==15;
     if((!color_managed||professional_still||managed_wic)&&limits.isolation==WorkerIsolation::app_container&&
         (route.still==ImageRoute::typed||route.still==ImageRoute::scanlines)){
         // The caller's process-memory ceiling is not silently increased.
@@ -93,14 +93,14 @@ void visit_image_pixels(const std::filesystem::path& workspace,
                     const auto bytes=static_cast<std::size_t>(w)*h*3;
                     lease=image_buffers().acquire_now(bytes+16u*1024u*1024u);
                     streamed.dimensions={w,h,bytes};streamed.rgb.resize(bytes);
-                    if(route.still==ImageRoute::typed&&!managed_wic){
-                        domain=p.sample_format==3?"floating_linear_review_rgb8":"integer_sample_space_rgb8";
+                    if(route.still==ImageRoute::typed&&!managed_wic&&!color_managed){
+                        domain=raw_projection?"raw_demosaiced_rgb16_review":professional_still?"decoded_rgba16_review":p.sample_format==3?"floating_linear_review_rgb8":"integer_sample_space_rgb8";
                         if(p.bits>8||p.sample_format!=1)embedding=std::make_unique<NativeEmbeddingBuilder>(w,h);
                     }
                 }
                 if(streamed.dimensions.width!=w||streamed.dimensions.height!=h)
                     throw std::runtime_error("Streamed RGB geometry changed");
-                if(route.still==ImageRoute::scanlines||managed_wic){
+                if(route.still==ImageRoute::scanlines||managed_wic||color_managed){
                     if(p.channels!=3||p.bits!=8||p.sample_format!=1||p.photometric!=2||p.orientation!=1||
                         p.extra_count||r.x||r.width!=p.width||r.y*p.width!=covered)
                         throw std::runtime_error("Unexpected scanline sample layout");

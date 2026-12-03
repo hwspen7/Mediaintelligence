@@ -4,12 +4,14 @@
 #include <memory>
 #include <cstring>
 #include <string>
+#include <functional>
 
 namespace media_worker {
 // Full sensor decompression followed by LibRaw's color processing. The
 // decoded image is a review RGB8 projection, not original mosaic evidence.
 template<class Prepare>
-media::DecodedDimensions decode_raw_rgb_impl(std::span<const std::byte> input,Prepare&& prepare){
+media::DecodedDimensions decode_raw_rgb_impl(std::span<const std::byte> input,Prepare&& prepare,
+    const std::function<void(unsigned,unsigned,std::span<const std::byte>)>& native={}){
     if(input.empty()||input.size()>media::still_source_limit)
         throw std::runtime_error("RAW encoded input exceeds policy");
     LibRaw decoder;
@@ -43,9 +45,13 @@ media::DecodedDimensions decode_raw_rgb_impl(std::span<const std::byte> input,Pr
         !media::valid_analysis_geometry(image->width,image->height))
         throw std::runtime_error("Unsupported RAW processed sample representation");
     const auto samples=static_cast<std::uint64_t>(image->width)*image->height*3;
+    if(samples*2!=image->data_size)throw std::runtime_error("RAW processed extent exceeds response");
+    if(native){
+        native(image->width,image->height,{reinterpret_cast<const std::byte*>(image->data),image->data_size});
+        return {image->width,image->height,static_cast<std::size_t>(samples)};
+    }
     auto output=prepare(image->width,image->height);
-    if(samples!=output.size()||samples*2!=image->data_size)
-        throw std::runtime_error("RAW processed extent exceeds response");
+    if(samples!=output.size())throw std::runtime_error("RAW RGB response extent");
     for(std::size_t i=0;i<static_cast<std::size_t>(samples);++i){
         std::uint16_t sample{};
         std::memcpy(&sample,image->data+i*2,2);

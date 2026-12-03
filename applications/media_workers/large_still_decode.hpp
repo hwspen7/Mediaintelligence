@@ -58,6 +58,36 @@ std::uint32_t decode(HANDLE handle,std::uint64_t length,unsigned codec,Sink&& si
         return std::span<std::byte>(rgb);
     };
     media::DecodedDimensions result{};
+#ifdef MEDIA_PROFESSIONAL_CODECS
+    if(codec==14){
+        // The SDK produces normalized RGB(A)16, not original compressed YUV
+        // or codestream coefficients. Keep alpha and label that domain.
+        const auto band=[&](unsigned w,unsigned h,unsigned y,std::span<const media::sequence::Pixel> p){
+            const typed::Page page{0,w,h,4,16,1,2,1,true,{2},1};
+            if(p.empty()||p.size()%w||p.size()>typed::Limits{}.chunk_bytes/8)
+                throw std::runtime_error("Invalid professional native band");
+            sink(page,typed::Region{0,y,w,static_cast<unsigned>(p.size()/w)},std::as_bytes(p));
+        };
+        if(professional_still::is_heif(in))static_cast<void>(professional_still::heif_impl(in,prepare,false,band));
+        else if(professional_still::is_jxl(in))static_cast<void>(professional_still::jxl_impl(in,prepare,false,band));
+        else throw std::runtime_error("Not a professional still image");
+        return 1;
+    }
+    if(codec==15){
+        const auto native=[&](unsigned w,unsigned h,std::span<const std::byte> bytes){
+            const typed::Page page{0,w,h,3,16,1,2,1,true,{},0};
+            const auto stride=static_cast<std::size_t>(w)*6;
+            const auto rows=static_cast<unsigned>(typed::Limits{}.chunk_bytes/stride);
+            if(!rows||bytes.size()!=stride*h)throw std::runtime_error("RAW RGB16 band extent");
+            for(unsigned y=0;y<h;){
+                const auto n=std::min(rows,h-y);
+                sink(page,typed::Region{0,y,w,n},bytes.subspan(static_cast<std::size_t>(y)*stride,n*stride));
+                y+=n;
+            }
+        };
+        static_cast<void>(decode_raw_rgb_impl(in,prepare,native));return 1;
+    }
+#endif
     if(codec==10){
         const auto* input=reinterpret_cast<const std::uint8_t*>(in.data());
         WebPBitstreamFeatures features{};
