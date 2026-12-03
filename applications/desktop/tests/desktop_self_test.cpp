@@ -1,6 +1,8 @@
+#include <QFileSystemModel>
 #include "../shell/main_window.hpp"
 #include "../shell/window_frame.hpp"
 #include "../components/ribbon_button.hpp"
+#include "../components/library_thumbnails.hpp"
 #include <QEnterEvent>
 #include <QEventLoop>
 
@@ -209,14 +211,24 @@ bool Window::self_test(){
         library_view_->select_mode(LibraryView::Mode::All);
         if(!expect_names({"nested","notes.txt","sample.png","sample.mp4","sample.wav"}))return fail(__LINE__,"restore all files");
         auto* details=library_view_->findChild<QFrame*>("libraryDetails");
-        auto* arrangement=findChild<QComboBox*>("libraryArrangement");
+        auto* arrangement=findChild<QToolButton*>("libraryArrangement");
+        auto* sort_control=findChild<QToolButton*>("librarySort");
         auto* listing=library_view_->findChild<QStackedWidget*>("libraryArrangements");
         auto* current_path=findChild<QLabel*>("libraryCurrentPath");
-        if(!details||!details->isHidden()||!arrangement||!listing||!current_path||
+        if(!details||!details->isHidden()||!arrangement||!arrangement->menu()||!sort_control||!sort_control->menu()||!listing||listing->currentIndex()!=1||!current_path||
             current_path->text()!=QDir::toNativeSeparators(QFileInfo(temp.path()).canonicalFilePath()))return fail(__LINE__,"library footer and hidden details");
+        if(!dynamic_cast<RibbonButton*>(arrangement)||!dynamic_cast<RibbonButton*>(sort_control)||
+            arrangement->size()!=QSize(90,38)||sort_control->size()!=QSize(90,38)||
+            arrangement->menu()->actions().size()!=5||sort_control->menu()->actions().size()!=7||
+            !arrangement->menu()->actions().at(3)->isChecked())return fail(__LINE__,"compact library controls");
+        sort_control->menu()->actions().at(2)->trigger();
+        sort_control->menu()->actions().at(6)->trigger();
+        if(auto* file_model=qobject_cast<QFileSystemModel*>(browser->model());!file_model||file_model->sortColumn()!=1||file_model->sortOrder()!=Qt::DescendingOrder)return fail(__LINE__,"library sorting");
+        sort_control->menu()->actions().at(0)->trigger();
+        sort_control->menu()->actions().at(5)->trigger();
         library_view_->select_file(temp.filePath("sample.png"));
         if(details->isHidden()||library_view_->findChild<QLabel*>("libraryDetailName")->text()!="sample.png")return fail(__LINE__,"selected file details");
-        arrangement->setCurrentIndex(2);
+        arrangement->menu()->actions().at(4)->trigger();
         if(listing->currentIndex()!=1||details->isHidden())return fail(__LINE__,"icon arrangement selection");
         auto* items=library_view_->findChild<QListView*>("libraryItems");
         if(!items||items->selectionModel()!=browser->selectionModel())return fail(__LINE__,"shared library selection");
@@ -228,10 +240,13 @@ bool Window::self_test(){
         if(!audio_entry.isValid())return fail(__LINE__,"audio listing index");
         items->selectionModel()->setCurrentIndex(audio_entry,QItemSelectionModel::ClearAndSelect);
         if(details->isHidden()||library_view_->findChild<QLabel*>("libraryDetailName")->text()!="sample.wav")return fail(__LINE__,"icon view selection details");
-        arrangement->setCurrentIndex(1);
+        arrangement->menu()->actions().at(1)->trigger();
         if(items->viewMode()!=QListView::ListMode)return fail(__LINE__,"list arrangement");
-        arrangement->setCurrentIndex(0);
+        arrangement->menu()->actions().at(0)->trigger();
         if(listing->currentIndex()!=0)return fail(__LINE__,"details arrangement");
+        const auto sample=QByteArray("{\"width\":1,\"height\":1,\"rgb_hex\":\"ff0000\",\"source_sha256\":\"")+QByteArray(64,'a')+"\"}";
+        const auto decoded=LibraryThumbnails::parse_preview(sample);
+        if(decoded.size()!=QSize(1,1)||decoded.pixelColor(0,0)!=QColor(255,0,0)||!LibraryThumbnails::parse_preview("{\"width\":193}").isNull())return fail(__LINE__,"bounded thumbnail evidence");
         browser->selectionModel()->clearSelection();
         if(!details->isHidden())return fail(__LINE__,"clear selection hides details");
         library_view_->set_library({});

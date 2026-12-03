@@ -59,6 +59,10 @@ QIcon desktop_icon(DesktopGlyph glyph,const QColor& ink){
     case DesktopGlyph::Rename:
         line(4,4,14,4);line(4,4,4,20);line(4,20,20,20);line(20,20,20,14);
         line(10,14,18,6);line(18,6,21,9);line(21,9,13,17);line(13,17,10,17);line(10,17,10,14);break;
+    case DesktopGlyph::Sort:
+        line(7,3,7,21);line(3,7,7,3);line(7,3,11,7);line(17,3,17,21);line(13,17,17,21);line(17,21,21,17);break;
+    case DesktopGlyph::View:
+        rect(3,4,18,13);line(7,21,17,21);break;
     case DesktopGlyph::Recovery:
         painter.drawArc(QRectF(4,4,16,16),30*16,-300*16);line(4,3,4,9);line(4,9,10,9);
         line(12,7,12,12);line(12,12,16,12);break;

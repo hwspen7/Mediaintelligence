@@ -70,9 +70,12 @@ QLabel#libraryDetailName { font-size: 15px; font-weight: 600; color: #30292a; }
 QWidget#libraryFooter { border-top: 1px solid #e7e1e1; }
 QLabel#libraryFooterCaption { color: #726969; font-size: 11px; }
 QLabel#libraryCurrentPath { color: #514849; font-size: 11px; }
-QWidget#libraryFooter QComboBox { background: white; border: 1px solid #ddd5d5; border-radius: 5px; padding: 5px 8px; }
-QWidget#libraryFooter QComboBox:hover { background: #f7eeee; border-color: #d9bcbc; }
 QListView#libraryItems { background: white; border: 1px solid #e7e1e1; border-radius: 6px; }
 QListView#libraryItems::item { padding: 4px; border-radius: 5px; }
 QListView#libraryItems::item:hover { background: #f6eeee; }
 QListView#libraryItems::item:selected { background: #eddfdf; color: #771719; }
+
+QListView#libraryItems { border: 0; background: white; }
+QListView#libraryItems::item { border: 1px solid transparent; border-radius: 5px; padding: 5px; }
+QListView#libraryItems::item:selected { border: 1px solid #c79d9d; background: #f2e6e6; color: #393333; }
+QListView#libraryItems::item:hover:!selected { border: 1px solid #e9dada; background: #faf4f4; }

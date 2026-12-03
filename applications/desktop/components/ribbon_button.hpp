@@ -7,6 +7,7 @@
 class RibbonButton final : public QToolButton {
 public:
     explicit RibbonButton(QWidget* parent=nullptr);
+    void set_compact();
     qreal hover_progress() const noexcept { return hover_progress_; }
 protected:
     void enterEvent(QEnterEvent* event) override;
@@ -17,4 +18,5 @@ private:
     void animate_hover(qreal target);
     QVariantAnimation hover_animation_;
     qreal hover_progress_{};
+    bool compact_{};
 };

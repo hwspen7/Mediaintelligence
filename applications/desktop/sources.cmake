@@ -1,6 +1,7 @@
 set(MEDIA_DESKTOP_SOURCES
   "${CMAKE_CURRENT_LIST_DIR}/components/icons.cpp"
   "${CMAKE_CURRENT_LIST_DIR}/components/library_details.cpp"
+  "${CMAKE_CURRENT_LIST_DIR}/components/library_thumbnails.cpp"
   "${CMAKE_CURRENT_LIST_DIR}/components/ribbon_button.cpp"
   "${CMAKE_CURRENT_LIST_DIR}/theme/desktop.qrc"
   "${CMAKE_CURRENT_LIST_DIR}/shell/main_window.cpp"

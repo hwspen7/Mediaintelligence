@@ -13,6 +13,8 @@ class QLabel;
 class QComboBox;
 class QPushButton;
 class QStackedWidget;
+class RibbonButton;
+class LibraryThumbnails;
 
 // Read-only filesystem browser. No media decoding or file mutation.
 class LibraryView final : public QWidget {
@@ -40,7 +42,9 @@ private:
     QListView* items_=nullptr;
     QItemSelectionModel* selection_=nullptr;
     QWidget* footer_=nullptr;
-    QComboBox *arrangement_=nullptr,*sort_=nullptr;
+    RibbonButton *arrangement_=nullptr,*sort_=nullptr;
+    LibraryThumbnails* thumbnails_=nullptr;
+    int arrangement_index_=3;
     LibraryDetails* details_=nullptr;
     QLabel* location_=nullptr;
     QLabel* index_location_=nullptr;

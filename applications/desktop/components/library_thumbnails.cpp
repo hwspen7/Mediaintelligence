@@ -1,0 +1,138 @@
+#include "library_thumbnails.hpp"
+#include <QListView>
+#include <QFileSystemModel>
+#include <QFileInfo>
+#include <QDateTime>
+#include <QPainter>
+#include <QApplication>
+#include <QStyle>
+#include <QStyleOptionViewItem>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QRegularExpression>
+#include <utility>
+
+LibraryThumbnails::LibraryThumbnails(QListView* view,QFileSystemModel* model)
+    :QStyledItemDelegate(view),view_(view),model_(model){
+    dispatch_.setSingleShot(true);
+    dispatch_.setInterval(35);
+    deadline_.setSingleShot(true);
+    deadline_.setInterval(20000);
+    connect(&dispatch_,&QTimer::timeout,this,[this]{pump();});
+    connect(&deadline_,&QTimer::timeout,this,[this]{overflow_=true;process_.kill();});
+    connect(&process_,&QProcess::readyReadStandardOutput,this,[this]{
+        const auto bytes=process_.readAllStandardOutput();
+        if(output_.size()+bytes.size()>1024*1024){overflow_=true;process_.kill();return;}
+        output_+=bytes;
+    });
+    connect(&process_,&QProcess::readyReadStandardError,this,[this]{process_.readAllStandardError();});
+    connect(&process_,&QProcess::errorOccurred,this,[this](QProcess::ProcessError error){
+        if(error==QProcess::FailedToStart)finish(-1,QProcess::CrashExit);
+    });
+    connect(&process_,qOverload<int,QProcess::ExitStatus>(&QProcess::finished),this,[this](int code,QProcess::ExitStatus status){finish(code,status);});
+}
+
+LibraryThumbnails::~LibraryThumbnails(){
+    dispatch_.stop();deadline_.stop();
+    QObject::disconnect(&process_,nullptr,this,nullptr);
+    if(process_.state()!=QProcess::NotRunning){process_.kill();process_.waitForFinished(1000);}
+}
+
+void LibraryThumbnails::configure(Command command,Allow allow){
+    command_=std::move(command);allow_=std::move(allow);reset();
+}
+
+void LibraryThumbnails::reset(){
+    dispatch_.stop();queue_.clear();pending_.clear();cache_.clear();
+    if(!running_.key.isEmpty()){discard_=true;pending_.insert(running_.key);}
+    view_->viewport()->update();
+}
+
+void LibraryThumbnails::set_active(bool active){
+    active_=active;
+    if(!active){queue_.clear();pending_.clear();dispatch_.stop();if(!running_.key.isEmpty())pending_.insert(running_.key);}
+    else view_->viewport()->update();
+}
+
+QString LibraryThumbnails::identity(const QString& path){
+    const QFileInfo info(path);
+    if(!info.isFile()||info.isSymLink())return {};
+    const auto resolved=info.canonicalFilePath();
+    if(resolved.isEmpty())return {};
+    return resolved+'\n'+QString::number(info.size())+'\n'+QString::number(info.lastModified().toMSecsSinceEpoch());
+}
+
+QImage LibraryThumbnails::parse_preview(const QByteArray& bytes){
+    if(bytes.size()>1024*1024)return {};
+    QJsonParseError error{};
+    const auto document=QJsonDocument::fromJson(bytes,&error);
+    if(error.error!=QJsonParseError::NoError||!document.isObject())return {};
+    const auto result=document.object();
+    const int w=result.value("width").toInt(),h=result.value("height").toInt();
+    const auto hex=result.value("rgb_hex").toString().toLatin1();
+    const auto digest=result.value("source_sha256").toString();
+    static const QRegularExpression digest_pattern("^[0-9a-f]{64}$");
+    static const QRegularExpression rgb_pattern("^[0-9a-fA-F]+$");
+    if(w<=0||h<=0||w>192||h>192||hex.size()!=w*h*6||
+        !digest_pattern.match(digest).hasMatch()||!rgb_pattern.match(QString::fromLatin1(hex)).hasMatch())return {};
+    const auto rgb=QByteArray::fromHex(hex);
+    if(rgb.size()!=w*h*3)return {};
+    return QImage(reinterpret_cast<const uchar*>(rgb.constData()),w,h,w*3,QImage::Format_RGB888).copy();
+}
+
+void LibraryThumbnails::paint(QPainter* painter,const QStyleOptionViewItem& option,const QModelIndex& index) const{
+    if(view_->viewMode()!=QListView::IconMode){QStyledItemDelegate::paint(painter,option,index);return;}
+    QStyleOptionViewItem item(option);
+    initStyleOption(&item,index);
+    const auto source=model_->filePath(index);
+    if(active_&&command_&&allow_&&allow_(source)){
+        const auto key=identity(source);
+        if(!key.isEmpty()){
+            if(auto* pixmap=cache_.object(key)){
+                if(!pixmap->isNull())item.icon=QIcon(*pixmap);
+            }else const_cast<LibraryThumbnails*>(this)->enqueue(source,key);
+        }
+    }
+    item.decorationPosition=QStyleOptionViewItem::Top;
+    item.decorationAlignment=Qt::AlignHCenter|Qt::AlignVCenter;
+    item.displayAlignment=Qt::AlignHCenter|Qt::AlignTop;
+    item.features|=QStyleOptionViewItem::WrapText;
+    const auto* style=item.widget?item.widget->style():QApplication::style();
+    style->drawControl(QStyle::CE_ItemViewItem,&item,painter,item.widget);
+}
+
+void LibraryThumbnails::enqueue(const QString& path,const QString& key){
+    if(!active_||pending_.contains(key)||queue_.size()>=48)return;
+    pending_.insert(key);queue_.enqueue({path,key});
+    if(!dispatch_.isActive()&&process_.state()==QProcess::NotRunning)dispatch_.start();
+}
+
+void LibraryThumbnails::pump(){
+    if(process_.state()!=QProcess::NotRunning)return;
+    if(!active_||!view_->isVisible()){queue_.clear();pending_.clear();return;}
+    while(!queue_.isEmpty()){
+        const auto request=queue_.dequeue();
+        if(!allow_||!allow_(request.path)||identity(request.path)!=request.key){pending_.remove(request.key);continue;}
+        const auto index=model_->index(request.path);
+        if(!index.isValid()||index.parent()!=view_->rootIndex()||
+            !view_->visualRect(index).intersects(view_->viewport()->rect())){pending_.remove(request.key);continue;}
+        const auto args=command_(request.path);
+        if(args.size()<2){pending_.remove(request.key);queue_.clear();pending_.clear();return;}
+        running_=request;overflow_=false;discard_=false;output_.clear();
+        process_.setProgram(args.first());process_.setArguments(args.mid(1));deadline_.start();process_.start();
+        return;
+    }
+}
+
+void LibraryThumbnails::finish(int code,QProcess::ExitStatus status){
+    if(running_.key.isEmpty())return;
+    deadline_.stop();
+    const auto tail=process_.readAllStandardOutput();
+    if(output_.size()+tail.size()>1024*1024)overflow_=true;else output_+=tail;
+    if(!discard_&&identity(running_.path)==running_.key){
+        const auto image=!overflow_&&code==0&&status==QProcess::NormalExit?parse_preview(output_):QImage();
+        cache_.insert(running_.key,new QPixmap(image.isNull()?QPixmap():QPixmap::fromImage(image)));
+    }
+    pending_.remove(running_.key);running_={};output_.clear();
+    if(active_){view_->viewport()->update();dispatch_.start();}
+}

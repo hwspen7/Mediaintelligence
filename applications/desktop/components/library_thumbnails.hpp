@@ -1,0 +1,48 @@
+#pragma once
+#include <QStyledItemDelegate>
+#include <QCache>
+#include <QPixmap>
+#include <QProcess>
+#include <QTimer>
+#include <QQueue>
+#include <QSet>
+#include <QImage>
+#include <QStringList>
+#include <QByteArray>
+#include <functional>
+
+class QListView;
+class QFileSystemModel;
+
+// Visible-item requests only. The existing isolated native preview contract
+// supplies bounded RGB evidence; never decode source files in the GUI.
+class LibraryThumbnails final : public QStyledItemDelegate {
+public:
+    using Command=std::function<QStringList(const QString&)>;
+    using Allow=std::function<bool(const QString&)>;
+    LibraryThumbnails(QListView* view,QFileSystemModel* model);
+    ~LibraryThumbnails() override;
+    void configure(Command command,Allow allow);
+    void reset();
+    void set_active(bool active);
+    static QImage parse_preview(const QByteArray& bytes);
+    void paint(QPainter* painter,const QStyleOptionViewItem& option,const QModelIndex& index) const override;
+private:
+    struct Request {QString path,key;};
+    static QString identity(const QString& path);
+    void enqueue(const QString& path,const QString& key);
+    void pump();
+    void finish(int code,QProcess::ExitStatus status);
+    QListView* view_;
+    QFileSystemModel* model_;
+    Command command_;
+    Allow allow_;
+    mutable QCache<QString,QPixmap> cache_{256};
+    QQueue<Request> queue_;
+    QSet<QString> pending_;
+    Request running_;
+    QProcess process_;
+    QTimer dispatch_,deadline_;
+    QByteArray output_;
+    bool active_{},overflow_{},discard_{};
+};

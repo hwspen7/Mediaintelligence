@@ -22,6 +22,13 @@ RibbonButton::RibbonButton(QWidget* parent):QToolButton(parent){
     });
 }
 
+void RibbonButton::set_compact(){
+    compact_=true;
+    setFixedSize(90,38);
+    setIconSize(QSize(18,18));
+    setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+}
+
 void RibbonButton::animate_hover(qreal target){
     hover_animation_.stop();
     if(!isEnabled()){
@@ -84,6 +91,15 @@ void RibbonButton::paintEvent(QPaintEvent*){
 
     const int icon_width=iconSize().width();
     const int icon_height=iconSize().height();
+    if(compact_){
+        const int label_width=fontMetrics().horizontalAdvance(text());
+        const int left=qRound(face.center().x()-static_cast<qreal>(icon_width+6+label_width)/2.0);
+        icon().paint(&painter,QRect(left,qRound(face.center().y()-static_cast<qreal>(icon_height)/2.0),icon_width,icon_height),Qt::AlignCenter,enabled?QIcon::Normal:QIcon::Disabled);
+        painter.setFont(font());
+        painter.setPen(!enabled?QColor("#a5a1a1"):QColor("#383333"));
+        painter.drawText(QRectF(left+icon_width+6,face.top(),label_width+2,face.height()),Qt::AlignVCenter|Qt::AlignLeft,text());
+        return;
+    }
     const QRect icon_rect(qRound(face.center().x()-static_cast<qreal>(icon_width)/2.0),
                           qRound(face.top()+7.0),icon_width,icon_height);
     icon().paint(&painter,icon_rect,Qt::AlignCenter,enabled?QIcon::Normal:QIcon::Disabled);
