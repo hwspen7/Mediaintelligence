@@ -1,6 +1,7 @@
 #pragma once
 #include "image_processing/image_sequence_ipc.hpp"
 #include "image_processing/native_tiff_ipc.hpp"
+#include "professional_media/dng_blocks.hpp"
 #ifdef MEDIA_PROFESSIONAL_CODECS
 #include "professional_media/compressed_tiff.hpp"
 #endif
@@ -103,7 +104,7 @@ std::size_t decode_native_tiff_request(std::span<const std::byte> request,
     std::span<std::byte> output,Publish&& publish){
     namespace tiff=media::native_tiff;
     if(request.size()!=tiff::request_bytes||media::wire_read(request,0)!=tiff::version||
-        output.size()<tiff::block_header+tiff::max_chunk_bytes||media::wire_read(request,20)>1)
+        output.size()<tiff::block_header+tiff::max_chunk_bytes||media::wire_read(request,20)>2)
         throw std::runtime_error("Invalid typed TIFF worker request");
     const auto u64=[&](std::size_t at){
         return media::wire_read(request,at)|(static_cast<std::uint64_t>(media::wire_read(request,at+4))<<32);
@@ -134,7 +135,9 @@ std::size_t decode_native_tiff_request(std::span<const std::byte> request,
         ++chunks;
     };
     std::uint32_t pages{};
-    if(media::wire_read(request,20)){
+    const auto codec=media::wire_read(request,20);
+    if(codec==2)pages=media::dng::decode(length,read,sink);
+    else if(codec==1){
 #ifdef MEDIA_PROFESSIONAL_CODECS
         pages=tiff::decode_compressed(length,read,sink);
 #else

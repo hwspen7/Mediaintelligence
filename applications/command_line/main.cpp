@@ -274,8 +274,9 @@ int run(const std::vector<fs::path>& args) {
             <<before.sha256<<"\",\"sample_domain\":\"native_openexr\",\"color_managed\":false}\n";
         return 0;
     }
-    if(args.size()==6&&(args[0]=="image-native-tiff-jsonl-appcontainer"||args[0]=="image-native-compressed-tiff-jsonl-appcontainer")){
-        const bool compressed=args[0]=="image-native-compressed-tiff-jsonl-appcontainer";
+    if(args.size()==6&&(args[0]=="image-native-tiff-jsonl-appcontainer"||args[0]=="image-native-compressed-tiff-jsonl-appcontainer"||args[0]=="image-native-dng-blocks-jsonl-appcontainer")){
+        const std::uint32_t codec=args[0]=="image-native-dng-blocks-jsonl-appcontainer"?2u:
+            args[0]=="image-native-compressed-tiff-jsonl-appcontainer"?1u:0u;
         namespace tiff=media::native_tiff;
         const auto layout=media::open_workspace_layout(args[1]);
         const media::ArtifactExpectation expected{unsigned_value(args[3]),args[4].string()};
@@ -290,7 +291,7 @@ int run(const std::vector<fs::path>& args) {
                     current=std::make_unique<tiff::StatisticsBuilder>(block.page);
                 }
                 current->append(block);
-            },media::WorkerLimits{256*1024*1024,600000,media::WorkerIsolation::app_container},{},compressed);
+            },media::WorkerLimits{256*1024*1024,600000,media::WorkerIsolation::app_container},{},codec);
         if(current)pages.push_back(current->finish());
         if(pages.size()!=count||!media::audit_unchanged(args[5],before))
             throw std::runtime_error("Native TIFF evidence incomplete or source changed");
@@ -317,7 +318,7 @@ int run(const std::vector<fs::path>& args) {
             std::cout<<"]}\n";
         }
         std::cout<<"{\"schema\":1,\"kind\":\"footer\",\"complete\":true,\"review_only\":true,\"pages\":"<<count
-            <<",\"source_sha256\":\""<<before.sha256<<"\",\"color_managed\":false,\"sample_domain\":\"native_tiff\"}\n";
+            <<",\"source_sha256\":\""<<before.sha256<<"\",\"color_managed\":false,\"sample_domain\":\""<<(codec==2?"native_dng_cfa_blocks":"native_tiff")<<"\"}\n";
         return 0;
     }
     if(args.size()==7&&args[0]=="image-sequence-compare-appcontainer"){

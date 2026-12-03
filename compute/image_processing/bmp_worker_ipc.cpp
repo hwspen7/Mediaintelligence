@@ -460,8 +460,8 @@ sequence::Summary sequence::visit_in_worker(const std::filesystem::path& executa
 std::uint32_t native_tiff::visit_in_worker(const std::filesystem::path& worker,
     const ArtifactExpectation& expected,const std::filesystem::path& workspace,
     const std::filesystem::path& source,const std::function<void(const BlockView&)>& sink,
-    WorkerLimits limits,std::stop_token stop,bool compressed){
-    if(!sink||limits.isolation!=WorkerIsolation::app_container)
+    WorkerLimits limits,std::stop_token stop,std::uint32_t codec){
+    if(codec>2||!sink||limits.isolation!=WorkerIsolation::app_container)
         throw std::invalid_argument("Typed TIFF requires isolated streaming");
 #ifdef _WIN32
     if(stop.stop_requested())throw Cancelled{};
@@ -476,7 +476,7 @@ std::uint32_t native_tiff::visit_in_worker(const std::filesystem::path& worker,
     wire_write(request,8,static_cast<std::uint32_t>(value>>32));
     wire_write(request,12,static_cast<std::uint32_t>(before.size));
     wire_write(request,16,static_cast<std::uint32_t>(before.size>>32));
-    wire_write(request,20,compressed?1u:0u);
+    wire_write(request,20,codec);
     Coverage coverage;
     const auto result=exchange_worker(worker,expected,workspace,request,block_header+max_chunk_bytes,
         limits,stop,request_kind,response_kind,reinterpret_cast<std::uintptr_t>(held.value),
@@ -492,7 +492,7 @@ std::uint32_t native_tiff::visit_in_worker(const std::filesystem::path& worker,
     return coverage.pages();
 #else
     static_cast<void>(worker);static_cast<void>(expected);static_cast<void>(workspace);
-    static_cast<void>(source);static_cast<void>(stop);static_cast<void>(compressed);
+    static_cast<void>(source);static_cast<void>(stop);static_cast<void>(codec);
     throw std::runtime_error("Typed TIFF worker requires Windows");
 #endif
 }

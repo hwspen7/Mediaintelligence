@@ -5,7 +5,7 @@
 #include <functional>
 
 namespace media::native_tiff {
-inline constexpr std::uint32_t request_kind=8,response_kind=9,version=2;
+inline constexpr std::uint32_t request_kind=8,response_kind=9,version=3;
 inline constexpr std::size_t request_bytes=24,block_header=80,footer_bytes=16;
 inline constexpr std::size_t max_chunk_bytes=4u*1024u*1024u;
 inline constexpr std::uint32_t max_chunks=1048576;
@@ -108,5 +108,5 @@ public:
 std::uint32_t visit_in_worker(const std::filesystem::path& worker,const ArtifactExpectation& expected,
     const std::filesystem::path& workspace,const std::filesystem::path& source,
     const std::function<void(const BlockView&)>& sink,
-    WorkerLimits limits={256*1024*1024,600000,WorkerIsolation::app_container},std::stop_token stop={},bool compressed=false);
+    WorkerLimits limits={256*1024*1024,600000,WorkerIsolation::app_container},std::stop_token stop={},std::uint32_t codec=0);
 } // namespace media::native_tiff
