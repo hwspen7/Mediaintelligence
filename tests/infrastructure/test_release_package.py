@@ -19,7 +19,7 @@ class PackageTests(unittest.TestCase):
             rows.append({"path":name,"bytes":p.stat().st_size,"sha256":digest(p)})
         for name in REQUIRED_LICENSES:
             p=src/name;p.parent.mkdir(parents=True,exist_ok=True)
-            p.write_bytes((Path(__file__).resolve().parents[2]/name).read_bytes())
+            p.write_bytes((Path(__file__).resolve().parents[2]/"docs"/name).read_bytes().replace(b"\r\n",b"\n"))
             rows.append({"path":name,"bytes":p.stat().st_size,"sha256":digest(p)})
         manifest=base/(version+".json")
         manifest.write_text(json.dumps({"schema":1,"version":version,"files":rows}),encoding="utf-8")
