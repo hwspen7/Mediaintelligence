@@ -1,7 +1,7 @@
 name: Native media runtime and isolation verification
 on:
   push:
-    branches: [develop]
+    branches: [develop, feature/qt-desktop]
     paths:
       - .github/workflows/native-media-runtime.yml
       - applications/media_workers/**
@@ -24,6 +24,7 @@ on:
       - interfaces/execution_runtime/binary_protocol.hpp
       - tests/system_security/decoder_isolation_tests.cpp
       - tests/video_processing/video_runtime_tests.cpp
+      - tests/video_processing/test_video_contact_command.py
       - tests/image_processing/abnormal_bmp_worker.cpp
       - datasets/video_fixtures/**
       - CMakeLists.txt
@@ -93,6 +94,11 @@ jobs:
             }
           }
           if ((Get-FileHash $fixture -Algorithm SHA256).Hash -ne $before) { throw "Fixture changed" }
+      - name: Verify isolated video contact pages
+        shell: pwsh
+        run: |
+          python tests/video_processing/test_video_contact_command.py build/native/Release/media_cli.exe build/native/Release/media_video_worker.exe datasets/video_fixtures/colors.mp4
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Verify advanced review CLI under both policies
         run: |
           $cli = (Resolve-Path build/native/Release/media_cli.exe).Path

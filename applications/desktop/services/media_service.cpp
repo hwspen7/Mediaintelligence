@@ -6,9 +6,9 @@
 #include "../audio_preview.hpp"
 #endif
 
-QString Window::evidence_hash(const QString& path){
+QString Window::evidence_hash(const QString& path,qint64 limit){
         QFile f(path);
-        if(!f.open(QIODevice::ReadOnly)||f.size()>qint64(512)*1024*1024)return {};
+        if(!f.open(QIODevice::ReadOnly)||f.size()>limit)return {};
         QCryptographicHash h(QCryptographicHash::Sha256);
         if(!h.addData(&f))return {};
         return QString::fromLatin1(h.result().toHex());
@@ -157,12 +157,13 @@ void Window::inspect_image_precision(){
         QMessageBox::warning(this,"Native pixel precision","The isolated image decoder is unavailable.");return;
     }
     const QFileInfo original(source);
-    const auto size=original.size(),modified=original.lastModified().toMSecsSinceEpoch(),sha=evidence_hash(source);
+    const auto size=original.size(),modified=original.lastModified().toMSecsSinceEpoch(),sha=evidence_hash(source,4ll*1024*1024*1024);
     if(sha.isEmpty())return;
     args[0]="image-precision-appcontainer";
     start(exe("media_cli"),args,[this,source,size,modified,sha](const QByteArray& bytes){
         const QFileInfo current(source);
-        if(!current.isFile()||current.size()!=size||current.lastModified().toMSecsSinceEpoch()!=modified||evidence_hash(source)!=sha){
+        if(!current.isFile()||current.size()!=size||current.lastModified().toMSecsSinceEpoch()!=modified||
+            evidence_hash(source,4ll*1024*1024*1024)!=sha){
             QMessageBox::warning(this,"Native pixel precision","The source changed during analysis.");return;
         }
         const auto report=json(bytes);

@@ -104,7 +104,7 @@ class Window final : public QMainWindow {
     void load_groups();
     static bool audio_page(const QString& database,const QString& library,qint64 offset,
         QList<QStringList>& rows,bool& more,QString& error);
-    static QString evidence_hash(const QString& path);
+    static QString evidence_hash(const QString& path,qint64 limit=512ll*1024*1024);
     void show_image_maps(const QString& directory,const QString& expected);
     void show_audio_database(const QString& database);
     void invalidate_review();
