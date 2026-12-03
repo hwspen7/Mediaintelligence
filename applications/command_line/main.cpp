@@ -86,7 +86,15 @@ int run(const std::vector<fs::path>& args) {
 #else
             std::cout<<(item.extension==u8".bmp"?"native_rgb8_single_frame":"inventory_only");
 #endif
-            std::cout<<"\",\"hdr_color_preserved\":false,\"metadata_preserved\":false}\n";
+            std::cout<<"\",\"hdr_color_preserved\":false,\"metadata_preserved\":false";
+#ifdef _WIN32
+            const bool sequence=value==u8".gif"||value==u8".png"||value==u8".apng"||
+                value==u8".webp"||value==u8".tif"||value==u8".tiff";
+            std::cout<<",\"sequence_backend_implemented\":"<<(sequence?"true":"false");
+#else
+            std::cout<<",\"sequence_backend_implemented\":false";
+#endif
+            std::cout<<",\"sequence_release_accepted\":false}\n";
         }
         return 0;
     }
