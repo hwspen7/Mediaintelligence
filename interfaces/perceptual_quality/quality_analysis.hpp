@@ -69,7 +69,7 @@ template<class Sample> inline QualityPyramid analyze_quality_pyramid(unsigned w,
     QualityPyramid result{};
     for(unsigned k=0;k<2;++k){
         const auto factor=2u<<k,nw=(w+factor-1)/factor,nh=(h+factor-1)/factor;
-        std::vector<float> plane(static_cast<std::size_t>(nw)*nh);
+        std::vector<double> plane(static_cast<std::size_t>(nw)*nh);
         for(unsigned y=0;y<nh;++y){
             if(stop.stop_requested())throw Cancelled{};
             for(unsigned x=0;x<nw;++x){
@@ -80,7 +80,7 @@ template<class Sample> inline QualityPyramid analyze_quality_pyramid(unsigned w,
                     if(!std::isfinite(value)||value<0||value>1)throw std::invalid_argument("Invalid pyramid pixel");
                     sum+=value;++count;
                 }
-                plane[static_cast<std::size_t>(y)*nw+x]=static_cast<float>(sum/count);
+                plane[static_cast<std::size_t>(y)*nw+x]=sum/count;
             }
         }
         const auto q=quality_detail::analyze(nw,nh,[&](unsigned x,unsigned y){

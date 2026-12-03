@@ -69,6 +69,23 @@ void visit_image_pixels(const std::filesystem::path& workspace,
     const auto ext=format->extension;
     const bool managed_wic=color_managed&&(ext==u8".png"||ext==u8".jpg"||ext==u8".jpeg"||ext==u8".tif"||ext==u8".tiff");
     const bool raw_projection=route.typed_codec==15;
+    if(!color_managed&&route.still==ImageRoute::typed&&limits.isolation!=WorkerIsolation::app_container){
+        // Retain the existing low-depth PNG compatibility path, but do not
+        // silently send an explicitly high-precision image through RGB8.
+        if(ext!=u8".png")throw std::runtime_error("Typed image analysis requires isolated native transport");
+        FileReader header_reader(source);
+        std::array<std::byte,25> header{};
+        std::size_t got=0;
+        while(got<header.size()){
+            const auto n=header_reader.read(std::span(header).subspan(got));
+            if(!n)break;
+            got+=n;
+        }
+        if(header_reader.identity()!=before||got!=header.size()||
+            header[0]!=std::byte{0x89}||header[1]!=std::byte{'P'}||header[2]!=std::byte{'N'}||
+            header[3]!=std::byte{'G'}||std::to_integer<unsigned>(header[24])>8)
+            throw std::runtime_error("PNG high precision or invalid header requires isolated native transport");
+    }
     if((!color_managed||professional_still||managed_wic)&&limits.isolation==WorkerIsolation::app_container&&
         (route.still==ImageRoute::typed||route.still==ImageRoute::scanlines)){
         // The caller's process-memory ceiling is not silently increased.
@@ -97,7 +114,10 @@ void visit_image_pixels(const std::filesystem::path& workspace,
                     lease=image_buffers().acquire_now(bytes+16u*1024u*1024u);
                     streamed.dimensions={w,h,bytes};streamed.rgb.resize(bytes);
                     if(route.still==ImageRoute::typed&&!managed_wic&&!color_managed){
-                        domain=raw_projection?"raw_demosaiced_rgb16_review":professional_still?"decoded_rgba16_review":p.sample_format==3?"floating_linear_review_rgb8":"integer_sample_space_rgb8";
+                        domain=raw_projection?"raw_demosaiced_rgb16_review":professional_still?
+                            (p.sample_format==3?"decoded_rgba_float32_review":"decoded_rgba16_review"):
+                            route.typed_codec==16&&p.bits==8?"native_rgb8":
+                            p.sample_format==3?"floating_linear_review_rgb8":"integer_sample_space_rgb8";
                         if(p.bits>8||p.sample_format!=1){
                             precise_lease=precise_buffers().acquire_now(bytes*sizeof(double)+4u*1024u*1024u);
                             precise.resize(bytes);

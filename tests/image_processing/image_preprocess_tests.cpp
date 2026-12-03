@@ -2,6 +2,7 @@
 #include "image_processing/image_detail.hpp"
 #include "image_processing/local_geometry.hpp"
 #include "perceptual_quality/quality_analysis.hpp"
+#include "perceptual_quality/perceptual_reference.hpp"
 #include <cmath>
 #include <iostream>
 #include <stdexcept>
@@ -58,6 +59,11 @@ int main(){
         require(media::analyze_pixels(va).mean_luma!=media::analyze_pixels(vb).mean_luma,"Native quality distinction");
         require(media::local_detail::plane(va,{}).pixels!=media::local_detail::plane(vb,{}).pixels,"Native geometry plane distinction");
         require(media::preprocess_embedding(va)!=media::preprocess_embedding(vb),"Native tensor distinction");
+        // Differences smaller than one Float32 ULP must survive reference analysis.
+        std::vector<double> ref_a(16*16,.5),ref_b(16*16,.5+std::ldexp(1.,-30));
+        const auto ref=media::compare_luma_quality64(ref_a,ref_b,16,16);
+        require(ref.mse>0.&&ref.psnr_db.has_value()&&std::abs(ref.mse-std::ldexp(1.,-60))<1e-30,
+            "Float64 reference metric must preserve sub-Float32 distinctions");
         std::stop_source stop;stop.request_stop();
         bool cancelled=false;try{static_cast<void>(media::preprocess_embedding({1,1,pixel},stop.get_token()));}
         catch(const media::Cancelled&){cancelled=true;}require(cancelled,"Cancellation");

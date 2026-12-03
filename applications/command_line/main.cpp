@@ -475,7 +475,8 @@ int run(const std::vector<fs::path>& args) {
 #endif
         std::cout<<"{\"schema\":1,\"width\":"<<w<<",\"height\":"<<h<<",\"bytes\":"<<rgb.size()<<",\"source_sha256\":";
         json_string(before.sha256);
-        std::cout<<",\"encoding\":\""<<(managed?"icc_managed_srgb8_white":"rgb8")<<"\",\"sample_domain\":";
+        const auto encoding=managed?std::string("icc_managed_srgb8_white"):domain.ends_with("rgb8")?domain:std::string("rgb8");
+        std::cout<<",\"encoding\":\""<<encoding<<"\",\"transport\":\"rgb8\",\"sample_domain\":";
         json_string(domain);std::cout<<",\"review_only\":true}\n";
         std::cout.write(reinterpret_cast<const char*>(rgb.data()),static_cast<std::streamsize>(rgb.size()));
         std::cout.flush();
@@ -525,19 +526,19 @@ int run(const std::vector<fs::path>& args) {
         const media::ArtifactExpectation expected{unsigned_value(args[3]),args[4].string()};
         const auto limits=media::large_image_limits();
         const auto left=media::fingerprint(args[5]),right=media::fingerprint(args[6]);
-        unsigned w{},h{};std::vector<float> a,b;
+        unsigned w{},h{};std::vector<double> a,b;
         media::visit_image_pixels(layout.root,args[5],args[2],expected,
             [&](media::RgbView image,const std::string& sha,const std::string&){
                 if(sha!=left.sha256)throw std::runtime_error("Reference content changed");
-                w=image.width;h=image.height;a=media::reference_luma(image);
+                w=image.width;h=image.height;a=media::reference_luma64(image);
             },{},limits);
         media::visit_image_pixels(layout.root,args[6],args[2],expected,
             [&](media::RgbView image,const std::string& sha,const std::string&){
                 if(sha!=right.sha256||image.width!=w||image.height!=h)
                     throw std::runtime_error("Reference identity or geometry mismatch");
-                b=media::reference_luma(image);
+                b=media::reference_luma64(image);
             },{},limits);
-        const auto q=media::compare_luma_quality(a,b,w,h);
+        const auto q=media::compare_luma_quality64(a,b,w,h);
         if(media::FileReader(args[5]).identity()!=left.identity||media::FileReader(args[6]).identity()!=right.identity)
             throw std::runtime_error("Reference identity changed");
         std::cout<<std::setprecision(17)<<"{\"review_only\":true,\"scope\":\"registered_full_resolution_luma\","

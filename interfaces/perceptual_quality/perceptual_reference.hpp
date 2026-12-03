@@ -14,7 +14,7 @@ struct ReferenceQuality {
 };
 namespace perceptual_reference_detail {
 struct ScaleQuality {double ssim{},cs{};std::uint64_t windows{};};
-inline ScaleQuality gaussian_ssim(std::span<const float> a,std::span<const float> b,
+template<class T> inline ScaleQuality gaussian_ssim(std::span<const T> a,std::span<const T> b,
     unsigned w,unsigned h,std::stop_token stop){
     if(w<11||h<11)throw std::invalid_argument("SSIM needs an 11x11 valid window");
     std::array<double,11> kernel{};double norm{};
@@ -54,9 +54,9 @@ inline ScaleQuality gaussian_ssim(std::span<const float> a,std::span<const float
     return q;
 }
 // Area downsample with replicated last row/column on odd dimensions.
-inline std::vector<float> half(std::span<const float> values,unsigned w,unsigned h,std::stop_token stop){
+template<class T> inline std::vector<T> half(std::span<const T> values,unsigned w,unsigned h,std::stop_token stop){
     const unsigned nw=(w+1)/2,nh=(h+1)/2;
-    std::vector<float> out(static_cast<std::size_t>(nw)*nh);
+    std::vector<T> out(static_cast<std::size_t>(nw)*nh);
     for(unsigned y=0;y<nh;++y){
         if(stop.stop_requested())throw Cancelled{};
         for(unsigned x=0;x<nw;++x){
@@ -68,7 +68,7 @@ inline std::vector<float> half(std::span<const float> values,unsigned w,unsigned
     }
     return out;
 }
-inline double gradient(std::span<const float> v,unsigned w,unsigned x,unsigned y){
+template<class T> inline double gradient(std::span<const T> v,unsigned w,unsigned x,unsigned y){
     const auto p=[&](unsigned i,unsigned j){return static_cast<double>(v[static_cast<std::size_t>(j)*w+i]);};
     double gx{},gy{};
     for(unsigned k=0;k<3;++k){
@@ -83,7 +83,7 @@ inline double gradient(std::span<const float> v,unsigned w,unsigned x,unsigned y
 // moments, valid windows. Five-scale MS-SSIM uses published weights.
 // GMSD: Xue et al. (2014), 2x box downsample and normalized Prewitt,
 // valid interior variant. Neither metric alone determines which is pristine.
-inline ReferenceQuality compare_luma_quality(std::span<const float> a,std::span<const float> b,
+template<class T> inline ReferenceQuality compare_luma_quality_impl(std::span<const T> a,std::span<const T> b,
     unsigned w,unsigned h,std::stop_token stop={}){
     const auto n=static_cast<std::size_t>(w)*h;
     if(w<11||h<11||!valid_analysis_geometry(w,h)||a.size()!=n||b.size()!=n)
@@ -106,8 +106,8 @@ inline ReferenceQuality compare_luma_quality(std::span<const float> a,std::span<
     for(unsigned y=1;y+1<nh;++y){
         if(stop.stop_requested())throw Cancelled{};
         for(unsigned x=1;x+1<nw;++x){
-            const auto u=perceptual_reference_detail::gradient(aa,nw,x,y);
-            const auto v=perceptual_reference_detail::gradient(bb,nw,x,y);
+            const auto u=perceptual_reference_detail::gradient(std::span<const T>(aa),nw,x,y);
+            const auto v=perceptual_reference_detail::gradient(std::span<const T>(bb),nw,x,y);
             const auto g=(2*u*v+constant)/(u*u+v*v+constant);
             q.gms_mean+=g;second+=g*g;++q.gradient_windows;
         }
@@ -118,17 +118,31 @@ inline ReferenceQuality compare_luma_quality(std::span<const float> a,std::span<
         constexpr std::array weights{.0448,.2856,.3001,.2363,.1333};
         double product=std::pow(std::max(0.,first.cs),weights[0]);
         for(unsigned scale=1;scale<5;++scale){
-            const auto s=perceptual_reference_detail::gaussian_ssim(aa,bb,nw,nh,stop);
+            const auto s=perceptual_reference_detail::gaussian_ssim(std::span<const T>(aa),std::span<const T>(bb),nw,nh,stop);
             product*=std::pow(std::max(0.,scale==4?s.ssim:s.cs),weights[scale]);
             if(scale<4){
-                aa=perceptual_reference_detail::half(aa,nw,nh,stop);
-                bb=perceptual_reference_detail::half(bb,nw,nh,stop);
+                aa=perceptual_reference_detail::half(std::span<const T>(aa),nw,nh,stop);
+                bb=perceptual_reference_detail::half(std::span<const T>(bb),nw,nh,stop);
                 nw=(nw+1)/2;nh=(nh+1)/2;
             }
         }
         q.ms_ssim=std::clamp(product,0.,1.);
     }
     return q;
+}
+inline ReferenceQuality compare_luma_quality(std::span<const float> a,std::span<const float> b,
+    unsigned w,unsigned h,std::stop_token stop={}){
+    return compare_luma_quality_impl(a,b,w,h,stop);
+}
+inline ReferenceQuality compare_luma_quality64(std::span<const double> a,std::span<const double> b,
+    unsigned w,unsigned h,std::stop_token stop={}){
+    return compare_luma_quality_impl(a,b,w,h,stop);
+}
+inline std::vector<double> reference_luma64(RgbView image){
+    validate_review_rgb(image);
+    std::vector<double> out(image.pixels.size()/3);
+    for(std::size_t i=0;i<out.size();++i)out[i]=review_luma(image,i*3);
+    return out;
 }
 inline std::vector<float> reference_luma(RgbView image){
     validate_review_rgb(image);

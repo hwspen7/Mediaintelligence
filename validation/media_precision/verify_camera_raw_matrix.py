@@ -107,11 +107,21 @@ def main():
                 diff=np.abs(actual[y:y+64].astype(np.int16)-expected)
                 error+=int(diff.sum(dtype=np.int64));count+=diff.size;maximum=max(maximum,int(diff.max()))
             require(count==width*height*3 and error/count<=1.0,"Cross-build RAW review color error")
+            if native and not any(r.get("ordinary_native_quality") for r in results):
+                quality=json.loads(run(cli,"image-quality-appcontainer",*common))
+                require(quality["complete"] and quality["native_precision"]["complete"] and
+                        quality["native_precision"]["sample_domain"]=="native_raw_sensor_single_plane" and
+                        quality["quality_precision"]=="float64_prequantization_review",
+                        "RAW ordinary native and visual precision route")
+                ordinary_native_quality=True
+            else:
+                ordinary_native_quality=False
             require(path.read_bytes()==source,"Camera source changed")
             path.write_bytes(source[:128]);run(cli,"image-rgb-appcontainer",*common,good=False)
             path.unlink()
             results.append({"name":sample["name"],"sha256":sample["sha256"],"native_mosaic_oracle":native,
-                            "width":width,"height":height,"mean_abs_rgb8_error":error/count,"max_rgb8_error":maximum})
+                            "width":width,"height":height,"mean_abs_rgb8_error":error/count,"max_rgb8_error":maximum,
+                            "ordinary_native_quality":ordinary_native_quality})
             print(sample["name"],"PASS",flush=True)
     a.output.parent.mkdir(parents=True,exist_ok=True)
     with a.output.open("x",encoding="utf-8") as f:
