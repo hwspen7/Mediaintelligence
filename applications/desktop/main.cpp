@@ -85,15 +85,15 @@ public:
         setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Expanding);
         setAccessibleName("Exact and similar group counts");
     }
-    void clear(){available_=false;exact_=0;near_=0;fraction_=1.0;update();}
-    void set_counts(qint64 exact,qint64 near){
-        exact_=exact;near_=near;available_=true;fraction_=1.0;
-        setAccessibleDescription(QString("Exact groups: %1; similar groups: %2").arg(exact).arg(near));update();
+    void clear(){available_=false;exact_=0;near_=0;fraction_=1.0;setAccessibleDescription("No completed review");update();}
+    void set_counts(qint64 exact_count,qint64 similar_count){
+        exact_=exact_count;near_=similar_count;available_=true;fraction_=1.0;
+        setAccessibleDescription(QString("Exact groups: %1; similar groups: %2").arg(exact_count).arg(similar_count));update();
     }
     void set_fraction(qreal value){fraction_=std::clamp<qreal>(value,0.0,1.0);update();}
     bool available()const{return available_;}
     qint64 exact()const{return exact_;}
-    qint64 near()const{return near_;}
+    qint64 similar()const{return near_;}
 protected:
     void paintEvent(QPaintEvent*)override{
         QPainter painter(this);
@@ -1392,7 +1392,7 @@ public:
         if(groups_->topLevelItemCount()!=200||!next_->isEnabled()||previous_->isEnabled()||
             dashboard_values_.size()!=4||dashboard_values_[0]->text()!=QLocale().toString(202)||
             dashboard_values_[1]->text()!=QLocale().toString(1)||!dashboard_chart_->available()||
-            dashboard_chart_->exact()!=1||dashboard_chart_->near()!=0)return false;
+            dashboard_chart_->exact()!=1||dashboard_chart_->similar()!=0)return false;
         next_->click();
         if(groups_->topLevelItemCount()!=1||next_->isEnabled()||!previous_->isEnabled())return false;
         previous_->click();
