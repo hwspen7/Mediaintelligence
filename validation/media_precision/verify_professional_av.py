@@ -76,7 +76,7 @@ def source_audio(path):
 
 
 def pixel(frame,x,y):
-    v=28+(frame//FPS)*28+(x//(W//2))*16+(y//(H//2))*22
+    v=28+(frame//FPS)*28+2*(frame%FPS)+(x//(W//2))*16+(y//(H//2))*22
     return v,v,v
 
 
@@ -102,7 +102,7 @@ def oracle_audio(encoder,path):
 
 
 def oracle_video(encoder,path,lossless):
-    raw=run(encoder,"-v","error","-nostdin","-i",path,"-map","0:v:0","-f","rawvideo","-pix_fmt","rgb24","-")
+    raw=run(encoder,"-v","error","-nostdin","-i",path,"-map","0:v:0","-fps_mode","passthrough","-f","rawvideo","-pix_fmt","rgb24","-")
     require(len(raw)==W*H*3*FRAMES,"Encoded video frame count")
     maximum=0
     for i in range(FRAMES):

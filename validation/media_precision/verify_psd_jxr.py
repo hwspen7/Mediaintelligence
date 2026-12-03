@@ -90,7 +90,7 @@ def main():
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName PresentationCore
 $bytes=[IO.File]::ReadAllBytes($InputPath)
-$bitmap=[Windows.Media.Imaging.BitmapSource]::Create(64,48,96,96,[Windows.Media.PixelFormats]::$Format,$null,$bytes,$Stride)
+$bitmap=[Windows.Media.Imaging.BitmapSource]::Create(64,48,96,96,([Windows.Media.PixelFormats].GetProperty($Format).GetValue($null,$null)),$null,$bytes,$Stride)
 $encoder=New-Object Windows.Media.Imaging.WmpBitmapEncoder
 $encoder.Lossless=$true
 $encoder.Frames.Add([Windows.Media.Imaging.BitmapFrame]::Create($bitmap))

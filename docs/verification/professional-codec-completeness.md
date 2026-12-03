@@ -21,9 +21,10 @@ remain mandatory before a public release.
   Twelve CC0 real files have pinned asset hashes. Single-plane CFA sensor
   data has cross-build rawpy comparison; multilayer sensors remain review
   projection only. Native proprietary random access is not implied.
-- Audio: existing WAVE and FLAC native paths and MP3 kept. Additional
+- Audio: existing WAVE and FLAC native paths are kept; professional MP3 uses the
+  same bounded AV backend as other compressed audio. Additional
   professional AV audio supports allowlisted PCM, ALAC, Opus, Vorbis, WMA,
-  AAC, AC3/EAC3/DTS, APE, WavPack and TTA in self-contained containers.
+  AAC, MP3, AC3/EAC3/DTS, APE, WavPack and TTA in self-contained containers.
   Decoded normalized PCM is used for fingerprint/quality; float overshoot
   saturates, and integer64 is a binary64 review domain.
 - Video: existing Media Foundation H264/HEVC/VP9/AV1 in ISO/EBML preserved,

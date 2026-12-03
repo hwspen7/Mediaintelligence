@@ -117,7 +117,7 @@ std::size_t decode_audio_samples(std::span<const std::byte> request,std::span<st
     }
 #endif
 #ifdef MEDIA_PROFESSIONAL_CODECS
-    if(!wav&&!flac&&!mp3){
+    if(!wav&&!flac){
         namespace av=media::professional_av;
         av::Input input(length,[&](std::uint64_t offset,std::span<std::byte> bytes){
             LARGE_INTEGER position{};position.QuadPart=static_cast<LONGLONG>(offset);
