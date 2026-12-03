@@ -1,6 +1,6 @@
 #include "image_decode.hpp"
 #ifdef MEDIA_EXTENDED_CODECS
-#include "extended/image.hpp"
+#include "extended_image.hpp"
 #endif
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX

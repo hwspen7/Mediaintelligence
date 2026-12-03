@@ -6,6 +6,8 @@ on:
       - 'applications/media_workers/**'
       - 'interfaces/image_processing/**'
       - 'interfaces/audio_processing/**'
+      - 'interfaces/storage_engine/media_formats.hpp'
+      - 'compute/storage_engine/inventory.cpp'
       - 'tests/image_processing/**'
       - 'tests/audio_processing/**'
       - 'CMakeLists.txt'
@@ -18,14 +20,25 @@ jobs:
     runs-on: windows-2022
     timeout-minutes: 100
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       - name: Provision static codec SDK
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $root = $env:VCPKG_INSTALLATION_ROOT
           if (!$root -or !(Test-Path "$root/vcpkg.exe")) { throw 'vcpkg unavailable' }
-          git -C $root rev-parse HEAD
+          $revision = 'ba33ef1a2fb3c6519e819cd767bb8fd1677f1323'
+          $actual = git -C $root rev-parse HEAD
+          if ($LASTEXITCODE -ne 0) { throw 'Unable to identify vcpkg revision' }
+          if ($actual -ne $revision) {
+            git -C $root fetch --depth=1 https://github.com/microsoft/vcpkg.git $revision
+            if ($LASTEXITCODE -ne 0) { throw 'Pinned vcpkg revision unavailable' }
+            git -C $root checkout --detach $revision
+            if ($LASTEXITCODE -ne 0) { throw 'Pinned vcpkg checkout failed' }
+            & "$root/bootstrap-vcpkg.bat" -disableMetrics
+            if ($LASTEXITCODE -ne 0) { throw 'Pinned vcpkg bootstrap failed' }
+          }
+          if ((git -C $root rev-parse HEAD) -ne $revision) { throw 'vcpkg revision mismatch' }
           & "$root/vcpkg.exe" install 'ffmpeg[core,avcodec,avformat,swscale,swresample,zlib,bzip2,lzma,openjpeg,aom,webp,opus,vorbis]:x64-windows-static' --classic
           if ($LASTEXITCODE -ne 0) { throw 'Static codec dependency provisioning failed' }
       - name: Configure extended workers

@@ -1,5 +1,5 @@
-#include "image.hpp"
-#include "input.hpp"
+#include "extended_image.hpp"
+#include "extended_input.hpp"
 extern "C" {
 #include <libswscale/swscale.h>
 }
@@ -102,11 +102,15 @@ media::DecodedDimensions decode_extended_image(std::span<const std::byte> input,
             case AV_CODEC_ID_TIFF:case AV_CODEC_ID_JPEG2000:case AV_CODEC_ID_JPEGXL:case AV_CODEC_ID_PSD:
             case AV_CODEC_ID_EXR:case AV_CODEC_ID_PBM:case AV_CODEC_ID_PGM:case AV_CODEC_ID_PGMYUV:
             case AV_CODEC_ID_PPM:case AV_CODEC_ID_PAM:case AV_CODEC_ID_PFM:case AV_CODEC_ID_PHM:
-            case AV_CODEC_ID_GIF:case AV_CODEC_ID_APNG:case AV_CODEC_ID_HDR:break;
+            case AV_CODEC_ID_GIF:case AV_CODEC_ID_APNG:break;
             case AV_CODEC_ID_AV1:case AV_CODEC_ID_HEVC:
                 if(!iso)throw std::runtime_error("Video codec requires recognized still-image container");
                 break;
-            default:throw std::runtime_error("Unsupported still-image codec");
+            default:{
+                const std::string_view name=avcodec_get_name(parameters->codec_id);
+                if(name!="hdr"&&name!="radiance_hdr")throw std::runtime_error("Unsupported still-image codec");
+                break;
+            }
         }
         decoder.open(parameters);
         decoder.decode(source.format,stream,consume);

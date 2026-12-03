@@ -1,7 +1,7 @@
 #include "audio_decode.hpp"
 #include "video_stream.hpp"
 #ifdef MEDIA_EXTENDED_CODECS
-#include "extended/audio.hpp"
+#include "extended_audio.hpp"
 #endif
 #include "audio_processing/audio_intelligence.hpp"
 #include "video_processing/video_intelligence.hpp"

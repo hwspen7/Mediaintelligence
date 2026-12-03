@@ -1,5 +1,5 @@
-#include "audio.hpp"
-#include "input.hpp"
+#include "extended_audio.hpp"
+#include "extended_input.hpp"
 #include <wrl/client.h>
 extern "C" {
 #include <libswresample/swresample.h>

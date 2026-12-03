@@ -1,3 +1,4 @@
+#include "storage_engine/media_formats.hpp"
 #include "library.hpp"
 #include "../components/ribbon_button.hpp"
 #include "../components/library_thumbnails.hpp"
@@ -15,15 +16,14 @@
 #include <utility>
 
 QStringList LibraryView::patterns(Mode mode){
-    const QStringList images{"*.jpg","*.jpeg","*.jpe","*.jfif","*.png","*.apng","*.bmp","*.dib","*.gif","*.webp","*.tif","*.tiff","*.heic","*.heif","*.avif","*.ico","*.jxr","*.wdp","*.hdp","*.raw","*.dng","*.cr2","*.cr3","*.nef","*.arw","*.orf","*.raf","*.rw2","*.pef","*.srw","*.jxl","*.jp2","*.j2k","*.tga","*.psd","*.exr","*.hdr","*.ppm","*.pgm","*.pbm","*.svg"};
-    const QStringList videos{"*.mp4","*.mkv","*.mov","*.m4v","*.webm","*.avi","*.wmv","*.mpeg","*.mpg","*.mts","*.m2ts","*.3gp"};
-    const QStringList audio{"*.wav","*.flac","*.mp3","*.aac","*.adts","*.m4a","*.m4b","*.ogg","*.oga","*.opus","*.wma","*.aiff","*.aif","*.alac","*.ac3","*.eac3","*.dts","*.ape","*.wv","*.amr","*.mka","*.caf","*.au","*.snd","*.mp2","*.mpa","*.tta","*.tak","*.dsf","*.dff","*.m4p","*.mid","*.midi"};
-    switch(mode){
-    case Mode::Images:return images;
-    case Mode::Videos:return videos;
-    case Mode::Audio:return audio;
-    default:return images+videos+audio;
+    QStringList result;
+    for(const auto& entry:media::media_formats){
+        if(mode==Mode::Images&&entry.family!=media::FormatFamily::image)continue;
+        if(mode==Mode::Videos&&entry.family!=media::FormatFamily::video)continue;
+        if(mode==Mode::Audio&&entry.family!=media::FormatFamily::audio)continue;
+        result<<QString("*")+QString::fromUtf8(reinterpret_cast<const char*>(entry.extension.data()),static_cast<qsizetype>(entry.extension.size()));
     }
+    return result;
 }
 
 bool LibraryView::within_root(const QString& root,const QString& candidate){
@@ -51,7 +51,7 @@ LibraryView::LibraryView(QWidget* parent):QWidget(parent){
     bar->addStretch();
     types_=new QComboBox;
     types_->setObjectName("libraryFileTypes");
-    types_->addItem("All supported types");
+    types_->addItem("All media types");
     auto extensions=patterns(Mode::All);
     extensions.sort(Qt::CaseInsensitive);
     for(const auto& pattern:extensions)types_->addItem(pattern.mid(2).toUpper(),pattern);

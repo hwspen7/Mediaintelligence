@@ -1,3 +1,4 @@
+#include "storage_engine/media_formats.hpp"
 #include "similarity_search/duplicates.hpp"
 #include "execution_runtime/platform_resources.hpp"
 #include "execution_runtime/io_scheduler.hpp"
@@ -96,10 +97,8 @@ int run(const std::vector<fs::path>& args) {
         std::size_t count{};
         const auto result=media::scan_stream(root,[&](const media::MediaFile& file){
             if(audio_inventory){
-                auto ext=file.path.extension().u8string();
-                for(auto& ch:ext)if(ch>=u8'A'&&ch<=u8'Z')ch=static_cast<char8_t>(ch-u8'A'+u8'a');
-                constexpr std::u8string_view formats[]{u8".wav",u8".flac",u8".mp3",u8".aac",u8".adts",u8".m4a",u8".m4b",u8".ogg",u8".oga",u8".opus",u8".wma",u8".aiff",u8".aif",u8".alac",u8".ac3",u8".eac3",u8".dts",u8".ape",u8".wv",u8".amr",u8".mka",u8".caf",u8".au",u8".snd",u8".mp2",u8".mpa",u8".tta",u8".tak",u8".dsf",u8".dff",u8".m4p",u8".mid",u8".midi"};
-                if(std::ranges::find(formats,ext)==std::end(formats))return true;
+                const auto* entry=media::find_format(file.path.extension().u8string());
+                if(!entry||entry->family!=media::FormatFamily::audio)return true;
             }else if(file.kind==media::MediaKind::other)return true;
             const auto fp=media::fingerprint(file.path);
             if(fp.identity.size!=file.size)throw std::runtime_error("Discovery identity changed");
