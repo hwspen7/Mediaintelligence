@@ -18,6 +18,17 @@ int main(){
         for(std::size_t i=0;i<out.rgb.size();i+=3)
             if(out.rgb[i]!=std::byte{188}||out.rgb[i+1]!=std::byte{}||out.rgb[i+2]!=std::byte{})
                 throw std::runtime_error("EXR linear display projection");
+        media::ExrRgbProjection custom(true);
+        const media::native_exr::Chunk c{0,0,1,0,0,0,0,0,1,1,3,true,
+            {.708f,.292f,.170f,.797f,.131f,.046f,.3127f,.3290f}};
+        const std::array<float,1> v{.2f},z{};
+        custom.accept({c,0,2,1,1,1,1,1,"R",std::as_bytes(std::span(v))});
+        custom.accept({c,1,2,1,1,1,1,1,"G",std::as_bytes(std::span(z))});
+        custom.accept({c,2,2,1,1,1,1,1,"B",std::as_bytes(std::span(z))});
+        std::vector<double> precise;
+        static_cast<void>(custom.finish({1,1,3},&precise));
+        if(precise.size()!=3||std::abs(precise[0]-media::color::srgb_signal(.1660491))>2e-6)
+            throw std::runtime_error("EXR custom primaries numeric oracle");
         std::cout<<"EXR base-level tile RGB projection passed\n";return 0;
     }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
 }

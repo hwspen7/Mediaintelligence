@@ -13,7 +13,7 @@ def run(*command,good=True):
     if good and p.returncode:
         raise RuntimeError(f"RGB decode failed: {p.stderr[-2000:]!r}")
     if not good and (p.returncode==0 or p.stdout):
-        raise RuntimeError("Invalid image emitted evidence")
+        raise RuntimeError(f"Invalid image emitted evidence: {command[-1]} (exit={p.returncode}, stdout={len(p.stdout)})")
     return p.stdout
 
 

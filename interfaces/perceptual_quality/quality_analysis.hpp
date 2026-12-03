@@ -74,13 +74,13 @@ template<class Sample> inline QualityPyramid analyze_quality_pyramid(unsigned w,
             if(stop.stop_requested())throw Cancelled{};
             for(unsigned x=0;x<nw;++x){
                 const auto x1=std::min(w,(x+1)*factor),y1=std::min(h,(y+1)*factor);
-                double sum{};unsigned count{};
+                double mean{};unsigned count{};
                 for(unsigned yy=y*factor;yy<y1;++yy)for(unsigned xx=x*factor;xx<x1;++xx){
                     const double value=at(xx,yy);
                     if(!std::isfinite(value)||value<0||value>1)throw std::invalid_argument("Invalid pyramid pixel");
-                    sum+=value;++count;
+                    ++count;mean+=(value-mean)/static_cast<double>(count);
                 }
-                plane[static_cast<std::size_t>(y)*nw+x]=sum/count;
+                plane[static_cast<std::size_t>(y)*nw+x]=mean;
             }
         }
         const auto q=quality_detail::analyze(nw,nh,[&](unsigned x,unsigned y){

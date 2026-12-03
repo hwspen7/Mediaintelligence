@@ -173,6 +173,9 @@ std::uint32_t decode(HANDLE handle,std::uint64_t length,unsigned codec,Sink&& si
     }
 #endif
     if(codec==10){
+        if(in.size()<12||std::string_view(reinterpret_cast<const char*>(in.data()),4)!="RIFF"||
+            std::string_view(reinterpret_cast<const char*>(in.data()+8),4)!="WEBP"||
+            typed::integer(in,4,4,true)+8!=in.size())throw std::runtime_error("Invalid WebP RIFF extent");
         const auto* input=reinterpret_cast<const std::uint8_t*>(in.data());
         WebPBitstreamFeatures features{};
         if(WebPGetFeatures(input,in.size(),&features)!=VP8_STATUS_OK||features.has_animation||

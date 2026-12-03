@@ -21,6 +21,19 @@ SequenceObservation animation(std::initializer_list<FrameEvidence> f){
 }
 int main(){
     try{
+        {
+            const std::array<Pixel,4> rgba{{{0,0,0,32768},{0,0,0,32768},{0,0,0,32768},{0,0,0,32768}}};
+            std::vector<std::byte> wire(page_header+rgba.size()*8);
+            const Frame f{{0,0,2,2},{1,10},Blend::source,Disposal::keep,{}};
+            static_cast<void>(write_page(wire,0,Kind::animation,2,2,f,rgba,{},FrameColor::icc_srgb));
+            const auto evidence=analyze_frame(read_page(wire));
+            require(evidence.color==FrameColor::icc_srgb&&std::abs(evidence.white_background.mean_luma-.73535)<.0001,
+                "Managed alpha and provenance");
+            media::wire_write(wire,64,999);
+            bool rejected=false;
+            try{static_cast<void>(read_page(wire));}catch(const std::runtime_error&){rejected=true;}
+            require(rejected,"Unknown sequence color rejected");
+        }
         const auto red=make({65535,0,0,65535},{1,10});
         const auto half_red=make({65535,0,0,65535},{1,20});
         const auto blue=make({0,0,65535,65535},{1,10});

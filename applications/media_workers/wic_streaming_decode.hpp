@@ -49,6 +49,16 @@ std::uint32_t decode(HANDLE handle,std::uint64_t length,Read&& read,Sink&& sink,
             throw std::runtime_error("Invalid PNG IHDR");
         high_png=ihdr[16]==std::byte{16};
     }
+    // WIC can return concealed or partially decoded images for truncated
+    // streams. Require complete container termination before any evidence.
+    if(is_jpeg){
+        std::array<std::byte,2> tail{};read(length-2,tail);
+        if(tail[0]!=std::byte{0xff}||tail[1]!=std::byte{0xd9})throw std::runtime_error("Missing JPEG EOI");
+    }
+    if(is_gif){
+        std::array<std::byte,1> tail{};read(length-1,tail);
+        if(tail[0]!=std::byte{0x3b})throw std::runtime_error("Missing GIF trailer");
+    }
     if(is_png){
         std::uint64_t at=8;
         bool ended=false;

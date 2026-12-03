@@ -239,6 +239,21 @@ int main(){
                 item[media::video_rgb_detail_offset+c]=static_cast<std::byte>((c/3+i)%256);
         }
         auto samples=media::parse_video_samples(bytes,1000);
+        auto high=bytes;
+        for(unsigned i=0;i<3;++i){
+            auto item=std::span(high).subspan(4+i*media::video_sample_wire_bytes,media::video_sample_wire_bytes);
+            media::wire_write(item,media::video_color_offset,2);
+            for(std::size_t k=0;k<media::video_precise_channels;++k){
+                const auto v=std::to_integer<unsigned>(item[media::video_rgb_detail_offset+k])*257u;
+                item[media::video_precise_offset+k*2]=static_cast<std::byte>(v&255u);
+                item[media::video_precise_offset+k*2+1]=static_cast<std::byte>(v>>8);
+            }
+        }
+        const auto hdr=media::parse_video_samples(high,1000);
+        require(hdr[1].color_profile==2&&hdr[1].precise_rgb16[0]==257&&
+            media::video_precise_rgb(hdr[1]).size()==media::video_precise_channels,"HDR detail transport");
+        auto invalid=high;invalid[4+media::video_precise_offset+1]=std::byte{255};
+        reject([&]{static_cast<void>(media::parse_video_samples(invalid,1000));});
         std::vector<std::byte> geo_packet(4+media::video_geometry_sample_wire_bytes);
         media::wire_write(geo_packet,0,1);
         std::copy_n(bytes.begin()+4,media::video_sample_wire_bytes,geo_packet.begin()+4);

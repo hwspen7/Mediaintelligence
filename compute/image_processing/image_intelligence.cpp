@@ -17,7 +17,9 @@ namespace media {
 namespace {
 constexpr std::size_t signature_dimensions=1+6*visual_dimensions;
 ResourceBudget& image_buffers(){static ResourceBudget budget(256ull*1024*1024);return budget;}
+#ifdef _WIN32
 ResourceBudget& precise_buffers(){static ResourceBudget budget(2ull*1024*1024*1024);return budget;}
+#endif
 FeatureKey key_for(unsigned w,unsigned h,bool precise){
     std::string profile=precise?"media-intelligence-f64-review-area-grid-8-six-regions":"media-intelligence-rgb8-area-grid-8-six-regions";
     return {sha256_bytes(std::as_writable_bytes(std::span(profile))),

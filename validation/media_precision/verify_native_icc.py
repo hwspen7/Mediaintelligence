@@ -61,6 +61,29 @@ def main():
         if alpha["pixels"]!=64*32 or alpha["partial"]!=64*32 or abs(alpha["mean"]-128/255)>1e-5:
             raise RuntimeError("Decoded alpha evidence mismatch")
         cases.append({"file":path.name,"linear_alpha_mean":quality["quality"]["mean_luma"],"alpha":alpha})
+        # Two independent TIFF pages must retain page identity and ICC policy.
+        path = root / "multipage.tiff"
+        a_page=Image.new("RGB",(32,24),(64,64,64))
+        b_page=Image.new("RGB",(32,24),(160,160,160))
+        a_page.save(path,save_all=True,append_images=[b_page],icc_profile=profile,compression="raw")
+        quality=json.loads(run(cli,"image-quality-appcontainer",workspace,worker,worker.stat().st_size,worker_hash,path))
+        if not quality["complete"] or quality["quality_scope"]!="all_sequence_frames" or len(quality["frames"])!=2:
+            raise RuntimeError("Multipage TIFF managed coverage")
+        for f,value in zip(quality["frames"],(64,160)):
+            if f["color_domain"]!=2 or abs(f["white_background"]["mean_luma"]-value/255)>.005:
+                raise RuntimeError("Multipage TIFF ICC numeric oracle")
+        cases.append({"file":path.name,"managed_pages":2})
+        # Untagged APNG preserves an explicit assumption rather than claiming ICC.
+        path=root/"alpha-animation.png"
+        frames=[Image.new("RGBA",(32,24),(0,0,0,128)),Image.new("RGBA",(32,24),(128,128,128,255))]
+        frames[0].save(path,save_all=True,append_images=frames[1:],duration=[100,200],loop=0,blend=[0,0],disposal=[0,0])
+        quality=json.loads(run(cli,"image-quality-appcontainer",workspace,worker,worker.stat().st_size,worker_hash,path))
+        if not quality["complete"] or len(quality["frames"])!=2:
+            raise RuntimeError("Managed APNG coverage")
+        for f,value in zip(quality["frames"],(expected,128/255)):
+            if f["color_domain"]!=1 or abs(f["white_background"]["mean_luma"]-value)>.005:
+                raise RuntimeError("APNG alpha or source assumption oracle")
+        cases.append({"file":path.name,"managed_frames":2})
         path = root / "orientation.jpg"
         exif = Image.Exif();exif[274] = 6
         image.save(path, quality=100, subsampling=0, icc_profile=profile, exif=exif)
