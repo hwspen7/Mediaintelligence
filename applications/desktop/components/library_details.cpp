@@ -1,4 +1,5 @@
 #include "library_details.hpp"
+#include "library_thumbnails.hpp"
 #include "icons.hpp"
 #include <QtWidgets>
 #include <QFileInfo>
@@ -167,23 +168,10 @@ void LibraryDetails::finish_preview(int exit_code,QProcess::ExitStatus status){
         bool displayed=false;
         if(exit_code==0&&status==QProcess::NormalExit&&!overflow_&&info.isFile()&&!info.isSymLink()&&
             info.canonicalFilePath()==running_&&info.size()==running_size_&&info.lastModified().toMSecsSinceEpoch()==running_mtime_){
-            QJsonParseError error{};
-            const auto document=QJsonDocument::fromJson(output_,&error);
-            if(error.error==QJsonParseError::NoError&&document.isObject()){
-                const auto result=document.object();
-                const int w=result.value("width").toInt(),h=result.value("height").toInt();
-                const auto hex=result.value("rgb_hex").toString().toLatin1();
-                const auto digest=result.value("source_sha256").toString();
-                if(w>0&&h>0&&w<=192&&h<=192&&hex.size()==w*h*6&&
-                    QRegularExpression("^[0-9a-f]{64}$").match(digest).hasMatch()&&
-                    QRegularExpression("^[0-9a-fA-F]+$").match(QString::fromLatin1(hex)).hasMatch()){
-                    const auto rgb=QByteArray::fromHex(hex);
-                    if(rgb.size()==w*h*3){
-                        const QImage image(reinterpret_cast<const uchar*>(rgb.constData()),w,h,w*3,QImage::Format_RGB888);
-                        preview_->setPixmap(QPixmap::fromImage(image.copy()).scaled(220,146,Qt::KeepAspectRatio,Qt::SmoothTransformation));
-                        displayed=true;
-                    }
-                }
+            const auto image=LibraryThumbnails::parse_preview(output_);
+            if(!image.isNull()){
+                preview_->setPixmap(QPixmap::fromImage(image).scaled(220,146,Qt::KeepAspectRatio,Qt::SmoothTransformation));
+                displayed=true;
             }
         }
         if(!displayed)preview_->setText("Preview unavailable");

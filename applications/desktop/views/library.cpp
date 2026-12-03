@@ -2,8 +2,7 @@
 #include "../components/ribbon_button.hpp"
 #include "../components/library_thumbnails.hpp"
 #include "../components/icons.hpp"
-#include "../services/library_preview_runtime.hpp"
-#include <memory>
+#include <QAbstractProxyModel>
 #include <QShortcut>
 #include <QClipboard>
 #include <QKeySequence>
@@ -99,6 +98,9 @@ LibraryView::LibraryView(QWidget* parent):QWidget(parent){
     items_->setAcceptDrops(false);
     items_->setMouseTracking(true);
     items_->setResizeMode(QListView::Adjust);
+    items_->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOn);
+    items_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    items_->setSpacing(0);
     items_->setLayoutMode(QListView::Batched);
     items_->setBatchSize(128);
     items_->setWordWrap(true);
@@ -117,6 +119,7 @@ LibraryView::LibraryView(QWidget* parent):QWidget(parent){
     browser_layout->addWidget(views,1);
     details_=new LibraryDetails(browser);
     browser_layout->addWidget(details_);
+    details_->installEventFilter(this);
     content_->addWidget(browser);
     footer_=new QWidget(this);
     footer_->setObjectName("libraryFooter");
@@ -168,6 +171,7 @@ LibraryView::LibraryView(QWidget* parent):QWidget(parent){
             items_->setIconSize(QSize(extent,extent));
             items_->setGridSize(index==1?QSize():QSize(extent+34,extent+54));
             views->setCurrentIndex(1);
+            update_grid();
         }
         thumbnails_->set_active(index>=2&&mode_!=Mode::Indexed&&!root_.isEmpty());
         items_->viewport()->update();
@@ -319,10 +323,21 @@ void LibraryView::set_preview_command(LibraryDetails::PreviewCommand command){
     });
 }
 
+void LibraryView::update_grid(){
+    if(arrangement_index_!=3||!items_||!details_)return;
+    const int columns=details_->isHidden()?8:6;
+    const int width=qMax(1,items_->viewport()->width()/columns);
+    const int extent=qMax(16,qMin(112,width-14));
+    const QSize icon(extent,extent),grid(width,extent+52);
+    if(items_->iconSize()!=icon)items_->setIconSize(icon);
+    if(items_->gridSize()!=grid)items_->setGridSize(grid);
+}
+
 void LibraryView::clear_selection(){
     selection_->clearSelection();
     selection_->clearCurrentIndex();
     details_->clear();
+    QTimer::singleShot(0,this,[this]{update_grid();});
     items_->viewport()->update();
     tree_->viewport()->update();
 }
@@ -335,6 +350,7 @@ void LibraryView::update_selection(){
     const auto source=model_->filePath(entry);
     if(!within_root(root_,source)||model_->isDir(entry)){details_->clear();return;}
     details_->select_file(source);
+    QTimer::singleShot(0,this,[this]{update_grid();});
 }
 
 void LibraryView::select_file(const QString& source){
@@ -357,6 +373,9 @@ void LibraryView::focus_pending_file(){
 }
 
 bool LibraryView::eventFilter(QObject* watched,QEvent* event){
+    if((watched==items_->viewport()&&event->type()==QEvent::Resize)||
+        (watched==details_&&(event->type()==QEvent::Show||event->type()==QEvent::Hide)))
+        QTimer::singleShot(0,this,[this]{update_grid();});
     if(event->type()==QEvent::MouseButtonPress){
         const auto* mouse=static_cast<QMouseEvent*>(event);
         if((watched==tree_->viewport()&&!tree_->indexAt(mouse->position().toPoint()).isValid())||
@@ -382,15 +401,34 @@ public:
         setFileMode(QFileDialog::ExistingFile);
         setAcceptMode(QFileDialog::AcceptOpen);
         setNameFilter("All files (*)");
+        setLabelText(QFileDialog::Accept,"Open file");
+        setOption(QFileDialog::ReadOnly,true);
         auto* folder=new QPushButton("Select folder",this);
         folder->setObjectName("libraryPickFolder");
         if(auto* grid=qobject_cast<QGridLayout*>(layout()))grid->addWidget(folder,grid->rowCount(),0,1,grid->columnCount(),Qt::AlignRight);
         else layout()->addWidget(folder);
         connect(folder,&QPushButton::clicked,this,[this]{
-            const auto files=selectedFiles();
-            const QFileInfo info(files.isEmpty()?QString():files.first());
-            folder_=info.isDir()?info.absoluteFilePath():directory().absolutePath();
-            QDialog::done(QDialog::Accepted);
+            // QFileDialog::selectedFiles() in ExistingFile mode is not a
+            // reliable directory selection. Read the highlighted filesystem row.
+            folder_.clear();
+            const auto views=findChildren<QAbstractItemView*>();
+            for(auto* view:views){
+                if(!view->isVisible()||!view->selectionModel())continue;
+                if(view->objectName()!="listView"&&view->objectName()!="treeView")continue;
+                const auto selected=view->selectionModel()->selectedIndexes();
+                if(selected.isEmpty())continue;
+                auto index=selected.first().siblingAtColumn(0);
+                const QAbstractItemModel* entry_model=index.model();
+                while(const auto* proxy=qobject_cast<const QAbstractProxyModel*>(entry_model)){
+                    index=proxy->mapToSource(index);entry_model=index.model();
+                }
+                const auto* filesystem=qobject_cast<const QFileSystemModel*>(entry_model);
+                if(!filesystem||!index.isValid())continue;
+                const auto info=filesystem->fileInfo(index);
+                if(info.isDir()&&!info.isSymLink()){folder_=info.absoluteFilePath();break;}
+            }
+            if(folder_.isEmpty())folder_=directory().absolutePath();
+            if(QFileInfo(folder_).isDir())QDialog::done(QDialog::Accepted);
         });
     }
     QString chosen() const{return folder_.isEmpty()?selectedFiles().value(0):folder_;}
@@ -422,14 +460,12 @@ void Window::build_library(){
     auto* layout=create_page(QString(),"libraryPage",DesktopGlyph::Folder);
     library_view_=new LibraryView;
     layout->addWidget(library_view_,1);
-    const auto preview_runtime=std::make_shared<LibraryPreviewRuntime>();
-    library_view_->set_preview_command([this,preview_runtime](const QString& source){
+    library_view_->set_preview_command([this](const QString& source){
         const auto extension="*."+QFileInfo(source).suffix().toLower();
         if(!LibraryView::patterns(LibraryView::Mode::Images).contains(extension)&&!is_video(source))return QStringList();
         if(process_.state()!=QProcess::NotRunning)return QStringList();
-        const auto args=preview_runtime->command(source,is_video(source),bin_->text().trimmed());
-        if(args.isEmpty()&&!preview_runtime->error().isEmpty())append(preview_runtime->error());
-        return args;
+        return QStringList{QCoreApplication::applicationFilePath(),"--library-thumbnail",source,
+            is_video(source)?"video":"image",bin_->text().trimmed()};
     });
     connect(library_,&QLineEdit::textChanged,this,[this]{
         library_view_->set_library(library_->text());

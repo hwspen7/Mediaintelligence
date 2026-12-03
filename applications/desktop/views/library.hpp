@@ -36,6 +36,7 @@ private:
     void update_selection();
     void focus_pending_file();
     void clear_selection();
+    void update_grid();
     bool eventFilter(QObject* watched,QEvent* event) override;
     QFileSystemModel* model_=nullptr;
     QTreeView* tree_=nullptr;

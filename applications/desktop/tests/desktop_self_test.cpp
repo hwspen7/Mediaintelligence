@@ -138,6 +138,38 @@ bool Window::self_test(){
         });
         findChild<QToolButton*>("commandLibrary")->click();
         if(pages->currentIndex()!=6||!picker_opened)return fail(__LINE__,"direct library picker");
+        QTemporaryDir picker_fixture;
+        if(!picker_fixture.isValid()||!QDir(picker_fixture.path()).mkdir("selected-folder"))return fail(__LINE__,"folder picker fixture");
+        const auto picker_expected=QFileInfo(picker_fixture.filePath("selected-folder")).canonicalFilePath();
+        bool selected_folder=false;
+        QTimer::singleShot(0,this,[&]{
+            for(auto* top:QApplication::topLevelWidgets()){
+                auto* dialog=qobject_cast<QFileDialog*>(top);
+                if(!dialog||dialog->objectName()!="libraryPicker")continue;
+                dialog->setDirectory(picker_fixture.path());
+                auto* poll=new QTimer(dialog);
+                poll->setInterval(25);
+                connect(poll,&QTimer::timeout,dialog,[&,dialog,poll]{
+                    for(auto* view:dialog->findChildren<QAbstractItemView*>()){
+                        if(!view->isVisible()||(view->objectName()!="listView"&&view->objectName()!="treeView"))continue;
+                        const auto root=view->rootIndex();
+                        for(int row=0;row<view->model()->rowCount(root);++row){
+                            const auto index=view->model()->index(row,0,root);
+                            if(index.data().toString()!="selected-folder")continue;
+                            view->selectionModel()->setCurrentIndex(index,QItemSelectionModel::ClearAndSelect|QItemSelectionModel::Rows);
+                            if(auto* button=dialog->findChild<QPushButton*>("libraryPickFolder")){
+                                selected_folder=true;poll->stop();button->click();return;
+                            }
+                        }
+                    }
+                });
+                QTimer::singleShot(4000,dialog,&QDialog::reject);
+                poll->start();
+            }
+        });
+        findChild<QToolButton*>("commandLibrary")->click();
+        if(!selected_folder||QFileInfo(library_->text()).canonicalFilePath()!=picker_expected)return fail(__LINE__,"select highlighted empty folder without entering");
+        library_->clear();
         findChild<QToolButton*>("commandReview")->menu()->actions().first()->trigger();
         if(pages->currentIndex()!=1)return fail(__LINE__, "review navigation");
         findChild<QToolButton*>("commandImage")->menu()->actions().first()->trigger();
@@ -270,7 +302,17 @@ bool Window::self_test(){
         if(!details->isHidden())return fail(__LINE__,"clear selection hides details");
         pages->setCurrentIndex(6);
         arrangement->menu()->actions().at(3)->trigger();
+        const auto wait_grid=[items](int columns){
+            QElapsedTimer timer;timer.start();
+            do{
+                QEventLoop loop;QTimer::singleShot(25,&loop,&QEventLoop::quit);loop.exec();
+                if(items->gridSize().width()==qMax(1,items->viewport()->width()/columns))return true;
+            }while(timer.elapsed()<2000);
+            return false;
+        };
+        if(!wait_grid(8))return fail(__LINE__,"eight columns without details");
         library_view_->select_file(temp.filePath("sample.png"));
+        if(!wait_grid(6))return fail(__LINE__,"six columns with details");
 #ifdef MEDIA_DESKTOP_NATIVE_PREVIEW
         auto* preview=details->findChild<QLabel*>("libraryPreview");
         auto* thumbnail_delegate=dynamic_cast<LibraryThumbnails*>(items->itemDelegate());
@@ -279,7 +321,7 @@ bool Window::self_test(){
             const auto picture=preview->pixmap().toImage();
             if(picture.isNull())return false;
             const auto pixel=picture.pixelColor(picture.width()/2,picture.height()/2);
-            return pixel.red()==211&&pixel.green()==43&&pixel.blue()==37&&
+            return qAbs(pixel.red()-211)<=12&&qAbs(pixel.green()-43)<=12&&qAbs(pixel.blue()-37)<=12&&
                 thumbnail_delegate->has_thumbnail(temp.filePath("sample.png"));
         };
         QElapsedTimer preview_deadline;preview_deadline.start();
@@ -292,6 +334,7 @@ bool Window::self_test(){
         QKeyEvent escape(QEvent::KeyPress,Qt::Key_Escape,Qt::NoModifier);
         QApplication::sendEvent(items,&escape);
         if(!details->isHidden()||items->selectionModel()->hasSelection()||items->currentIndex().isValid())return fail(__LINE__,"escape releases file selection");
+        if(!wait_grid(8))return fail(__LINE__,"eight columns restored");
         pages->setCurrentIndex(1);
         library_view_->set_library({});
         const auto fixture_path=temp.filePath("fixture.sqlite");

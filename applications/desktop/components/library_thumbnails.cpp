@@ -8,6 +8,7 @@
 #include <QStyle>
 #include <QStyleOptionViewItem>
 #include <QTextOption>
+#include <QTextLayout>
 #include <QDebug>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -84,7 +85,8 @@ QImage LibraryThumbnails::parse_preview(const QByteArray& bytes){
     static const QRegularExpression digest_pattern("^[0-9a-f]{64}$");
     static const QRegularExpression rgb_pattern("^[0-9a-fA-F]+$");
     if(w<=0||h<=0||w>192||h>192||hex.size()!=w*h*6||
-        !digest_pattern.match(digest).hasMatch()||!rgb_pattern.match(QString::fromLatin1(hex)).hasMatch())return {};
+        (result.value("encoding").toString()!="shell_rgb8"&&!digest_pattern.match(digest).hasMatch())||
+        !rgb_pattern.match(QString::fromLatin1(hex)).hasMatch())return {};
     const auto rgb=QByteArray::fromHex(hex);
     if(rgb.size()!=w*h*3)return {};
     return QImage(reinterpret_cast<const uchar*>(rgb.constData()),w,h,w*3,QImage::Format_RGB888).copy();
@@ -100,13 +102,9 @@ void LibraryThumbnails::paint(QPainter* painter,const QStyleOptionViewItem& opti
     QStyleOptionViewItem item(option);
     initStyleOption(&item,index);
     const auto source=model_->filePath(index);
-    if(active_&&command_&&allow_&&allow_(source)){
-        const auto key=identity(source);
-        if(!key.isEmpty()){
-            if(auto* pixmap=cache_.object(key)){
-                if(!pixmap->isNull())item.icon=QIcon(*pixmap);
-            }else const_cast<LibraryThumbnails*>(this)->enqueue(source,key);
-        }
+    const auto key=active_&&command_&&allow_&&allow_(source)?identity(source):QString();
+    if(!key.isEmpty()){
+        if(!cache_.contains(key))const_cast<LibraryThumbnails*>(this)->enqueue(source,key);
     }
     painter->save();
     painter->setRenderHint(QPainter::Antialiasing);
@@ -120,16 +118,36 @@ void LibraryThumbnails::paint(QPainter* painter,const QStyleOptionViewItem& opti
     }
     const auto extent=view_->iconSize();
     const QRect picture(qRound(face.center().x()-extent.width()/2.0),qRound(face.top()+6),extent.width(),extent.height());
-    item.icon.paint(painter,picture,Qt::AlignCenter,QIcon::Normal);
+    // Draw real pixels at the actual target size (QIcon can refuse to upscale).
+    const auto* cached=key.isEmpty()?nullptr:cache_.object(key);
+    if(cached&&!cached->isNull()){
+        const auto scaled=cached->scaled(picture.size(),Qt::KeepAspectRatio,Qt::SmoothTransformation);
+        painter->drawPixmap(QRect(QPoint(picture.center().x()-scaled.width()/2,picture.center().y()-scaled.height()/2),scaled.size()),scaled);
+    }else item.icon.paint(painter,picture,Qt::AlignCenter,QIcon::Normal);
     painter->setFont(item.font);
     painter->setPen(QColor("#393333"));
     const QRectF text_area(face.left()+5,picture.bottom()+5,face.width()-10,face.bottom()-picture.bottom()-8);
     const QFontMetrics metrics(item.font);
     QTextOption text_options(Qt::AlignHCenter|Qt::AlignTop);
     text_options.setWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
-    const auto text=metrics.elidedText(item.text,Qt::ElideMiddle,qRound(text_area.width()*2.0));
+    QTextLayout lines(item.text,item.font);
+    lines.setTextOption(text_options);
+    lines.beginLayout();
+    auto first=lines.createLine();
+    if(first.isValid()){
+        first.setLineWidth(text_area.width());
+        first.setPosition(QPointF(0,0));
+    }
+    lines.endLayout();
     painter->setClipRect(text_area);
-    painter->drawText(text_area,text,text_options);
+    if(first.isValid()){
+        const int consumed=first.textLength();
+        if(consumed>=item.text.size())painter->drawText(text_area,Qt::AlignHCenter|Qt::AlignTop,item.text);
+        else{
+            painter->drawText(QRectF(text_area.left(),text_area.top(),text_area.width(),metrics.height()),Qt::AlignHCenter|Qt::AlignVCenter,item.text.left(consumed));
+            painter->drawText(QRectF(text_area.left(),text_area.top()+metrics.height(),text_area.width(),metrics.height()),Qt::AlignHCenter|Qt::AlignVCenter,metrics.elidedText(item.text.mid(consumed),Qt::ElideMiddle,qRound(text_area.width())));
+        }
+    }
     painter->restore();
 }
 

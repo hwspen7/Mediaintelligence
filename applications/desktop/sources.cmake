@@ -21,6 +21,7 @@ set(MEDIA_DESKTOP_SOURCES
   "${CMAKE_CURRENT_LIST_DIR}/services/library_actions.cpp"
   "${CMAKE_CURRENT_LIST_DIR}/services/media_service.cpp"
   "${CMAKE_CURRENT_LIST_DIR}/services/library_preview_runtime.cpp"
+  "${CMAKE_CURRENT_LIST_DIR}/services/shell_thumbnail.cpp"
   "${CMAKE_CURRENT_LIST_DIR}/services/transaction_service.cpp"
   "${CMAKE_CURRENT_LIST_DIR}/tests/desktop_self_test.cpp"
   "${CMAKE_CURRENT_LIST_DIR}/services/runtime_check.cpp"
