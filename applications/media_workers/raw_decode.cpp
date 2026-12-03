@@ -38,7 +38,7 @@ media::DecodedDimensions decode_raw_image(std::span<const std::byte> input,std::
     params.use_auto_wb=0;
     params.no_auto_bright=1;
     params.adjust_maximum_thr=0.f;
-    params.user_flip=0; // EXIF/orientation is a separate qualification item
+    params.user_flip=-1; // use the camera's stored orientation for rendered output
     params.half_size=0;
     params.camera_profile=nullptr;params.output_profile=nullptr;
     params.bad_pixels=nullptr;params.dark_frame=nullptr;

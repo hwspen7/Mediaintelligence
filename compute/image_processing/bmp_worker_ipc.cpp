@@ -449,7 +449,7 @@ PrecisionImage observe_image_precision(const std::filesystem::path& worker,const
     if(reader.identity()!=before)throw std::runtime_error("Image changed during precision decoding");
     if(stop.stop_requested())throw Cancelled{};
     auto evidence=parse_precision(result);
-    if(evidence.frame!=frame||(color_managed!=(evidence.domain==PixelDomain::linear_srgb)))throw std::runtime_error("Image frame or color domain response mismatch");
+    if(evidence.frame!=frame||(color_managed!=(evidence.domain==PixelDomain::linear_srgb||evidence.domain==PixelDomain::camera_linear_render)))throw std::runtime_error("Image frame or color domain response mismatch");
     return evidence;
 #else
     static_cast<void>(worker);static_cast<void>(artifact);static_cast<void>(workspace);static_cast<void>(source);static_cast<void>(color_managed);

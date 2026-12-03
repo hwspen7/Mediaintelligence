@@ -1,5 +1,6 @@
 #pragma once
 #include <wincodec.h>
+#include "wic_orientation.hpp"
 #include <lcms2.h>
 #include <array>
 #include <memory>
@@ -16,5 +17,4 @@ public:
     void apply(std::array<double,4>& values)const;
 };
 std::unique_ptr<LinearColorTransform> make_wic_color_transform(IWICBitmapFrameDecode* frame);
-unsigned wic_orientation(IWICBitmapFrameDecode* frame);
 }

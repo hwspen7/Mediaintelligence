@@ -197,6 +197,11 @@ int main(){
                 require(std::to_integer<unsigned>(decoded.rgb[k])==expected_rgb[k%3],"Extended image pixel oracle");
             rejects([&]{static_cast<void>(media::decode_bmp_in_worker(exe,artifact,workspace.path,*encoded,47));});
         }
+        const auto oriented_tiff=from_hex("49492a00080000000b000001040001000000030000000101040001000000020000000201030003000000920000000301030001000000010000000601030001000000020000001101040001000000980000001201030001000000060000001501030001000000030000001601040001000000020000001701040001000000120000001c010300010000000100000000000000080008000800ff000000ff000000ff000000ffffffffff00");
+        const auto rotated=media::decode_bmp_in_worker(exe,artifact,workspace.path,oriented_tiff,18);
+        require(rotated.dimensions.width==2&&rotated.dimensions.height==3,"EXIF rotate 90 geometry");
+        const std::array<unsigned,18> rotation_oracle{0,0,0,255,0,0,255,255,255,0,255,0,255,255,0,0,0,255};
+        for(std::size_t k=0;k<rotation_oracle.size();++k)require(std::to_integer<unsigned>(rotated.rgb[k])==rotation_oracle[k],"EXIF rotate 90 pixel oracle");
         // Independent TIFF grayscale fixtures, retaining native sample codes.
         const auto precise_tiff=[](bool floating){
             constexpr unsigned tags=11,pixel_offset=8+2+tags*12+4;
@@ -419,6 +424,14 @@ int main(){
         require(sensor.domain==media::PixelDomain::raw_unsigned_sensor&&sensor.width==128&&sensor.height==96&&
             sensor.channels==1&&sensor.bits==16&&sensor.channel[0].count==128*96&&sensor.channel[0].minimum==512&&
             sensor.channel[0].maximum==512&&sensor.channel[0].mean==512&&sensor.channel[0].variance==0,"RAW exact sensor code oracle");
+        const auto color_dark=media::observe_image_precision(exe,artifact,workspace.path,raw_path,0,
+            {1024ull*1024*1024,120000,media::WorkerIsolation::app_container},{},true);
+        const auto bright_path=workspace.path/"bright.dng";write_fixture(bright_path,dng_bright);
+        const auto color_bright=media::observe_image_precision(exe,artifact,workspace.path,bright_path,0,
+            {1024ull*1024*1024,120000,media::WorkerIsolation::app_container},{},true);
+        require(color_dark.domain==media::PixelDomain::camera_linear_render&&color_bright.domain==color_dark.domain&&
+            color_dark.light.basis==media::LightBasis::camera_linear_srgb&&color_bright.light.luminance.mean>color_dark.light.luminance.mean,
+            "Camera matrix linear exposure ordering");
         rejects([&]{static_cast<void>(media::observe_image_precision(exe,artifact,workspace.path,raw_path,1));});
         const auto large_path=workspace.path/"large.dng";
         write_fixture(large_path,dng_fixture(1025,4200,4200));

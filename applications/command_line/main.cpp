@@ -262,7 +262,8 @@ int run(const std::vector<fs::path>& args) {
             evidence.domain==media::PixelDomain::decoded_color_code?"decoded_color_code":
             evidence.domain==media::PixelDomain::decoded_color_float?"decoded_color_float":
             evidence.domain==media::PixelDomain::exr_float_code?"exr_float_code":
-            evidence.domain==media::PixelDomain::linear_srgb?"linear_srgb":"unsigned_code";
+            evidence.domain==media::PixelDomain::linear_srgb?"linear_srgb":
+            evidence.domain==media::PixelDomain::camera_linear_render?"camera_linear_render":"unsigned_code";
         std::cout<<std::setprecision(17)<<"{\"review_only\":true,\"pixel_domain\":\""<<domain
             <<"\",\"width\":"<<evidence.width<<",\"height\":"<<evidence.height<<",\"sample_bits\":"<<evidence.bits
             <<",\"frame_index\":"<<evidence.frame<<",\"frame_count\":"<<evidence.frames<<",\"channel_count\":"<<evidence.channels
@@ -279,7 +280,7 @@ int run(const std::vector<fs::path>& args) {
         std::cout<<"]";
         const auto& light=evidence.light;
         if(light.basis!=media::LightBasis::none){
-            const char* basis=light.basis==media::LightBasis::icc_linear_srgb?"icc_linear_srgb":light.basis==media::LightBasis::exr_y?"exr_y":
+            const char* basis=light.basis==media::LightBasis::camera_linear_srgb?"camera_linear_srgb":light.basis==media::LightBasis::icc_linear_srgb?"icc_linear_srgb":light.basis==media::LightBasis::exr_y?"exr_y":
                 light.basis==media::LightBasis::exr_chromaticities?"exr_chromaticities":"exr_default_rec709";
             std::cout<<",\"relative_luminance\":{\"basis\":\""<<basis<<"\",\"minimum\":"<<light.luminance.minimum
                 <<",\"maximum\":"<<light.luminance.maximum<<",\"mean\":"<<light.luminance.mean<<",\"variance\":"<<light.luminance.variance

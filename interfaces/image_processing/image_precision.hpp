@@ -11,7 +11,7 @@ inline constexpr std::uint64_t precision_source_limit=512ull*1024*1024;
 inline constexpr std::uint64_t precision_pixel_limit=100ull*1024*1024;
 inline constexpr std::uint32_t precision_version=2,precision_color_flag=0x80000000u;
 inline constexpr std::size_t precision_request_bytes=24,precision_response_bytes=40+4*40+80;
-enum class PixelDomain:std::uint32_t{unsigned_code=1,floating_code=2,raw_unsigned_sensor=3,raw_float_sensor=4,signed_code=5,decoded_color_code=6,decoded_color_float=7,exr_float_code=8,linear_srgb=9};
+enum class PixelDomain:std::uint32_t{unsigned_code=1,floating_code=2,raw_unsigned_sensor=3,raw_float_sensor=4,signed_code=5,decoded_color_code=6,decoded_color_float=7,exr_float_code=8,linear_srgb=9,camera_linear_render=10};
 struct SampleStatistics{
     std::uint64_t count{};
     double minimum{},maximum{},mean{},variance{};
@@ -34,7 +34,7 @@ public:
 };
 // Relative luminance only: never report these values as physical nits.
 // Source identifies the actual color assumption used by the calculation.
-enum class LightBasis:std::uint32_t { none=0,exr_default_rec709=1,exr_chromaticities=2,exr_y=3,icc_linear_srgb=4 };
+enum class LightBasis:std::uint32_t { none=0,exr_default_rec709=1,exr_chromaticities=2,exr_y=3,icc_linear_srgb=4,camera_linear_srgb=5 };
 struct LightEvidence{
     LightBasis basis=LightBasis::none;
     SampleStatistics luminance{};
@@ -104,11 +104,11 @@ inline void validate_precision(const PrecisionImage& x){
     const bool signed_integer=x.domain==PixelDomain::signed_code;
     const bool integral=signed_integer||x.domain==PixelDomain::unsigned_code||x.domain==PixelDomain::raw_unsigned_sensor||x.domain==PixelDomain::decoded_color_code;
     if(!pixels||pixels>precision_pixel_limit||!x.channels||x.channels>4||!x.frames||x.frames>1024||x.frame>=x.frames||
-       domain<1||domain>9||(integral?(!x.bits||x.bits>32):x.bits!=32)||x.orientation>8)
+       domain<1||domain>10||(integral?(!x.bits||x.bits>32):x.bits!=32)||x.orientation>8)
         throw std::invalid_argument("Invalid precision image geometry/domain");
     const auto max=signed_integer?std::ldexp(1.,static_cast<int>(x.bits)-1)-1.:integral?std::ldexp(1.,static_cast<int>(x.bits))-1.:static_cast<double>(std::numeric_limits<float>::max());
     const auto min=signed_integer?-max-1.:integral?0.:-max;
-    if((domain<=2||domain>=5)&&(x.black_code||x.white_code||(domain!=9&&x.orientation)))throw std::invalid_argument("Unexpected sensor metadata");
+    if((domain<=2||domain>=5)&&(x.black_code||x.white_code||(domain!=9&&domain!=10&&x.orientation)))throw std::invalid_argument("Unexpected sensor metadata");
     if(x.white_code&&x.black_code>x.white_code)throw std::invalid_argument("Invalid sensor code metadata");
     for(unsigned i=0;i<4;++i){
         const auto& c=x.channel[i];
@@ -131,7 +131,7 @@ inline void validate_precision(const PrecisionImage& x){
         if(s.count||s.minimum||s.maximum||s.mean||s.variance||l.nonpositive||l.above_one||l.minimum_positive||l.range_stops)
             throw std::invalid_argument("Unexpected luminance evidence");
     }else{
-        if(basis>4||(basis==4?x.domain!=PixelDomain::linear_srgb:x.domain!=PixelDomain::exr_float_code)||
+        if(basis>5||(basis==5?x.domain!=PixelDomain::camera_linear_render:basis==4?x.domain!=PixelDomain::linear_srgb:x.domain!=PixelDomain::exr_float_code)||
             s.count!=pixels||l.nonpositive>pixels||l.above_one>pixels-l.nonpositive||
             !std::isfinite(s.minimum)||!std::isfinite(s.maximum)||!std::isfinite(s.mean)||!std::isfinite(s.variance)||
             !std::isfinite(l.minimum_positive)||!std::isfinite(l.range_stops)||s.minimum>s.mean||s.mean>s.maximum||s.variance<0||
@@ -143,7 +143,7 @@ inline void validate_precision(const PrecisionImage& x){
         const auto range=s.maximum-s.minimum;
         if(s.variance>range*range*.25+std::max(1.,range*range)*1e-9)throw std::invalid_argument("Invalid luminance variance");
     }
-    if((x.domain==PixelDomain::linear_srgb||x.domain==PixelDomain::exr_float_code)&&!basis)
+    if((x.domain==PixelDomain::linear_srgb||x.domain==PixelDomain::exr_float_code||x.domain==PixelDomain::camera_linear_render)&&!basis)
         throw std::invalid_argument("Missing linear light evidence");
 }
 inline std::size_t write_precision(std::span<std::byte> out,const PrecisionImage& x){

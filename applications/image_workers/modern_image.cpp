@@ -1,4 +1,5 @@
 #include "modern_image.hpp"
+#include "color_transform.hpp"
 #include <libheif/heif.h>
 #include <jxl/decode.h>
 #include <algorithm>
@@ -50,6 +51,7 @@ struct Surface{
     unsigned width{},height{},channels{},bits{},index{},frames{};
     bool floating{};
     std::vector<std::byte> bytes;
+    std::vector<std::byte> profile{};
     unsigned sample_bytes()const{return floating?4u:bits<=8?1u:2u;}
     std::size_t extent()const{
         const auto pixels=static_cast<std::uint64_t>(width)*height;
@@ -73,7 +75,7 @@ struct ContextClose{void operator()(heif_context* p)const{if(p)heif_context_free
 struct HandleClose{void operator()(heif_image_handle* p)const{if(p)heif_image_handle_release(p);}};
 struct ImageClose{void operator()(heif_image* p)const{if(p)heif_image_release(p);}};
 struct OptionsClose{void operator()(heif_decoding_options* p)const{if(p)heif_decoding_options_free(p);}};
-Surface heif_decode(std::span<const std::byte> input,unsigned index,bool single){
+Surface heif_decode(std::span<const std::byte> input,unsigned index,bool single,bool color){
     check_still_heif(input);
     std::unique_ptr<heif_context,ContextClose> context(heif_context_alloc());
     if(!context)throw std::bad_alloc();
@@ -126,6 +128,12 @@ Surface heif_decode(std::span<const std::byte> input,unsigned index,bool single)
     if(!plane||stride<row||stride>decoded_budget||stride*result.height>decoded_budget)
         throw std::runtime_error("Invalid HEIF decoded plane");
     for(unsigned y=0;y<result.height;++y)std::memcpy(result.bytes.data()+y*row,plane+y*stride,row);
+    if(color){
+        const auto profile_size=heif_image_get_raw_color_profile_size(image.get());
+        if(!profile_size||profile_size>16u*1024*1024)throw std::runtime_error("Decoded HEIF ICC profile unavailable");
+        result.profile.resize(profile_size);
+        heif_check(heif_image_get_raw_color_profile(image.get(),result.profile.data()),"Read decoded HEIF ICC profile");
+    }
     if(heif_image_get_decoding_warnings(image.get(),0,nullptr,0)>0)throw std::runtime_error("HEIF decoder reported damaged image");
     return result;
 }
@@ -133,12 +141,12 @@ struct JxlClose{void operator()(JxlDecoder* p)const{if(p)JxlDecoderDestroy(p);}}
 void jxl_check(JxlDecoderStatus status,const char* action){
     if(status!=JXL_DEC_SUCCESS)throw std::runtime_error(action);
 }
-Surface jxl_decode(std::span<const std::byte> input,unsigned index){
+Surface jxl_decode(std::span<const std::byte> input,unsigned index,bool color){
     if(index)throw std::invalid_argument("JPEG XL still image index unavailable");
     std::unique_ptr<JxlDecoder,JxlClose> decoder(JxlDecoderCreate(nullptr));
     if(!decoder)throw std::bad_alloc();
     auto* dec=decoder.get();
-    jxl_check(JxlDecoderSubscribeEvents(dec,JXL_DEC_BASIC_INFO|JXL_DEC_FULL_IMAGE),"Subscribe JPEG XL decoder");
+    jxl_check(JxlDecoderSubscribeEvents(dec,JXL_DEC_BASIC_INFO|JXL_DEC_FULL_IMAGE|(color?JXL_DEC_COLOR_ENCODING:0)),"Subscribe JPEG XL decoder");
     jxl_check(JxlDecoderSetUnpremultiplyAlpha(dec,JXL_TRUE),"Configure JPEG XL alpha");
     jxl_check(JxlDecoderSetRenderSpotcolors(dec,JXL_FALSE),"Configure JPEG XL spot colors");
     jxl_check(JxlDecoderSetInput(dec,reinterpret_cast<const std::uint8_t*>(input.data()),input.size()),"Set JPEG XL input");
@@ -160,6 +168,15 @@ Surface jxl_decode(std::span<const std::byte> input,unsigned index){
             static_cast<void>(result.extent());
             format={result.channels,floating?JXL_TYPE_FLOAT:result.bits<=8?JXL_TYPE_UINT8:JXL_TYPE_UINT16,JXL_NATIVE_ENDIAN,0};
             have_info=true;break;
+        }
+        case JXL_DEC_COLOR_ENCODING:{
+            if(!color||!have_info)throw std::runtime_error("Unexpected JPEG XL color event");
+            std::size_t size{};
+            jxl_check(JxlDecoderGetICCProfileSize(dec,JXL_COLOR_PROFILE_TARGET_DATA,&size),"Read JPEG XL output ICC size");
+            if(!size||size>16u*1024*1024)throw std::runtime_error("JPEG XL ICC exceeds budget");
+            result.profile.resize(size);
+            jxl_check(JxlDecoderGetColorAsICCProfile(dec,JXL_COLOR_PROFILE_TARGET_DATA,reinterpret_cast<std::uint8_t*>(result.profile.data()),size),"Read JPEG XL output ICC");
+            break;
         }
         case JXL_DEC_NEED_IMAGE_OUT_BUFFER:{
             if(!have_info||have_pixels)throw std::runtime_error("Unexpected JPEG XL frame");
@@ -185,11 +202,11 @@ Surface jxl_decode(std::span<const std::byte> input,unsigned index){
     }
     throw std::runtime_error("JPEG XL decoder exceeded state budget");
 }
-Surface decode(std::span<const std::byte> input,unsigned index,bool single){
+Surface decode(std::span<const std::byte> input,unsigned index,bool single,bool color=false){
     if(input.empty()||input.size()>media::precision_source_limit)throw std::invalid_argument("Modern image source exceeds budget");
     const auto kind=modern_image_kind(input);
-    if(kind==ModernImageKind::heif)return heif_decode(input,index,single);
-    if(kind==ModernImageKind::jxl)return jxl_decode(input,index);
+    if(kind==ModernImageKind::heif)return heif_decode(input,index,single,color);
+    if(kind==ModernImageKind::jxl)return jxl_decode(input,index,color);
     throw std::invalid_argument("Unknown modern image signature");
 }
 }
@@ -203,6 +220,24 @@ ModernImageKind modern_image_kind(std::span<const std::byte> input){
     if(heif_brand(bytes.substr(8,4)))return ModernImageKind::heif;
     for(std::size_t at=16;at<length;at+=4)if(heif_brand(bytes.substr(at,4)))return ModernImageKind::heif;
     return ModernImageKind::none;
+}
+media::PrecisionImage decode_modern_color(std::span<const std::byte> input,unsigned index){
+    const auto pixels=decode(input,index,false,true);
+    if(pixels.channels<3||pixels.floating)throw std::runtime_error("ICC route requires RGB integer codes");
+    LinearColorTransform transform(pixels.profile);
+    media::PrecisionImage result{pixels.width,pixels.height,pixels.channels,32,pixels.index,pixels.frames,media::PixelDomain::linear_srgb,0,0,0,{}};
+    std::array<media::SampleAccumulator,4> stats;media::LightAccumulator light;
+    const auto count=static_cast<std::size_t>(pixels.width)*pixels.height;
+    const auto scale=std::ldexp(1.,static_cast<int>(pixels.bits))-1.;
+    for(std::size_t p=0;p<count;++p){
+        std::array<double,4> values{};
+        for(unsigned c=0;c<pixels.channels;++c)values[c]=pixels.code(p,c)/scale;
+        transform.apply(values);
+        for(unsigned c=0;c<pixels.channels;++c)stats[c].append(values[c]);
+        light.append(media::rec709_luminance[0]*values[0]+media::rec709_luminance[1]*values[1]+media::rec709_luminance[2]*values[2]);
+    }
+    for(unsigned c=0;c<pixels.channels;++c)result.channel[c]=stats[c].finish();
+    result.light=light.finish(media::LightBasis::icc_linear_srgb);return result;
 }
 media::PrecisionImage decode_modern_precision(std::span<const std::byte> input,unsigned index){
     const auto pixels=decode(input,index,false);

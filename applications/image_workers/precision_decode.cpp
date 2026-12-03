@@ -14,6 +14,7 @@
 #include "precision_exr.hpp"
 #include "precision_dng.hpp"
 #include "color_transform.hpp"
+#include "camera_color.hpp"
 #endif
 namespace {
 using Microsoft::WRL::ComPtr;
@@ -198,7 +199,11 @@ std::size_t decode_precision_image(std::span<const std::byte> request,std::span<
     if(!view.value)throw std::runtime_error("Read precision source mapping failed");
     const std::span<const std::byte> bytes(static_cast<const std::byte*>(view.value),static_cast<std::size_t>(length));
     if(color_managed){
-        if(media::is_raw_candidate(bytes))throw std::runtime_error("RAW camera calibration is not ICC raster conversion");
+#ifdef MEDIA_EXTENDED_CODECS
+        if(media::is_raw_candidate(bytes))return media::write_precision(output,media_worker::decode_camera_color(bytes,index));
+        if(media_worker::modern_image_kind(bytes)!=media_worker::ModernImageKind::none)
+            return media::write_precision(output,media_worker::decode_modern_color(bytes,index));
+#endif
         return media::write_precision(output,wic(bytes,source,index,true));
     }
     if(media::is_raw_candidate(bytes)){

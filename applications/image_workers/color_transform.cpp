@@ -61,15 +61,4 @@ std::unique_ptr<LinearColorTransform> make_wic_color_transform(IWICBitmapFrameDe
     }
     throw std::runtime_error("No embedded RGB ICC profile");
 }
-unsigned wic_orientation(IWICBitmapFrameDecode* frame){
-    Microsoft::WRL::ComPtr<IWICMetadataQueryReader> reader;
-    if(FAILED(frame->GetMetadataQueryReader(reader.GetAddressOf())))return 0;
-    for(const auto* query:{L"/app1/ifd/{ushort=274}",L"/ifd/{ushort=274}",L"/eXIf/ifd/{ushort=274}"}){
-        PROPVARIANT value{};const auto status=reader->GetMetadataByName(query,&value);
-        const auto orientation=value.vt==VT_UI2?static_cast<unsigned>(value.uiVal):value.vt==VT_UI4?value.ulVal:0u;
-        PropVariantClear(&value);
-        if(SUCCEEDED(status)&&orientation>=1&&orientation<=8)return static_cast<unsigned>(orientation);
-    }
-    return 0;
-}
 }

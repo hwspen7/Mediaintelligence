@@ -10,6 +10,7 @@
 #include <windows.h>
 #include <wincodec.h>
 #include <wrl/client.h>
+#include "../image_workers/wic_orientation.hpp"
 #include <algorithm>
 #include <array>
 #include <stdexcept>
@@ -125,14 +126,22 @@ media::DecodedDimensions decode_image_rgb(std::span<const std::byte> input,std::
     if(count!=1)throw std::runtime_error("Multi-frame image requires a frame-aware analysis engine");
     ComPtr<IWICBitmapFrameDecode> frame;
     check(decoder->GetFrame(0,frame.GetAddressOf()),"Open image frame");
+    IWICBitmapSource* pixels=frame.Get();
+    ComPtr<IWICBitmapFlipRotator> oriented;
+    const auto orientation=media_worker::wic_orientation(frame.Get());
+    if(orientation>1){
+        check(factory->CreateBitmapFlipRotator(oriented.GetAddressOf()),"Create EXIF transform");
+        check(oriented->Initialize(frame.Get(),media_worker::wic_transform(orientation)),"Apply EXIF orientation");
+        pixels=oriented.Get();
+    }
     UINT w{},h{};
-    check(frame->GetSize(&w,&h),"Read image dimensions");
+    check(pixels->GetSize(&w,&h),"Read oriented image dimensions");
     const auto bytes=static_cast<std::uint64_t>(w)*h*3;
     if(!w||!h||w>8192||h>8192||bytes>output.size()||bytes>media::bmp_ipc_limit)
         throw std::runtime_error("Image dimensions or output exceed policy");
     ComPtr<IWICFormatConverter> converter;
     check(factory->CreateFormatConverter(converter.GetAddressOf()),"Create RGB converter");
-    check(converter->Initialize(frame.Get(),GUID_WICPixelFormat24bppRGB,WICBitmapDitherTypeNone,
+    check(converter->Initialize(pixels,GUID_WICPixelFormat24bppRGB,WICBitmapDitherTypeNone,
         nullptr,0,WICBitmapPaletteTypeCustom),"Convert image to RGB");
     check(converter->CopyPixels(nullptr,w*3,static_cast<UINT>(bytes),reinterpret_cast<BYTE*>(output.data())),
         "Decode image pixels");
