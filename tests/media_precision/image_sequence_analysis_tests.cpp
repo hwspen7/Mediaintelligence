@@ -55,6 +55,12 @@ int main(){
         const auto shorter=compare_sequences(a,animation({red}));
         require(std::abs(shorter.coverage-.5)<1e-12&&std::abs(shorter.visual_similarity-.5)<1e-12,
             "Unmatched interval penalty");
+        require(sequence_review_digest(a)==sequence_review_digest(a),"Stable timeline digest");
+        auto equivalent=a;equivalent.frames[0].duration={2,20};
+        require(sequence_review_digest(a)==sequence_review_digest(equivalent),"Rational timing canonicalization");
+        auto different_repeat=a;different_repeat.summary.repeat_count=2;
+        require(sequence_review_digest(a)!=sequence_review_digest(different_repeat)&&!compare_sequences(a,different_repeat).full_review_match(),"Repeat model isolation");
+        require(sequence_review_digest(a)!=sequence_review_digest(animation({blue,red})),"Frame order digest");
         const auto exact=compare_sequences(a,a);
         require(exact.exact_decoded_frames&&exact.visual_similarity==1&&exact.same_repeat_model,"Exact timeline");
         auto pages=a;pages.summary={Kind::pages,Codec::tiff,2,0,0,Repeat::unspecified,0,0,0};

@@ -3,6 +3,8 @@ import argparse
 import hashlib
 import json
 import subprocess
+import sqlite3
+import sys
 import tempfile
 from pathlib import Path
 from PIL import Image
@@ -82,13 +84,13 @@ def main():
         first=json.loads(run(*scan))
         require(first["complete"] and first["sequences"]==3 and first["sequence_frames"]==6 and
                 first["sequence_graph_nodes"]==6 and not first["exact_groups"] and
-                not first["review_groups"],"Integrated sequence review or persistent index")
+                not first["review_groups"] and len(first["sequence_review_groups"])==1,"Integrated sequence review or persistent index")
         matches=[p for p in first["pairs"] if p["kind"]=="sequence_candidate" and
                  p["sequence"]["exact_decoded_frames"]]
         require(len(matches)==1 and matches[0]["sequence"]["coverage"]==1 and
-                matches[0]["sequence"]["review_only"],"Complete decoded sequence candidate missing")
+                matches[0]["sequence"]["review_only"] and matches[0]["sequence"]["full_review_match"],"Complete decoded sequence candidate missing")
         second=json.loads(run(*scan))
-        require(second["sequence_retained"]==6 and second["sequence_inserted"]==0,
+        require(second["sequence_retained"]==6 and second["sequence_inserted"]==0 and second["sequence_cache_hits"]==6,
                 "Persistent sequence index not reused")
         # Exercise the actual scalable retrieval protocol, including every
         # frame node and owner association, not the bounded review alone.
@@ -96,7 +98,8 @@ def main():
             stream=[json.loads(line) for line in run(*scan,flag).splitlines()]
             require(stream[0]["kind"]=="header" and stream[-1]["complete"] and stream[-1]["images"]==3,
                     "Streaming sequence review coverage")
-            if flag=="--stream-images":
+            require(stream[0]["frame_index_schema"]==3,"Missing unified frame index schema")
+            if flag in ("--stream-images","--stream-image-grid"):
                 owners={row["id"] for row in stream if row["kind"]=="image"}
                 frames=[row for row in stream if row["kind"]=="image_frame"]
                 require(len(owners)==3 and len(frames)==6 and stream[-1]["frame_nodes"]==6 and
@@ -105,6 +108,35 @@ def main():
                 node_ids={row["id"] for row in frames}
                 require(all(h["id"] in node_ids for row in frames for h in row["candidates"]),
                         "Frame candidate lacks graph owner")
+        # Real sparse catalog, owner-level candidate join and native tile
+        # re-verification; a sequence review group must remain non-destructive.
+        script=Path(__file__).resolve().parents[2]/"intelligence/library_intelligence/scale_library_review.py"
+        catalog=root/"scale.sqlite"
+        scaled=json.loads(run(sys.executable,script,"--cli",cli,"--review",review,"--image-worker",worker,
+            "--video-worker",video_worker,"--workspace",workspace,"--library",library,"--model",model,
+            "--model-sha256",model_sha,"--dimensions",768,"--block",1,"--output",catalog))
+        require(scaled["complete"] and scaled["sequence_review_groups"]==1 and not scaled["review_groups"]
+                and not scaled["mutation_authorized"],"Scale sequence grouping")
+        with sqlite3.connect(catalog) as db:
+            require(db.execute("SELECT count(*) FROM sequence_native").fetchone()[0]==3,"Timeline catalog coverage")
+            require(db.execute("SELECT count(*) FROM grouped WHERE category='sequence'").fetchone()[0]==2,
+                    "Only complete matching sequences may group")
+            require(db.execute("SELECT count(*) FROM edge WHERE kind='sequence_full_review'").fetchone()[0]==1,
+                    "Native full sequence evidence missing")
+        # Deletion, replacement and empty-sequence refresh must invalidate membership.
+        (library/"b.gif").unlink()
+        third=json.loads(run(*scan))
+        require(third["sequence_removed"]==2 and third["sequence_graph_nodes"]==4 and
+                not third["sequence_review_groups"],"Deleted sequence membership retained")
+        animation(library/"c.gif",[(255,0,0),(255,255,0)])
+        fourth=json.loads(run(*scan))
+        require(fourth["sequence_removed"]==2 and fourth["sequence_inserted"]==2 and
+                fourth["sequence_graph_nodes"]==4,"Changed sequence membership retained")
+        for path in library.glob("*.gif"):path.unlink()
+        Image.new("RGB",(32,32),(25,50,75)).save(library/"still.bmp")
+        last=json.loads(run(*scan))
+        require(last["complete"] and last["sequence_graph_nodes"]==0 and last["sequence_removed"]==4,
+                "Empty sequence snapshot did not clear stale graph")
         left.write_bytes(left.read_bytes()[:-1]);run(*common,right,good=False)
         report={"passed":True,"scope":"synthetic_onnx_execution_not_semantic_model_accuracy",
                 "model_sha256":model_sha,"worker_sha256":worker_sha,"identical":same[-1],"changed":other[-1],"library_sequences":first["sequences"],

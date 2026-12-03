@@ -143,7 +143,7 @@ int stream_images(const media::WorkspaceLayout& layout,const fs::path& library,
     media::CpuEmbeddingModel& model,const fs::path& worker,const media::ArtifactExpectation& artifact,
     const media::RuntimeSettings& settings){
     auto key=model.rgb_feature_key();
-    key.preprocessing+="-all-frame-retrieval-v4";
+    key.preprocessing+="-all-frame-retrieval-v4-"+artifact.sha256;
     const auto scope=stable_digest(path_text(library)+":"+key.model_sha256+":"+key.preprocessing);
     media::PersistentGraphIndex graph(layout.cache/("stream-ann-"+scope+".sqlite"),key,settings.database_pages);
     const auto limits=media::large_image_limits();
@@ -257,7 +257,7 @@ int stream_image_visual(const media::WorkspaceLayout& layout,const fs::path& lib
     const media::RuntimeSettings& settings,bool hashes){
     const media::FeatureKey key{std::string(64,'0'),hashes?"stream-image-hash-v3-all-frames":"stream-image-grid-v3-all-frames",
         hashes?127u:static_cast<unsigned>(1+media::visual_dimensions)};
-    const auto scope=stable_digest(path_text(library)+":"+key.preprocessing);
+    const auto scope=stable_digest(path_text(library)+":"+key.preprocessing+":"+artifact.sha256);
     media::PersistentGraphIndex graph(layout.cache/("stream-visual-"+scope+".sqlite"),key,settings.database_pages);
     const auto limits=media::large_image_limits();
     struct Node {std::string id;std::size_t source_index;std::vector<std::vector<float>> queries;};
@@ -962,15 +962,15 @@ int wmain(int argc,wchar_t** argv){
         std::size_t sequence_pairs{},sequence_nodes{},sequence_cache_hits{};
         std::vector<media::ReviewEdge> sequence_edges;
         media::PersistentGraphUpdate sequence_update;
-        if(sequences){
+        if(sequences||(!subset&&!issues)){
             std::vector<media::FeatureRecord> records;
             std::vector<std::size_t> owners;
             std::map<std::string,std::size_t> lookup;
-            std::optional<media::FeatureKey> key;
+            std::optional<media::FeatureKey> key=model.rgb_feature_key();
+            key->preprocessing+="-managed-rgba16-linear-alpha-v2";
             for(std::size_t i=0;i<items.size();++i)if(items[i].sequence){
                 const auto& obs=*items[i].sequence;
                 sequence_cache_hits+=obs.cache_hits;
-                if(!key)key=obs.key;
                 if(*key!=obs.key)throw std::runtime_error("Sequence feature namespace mismatch");
                 for(std::size_t frame=0;frame<obs.features.size();++frame){
                     const auto id=stable_digest(path_text(items[i].file.path)+":"+obs.sequence.source_sha256+
@@ -998,7 +998,7 @@ int wmain(int argc,wchar_t** argv){
                 if(sequence_nodes!=records.size())throw std::runtime_error("Incomplete persistent sequence membership");
                 for(std::size_t k=0;k<records.size();++k)
                     collect(k,graph.search(records[k].values,33,64));
-            }else{
+            }else if(!records.empty()){
                 const auto result=media::search_sharded(*key,records);
                 for(std::size_t k=0;k<records.size();++k)collect(k,result.matches[k]);
             }

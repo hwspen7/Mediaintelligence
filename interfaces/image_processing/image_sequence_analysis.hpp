@@ -10,7 +10,8 @@ struct FrameEvidence {
     std::uint32_t width{},height{};
     Duration duration{};
     std::string rgba_sha256;
-    // Premultiplied sample-space RGB and alpha, not a color-managed embedding.
+    // Premultiplied review-space RGB and alpha. FrameColor records whether
+    // the source was color-converted or is still native/unmanaged.
     std::array<double,grid_dimensions> grid{};
     PixelQuality black_background,white_background;
     double transparent_fraction{},mean_alpha{};
