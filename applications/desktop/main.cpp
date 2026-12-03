@@ -38,7 +38,7 @@
 #endif
 
 namespace {
-enum class DesktopGlyph { Home, Duplicate, Image, Audio, Files, Settings, Folder, Arrow };
+enum class DesktopGlyph { Home, Duplicate, Image, Audio, Files, Settings, Folder, Arrow, Scan, Review, Compare, Video, Archive, Rename, Recovery };
 
 class TitleBar final : public QFrame {
 protected:
@@ -96,6 +96,29 @@ QIcon desktop_icon(DesktopGlyph glyph,const QColor& ink=QColor("#414b5b")){
     }
     case DesktopGlyph::Arrow:
         line(5,12,19,12);line(14,7,19,12);line(14,17,19,12);break;
+    case DesktopGlyph::Scan:
+        line(3,8,3,3);line(3,3,8,3);line(16,3,21,3);line(21,3,21,8);
+        line(3,16,3,21);line(3,21,8,21);line(16,21,21,21);line(21,16,21,21);
+        line(3,12,21,12);break;
+    case DesktopGlyph::Review:
+        for(int i=0;i<3;++i){
+            const qreal y=5.0+7.0*static_cast<qreal>(i);
+            line(3,y,5,y+2);line(5,y+2,9,y-2);line(13,y,21,y);
+        }
+        break;
+    case DesktopGlyph::Compare:
+        rect(3,4,18,16);line(12,4,12,20);break;
+    case DesktopGlyph::Video:
+        rect(3,3,18,18);line(7,3,7,21);line(17,3,17,21);
+        for(int y=8;y<=16;y+=4){line(3,y,7,y);line(17,y,21,y);}break;
+    case DesktopGlyph::Archive:
+        rect(3,4,18,5);rect(5,9,14,12);line(10,13,14,13);break;
+    case DesktopGlyph::Rename:
+        line(4,4,14,4);line(4,4,4,20);line(4,20,20,20);line(20,20,20,14);
+        line(10,14,18,6);line(18,6,21,9);line(21,9,13,17);line(13,17,10,17);line(10,17,10,14);break;
+    case DesktopGlyph::Recovery:
+        painter.drawArc(QRectF(4,4,16,16),30*16,-300*16);line(4,3,4,9);line(4,9,10,9);
+        line(12,7,12,12);line(12,12,16,12);break;
     }
     painter.end();
     canvas.setDevicePixelRatio(2.0);
@@ -215,8 +238,13 @@ class Window final : public QMainWindow {
         selected_keeper_->setToolTip(valid?item->data(1,Qt::UserRole).toString():QString());
         overview_compare_->setEnabled(valid);
         overview_archive_->setEnabled(valid);
-        for(const auto* key:{"commandCompare","commandQuality","commandArchive"})
-            if(auto* button=findChild<QToolButton*>(key))button->setEnabled(valid);
+        if(auto* button=findChild<QToolButton*>("commandCompare"))button->setEnabled(valid);
+        if(auto* action=findChild<QAction*>("commandArchiveSelected"))action->setEnabled(valid);
+        if(auto* action=findChild<QAction*>("commandArchiveExact"))action->setEnabled(valid&&item->text(0)=="exact");
+        if(auto* action=findChild<QAction*>("commandKeeperAdvice"))
+            action->setEnabled(dashboard_source_&&dashboard_source_->text()=="Completed review");
+        if(auto* action=findChild<QAction*>("commandVideoCompare"))
+            action->setEnabled(valid&&is_video(item->data(0,Qt::UserRole).toString())&&is_video(item->data(1,Qt::UserRole).toString()));
     }
     void refresh_overview_rows(){
         const QSignalBlocker blocked(overview_queue_);
@@ -510,9 +538,12 @@ class Window final : public QMainWindow {
         groups_->clear();database_.clear();previous_->setEnabled(false);next_->setEnabled(false);page_label_->clear();clear_dashboard();
         refresh_overview_rows();
     }
-    QStringList worker_args(const QString& source)const{
+    static bool is_video(const QString& source){
         const auto suffix=QFileInfo(source).suffix().toLower();
-        const bool video=QStringList{"mp4","mkv","mov","m4v","webm","avi","wmv","mpeg","mpg","mts","m2ts","3gp"}.contains(suffix);
+        return QStringList{"mp4","mkv","mov","m4v","webm","avi","wmv","mpeg","mpg","mts","m2ts","3gp"}.contains(suffix);
+    }
+    QStringList worker_args(const QString& source)const{
+        const bool video=is_video(source);
         const auto worker=exe(video?"media_video_worker":"media_bmp_worker");
         QFile file(worker);
         if(!file.open(QIODevice::ReadOnly)||file.size()<=0||file.size()>64*1024*1024)return {};
@@ -520,6 +551,35 @@ class Window final : public QMainWindow {
         QCryptographicHash hash(QCryptographicHash::Sha256);
         if(!hash.addData(&file)||file.size()!=size)return {};
         return {video?"video":"image",path(workspace_),worker,QString::number(size),QString::fromLatin1(hash.result().toHex()),source};
+    }
+    void inspect_quality(bool video){
+        if(process_.state()!=QProcess::NotRunning)return;
+        if(workspace_->text().trimmed().isEmpty()||bin_->text().trimmed().isEmpty()||
+            !QFileInfo(path(workspace_)).isDir()||!QFileInfo(exe("media_cli")).isFile()){
+            QMessageBox::warning(this,"Configuration","Configure the native runtime and private workspace first.");return;
+        }
+        const auto source=QFileDialog::getOpenFileName(this,video?"Video quality":"Image quality",path(library_),
+            video?"Video (*.mp4 *.mkv *.mov *.m4v *.webm *.avi *.wmv *.mpeg *.mpg *.mts *.m2ts *.3gp)":
+                "Images (*.png *.jpg *.jpeg *.bmp *.tif *.tiff *.webp)");
+        if(source.isEmpty())return;
+        if(is_video(source)!=video){QMessageBox::warning(this,"Media type","Select a supported media file.");return;}
+        auto args=worker_args(source);
+        if(args.isEmpty()){QMessageBox::warning(this,"Native runtime","The decoder worker is unavailable.");return;}
+        args[0]+="-quality-appcontainer";
+        start(exe("media_cli"),args,[this,video](const QByteArray& bytes){
+            QDialog dialog(this);
+            dialog.setWindowTitle(video?"Video quality":"Image quality");
+            dialog.resize(740,560);
+            auto* layout=new QVBoxLayout(&dialog);
+            auto* evidence=new QPlainTextEdit;
+            evidence->setReadOnly(true);
+            evidence->setPlainText(QString::fromUtf8(QJsonDocument(json(bytes)).toJson(QJsonDocument::Indented)));
+            layout->addWidget(evidence);
+            auto* buttons=new QDialogButtonBox(QDialogButtonBox::Close);
+            layout->addWidget(buttons);
+            connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
+            dialog.exec();
+        });
     }
     void preview_one(const QString& source,const QString& expected,std::function<void(QImage)> done){
         auto args=worker_args(source);
@@ -580,13 +640,18 @@ public:
             QToolButton[role="captionButton"] { background: transparent; border: 0; border-radius: 0; color: white; font-size: 15px; }
             QToolButton[role="captionButton"]:hover { background: #944044; }
             QToolButton#windowClose:hover { background: #bb2428; }
-            QFrame#menuRow, QFrame#commandRibbon { background: white; border: 0; border-bottom: 1px solid #dedede; }
-            QToolButton[role="menu"] { background: transparent; border: 0; padding: 7px 12px; color: #383838; }
-            QToolButton[role="menu"]:hover { background: #f4eded; }
-            QToolButton[role="menuActive"] { background: transparent; border: 0; border-bottom: 2px solid #771719; padding: 7px 12px; color: #771719; font-weight: 600; }
-            QToolButton[role="command"] { background: transparent; border: 0; border-radius: 3px; color: #383838; padding: 5px; font-size: 11px; }
-            QToolButton[role="command"]:hover { background: #f4eded; }
+            QFrame#commandRibbon { background: white; border: 0; border-bottom: 1px solid #dedede; }
+            QToolButton[role="command"] { background: transparent; border: 1px solid transparent; border-radius: 4px; color: #383838; padding: 5px 3px; font-size: 12px; }
+            QToolButton[role="command"]:hover { background: #f5eeee; border-color: #eee3e3; }
+            QToolButton[role="command"]:pressed { background: #eedddd; }
+            QToolButton[role="command"]:focus { border-color: #a56b6c; }
             QToolButton[role="command"]:disabled { color: #aaa; }
+            QToolButton[role="command"]::menu-indicator { subcontrol-origin: padding; subcontrol-position: bottom right; width: 9px; right: 3px; bottom: 5px; }
+            QMenu { background: white; border: 1px solid #dedede; padding: 5px; }
+            QMenu::item { padding: 7px 25px 7px 12px; }
+            QMenu::item:selected { background: #f5eeee; color: #771719; }
+            QMenu::item:disabled { color: #aaa; }
+            QMenu::separator { height: 1px; background: #e5e0e0; margin: 4px 6px; }
             QFrame#ribbonDivider { background: #e5e5e5; border: 0; }
             QWidget#rail { background: #fafafa; border-right: 1px solid #e5e5e5; }
             QListWidget#desktopNavigation { background: transparent; border: 0; outline: 0; }
@@ -666,19 +731,12 @@ public:
         });
         connect(close,&QToolButton::clicked,this,&QWidget::close);
         shell->addWidget(header);
-        auto* menu_row=new QFrame;
-        menu_row->setObjectName("menuRow");
-        menu_row->setFixedHeight(32);
-        auto* menu_layout=new QHBoxLayout(menu_row);
-        menu_layout->setContentsMargins(14,0,0,0);
-        menu_layout->setSpacing(0);
-        shell->addWidget(menu_row);
         auto* ribbon=new QFrame;
         ribbon->setObjectName("commandRibbon");
-        ribbon->setFixedHeight(78);
+        ribbon->setFixedHeight(76);
         auto* ribbon_layout=new QHBoxLayout(ribbon);
-        ribbon_layout->setContentsMargins(58,4,12,4);
-        ribbon_layout->setSpacing(3);
+        ribbon_layout->setContentsMargins(12,4,12,4);
+        ribbon_layout->setSpacing(4);
         shell->addWidget(ribbon);
 
         auto* body=new QWidget;
@@ -1084,64 +1142,98 @@ public:
             navigation->setCurrentRow(1);
             if(auto* button=findChild<QPushButton*>("archiveSelected"))button->click();
         });
-        const auto menu_button=[menu_layout](const QString& label,const char* role){
-            auto* button=new QToolButton;
-            button->setText(label);
-            button->setProperty("role",role);
-            menu_layout->addWidget(button);
-            return button;
+        const auto invoke=[this,navigation](int page_index,const QString& key){
+            navigation->setCurrentRow(page_index);
+            if(!key.isEmpty()){
+                if(auto* target=findChild<QPushButton*>(key);target&&target->isEnabled())target->click();
+            }
         };
-        auto* file_menu=menu_button("File","menu");
-        auto* file_actions=new QMenu(file_menu);
-        connect(file_actions->addAction("Change library"),&QAction::triggered,choose_library,&QPushButton::click);
-        connect(file_actions->addAction("Settings"),&QAction::triggered,open_settings,&QPushButton::click);
-        file_menu->setMenu(file_actions);
-        file_menu->setPopupMode(QToolButton::InstantPopup);
-        auto* home_menu=menu_button("Home","menuActive");
-        connect(home_menu,&QToolButton::clicked,this,[navigation]{navigation->setCurrentRow(0);});
-        auto* review_menu=menu_button("Review","menu");
-        connect(review_menu,&QToolButton::clicked,this,[navigation]{navigation->setCurrentRow(1);});
-        auto* view_menu=menu_button("View","menu");
-        auto* view_actions=new QMenu(view_menu);
-        connect(view_actions->addAction("Images"),&QAction::triggered,this,[navigation]{navigation->setCurrentRow(2);});
-        connect(view_actions->addAction("Audio"),&QAction::triggered,this,[navigation]{navigation->setCurrentRow(3);});
-        connect(view_actions->addAction("File operations"),&QAction::triggered,this,[navigation]{navigation->setCurrentRow(4);});
-        view_menu->setMenu(view_actions);
-        view_menu->setPopupMode(QToolButton::InstantPopup);
-        auto* help_menu=menu_button("Help","menu");
-        connect(help_menu,&QToolButton::clicked,this,[this]{if(diagnostics_)diagnostics_->show();});
-        menu_layout->addStretch();
-        const auto command=[this,ribbon_layout,navigation](const QString& label,const QString& key,int page_index,DesktopGlyph glyph,const QString& object={}){
+        const auto command=[ribbon_layout](const QString& label,const QString& object,DesktopGlyph glyph,const QString& description){
             auto* button=new QToolButton;
+            button->setObjectName(object);
             button->setText(label);
+            button->setToolTip(description);
+            button->setAccessibleName(label);
             button->setIcon(desktop_icon(glyph,QColor("#771719")));
-            button->setIconSize(QSize(21,21));
+            button->setIconSize(QSize(26,26));
             button->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
             button->setProperty("role","command");
-            button->setFixedSize(68,67);
-            if(!object.isEmpty())button->setObjectName(object);
+            button->setFixedSize(76,66);
             ribbon_layout->addWidget(button);
-            connect(button,&QToolButton::clicked,this,[this,navigation,page_index,key]{
-                navigation->setCurrentRow(page_index);
-                if(auto* target=findChild<QPushButton*>(key))target->click();
-            });
             return button;
         };
-        const auto divider=[ribbon_layout]{auto* line=new QFrame;line->setObjectName("ribbonDivider");line->setFixedSize(1,58);ribbon_layout->addWidget(line);};
-        command("Library","chooseLibrary",0,DesktopGlyph::Folder);
-        command("Scan","scanLibrary",1,DesktopGlyph::Home);
-        command("Open review","openReview",1,DesktopGlyph::Duplicate);
+        const auto popup=[](QToolButton* button){
+            auto* menu=new QMenu(button);
+            button->setMenu(menu);
+            button->setPopupMode(QToolButton::InstantPopup);
+            return menu;
+        };
+        const auto entry=[this,invoke](QMenu* menu,const QString& title,int page_index,const QString& key,const QString& object=QString()){
+            auto* action=menu->addAction(title);
+            if(!object.isEmpty())action->setObjectName(object);
+            connect(action,&QAction::triggered,this,[invoke,page_index,key]{invoke(page_index,key);});
+            return action;
+        };
+        const auto divider=[ribbon_layout]{
+            auto* line=new QFrame;
+            line->setObjectName("ribbonDivider");
+            line->setFixedSize(1,48);
+            ribbon_layout->addWidget(line);
+        };
+
+        auto* library_menu=popup(command("Library","commandLibrary",DesktopGlyph::Folder,"Media library"));
+        entry(library_menu,"Select library...",0,"chooseLibrary");
+        entry(library_menu,"Library workspace",0,QString());
+        auto* scan_menu=popup(command("Scan","commandScan",DesktopGlyph::Scan,"Start a media analysis"));
+        entry(scan_menu,"Library scan...",1,"scanLibrary");
+        entry(scan_menu,"Audio similarity scan...",3,"scanAudioLibrary");
+        auto* review_menu=popup(command("Review","commandReview",DesktopGlyph::Review,"Review analysis evidence"));
+        entry(review_menu,"Review workspace",1,QString());
+        entry(review_menu,"Open library review...",1,"openReview");
+        entry(review_menu,"Open audio review...",3,"openAudioEvidence");
+        review_menu->addSeparator();
+        entry(review_menu,"Keeper recommendations...",1,"keeperRecommendations","commandKeeperAdvice")->setEnabled(false);
         divider();
-        command("Compare","comparePreviews",1,DesktopGlyph::Duplicate,"commandCompare")->setEnabled(false);
-        command("Quality","selectedQuality",1,DesktopGlyph::Image,"commandQuality")->setEnabled(false);
-        command("Evidence","imageHeatmaps",2,DesktopGlyph::Image);
+
+        auto* compare_command=command("Compare","commandCompare",DesktopGlyph::Compare,"Compare selected media");
+        connect(compare_command,&QToolButton::clicked,this,[invoke]{invoke(1,"comparePreviews");});
+        compare_command->setEnabled(false);
+        auto* image_menu=popup(command("Image","commandImage",DesktopGlyph::Image,"Image analysis and evidence"));
+        entry(image_menu,"Image workspace",2,QString());
+        entry(image_menu,"Evidence heatmaps...",2,"imageHeatmaps");
+        connect(image_menu->addAction("Image quality..."),&QAction::triggered,this,[this]{inspect_quality(false);});
+        auto* video_menu=popup(command("Video","commandVideo",DesktopGlyph::Video,"Native video analysis"));
+        connect(video_menu->addAction("Video quality..."),&QAction::triggered,this,[this]{inspect_quality(true);});
+        entry(video_menu,"Compare selected video frames",1,"comparePreviews","commandVideoCompare")->setEnabled(false);
+        auto* audio_menu=popup(command("Audio","commandAudio",DesktopGlyph::Audio,"Audio analysis and evidence"));
+        entry(audio_menu,"Audio workspace",3,QString());
+        entry(audio_menu,"Audio similarity scan...",3,"scanAudioLibrary");
+        entry(audio_menu,"Open audio review...",3,"openAudioEvidence");
+        entry(audio_menu,"Audio quality...",3,"audioQuality");
+#ifdef MEDIA_AUDIO_PLAYBACK
+        entry(audio_menu,"A/B audition...",3,"audioAudition");
+#endif
         divider();
-        command("Archive","archiveSelected",1,DesktopGlyph::Folder,"commandArchive")->setEnabled(false);
-        command("Rename","batchRename",4,DesktopGlyph::Files);
-        command("Undo","undoArchive",4,DesktopGlyph::Arrow);
+
+        auto* archive_menu=popup(command("Archive","commandArchive",DesktopGlyph::Archive,"Reversible archive and transfer"));
+        entry(archive_menu,"Archive selected candidate...",1,"archiveSelected","commandArchiveSelected")->setEnabled(false);
+        entry(archive_menu,"Archive exact group...",1,"archiveExactGroup","commandArchiveExact")->setEnabled(false);
+        archive_menu->addSeparator();
+        entry(archive_menu,"Cross-volume plan...",4,"crossVolumePlan");
+        entry(archive_menu,"Cross-volume operation...",4,"crossVolumeOperation");
+        auto* rename_command=command("Rename","commandRename",DesktopGlyph::Rename,"Preview and approve a batch rename");
+        connect(rename_command,&QToolButton::clicked,this,[invoke]{invoke(4,"batchRename");});
+        auto* recovery_menu=popup(command("Recovery","commandRecovery",DesktopGlyph::Recovery,"Undo and recovery operations"));
+        entry(recovery_menu,"Undo archive...",4,"undoArchive");
+        entry(recovery_menu,"Undo rename...",4,"undoRename");
+        recovery_menu->addSeparator();
+        entry(recovery_menu,"Recovery status...",4,"recoveryStatus");
         divider();
-        command("Settings","openSettings",5,DesktopGlyph::Settings);
+        auto* settings_menu=popup(command("Settings","commandSettings",DesktopGlyph::Settings,"Application configuration"));
+        entry(settings_menu,"Workspace settings",5,QString());
+        connect(settings_menu->addAction("Diagnostics"),&QAction::triggered,this,[this]{if(diagnostics_)diagnostics_->show();});
         ribbon_layout->addStretch();
+        update_overview_detail();
 
         const auto refresh_summary=[this,library_summary]{
             const auto location=library_->text().trimmed().isEmpty()?QString("Media library"):QDir::toNativeSeparators(path(library_));
@@ -1590,6 +1682,26 @@ public:
             !findChild<QToolButton*>("windowMinimize")||!findChild<QToolButton*>("windowMaximize")||
             !findChild<QToolButton*>("windowClose")||findChild<QLineEdit*>("overviewSearch")||
             !findChild<QToolButton*>("commandCompare"))return false;
+        auto* ribbon=findChild<QFrame*>("commandRibbon");
+        if(!ribbon||findChild<QFrame*>("menuRow"))return false;
+        const QStringList command_names{"Library","Scan","Review","Compare","Image","Video","Audio","Archive","Rename","Recovery","Settings"};
+        const auto commands=ribbon->findChildren<QToolButton*>(QString(),Qt::FindDirectChildrenOnly);
+        if(commands.size()!=command_names.size()||ribbon->findChildren<QFrame*>("ribbonDivider",Qt::FindDirectChildrenOnly).size()!=3)return false;
+        for(int i=0;i<command_names.size();++i){
+            auto* button=commands[i];
+            if(button->text()!=command_names[i]||button->icon().isNull()||button->iconSize()!=QSize(26,26))return false;
+            if(i!=3&&i!=8&&(!button->menu()||button->menu()->actions().isEmpty()))return false;
+        }
+        if(findChild<QToolButton*>("commandCompare")->isEnabled()||
+            findChild<QAction*>("commandArchiveSelected")->isEnabled()||
+            findChild<QAction*>("commandArchiveExact")->isEnabled()||
+            findChild<QAction*>("commandVideoCompare")->isEnabled())return false;
+        findChild<QToolButton*>("commandReview")->menu()->actions().first()->trigger();
+        if(pages->currentIndex()!=1)return false;
+        findChild<QToolButton*>("commandImage")->menu()->actions().first()->trigger();
+        if(pages->currentIndex()!=2)return false;
+        findChild<QToolButton*>("commandSettings")->menu()->actions().first()->trigger();
+        if(pages->currentIndex()!=5)return false;
         navigation->setCurrentRow(0);
         if(!pages->widget(0)->findChild<QPushButton*>("startDashboardReview")||
             !pages->widget(0)->findChild<QPushButton*>("openDashboardReview")||!dashboard_chart_)return false;
