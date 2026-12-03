@@ -153,8 +153,8 @@ jobs:
         run: |
           & infrastructure/dependencies/build_professional_sdk.ps1 -Root "$env:RUNNER_TEMP/media-professional-sdk" -BuildDirectory build/professional
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Verify native FLAC original sample precision
-        run: ctest --test-dir build/professional -C Release -R "^native_flac_precision$" --output-on-failure
+      - name: Verify native FLAC and ICC original sample precision
+        run: ctest --test-dir build/professional -C Release -R "^(native_flac_precision|lcms_precision)$" --output-on-failure
       - name: Verify native multipart deep and multilevel EXR pixels
         shell: pwsh
         run: |

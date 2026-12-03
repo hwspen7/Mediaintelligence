@@ -29,5 +29,5 @@ if ($LASTEXITCODE -ne 0) { throw "Professional dependency build failed" }
 $toolchain = Join-Path $vcpkg "scripts/buildsystems/vcpkg.cmake"
 cmake -S $repository -B $BuildDirectory -DBUILD_TESTING=ON -DCMAKE_BUILD_TYPE=Release "-DCMAKE_TOOLCHAIN_FILE=$toolchain" -DVCPKG_MANIFEST_MODE=OFF "-DVCPKG_INSTALLED_DIR=$installed" -DVCPKG_TARGET_TRIPLET=x64-windows-static "-DMEDIA_PROFESSIONAL_VCPKG_ROOT=$vcpkg" -DMEDIA_PROFESSIONAL_CODECS=ON
 if ($LASTEXITCODE -ne 0) { throw "Professional configure failed" }
-cmake --build $BuildDirectory --config Release --target media_cli media_bmp_worker media_video_worker media_exr_fixture media_native_flac_tests --parallel 4
+cmake --build $BuildDirectory --config Release --target media_cli media_bmp_worker media_video_worker media_exr_fixture media_native_flac_tests media_lcms_precision_tests --parallel 4
 if ($LASTEXITCODE -ne 0) { throw "Professional worker build failed" }

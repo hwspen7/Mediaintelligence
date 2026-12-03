@@ -49,6 +49,13 @@ if(MEDIA_PROFESSIONAL_CODECS)
     media_warnings(media_native_flac_tests)
     add_test(NAME native_flac_precision COMMAND media_native_flac_tests)
     set_tests_properties(native_flac_precision PROPERTIES TIMEOUT 60)
+    add_executable(media_lcms_precision_tests tests/media_precision/lcms_precision_tests.cpp)
+    target_include_directories(media_lcms_precision_tests PRIVATE interfaces)
+    target_link_libraries(media_lcms_precision_tests PRIVATE lcms2::lcms2)
+    set_property(TARGET media_lcms_precision_tests PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+    media_warnings(media_lcms_precision_tests)
+    add_test(NAME lcms_precision COMMAND media_lcms_precision_tests)
+    set_tests_properties(lcms_precision PROPERTIES TIMEOUT 60)
   endif()
   # A version-pinned static build is not by itself authorization to distribute
   # LGPL components; keep license and relinking review as a release gate.
