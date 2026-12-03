@@ -21,6 +21,7 @@
 #include "image_processing/image_sequence_analysis.hpp"
 #include "perceptual_quality/native_tiff_statistics.hpp"
 #include "professional_media/exr_blocks.hpp"
+#include "professional_media/raw_mosaic.hpp"
 #include <memory>
 #include <sstream>
 #include <iomanip>
@@ -167,6 +168,53 @@ int run(const std::vector<fs::path>& args) {
             std::cout<<"{\"disk_number\":"<<disk.disk_number<<",\"medium\":\""<<medium<<"\"}";
         }
         std::cout<<"]}\n";
+        return 0;
+    }
+    if(args.size()==6&&args[0]=="image-native-raw-jsonl-appcontainer"){
+        namespace raw=media::native_raw;
+        namespace tiff=media::native_tiff;
+        const auto layout=media::open_workspace_layout(args[1]);
+        const media::ArtifactExpectation expected{unsigned_value(args[3]),args[4].string()};
+        const auto before=media::fingerprint(args[5]);
+        std::unique_ptr<tiff::StatisticsBuilder> stats;
+        std::vector<std::string> records;
+        const auto meta=raw::visit_in_worker(args[2],expected,layout.temporary,args[5],
+            [&](const raw::Metadata& m,const raw::Block& b){
+                const tiff::Page page{0,m.width,m.height,1,m.bits,m.format,1,1,true,{},0};
+                if(!stats)stats=std::make_unique<tiff::StatisticsBuilder>(page);
+                stats->append({page,{0,b.first_row,m.width,b.rows},b.samples});
+                std::vector<std::byte> copy(b.samples.begin(),b.samples.end());
+                std::ostringstream record;
+                record<<"{\"kind\":\"raw_block\",\"first_row\":"<<b.first_row<<",\"rows\":"<<b.rows
+                    <<",\"bytes\":"<<copy.size()<<",\"sha256\":\""<<media::sha256_bytes(copy)<<"\"}";
+                records.push_back(record.str());
+            });
+        if(!stats||!media::audit_unchanged(args[5],before))throw std::runtime_error("RAW evidence incomplete or source changed");
+        const auto result=stats->finish();const auto& sample=result.channel[0];
+        std::cout<<std::setprecision(17)<<"{\"schema\":1,\"kind\":\"raw_metadata\",\"width\":"<<meta.width
+            <<",\"height\":"<<meta.height<<",\"left_margin\":"<<meta.left<<",\"top_margin\":"<<meta.top
+            <<",\"active_width\":"<<meta.active_width<<",\"active_height\":"<<meta.active_height
+            <<",\"bits\":"<<meta.bits<<",\"sample_format\":"<<meta.format<<",\"filters\":"<<meta.filters
+            <<",\"colors\":"<<meta.colors<<",\"libraw_flip\":"<<meta.flip
+            <<",\"black\":"<<meta.black<<",\"white\":"<<meta.white
+            <<",\"black_width\":"<<meta.black_width<<",\"black_height\":"<<meta.black_height;
+        const auto array=[&](const char* label,const auto& values){
+            std::cout<<",\""<<label<<"\":[";
+            bool first=true;
+            for(auto v:values){if(!first)std::cout<<',';first=false;std::cout<<+v;}
+            std::cout<<']';
+        };
+        array("channel_black",meta.channel_black);array("black_pattern",meta.black_pattern);
+        array("camera_wb",meta.camera_wb);array("daylight_wb",meta.daylight_wb);array("xtrans",meta.xtrans);
+        std::cout<<",\"finite\":"<<sample.finite<<",\"nonfinite\":"<<sample.nonfinite;
+        if(sample.finite)std::cout<<",\"min\":"<<sample.minimum<<",\"max\":"<<sample.maximum
+            <<",\"mean\":"<<sample.mean<<",\"variance\":"<<sample.variance;
+        else std::cout<<",\"min\":null,\"max\":null,\"mean\":null,\"variance\":null";
+        std::cout<<"}\n";
+        for(const auto& record:records)std::cout<<record<<'\n';
+        std::cout<<"{\"schema\":1,\"kind\":\"footer\",\"complete\":true,\"review_only\":true,\"rows\":"<<meta.height
+            <<",\"native_bytes\":"<<result.bytes<<",\"source_sha256\":\""<<before.sha256
+            <<"\",\"sample_domain\":\"native_raw_single_plane\",\"sensor_unpack\":\"full_sensor\",\"color_managed\":false}\n";
         return 0;
     }
     if(args.size()==6&&args[0]=="image-native-exr-jsonl-appcontainer"){
