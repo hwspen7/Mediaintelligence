@@ -17,6 +17,8 @@
 #include "perceptual_quality/perceptual_reference.hpp"
 #include "system_security/path_policy.hpp"
 #include "storage_engine/image_format_registry.hpp"
+#include "image_processing/image_sequence_ipc.hpp"
+#include <sstream>
 #include <iomanip>
 #include <charconv>
 #include <iostream>
@@ -149,6 +151,80 @@ int run(const std::vector<fs::path>& args) {
             std::cout<<"{\"disk_number\":"<<disk.disk_number<<",\"medium\":\""<<medium<<"\"}";
         }
         std::cout<<"]}\n";
+        return 0;
+    }
+    if(args.size()==6&&args[0]=="image-sequence-jsonl-appcontainer"){
+        namespace seq=media::sequence;
+        const auto layout=media::open_workspace_layout(args[1]);
+        const media::ArtifactExpectation expected{unsigned_value(args[3]),args[4].string()};
+        const media::WorkerLimits limits{256*1024*1024,120000,media::WorkerIsolation::app_container};
+        const auto before=media::fingerprint(args[5]);
+        media::FileReader reader(args[5]);
+        if(reader.identity()!=before.identity||!before.identity.size||before.identity.size>media::bmp_ipc_limit)
+            throw std::runtime_error("Sequence source identity or size exceeds policy");
+        std::vector<std::byte> input(static_cast<std::size_t>(before.identity.size));
+        std::size_t offset=0;
+        while(offset<input.size()){
+            const auto count=reader.read(std::span<std::byte>(input).subspan(offset));
+            if(!count||count>input.size()-offset)throw std::runtime_error("Incomplete sequence source read");
+            offset+=count;
+        }
+        std::array<std::byte,1> extra{};
+        if(reader.read(extra)||reader.identity()!=before.identity||media::sha256_bytes(input)!=before.sha256)
+            throw std::runtime_error("Sequence source changed during read");
+        std::vector<std::string> records;
+        const auto kind=[](seq::Kind k){return k==seq::Kind::animation?"animation":"page";};
+        const auto summary=seq::visit_in_worker(args[2],expected,layout.root,input,[&](const seq::PageView& page){
+            std::vector<std::byte> pixels(page.rgba16le.begin(),page.rgba16le.end());
+            const auto digest=media::sha256_bytes(pixels);
+            const auto& f=page.control;
+            std::ostringstream row;
+            row<<"{\"schema\":1,\"kind\":\""<<kind(page.kind)<<"\",\"index\":"<<page.index
+               <<",\"width\":"<<page.width<<",\"height\":"<<page.height
+               <<",\"duration\":";
+            if(page.kind==seq::Kind::pages)row<<"null";
+            else row<<"{\"numerator\":"<<f.duration.numerator<<",\"denominator\":"<<f.duration.denominator<<"}";
+            row<<",\"source_rect\":{\"x\":"<<f.rect.x<<",\"y\":"<<f.rect.y
+               <<",\"width\":"<<f.rect.width<<",\"height\":"<<f.rect.height<<"}"
+               <<",\"blend\":\""<<(f.blend==seq::Blend::source?"source":"over")<<"\""
+               <<",\"disposal\":\""<<(f.disposal==seq::Disposal::keep?"keep":
+                    f.disposal==seq::Disposal::background?"background":"previous")<<"\""
+               <<",\"rgba16le_sha256\":\""<<digest<<"\",\"bytes\":"<<pixels.size()<<"}";
+            records.push_back(row.str());
+        },media::bmp_ipc_limit,limits);
+        if(reader.identity()!=before.identity||!media::audit_unchanged(args[5],before)||
+           records.size()!=summary.frames)
+            throw std::runtime_error("Sequence evidence incomplete or source changed");
+        const auto codec=[](seq::Codec c){
+            switch(c){
+                case seq::Codec::gif:return "GIF";
+                case seq::Codec::apng:return "APNG";
+                case seq::Codec::webp:return "WebP";
+                case seq::Codec::tiff:return "TIFF";
+                case seq::Codec::jxl:return "JPEG XL";
+                case seq::Codec::heif:return "HEIF";
+            }
+            throw std::runtime_error("Unknown sequence codec");
+        };
+        const auto repeat=[](seq::Repeat r){
+            switch(r){
+                case seq::Repeat::unspecified:return "unspecified";
+                case seq::Repeat::gif_repeats:return "gif_repeats";
+                case seq::Repeat::total_plays:return "total_plays";
+                case seq::Repeat::webp_loop:return "webp_loop";
+            }
+            throw std::runtime_error("Unknown sequence repeat model");
+        };
+        for(const auto& record:records)std::cout<<record<<'\n';
+        std::cout<<"{\"schema\":1,\"kind\":\"footer\",\"complete\":true,\"review_only\":true"
+                 <<",\"codec\":\""<<codec(summary.codec)<<"\",\"sequence_kind\":\""<<kind(summary.kind)
+                 <<"\",\"frames\":"<<summary.frames<<",\"width\":"<<summary.width<<",\"height\":"<<summary.height
+                 <<",\"repeat_model\":\""<<repeat(summary.repeat)<<"\",\"repeat_count\":"<<summary.repeat_count
+                 <<",\"background_argb\":"<<summary.background_argb<<",\"flags\":"<<summary.flags
+                 <<",\"source_sha256\":\""<<before.sha256<<"\",\"encoding\":\"straight_rgba16le_projection\""
+                 <<",\"color_managed\":false}\n";
+        std::cout.flush();
+        if(!std::cout)throw std::runtime_error("Sequence output incomplete");
         return 0;
     }
     if(args.size()==6&&args[0]=="image-rgb-appcontainer"){
