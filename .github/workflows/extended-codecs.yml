@@ -49,7 +49,9 @@ jobs:
       - name: Build and test authenticated worker protocols
         shell: pwsh
         run: |
-          cmake --build build/extended-codecs --config Release --target media_bmp_decode_tests media_audio_format_tests media_decoder_isolation_tests --parallel 4
+          cmake --build build/extended-codecs --config Release --target media_bmp_decode_tests media_audio_format_tests media_decoder_isolation_tests media_extended_video_tests --parallel 4
           if ($LASTEXITCODE -ne 0) { throw 'Extended codec build failed' }
-          ctest --test-dir build/extended-codecs -C Release -R '^(bmp_decode|audio_format_native|decoder_isolation)$' --output-on-failure --no-tests=error
+          ctest --test-dir build/extended-codecs -C Release -R '^(bmp_decode|audio_format_native|decoder_isolation|extended_video_native) --output-on-failure --no-tests=error
+          if ($LASTEXITCODE -ne 0) { throw 'Extended codec qualification failed' }
+ --output-on-failure --no-tests=error
           if ($LASTEXITCODE -ne 0) { throw 'Extended codec qualification failed' }

@@ -1,5 +1,5 @@
 #include "extended_audio.hpp"
-#include "extended_input.hpp"
+#include "extended_stream.hpp"
 #include <wrl/client.h>
 extern "C" {
 #include <libswresample/swresample.h>
@@ -9,34 +9,13 @@ extern "C" {
 #include <memory>
 namespace media_worker {
 namespace {
-struct Stream {
-    Microsoft::WRL::ComPtr<IStream> value;
-    std::uint64_t length{};
-    static int read(void* opaque,std::uint8_t* out,int requested){
-        if(requested<=0)return AVERROR(EINVAL);
-        auto& self=*static_cast<Stream*>(opaque);
-        ULONG actual{};
-        if(FAILED(self.value->Read(out,static_cast<ULONG>(requested),&actual)))return AVERROR(EIO);
-        if(actual>static_cast<ULONG>(requested))return AVERROR(EIO);
-        return actual?static_cast<int>(actual):AVERROR_EOF;
-    }
-    static std::int64_t seek(void* opaque,std::int64_t offset,int mode){
-        auto& self=*static_cast<Stream*>(opaque);
-        if(mode&AVSEEK_SIZE)return static_cast<std::int64_t>(self.length);
-        mode&=~AVSEEK_FORCE;
-        if(mode!=SEEK_SET&&mode!=SEEK_CUR&&mode!=SEEK_END)return AVERROR(EINVAL);
-        LARGE_INTEGER movement{};movement.QuadPart=offset;ULARGE_INTEGER position{};
-        if(FAILED(self.value->Seek(movement,static_cast<DWORD>(mode),&position)))return AVERROR(EINVAL);
-        return static_cast<std::int64_t>(position.QuadPart);
-    }
-};
 struct Resampler{SwrContext* value{};~Resampler(){swr_free(&value);}};
 struct Layout{AVChannelLayout value{};~Layout(){av_channel_layout_uninit(&value);}};
 }
 media::AudioObservation decode_extended_audio(const std::shared_ptr<FileSource>& source,std::size_t limit,unsigned selection){
-    Stream input;input.value.Attach(new VideoStream(source));input.length=source->length;
+    ExtendedStream input;input.value.Attach(new VideoStream(source));input.length=source->length;
     AvInput format;
-    format.open(&input,Stream::read,Stream::seek,
+    format.open(&input,ExtendedStream::read,ExtendedStream::seek,
         "wav,flac,mp3,aac,mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,ogg,asf,aiff,ape,wv,ac3,eac3,dts,caf,au,amr,tta,tak,dsf,dff,loas,avi,mpeg,mpegts,rm,mpc,mpc8,acm,voc");
     const int stream=select_stream(*format.format,AVMEDIA_TYPE_AUDIO);
     AvDecoder decoder;decoder.open(format.format->streams[stream]->codecpar);

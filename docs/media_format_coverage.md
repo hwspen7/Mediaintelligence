@@ -30,3 +30,7 @@ The Qt browser, image/video inventory and dedicated audio inventory use the shar
 ## Precision update
 
 The static audio backend converts decoded samples to interleaved float64 at the original sample rate, without PCM16 quantization, and uses a shared normalized-sample analysis path. The existing evidence range requires explicit limiting to [-1,1], and authenticated wire metrics retain micro-unit resolution. The native Media Foundation path still returns PCM16. A new pure math test checks a single PCM24 LSB, and a worker test checks a sub-PCM16 PCM24 signal against its independent expected amplitude. This is not a lossless full-range floating-point wire protocol; that remains unqualified.
+
+## Extended SDR video route
+
+The existing native H.264/HEVC/AV1/VP9 path remains unchanged. Extended builds add a software route for non-ISO/EBML containers and native readers that report an unsupported codec. It emits the same authenticated sample and page structures, using actual presentation timestamps and full-pixel SDR quality analysis. It explicitly rejects high-depth, unqualified color metadata and unsupported crop rather than pretending to preserve HDR. An independently constructed uncompressed AVI fixture exercises exact RGB values, content-relative time, page boundaries and all-frame quality. The AVI bytes were independently checked with FFmpeg before adding the C++ fixture. This route is not yet qualified on Windows and does not replace the native HDR path.
