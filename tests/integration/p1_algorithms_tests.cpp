@@ -73,6 +73,51 @@ int main(){
         const auto a=audio(raw),b=audio(gain),c=audio(different);
         require(a.total_samples==65536&&a.clipped_samples==0&&a.rms>.40&&a.rms<.45&&a.peak_amplitude>.59&&a.peak_amplitude<.61,
             "Actual PCM amplitude statistics");
+        {
+            // A one-LSB signed PCM24 signal is strictly below PCM16 resolution.
+            // Direct high-precision processing must not quantize it to zero.
+            constexpr double lsb=1./8388608.;
+            std::vector<double> quiet(8000,lsb);
+            media::AudioFingerprintBuilder normalized(8000,1);
+            normalized.append_normalized(std::span<const double>(quiet).first(1234));
+            normalized.append_normalized(std::span<const double>(quiet).subspan(1234));
+            const auto precise=normalized.finish();
+            require(precise.input_frames==8000&&precise.clipped_samples==0&&
+                std::abs(precise.rms-lsb)<1e-15&&std::abs(precise.peak_amplitude-lsb)<1e-15&&
+                std::abs(precise.channel_quality.channel[0].rms-lsb)<1e-15,"Sub-PCM16 amplitude preservation");
+            media::AudioFingerprintBuilder float64(8000,1,media::audio_frame_limit,media::AudioSampleDomain::normalized_float64);
+            float64.append_normalized(quiet);
+            const auto high_precision=float64.finish();
+            std::vector<std::byte> encoded(media::audio_wire_header+high_precision.frames.size()*media::audio_wire_frame+media::audio_quality_bytes);
+            require(media::write_audio_samples(encoded,high_precision)==encoded.size(),"Exact audio wire extent");
+            const auto roundtrip=media::parse_audio_samples(encoded);
+            require(roundtrip.rms==high_precision.rms&&roundtrip.peak_amplitude==lsb&&
+                roundtrip.channel_quality.channel[0].rms==high_precision.channel_quality.channel[0].rms&&
+                roundtrip.sample_domain==media::AudioSampleDomain::normalized_float64,"Lossless binary64 audio evidence");
+            // Inject a quiet NaN bit pattern into authenticated payload fields;
+            // the independent parser must reject it, not propagate NaN.
+            media::wire_write(encoded,28,0);media::wire_write(encoded,32,0x7ff80000u);
+            bool corrupt_rejected=false;
+            try{static_cast<void>(media::parse_audio_samples(encoded));}catch(const std::invalid_argument&){corrupt_rejected=true;}
+            require(corrupt_rejected,"Reject non-finite audio wire evidence");
+            media::AudioFingerprintBuilder overshoot(8000,1,media::audio_frame_limit,media::AudioSampleDomain::normalized_float64);
+            std::vector<double> above(8000,1.25);overshoot.append_normalized(above);
+            const auto loud=overshoot.finish();
+            require(loud.rms==1.25&&loud.peak_amplitude==1.25&&loud.clipped_samples==8000&&
+                loud.channel_quality.channel[0].block_rms_min==1.25,"Preserve bounded over-full-scale audio");
+            encoded.resize(media::audio_wire_header+loud.frames.size()*media::audio_wire_frame+media::audio_quality_bytes);
+            static_cast<void>(media::write_audio_samples(encoded,loud));
+            require(media::parse_audio_samples(encoded).rms==1.25,"Over-full-scale wire roundtrip");
+            media::AudioFingerprintBuilder invalid(8000,2);
+            bool rejected=false;
+            try{const std::array<double,2> frame{0.,2.};invalid.append_normalized(frame);}
+            catch(const std::invalid_argument&){rejected=true;}
+            require(rejected,"Invalid normalized sample rejection");
+            std::vector<double> valid(16000,.125);
+            invalid.append_normalized(valid);
+            const auto after=invalid.finish();
+            require(after.input_frames==8000&&after.rms==.125,"Invalid frame does not contaminate evidence");
+        }
         media::ChannelQualityBuilder channel_test(8000,2);
         for(unsigned frame=0;frame<8000;++frame){
             const auto value=frame%2?.5:-.5;

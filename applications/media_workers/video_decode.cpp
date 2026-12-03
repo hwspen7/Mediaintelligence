@@ -1,5 +1,8 @@
 #include "video_decode.hpp"
 #include "video_stream.hpp"
+#ifdef MEDIA_EXTENDED_CODECS
+#include "extended_video.hpp"
+#endif
 #include "video_processing/video_intelligence.hpp"
 #include "video_processing/video_sampling_clock.hpp"
 #include "video_processing/video_geometry.hpp"
@@ -303,11 +306,8 @@ void samples_from_p010(IMFSample* sample,IMFMediaType* native,IMFMediaType* curr
     if(stride<=0)throw std::runtime_error("Invalid P010 stride");
     emit({reinterpret_cast<const std::byte*>(data),length},static_cast<std::size_t>(stride));
 }
-void samples_from_rgb(IMFSample* sample,IMFMediaType* type,const media::VideoGeometry& geometry,std::span<std::byte> item,bool quality){
-    const auto w=geometry.width,h=geometry.height;
-    const auto& visible=geometry.visible;
-    ComPtr<IMFMediaBuffer> buffer;check(sample->ConvertToContiguousBuffer(buffer.GetAddressOf()),"Video frame buffer");
-    const auto emit=[&](const media::VideoRgbSurface& surface){
+void write_rgb_surface(const media::VideoRgbSurface& surface,const media::VideoGeometry& geometry,std::span<std::byte> item,bool quality){
+        const auto& visible=geometry.visible;
         media::wire_write(item,8,visible.width);media::wire_write(item,12,visible.height);
         const auto grid=media::video_rgb_grid(surface,geometry);
         const auto detail=media::video_rgb_grid<32>(surface,geometry);
@@ -319,7 +319,44 @@ void samples_from_rgb(IMFSample* sample,IMFMediaType* type,const media::VideoGeo
         });
         write_detail(item,detail);
         std::copy(grid.begin(),grid.end(),item.begin()+16);
-    };
+}
+#ifdef MEDIA_EXTENDED_CODECS
+std::size_t extended_samples(const std::shared_ptr<media_worker::FileSource>& source,std::span<std::byte> response,
+    unsigned period,unsigned limit,unsigned first,unsigned paged,std::size_t stride,bool quality,
+    const std::function<void(std::size_t)>& publish_page){
+    media::VideoSamplingClock clock(period,paged?media::video_timeline_limit:limit);
+    media::VideoGeometryGuard guard;
+    std::optional<media::VideoSamplingClock::Point> selected;
+    unsigned stored{};
+    bool more=false;
+    struct PageComplete{};
+    try{
+        media_worker::visit_extended_video(source,[&](std::int64_t timestamp,const media::VideoGeometry& geometry){
+            guard.observe(geometry);
+            selected=clock.observe(timestamp);
+            if(!selected||clock.count()-1<first)return false;
+            if(stored==limit){
+                if(!publish_page){more=true;throw PageComplete{};}
+                media::wire_write(response,0,stored|media::video_more_flag);
+                publish_page(4+static_cast<std::size_t>(stored)*stride);stored=0;
+            }
+            return true;
+        },[&](const media::VideoRgbSurface& surface,const media::VideoGeometry& geometry){
+            auto item=response.subspan(4+static_cast<std::size_t>(stored++)*stride,stride);
+            std::fill(item.begin(),item.end(),std::byte{0});
+            media::wire_write(item,0,selected->nominal_ms);media::wire_write(item,4,selected->actual_ms);
+            write_rgb_surface(surface,geometry,item,quality);
+        });
+    }catch(const PageComplete&){}
+    if(!stored||(!paged&&more))throw std::runtime_error("Extended video decode did not complete");
+    media::wire_write(response,0,stored|(more?media::video_more_flag:0u));
+    return 4+static_cast<std::size_t>(stored)*stride;
+}
+#endif
+void samples_from_rgb(IMFSample* sample,IMFMediaType* type,const media::VideoGeometry& geometry,std::span<std::byte> item,bool quality){
+    const auto w=geometry.width,h=geometry.height;
+    ComPtr<IMFMediaBuffer> buffer;check(sample->ConvertToContiguousBuffer(buffer.GetAddressOf()),"Video frame buffer");
+    const auto emit=[&](const media::VideoRgbSurface& surface){write_rgb_surface(surface,geometry,item,quality);};
     // Prefer the actual physical layout of the individual decoded buffer.
     // The media-type default stride describes a packed representation and
     // can differ in sign or pitch from the decoder's allocated surface.
@@ -387,7 +424,14 @@ std::size_t decode_video_samples(std::span<const std::byte> request,std::span<st
     const bool ebml=static_cast<unsigned char>(header[0])==0x1a&&
         static_cast<unsigned char>(header[1])==0x45&&static_cast<unsigned char>(header[2])==0xdf&&
         static_cast<unsigned char>(header[3])==0xa3;
-    if(!iso&&!ebml)throw std::invalid_argument("Only ISO BMFF and EBML video containers are allowed");
+    if(!iso&&!ebml){
+#ifdef MEDIA_EXTENDED_CODECS
+        stream.Reset();
+        return extended_samples(source,response,period,limit,first,paged,stride,quality,publish_page);
+#else
+        throw std::invalid_argument("Only ISO BMFF and EBML video containers are allowed");
+#endif
+    }
     stream.Reset();
     ComPtr<IMFAttributes> attributes;check(MFCreateAttributes(attributes.GetAddressOf(),4),"Video reader attributes");
     check(attributes->SetUINT32(MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING,TRUE),"CPU color conversion");
@@ -412,7 +456,14 @@ std::size_t decode_video_samples(std::span<const std::byte> request,std::span<st
     // closed at RGB negotiation; no external process or GPU fallback.
     if(subtype!=MFVideoFormat_H264&&subtype!=MFVideoFormat_HEVC&&
        subtype!=MFVideoFormat_HEVC_ES&&subtype!=MFVideoFormat_VP90&&subtype!=MFVideoFormat_AV1)
+    {
+#ifdef MEDIA_EXTENDED_CODECS
+        reader.Reset();native.Reset();
+        return extended_samples(source,response,period,limit,first,paged,stride,quality,publish_page);
+#else
         throw std::runtime_error("Unsupported native video codec");
+#endif
+    }
     const bool explicit_yuv=subtype==MFVideoFormat_VP90;
     std::optional<media::Vp9ColorHeader> vp9_color;
     if(explicit_yuv){

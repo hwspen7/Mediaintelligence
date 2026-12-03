@@ -13,6 +13,7 @@ inline constexpr std::size_t audio_frame_limit=400000;
 inline constexpr unsigned audio_hop_ms=1000*audio_hop/audio_rate;
 inline constexpr std::size_t audio_min_matches=1024/audio_hop_ms;
 struct AudioFrame {std::array<std::uint8_t,audio_bands> bands{};std::uint16_t peak{};bool informative{};};
+enum class AudioSampleDomain : std::uint32_t { pcm16=0, normalized_float64=1 };
 struct AudioObservation {
     FileIdentity identity;
     unsigned source_rate{},channels{};
@@ -21,10 +22,13 @@ struct AudioObservation {
     std::uint64_t clipped_samples{},total_samples{};
     double rms{},peak_amplitude{};
     ChannelQualityEvidence channel_quality{};
+    AudioSampleDomain sample_domain=AudioSampleDomain::pcm16;
 };
 class AudioFingerprintBuilder {
     unsigned rate_,channels_;
     std::size_t limit_;
+    AudioSampleDomain domain_;
+    double amplitude_limit_;
     unsigned phase_{},accum_count_{};
     double accum_{};
     std::uint64_t input_{},clipped_{};
@@ -72,9 +76,33 @@ class AudioFingerprintBuilder {
         frames_.push_back(f);
         window_.erase(window_.begin(),window_.begin()+audio_hop);
     }
+    void append_frame(const std::array<double,audio_channel_limit>& values){
+        // Validate the whole frame before updating state. PCM16 and normalized
+        // floating point share identical quality and fingerprint calculations.
+        for(unsigned c=0;c<channels_;++c)
+            if(!std::isfinite(values[c])||std::abs(values[c])>amplitude_limit_)
+                throw std::invalid_argument("Invalid normalized PCM sample");
+        double mono{};
+        for(unsigned c=0;c<channels_;++c){
+            const auto value=values[c];
+            mono+=value;square_sum_+=value*value;
+            peak_amplitude_=std::max(peak_amplitude_,std::abs(value));
+            if(std::abs(value)>=32760./32768.)++clipped_;
+        }
+        channel_quality_.append(values);
+        ++input_;accum_+=mono/channels_;++accum_count_;phase_+=audio_rate;
+        if(phase_>=rate_){
+            phase_-=rate_;window_.push_back(accum_/accum_count_);accum_=0;accum_count_=0;
+            if(window_.size()==audio_window)emit();
+        }
+    }
 public:
-    AudioFingerprintBuilder(unsigned rate,unsigned channels,std::size_t limit=audio_frame_limit):rate_(rate),channels_(channels),limit_(limit),channel_quality_(rate,channels){
-        if(rate<audio_rate||rate>192000||!channels||channels>8||!limit||limit>audio_frame_limit)
+    AudioFingerprintBuilder(unsigned rate,unsigned channels,std::size_t limit=audio_frame_limit,
+        AudioSampleDomain domain=AudioSampleDomain::pcm16):rate_(rate),channels_(channels),limit_(limit),domain_(domain),
+        amplitude_limit_(domain==AudioSampleDomain::normalized_float64?audio_float_amplitude_limit:1.),
+        channel_quality_(rate,channels,amplitude_limit_){
+        if(rate<audio_rate||rate>192000||!channels||channels>8||!limit||limit>audio_frame_limit||
+           (domain!=AudioSampleDomain::pcm16&&domain!=AudioSampleDomain::normalized_float64))
             throw std::invalid_argument("Unsupported PCM geometry or budget");
         window_.reserve(audio_window);
     }
@@ -85,28 +113,31 @@ public:
         if(pcm.size()%stride)throw std::invalid_argument("Misaligned PCM");
         for(std::size_t i=0;i<pcm.size();i+=stride){
             if((i&4095u)==0&&stop.stop_requested())throw Cancelled{};
-            double mono{};std::array<double,audio_channel_limit> values{};
+            std::array<double,audio_channel_limit> values{};
             for(unsigned c=0;c<channels_;++c){
                 const auto raw=std::to_integer<unsigned>(pcm[i+2*c])|(std::to_integer<unsigned>(pcm[i+2*c+1])<<8);
                 const auto signed_value=raw>=32768?static_cast<int>(raw)-65536:static_cast<int>(raw);
-                const auto value=signed_value/32768.;
-                values[c]=value;mono+=value;square_sum_+=value*value;
-                peak_amplitude_=std::max(peak_amplitude_,std::abs(value));
-                if(std::abs(signed_value)>=32760)++clipped_;
+                values[c]=signed_value/32768.;
             }
-            channel_quality_.append(values);
-            ++input_;accum_+=mono/channels_;++accum_count_;phase_+=audio_rate;
-            if(phase_>=rate_){
-                phase_-=rate_;window_.push_back(accum_/accum_count_);accum_=0;accum_count_=0;
-                if(window_.size()==audio_window)emit();
-            }
+            append_frame(values);
+        }
+    }
+    // Interleaved normalized doubles, without a PCM16 intermediate. The
+    // constructor explicitly sets the permitted domain; no sample is saturated.
+    void append_normalized(std::span<const double> pcm,std::stop_token stop={}){
+        if(pcm.size()%channels_)throw std::invalid_argument("Misaligned normalized PCM");
+        for(std::size_t i=0;i<pcm.size();i+=channels_){
+            if((i/channels_)%1024==0&&stop.stop_requested())throw Cancelled{};
+            std::array<double,audio_channel_limit> values{};
+            std::copy_n(pcm.begin()+static_cast<std::ptrdiff_t>(i),channels_,values.begin());
+            append_frame(values);
         }
     }
     [[nodiscard]] AudioObservation finish(){
         if(!input_||frames_.empty())throw std::runtime_error("Insufficient audio samples");
         const auto total=input_*channels_;
         return {{},rate_,channels_,input_,std::move(frames_),clipped_,total,
-            std::sqrt(square_sum_/static_cast<double>(total)),peak_amplitude_,channel_quality_.finish()};
+            std::sqrt(square_sum_/static_cast<double>(total)),peak_amplitude_,channel_quality_.finish(),domain_};
     }
 };
 inline double audio_similarity(const AudioFrame& a,const AudioFrame& b){

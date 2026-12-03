@@ -1,0 +1,58 @@
+name: Extended codec qualification
+on:
+  push:
+    branches: [feature/qt-desktop, main]
+    paths:
+      - 'applications/media_workers/**'
+      - 'applications/image_workers/**'
+      - 'interfaces/image_processing/**'
+      - 'interfaces/audio_processing/**'
+      - 'interfaces/storage_engine/media_formats.hpp'
+      - 'compute/storage_engine/inventory.cpp'
+      - 'tests/image_processing/**'
+      - 'tests/audio_processing/**'
+      - 'tests/video_processing/**'
+      - 'interfaces/video_processing/**'
+      - 'CMakeLists.txt'
+      - '.github/workflows/extended-codecs.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  extended-windows:
+    runs-on: windows-2022
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Provision static codec SDK
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = $env:VCPKG_INSTALLATION_ROOT
+          if (!$root -or !(Test-Path "$root/vcpkg.exe")) { throw 'vcpkg unavailable' }
+          $revision = 'ba33ef1a2fb3c6519e819cd767bb8fd1677f1323'
+          $actual = git -C $root rev-parse HEAD
+          if ($LASTEXITCODE -ne 0) { throw 'Unable to identify vcpkg revision' }
+          if ($actual -ne $revision) {
+            git -C $root fetch --depth=1 https://github.com/microsoft/vcpkg.git $revision
+            if ($LASTEXITCODE -ne 0) { throw 'Pinned vcpkg revision unavailable' }
+            git -C $root checkout --detach $revision
+            if ($LASTEXITCODE -ne 0) { throw 'Pinned vcpkg checkout failed' }
+            & "$root/bootstrap-vcpkg.bat" -disableMetrics
+            if ($LASTEXITCODE -ne 0) { throw 'Pinned vcpkg bootstrap failed' }
+          }
+          if ((git -C $root rev-parse HEAD) -ne $revision) { throw 'vcpkg revision mismatch' }
+          & "$root/vcpkg.exe" install 'ffmpeg[core,avcodec,avformat,swscale,swresample,zlib,bzip2,lzma,openjpeg,aom,webp,opus,vorbis]:x64-windows-static' 'libraw[dng-lossy]:x64-windows-static' 'tiff[webp,zstd,libdeflate]:x64-windows-static' 'libheif[core,libde265,aom,dav1d,header-compression,iso23001-17,jpeg,openjpeg]:x64-windows-static' 'libjxl:x64-windows-static' 'openexr:x64-windows-static' --classic
+          if ($LASTEXITCODE -ne 0) { throw 'Static codec dependency provisioning failed' }
+      - name: Configure extended workers
+        shell: pwsh
+        run: |
+          cmake -S . -B build/extended-codecs -G "Visual Studio 17 2022" -A x64 "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" -DVCPKG_TARGET_TRIPLET=x64-windows-static -DMEDIA_ENABLE_EXTENDED_CODECS=ON -DBUILD_TESTING=ON
+          if ($LASTEXITCODE -ne 0) { throw 'Extended codec configuration failed' }
+      - name: Build and test authenticated worker protocols
+        shell: pwsh
+        run: |
+          cmake --build build/extended-codecs --config Release --target media_bmp_decode_tests media_audio_format_tests media_decoder_isolation_tests media_extended_video_tests --parallel 4
+          if ($LASTEXITCODE -ne 0) { throw 'Extended codec build failed' }
+          ctest --test-dir build/extended-codecs -C Release -R '^(bmp_decode|audio_format_native|decoder_isolation|extended_video_native)$' --output-on-failure --no-tests=error
+          if ($LASTEXITCODE -ne 0) { throw 'Extended codec qualification failed' }

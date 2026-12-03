@@ -32,7 +32,11 @@ def main():
     for entry in entries:
         if not entry:continue
         name=entry.decode("utf-8");path=root/name
-        if len(Path(name).parts)>3:issues.append(f"{name}: directory depth exceeds two")
+        parts=Path(name).parts
+        desktop=parts[:2]==("applications","desktop")
+        maximum_depth=3 if desktop else 2
+        if len(parts)-1>maximum_depth:
+            issues.append(f"{name}: directory depth exceeds {maximum_depth}")
         if any(han(c) for c in name):issues.append(f"{name}: nonstandard path name")
         if path.suffix.lower() in binaries:continue
         try:

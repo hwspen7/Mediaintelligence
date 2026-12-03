@@ -1,3 +1,5 @@
+#include "storage_engine/media_formats.hpp"
+#include "image_processing/image_precision.hpp"
 #include "similarity_search/duplicates.hpp"
 #include "execution_runtime/platform_resources.hpp"
 #include "execution_runtime/io_scheduler.hpp"
@@ -16,6 +18,9 @@
 #include "perceptual_quality/quality_analysis.hpp"
 #include "perceptual_quality/perceptual_reference.hpp"
 #include "system_security/path_policy.hpp"
+#include "storage_engine/file_reader.hpp"
+#include <algorithm>
+#include <iterator>
 #include <iomanip>
 #include <charconv>
 #include <iostream>
@@ -72,15 +77,29 @@ void json_string(std::string_view value){
     std::cout<<'"';
 }
 int run(const std::vector<fs::path>& args) {
+#ifdef _WIN32
+    // Explicit single-source read-only commands only. Never stage mutations,
+    // persistent scans, reference comparisons or recovery.
+    if((((args.size()==6||args.size()==7)&&(args[0]=="image-precision-appcontainer"||args[0]=="image-color-appcontainer"))||(args.size()==9&&args[0]=="video-contact-page-appcontainer")||(args.size()==6&&(args[0]=="image-preview-appcontainer"||args[0]=="video-preview-appcontainer"||
+        args[0]=="image-rgb-appcontainer"||args[0]=="image-quality-appcontainer"||
+        args[0]=="video-quality-appcontainer"||args[0]=="video-quality-dense-appcontainer"||
+        args[0]=="video-quality-with-audio-appcontainer"||args[0]=="audio-quality-appcontainer"||
+        args[0]=="video-quality-all-frames-appcontainer"||args[0]=="video-quality-all-frames-stream-appcontainer")))&&
+        media::ReadOnlyMediaSnapshot::is_exfat(args[5])){
+        media::ReadOnlyMediaSnapshot snapshot(args[5],args[1]);
+        auto staged=args;
+        staged[5]=snapshot.path();
+        return run(staged);
+    }
+#endif
     if(args.size()==2&&(args[0]=="inventory-jsonl"||args[0]=="audio-inventory-jsonl")){
         const bool audio_inventory=args[0]=="audio-inventory-jsonl";
         const auto root=fs::absolute(args[1]).lexically_normal();
         std::size_t count{};
         const auto result=media::scan_stream(root,[&](const media::MediaFile& file){
             if(audio_inventory){
-                auto ext=file.path.extension().u8string();
-                for(auto& ch:ext)if(ch>=u8'A'&&ch<=u8'Z')ch=static_cast<char8_t>(ch-u8'A'+u8'a');
-                if(ext!=u8".wav"&&ext!=u8".mp3"&&ext!=u8".m4a")return true;
+                const auto* entry=media::find_format(file.path.extension().u8string());
+                if(!entry||entry->family!=media::FormatFamily::audio)return true;
             }else if(file.kind==media::MediaKind::other)return true;
             const auto fp=media::fingerprint(file.path);
             if(fp.identity.size!=file.size)throw std::runtime_error("Discovery identity changed");
@@ -201,6 +220,36 @@ int run(const std::vector<fs::path>& args) {
         for(const auto b:rgb){const auto v=std::to_integer<unsigned>(b);std::cout<<hex[v>>4]<<hex[v&15];}
         std::cout<<"\"}\n";return 0;
     }
+    if(args.size()==9&&args[0]=="video-contact-page-appcontainer"){
+        const auto period=unsigned_value(args[6]),first=unsigned_value(args[7]),count=unsigned_value(args[8]);
+        if(period!=1000||count<1||count>12||first>65536-count)
+            throw std::invalid_argument("Invalid video contact page request");
+        const auto layout=media::open_workspace_layout(args[1]);
+        const media::ArtifactExpectation expected{unsigned_value(args[3]),args[4].string()};
+        const auto before=media::fingerprint(args[5]);
+        const auto page=media::observe_video_page(args[2],expected,layout.temporary,args[5],
+            static_cast<unsigned>(period),static_cast<unsigned>(first),static_cast<unsigned>(count),
+            {256*1024*1024,120000,media::WorkerIsolation::app_container});
+        if(page.identity!=before.identity||page.samples.empty()||page.samples.size()>count||
+            media::FileReader(args[5]).identity()!=before.identity)
+            throw std::runtime_error("Video contact page identity or coverage invalid");
+        constexpr char hex[]="0123456789abcdef";
+        std::cout<<"{\"review_only\":true,\"period_ms\":1000,\"first\":"<<first
+            <<",\"more\":"<<(page.more?"true":"false")<<",\"width\":"<<media::detail_side
+            <<",\"height\":"<<media::detail_side<<",\"source_sha256\":";
+        json_string(before.sha256);std::cout<<",\"frames\":[";
+        for(std::size_t i=0;i<page.samples.size();++i){
+            if(i)std::cout<<',';
+            std::cout<<"{\"sample\":"<<(first+i)<<",\"time_ms\":"<<page.samples[i].actual_milliseconds
+                <<",\"rgb_hex\":\"";
+            for(const auto b:page.samples[i].rgb_detail){
+                const auto value=std::to_integer<unsigned>(b);
+                std::cout<<hex[value>>4]<<hex[value&15];
+            }
+            std::cout<<"\"}";
+        }
+        std::cout<<"]}\n";return 0;
+    }
     if(args.size()==7&&args[0]=="image-reference-quality-appcontainer"){
         const auto layout=media::open_workspace_layout(args[1]);
         const media::ArtifactExpectation expected{unsigned_value(args[3]),args[4].string()};
@@ -229,6 +278,46 @@ int run(const std::vector<fs::path>& args) {
         if(q.ms_ssim)std::cout<<*q.ms_ssim;else std::cout<<"null";
         std::cout<<",\"ssim_windows\":"<<q.ssim_windows<<",\"gradient_windows\":"<<q.gradient_windows
             <<",\"identical_luma\":"<<(q.mse==0?"true":"false")<<"}\n";return 0;
+    }
+    if((args.size()==6||args.size()==7)&&(args[0]=="image-precision-appcontainer"||args[0]=="image-color-appcontainer")){
+        const auto layout=media::open_workspace_layout(args[1]);
+        const media::ArtifactExpectation expected{unsigned_value(args[3]),args[4].string()};
+        const auto index=args.size()==7?unsigned_value(args[6]):0u;
+        if(index>=1024)throw std::invalid_argument("Precision frame index exceeds budget");
+        const auto evidence=media::observe_image_precision(args[2],expected,layout.temporary,args[5],static_cast<unsigned>(index),{1024ull*1024*1024,120000,media::WorkerIsolation::app_container},{},args[0]=="image-color-appcontainer");
+        const char* domain=evidence.domain==media::PixelDomain::raw_unsigned_sensor?"raw_unsigned_sensor":
+            evidence.domain==media::PixelDomain::raw_float_sensor?"raw_float_sensor":
+            evidence.domain==media::PixelDomain::floating_code?"floating_code":
+            evidence.domain==media::PixelDomain::signed_code?"signed_code":
+            evidence.domain==media::PixelDomain::decoded_color_code?"decoded_color_code":
+            evidence.domain==media::PixelDomain::decoded_color_float?"decoded_color_float":
+            evidence.domain==media::PixelDomain::exr_float_code?"exr_float_code":
+            evidence.domain==media::PixelDomain::linear_srgb?"linear_srgb":
+            evidence.domain==media::PixelDomain::camera_linear_render?"camera_linear_render":"unsigned_code";
+        std::cout<<std::setprecision(17)<<"{\"review_only\":true,\"pixel_domain\":\""<<domain
+            <<"\",\"width\":"<<evidence.width<<",\"height\":"<<evidence.height<<",\"sample_bits\":"<<evidence.bits
+            <<",\"frame_index\":"<<evidence.frame<<",\"frame_count\":"<<evidence.frames<<",\"channel_count\":"<<evidence.channels
+            <<",\"raw_black_code\":"<<evidence.black_code<<",\"raw_white_code\":"<<evidence.white_code
+            <<",\"raw_orientation_code\":"<<(evidence.domain==media::PixelDomain::linear_srgb?0u:evidence.orientation)
+            <<",\"exif_orientation\":"<<(evidence.domain==media::PixelDomain::linear_srgb?evidence.orientation:0u)<<",\"sample_statistics\":[";
+        for(unsigned c=0;c<evidence.channels;++c){
+            if(c)std::cout<<',';
+            const auto& channel=evidence.channel[c];
+            std::cout<<"{\"channel_index\":"<<c<<",\"sample_count\":"<<channel.count
+                <<",\"minimum\":"<<channel.minimum<<",\"maximum\":"<<channel.maximum
+                <<",\"mean\":"<<channel.mean<<",\"variance\":"<<channel.variance<<'}';
+        }
+        std::cout<<"]";
+        const auto& light=evidence.light;
+        if(light.basis!=media::LightBasis::none){
+            const char* basis=light.basis==media::LightBasis::camera_linear_srgb?"camera_linear_srgb":light.basis==media::LightBasis::icc_linear_srgb?"icc_linear_srgb":light.basis==media::LightBasis::exr_y?"exr_y":
+                light.basis==media::LightBasis::exr_chromaticities?"exr_chromaticities":"exr_default_rec709";
+            std::cout<<",\"relative_luminance\":{\"basis\":\""<<basis<<"\",\"minimum\":"<<light.luminance.minimum
+                <<",\"maximum\":"<<light.luminance.maximum<<",\"mean\":"<<light.luminance.mean<<",\"variance\":"<<light.luminance.variance
+                <<",\"nonpositive_count\":"<<light.nonpositive<<",\"above_reference_white_count\":"<<light.above_one
+                <<",\"minimum_positive\":"<<light.minimum_positive<<",\"positive_range_stops\":"<<light.range_stops<<'}';
+        }
+        std::cout<<"}\n";return 0;
     }
     if(args.size()==6&&(args[0]=="image-quality-appcontainer"||args[0]=="video-quality-appcontainer"||
         args[0]=="video-quality-with-audio-appcontainer"||args[0]=="video-quality-dense-appcontainer"||
@@ -284,7 +373,7 @@ int run(const std::vector<fs::path>& args) {
                     pyramid=media::analyze_image_pyramid(image);
                     nss=media::natural_statistics(media::describe_detail(image));
                 },{},limits);
-            std::cout<<"{\"review_only\":true,\"width\":"<<w<<",\"height\":"<<h<<",\"quality\":";
+            std::cout<<"{\"review_only\":true,\"pixel_domain\":\"rendered_rgb8\",\"width\":"<<w<<",\"height\":"<<h<<",\"quality\":";
             print_quality(quality);std::cout<<",\"natural_statistics\":";print_nss(nss);
             std::cout<<",\"quality_pyramid\":";print_pyramid(pyramid,w,h,1.);std::cout<<"}\n";return 0;
         }
@@ -292,7 +381,9 @@ int run(const std::vector<fs::path>& args) {
             const auto audio=media::observe_audio(args[2],expected,layout.temporary,args[5],limits);
             std::cout<<"{\"review_only\":true,\"audio\":";print_audio(media::analyze_audio(audio));
             const auto& cq=audio.channel_quality;
-            std::cout<<",\"channel_quality\":{\"scope\":\"decoded_pcm16_diagnostics_not_subjective_mos\",\"frames\":"<<cq.frames
+            const auto audio_scope=audio.sample_domain==media::AudioSampleDomain::normalized_float64?
+                "decoded_float64_bounded_diagnostics_not_subjective_mos":"decoded_pcm16_diagnostics_not_subjective_mos";
+            std::cout<<",\"channel_quality\":{\"scope\":\""<<audio_scope<<"\",\"frames\":"<<cq.frames
                 <<",\"downmix_rms\":"<<cq.downmix_rms<<",\"cancellation_ratio\":"<<cq.cancellation_ratio<<",\"channels\":[";
             for(unsigned j=0;j<cq.channels;++j){
                 if(j)std::cout<<',';

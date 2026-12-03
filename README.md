@@ -1,5 +1,9 @@
 # MediaIntelligence
 
+Project source is licensed under the [MIT License](LICENSE). Dependencies and
+media codecs retain their own licenses; a redistributable desktop bundle must
+carry the corresponding notices and independently verified license evidence.
+
 A native Windows media management project designed around safety, accuracy, and efficiency. The intended desktop application runs locally on CPU hardware without requiring a GPU.
 
 ## Implemented foundation

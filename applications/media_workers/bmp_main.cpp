@@ -6,6 +6,7 @@
 #include "video_processing/video_intelligence.hpp"
 #else
 #include "image_decode.hpp"
+#include "../image_workers/precision_decode.hpp"
 #endif
 #include "execution_runtime/binary_protocol.hpp"
 #include <charconv>
@@ -114,7 +115,8 @@ int main(int argc,char** argv){
         #ifdef MEDIA_VIDEO_WORKER
         const auto request=media::open_frame(source,media::video_request_kind);
 #else
-        const auto request=media::open_frame(source,media::bmp_request_kind);
+        const bool precision=media::wire_read(source,4)==media::precision_request_kind;
+        const auto request=media::open_frame(source,precision?media::precision_request_kind:media::bmp_request_kind);
 #endif
         if(request.size()<=media::request_nonce_bytes)return 2;
         if(!SetEvent(reinterpret_cast<HANDLE>(number(argv[6]))))return 2;
@@ -148,11 +150,28 @@ int main(int argc,char** argv){
             return 3;
         }
 #else
-        const auto decoded=decode_image_rgb(request.subspan(media::request_nonce_bytes),
-            target.subspan(media::bmp_response_header));
-        std::copy_n(request.begin(),media::request_nonce_bytes,target.begin()+media::frame_header_bytes);
-        media::wire_write(target,32,decoded.width);media::wire_write(target,36,decoded.height);
-        media::seal_frame(target,media::rgb_frame_kind,decoded.bytes+media::request_nonce_bytes+8);
+        try{
+            if(precision){
+                const auto bytes=decode_precision_image(request.subspan(media::request_nonce_bytes),
+                    target.subspan(media::frame_header_bytes+media::request_nonce_bytes));
+                std::copy_n(request.begin(),media::request_nonce_bytes,target.begin()+media::frame_header_bytes);
+                media::seal_frame(target,media::precision_response_kind,bytes+media::request_nonce_bytes);
+                return 0;
+            }
+            const auto decoded=decode_image_rgb(request.subspan(media::request_nonce_bytes),
+                target.subspan(media::bmp_response_header));
+            std::copy_n(request.begin(),media::request_nonce_bytes,target.begin()+media::frame_header_bytes);
+            media::wire_write(target,32,decoded.width);media::wire_write(target,36,decoded.height);
+            media::seal_frame(target,media::rgb_frame_kind,decoded.bytes+media::request_nonce_bytes+8);
+        }catch(const std::exception& error){
+            const std::string_view message(error.what());
+            const auto count=std::min<std::size_t>({message.size(),256,target.size()-media::frame_header_bytes-media::request_nonce_bytes});
+            std::copy_n(request.begin(),media::request_nonce_bytes,target.begin()+media::frame_header_bytes);
+            for(std::size_t j=0;j<count;++j)target[media::frame_header_bytes+media::request_nonce_bytes+j]=
+                static_cast<std::byte>(static_cast<unsigned char>(message[j]));
+            media::seal_frame(target,media::worker_error_kind,media::request_nonce_bytes+count);
+            return 3;
+        }
 #endif
         return 0;
     }catch(const std::exception&){return 3;}

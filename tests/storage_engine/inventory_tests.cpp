@@ -1,4 +1,7 @@
 #include "storage_engine/inventory.hpp"
+#include "storage_engine/media_formats.hpp"
+#include "storage_engine/file_reader.hpp"
+#include "system_security/private_workspace.hpp"
 #include <algorithm>
 #include <chrono>
 #include <fstream>
@@ -40,6 +43,15 @@ void write(const fs::path& path, const char* content) {
 }
 int main() {
     try {
+        require(media::valid_format_registry(),"Unique format registry");
+        for(const auto& entry:media::media_formats){
+            std::u8string name=u8"fixture";
+            for(const auto c:entry.extension)name+=c>=u8'a'&&c<=u8'z'?static_cast<char8_t>(c-u8'a'+u8'A'):c;
+            require(media::find_format(fs::path(name).extension().u8string())==&entry,"Case-insensitive format lookup");
+            const auto expected=entry.family==media::FormatFamily::image?media::MediaKind::image:entry.family==media::FormatFamily::video?media::MediaKind::video:media::MediaKind::other;
+            require(media::classify(fs::path(name))==expected,"Shared inventory discovery");
+        }
+        require(!media::find_format(u8".unknown")&&!media::find_format(u8""),"Unknown format lookup");
         Sandbox sandbox;
         const auto root = sandbox.path / "library";
         fs::create_directories(root / "nested");
@@ -81,6 +93,22 @@ int main() {
         require(fs::exists(outside / "outside.jpg"), "External file was changed");
         require(media::classify("example.unknown") == media::MediaKind::other,
                 "Unknown extension must remain unclassified");
+#ifdef _WIN32
+        const auto workspace=media::create_workspace_layout(sandbox.path/"snapshot-workspace");
+        const auto original=root/"PHOTO.JPG";
+        const auto expected=media::fingerprint(original);
+        fs::path staged;
+        {
+            media::ReadOnlyMediaSnapshot snapshot(original,workspace.root);
+            staged=snapshot.path();
+            require(staged!=original&&media::fingerprint(staged).sha256==expected.sha256,"Read-only snapshot content");
+            require(media::fingerprint(original).identity==expected.identity,"Read-only snapshot source identity");
+            std::ofstream blocked(original,std::ios::binary|std::ios::app);
+            require(!blocked.is_open(),"Snapshot must hold source against writes");
+        }
+        require(!fs::exists(staged)&&!fs::exists(staged.parent_path()),"Snapshot cleanup");
+        require(media::fingerprint(original).sha256==expected.sha256,"Snapshot source preservation");
+#endif
         std::cout << "Inventory tests passed.\n";
         return 0;
     } catch (const std::exception& e) {
