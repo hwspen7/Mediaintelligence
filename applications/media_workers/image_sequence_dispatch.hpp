@@ -4,6 +4,10 @@
 #include "image_processing/webp_sequence.hpp"
 #include "image_sequence_wic.hpp"
 #include <webp/decode.h>
+#ifdef MEDIA_SEQUENCE_EXTENDED_SDK
+#include "image_sequence_jxl.hpp"
+#include "image_sequence_heif.hpp"
+#endif
 
 namespace media_worker {
 template<class Publish>
@@ -63,6 +67,28 @@ std::size_t decode_sequence_request(std::span<const std::byte> input,
             publish(write_page(page_output,i,Kind::pages,w,h,f,p,limits));
         },limits);
         summary={Kind::pages,Codec::tiff,count,0,0,Repeat::unspecified,0,0,0};
+#ifdef MEDIA_SEQUENCE_EXTENDED_SDK
+    } else if(match(0,std::string_view("\xff\x0a",2))||
+        match(0,std::string_view("\x00\x00\x00\x0cJXL \x0d\x0a\x87\x0a",12))) {
+        summary=decode_jxl_sequence(input,[&](auto i,auto w,auto h,const Frame& f,auto p){
+            publish(write_page(page_output,i,Kind::animation,w,h,f,p,limits));
+        },limits);
+    } else if(match(4,"ftyp")) {
+        const auto size=apng_detail::be(input,0);
+        if(size<16||size>input.size()||size%4)
+            throw std::runtime_error("Invalid HEIF file type box");
+        bool heif_brand=false;
+        for(std::size_t at=8;at<size;at+=4){
+            if(at==12)continue;
+            heif_brand=heif_brand||match(at,"heic")||match(at,"heix")||match(at,"hevc")||
+                match(at,"hevx")||match(at,"mif1")||match(at,"msf1")||match(at,"avif")||
+                match(at,"avis")||match(at,"miaf");
+        }
+        if(!heif_brand)throw std::runtime_error("Unsupported HEIF file brand");
+        summary=decode_heif_sequence(input,[&](auto i,auto w,auto h,const Frame& f,auto p){
+            publish(write_page(page_output,i,Kind::animation,w,h,f,p,limits));
+        },limits);
+#endif
     } else {
         throw std::runtime_error("Sequence codec not implemented");
     }
