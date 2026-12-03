@@ -13,12 +13,13 @@ struct ImageFormatEntry {
     bool native_rgb8_single_frame;
 };
 
-inline constexpr std::array<ImageFormatEntry,28> image_format_registry{{
+inline constexpr std::array<ImageFormatEntry,31> image_format_registry{{
     ImageFormatEntry{u8".jpg","JPEG",true}, {u8".jpeg","JPEG",true},
     {u8".png","PNG",true}, {u8".apng","APNG",false}, {u8".bmp","BMP",true},
     {u8".gif","GIF",true}, {u8".tif","TIFF",true}, {u8".tiff","TIFF",true},
     {u8".webp","WebP",true}, {u8".heic","HEIF",false},
-    {u8".heif","HEIF",false}, {u8".avif","AVIF",false},
+    {u8".heif","HEIF",false}, {u8".avif","AVIF",false}, {u8".heics","HEIF sequence",false},
+    {u8".heifs","HEIF sequence",false}, {u8".avifs","AVIF sequence",false},
     {u8".jxl","JPEG XL",false}, {u8".dng","DNG",false},
     {u8".cr2","Canon RAW",false}, {u8".cr3","Canon RAW",false},
     {u8".nef","Nikon RAW",false}, {u8".arw","Sony RAW",false},
