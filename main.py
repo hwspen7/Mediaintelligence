@@ -1,13 +1,13 @@
 import os.path
 import argparse
 
-from compatibility.common import constant
-from compatibility.common.constant import DetectThreshold
-from compatibility.service.image_detect import detect_image
-from compatibility.service.image_process import process_image
-from compatibility.service.operation_executor import (apply_oper_mode, execute_operations, load_operation_plan,
+from compatibility.configuration import constant
+from compatibility.configuration.constant import DetectThreshold
+from compatibility.media_services.image_detect import detect_image
+from compatibility.media_services.image_process import process_image
+from compatibility.media_services.operation_executor import (apply_oper_mode, execute_operations, load_operation_plan,
                                         write_operation_plan)
-from compatibility.service.video_detect import detect_video
+from compatibility.media_services.video_detect import detect_video
 
 
 def _print_result_summary(output_path):

@@ -1,6 +1,6 @@
-#include "index/feature_vector.hpp"
-#include "security/integrity.hpp"
-#include "runtime/task_lifecycle.hpp"
+#include "similarity_search/feature_vector.hpp"
+#include "system_security/integrity.hpp"
+#include "execution_runtime/task_lifecycle.hpp"
 #include <array>
 #include <chrono>
 #include <cmath>

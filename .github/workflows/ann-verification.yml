@@ -4,9 +4,9 @@ on:
     branches: [develop]
     paths:
       - .github/workflows/ann-verification.yml
-      - engine/index/ann_index.cpp
-      - include/index/ann_index.hpp
-      - tests/index/ann_index_tests.cpp
+      - compute/similarity_search/ann_index.cpp
+      - interfaces/similarity_search/ann_index.hpp
+      - tests/similarity_search/ann_index_tests.cpp
       - CMakeLists.txt
   workflow_dispatch:
 permissions:

@@ -1,6 +1,6 @@
-#include "index/duplicates.hpp"
-#include "runtime/parallel.hpp"
-#include "transaction/rename_plan.hpp"
+#include "similarity_search/duplicates.hpp"
+#include "execution_runtime/parallel.hpp"
+#include "file_transactions/rename_plan.hpp"
 #include <atomic>
 #include <chrono>
 #include <fstream>

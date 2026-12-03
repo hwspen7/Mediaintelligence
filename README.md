@@ -42,7 +42,7 @@ Linux single-configuration builds normally place the CLI at `build/native/media_
 
 C++ is the primary implementation language. Python supports model development and evaluation; Go is reserved for optional future network and background utilities. Qt Widgets will provide a simple Windows desktop interface. Near-duplicate recognition, general transactional file execution, filesystem notification and streaming duplicate search, video library management, and link downloading are not yet implemented.
 
-See [architecture](docs/architecture/architecture.md) and [verification](docs/qualification/testing.md) for boundaries and acceptance requirements.
+See [architecture](docs/system_architecture/architecture.md) and [verification](docs/verification/testing.md) for boundaries and acceptance requirements.
 
 ## Original project
 
@@ -50,6 +50,6 @@ The existing Python implementation and model assets remain migration references.
 
 ## Foundation acceptance
 
-See [Foundation acceptance matrix](docs/qualification/foundation-acceptance.md) for implemented mechanisms and unresolved release gates. The native benchmark creates isolated generated fixtures and reports JSON timings and exact-group correctness. The optional Clang fuzz target exercises image header parsing and feature payload validation.
+See [Foundation acceptance matrix](docs/verification/foundation-acceptance.md) for implemented mechanisms and unresolved release gates. The native benchmark creates isolated generated fixtures and reports JSON timings and exact-group correctness. The optional Clang fuzz target exercises image header parsing and feature payload validation.
 
-The default exact duplicate policy independently rehashes equal-size candidates even with a fingerprint cache. See [candidate cache trust](docs/security/cache-trust.md), [decoder boundary](docs/security/decoder-boundary.md), [metadata audit](docs/security/metadata-audit.md), [feature checkpoints](docs/architecture/feature-checkpoints.md), and [resource pressure](docs/architecture/resource-pressure.md). The dedicated million-file workflow retains a machine-readable result only if the complete group-membership oracle and verified-cache count pass. The 72-hour soak remains a separately executed acceptance gate.
+The default exact duplicate policy independently rehashes equal-size candidates even with a fingerprint cache. See [candidate cache trust](docs/security_contracts/cache-trust.md), [decoder boundary](docs/security_contracts/decoder-boundary.md), [metadata audit](docs/security_contracts/metadata-audit.md), [feature checkpoints](docs/system_architecture/feature-checkpoints.md), and [resource pressure](docs/system_architecture/resource-pressure.md). The dedicated million-file workflow retains a machine-readable result only if the complete group-membership oracle and verified-cache count pass. The 72-hour soak remains a separately executed acceptance gate.

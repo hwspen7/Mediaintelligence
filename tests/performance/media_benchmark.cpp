@@ -1,7 +1,7 @@
-#include "index/duplicates.hpp"
-#include "index/fingerprint_cache.hpp"
-#include "security/private_workspace.hpp"
-#include "runtime/platform_resources.hpp"
+#include "similarity_search/duplicates.hpp"
+#include "similarity_search/fingerprint_cache.hpp"
+#include "system_security/private_workspace.hpp"
+#include "execution_runtime/platform_resources.hpp"
 #include <charconv>
 #include <array>
 #include <chrono>

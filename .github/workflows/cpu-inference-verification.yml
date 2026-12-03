@@ -4,9 +4,9 @@ on:
     branches: [develop]
     paths:
       - .github/workflows/cpu-inference-verification.yml
-      - qualification/inference/verify_cpu_inference.py
-      - tooling/dependencies/compare_inference_evidence.py
-      - fixtures/corpora/natural-media.json
+      - validation/model_inference/verify_cpu_inference.py
+      - infrastructure/dependencies/compare_inference_evidence.py
+      - datasets/reference_corpora/natural-media.json
       - models/mobilenet/**
   workflow_dispatch:
 permissions:
@@ -29,7 +29,7 @@ jobs:
       - name: Install isolated reference CPU dependencies
         run: python -m pip install torch==2.7.1 torchvision==0.22.1 --index-url https://download.pytorch.org/whl/cpu
       - run: python -m pip install Pillow==11.2.1
-      - run: python qualification/inference/verify_cpu_inference.py . inference.json
+      - run: python validation/model_inference/verify_cpu_inference.py . inference.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: inference-${{ matrix.os }}
@@ -46,4 +46,4 @@ jobs:
         with:
           pattern: inference-*
           path: evidence
-      - run: python tooling/dependencies/compare_inference_evidence.py evidence/inference-windows-latest/inference.json evidence/inference-ubuntu-latest/inference.json
+      - run: python infrastructure/dependencies/compare_inference_evidence.py evidence/inference-windows-latest/inference.json evidence/inference-ubuntu-latest/inference.json

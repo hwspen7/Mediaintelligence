@@ -34,7 +34,7 @@ jobs:
           else
             artifact=build/native/media_cli
           fi
-          python tooling/dependencies/dependency_report.py --manifest build/native/native-dependencies.txt --artifact "$artifact" --requirements requirements.txt --commit "$GITHUB_SHA" --output build/dependency-evidence
+          python infrastructure/dependencies/dependency_report.py --manifest build/native/native-dependencies.txt --artifact "$artifact" --requirements requirements.txt --commit "$GITHUB_SHA" --output build/dependency-evidence
       - name: Retain dependency evidence
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
@@ -53,7 +53,7 @@ jobs:
         run: |
           $sdk = Join-Path $env:RUNNER_TEMP "media-onnx-sdk"
           $hnsw = Join-Path $env:RUNNER_TEMP "media-hnsw"
-          python tooling/dependencies/provision_onnx_sdk.py $sdk
+          python infrastructure/dependencies/provision_onnx_sdk.py $sdk
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           git init $hnsw
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -78,15 +78,15 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & build/ai/Release/media_p1_algorithms_tests.exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -m py_compile qualification/library/verify_library_review.py tooling/dependencies/export_extra_embedding.py qualification/video/verify_advanced_media.py qualification/release/qualify_remaining_algorithms.py analysis/library/scale_library_review.py qualification/library/verify_p0_corpus.py analysis/library/archive_review_plan.py qualification/library/verify_p0_workflows.py qualification/library/verify_p1_workflows.py tooling/system/cross_volume_archive.py analysis/audio/scale_audio_review.py analysis/quality/quality_keeper_review.py qualification/audio/verify_audio_corpus.py qualification/quality/verify_quality_corpus.py qualification/quality/verify_hdr_reference.py qualification/release/verify_release_readiness.py analysis/quality/quality_calibration.py tests/quality/test_quality_calibration.py
+          python -m py_compile validation/library_integrity/verify_library_review.py infrastructure/dependencies/export_extra_embedding.py validation/video_precision/verify_advanced_media.py validation/release_readiness/qualify_remaining_algorithms.py intelligence/library_intelligence/scale_library_review.py validation/library_integrity/verify_p0_corpus.py intelligence/library_intelligence/archive_review_plan.py validation/library_integrity/verify_p0_workflows.py validation/library_integrity/verify_p1_workflows.py infrastructure/system_services/cross_volume_archive.py intelligence/audio_intelligence/scale_audio_review.py intelligence/perceptual_quality/quality_keeper_review.py validation/audio_precision/verify_audio_corpus.py validation/quality_calibration/verify_quality_corpus.py validation/quality_calibration/verify_hdr_reference.py validation/release_readiness/verify_release_readiness.py intelligence/perceptual_quality/quality_calibration.py tests/perceptual_quality/test_quality_calibration.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python tests/integration/test_p0_logic.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -m py_compile qualification/video/verify_edit_corpus.py tests/index/test_edit_corpus.py analysis/library/edit_library_index.py tests/index/test_edit_library_index.py qualification/video/verify_complex_video_gaps.py
+          python -m py_compile validation/video_precision/verify_edit_corpus.py tests/similarity_search/test_edit_corpus.py intelligence/library_intelligence/edit_library_index.py tests/similarity_search/test_edit_library_index.py validation/video_precision/verify_complex_video_gaps.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python tests/index/test_edit_corpus.py
+          python tests/similarity_search/test_edit_corpus.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python tests/index/test_edit_library_index.py
+          python tests/similarity_search/test_edit_library_index.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
   system-boundaries:
     runs-on: windows-latest
@@ -97,13 +97,13 @@ jobs:
           persist-credentials: false
       - name: Native process tree and package publication contracts
         run: |
-          python tests/tooling/test_qualification_dependencies.py
+          python tests/infrastructure/test_qualification_dependencies.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python tests/tooling/test_system_job.py
+          python tests/infrastructure/test_system_job.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python tests/tooling/test_release_package.py
+          python tests/infrastructure/test_release_package.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python tests/tooling/test_qualification_cleanup.py
+          python tests/infrastructure/test_qualification_cleanup.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
   quality-math:
     runs-on: ubuntu-latest
@@ -116,7 +116,7 @@ jobs:
         with:
           python-version: '3.12'
       - name: Verify repository conventions
-        run: python qualification/system/verify_repository_conventions.py
+        run: python validation/system_reliability/verify_repository_conventions.py
       - name: Independent perceptual math and encoded reference fixtures
         env:
           MEDIA_QUALITY_REQUIRE_FFMPEG: "1"
@@ -127,40 +127,40 @@ jobs:
           build/quality-env/bin/python -m pip install --only-binary=:all: numpy==2.3.5 scipy==1.15.3 onnx==1.18.0 onnxruntime==1.22.1 opencv-python-headless==4.11.0.86 Pillow==11.2.1
           ffmpeg -version
           ffprobe -version
-          build/quality-env/bin/python -m py_compile analysis/quality/quality_reference_review.py analysis/quality/quality_mos_calibration.py analysis/quality/quality_joint_recommendation.py analysis/quality/quality_keeper_review.py analysis/quality/quality_playback_trace.py qualification/quality/verify_perceptual_quality_gaps.py
-          build/quality-env/bin/python tests/quality/test_quality_reference.py
-          build/quality-env/bin/python tests/quality/test_quality_perception.py
-          build/quality-env/bin/python -m py_compile analysis/audio/audio_edit_review.py analysis/audio/audio_edit_index.py analysis/audio/audio_reference_quality.py analysis/audio/audio_visual_fusion.py qualification/audio/verify_audio_intelligence_gaps.py qualification/audio/verify_audio_edit_corpus.py analysis/quality/hdr_display_color.py qualification/quality/verify_production_quality.py
-          build/quality-env/bin/python tests/audio/test_audio_intelligence.py
-          build/quality-env/bin/python tests/audio/test_audio_enhancement.py
-          build/quality-env/bin/python tests/audio/test_audio_stream_restore.py
-          build/quality-env/bin/python tests/audio/test_audio_neural_processing.py
-          build/quality-env/bin/python tests/audio/test_audio_quality_recovery.py
-          build/quality-env/bin/python tests/audio/test_audio_production.py
-          build/quality-env/bin/python tests/audio/test_audio_preview.py
-          build/quality-env/bin/python tests/image/test_image_precision_review.py
-          build/quality-env/bin/python tests/image/test_image_restoration.py
-          build/quality-env/bin/python tests/image/test_image_quality_precision.py
-          build/quality-env/bin/python tests/image/test_image_model_precision.py
-          build/quality-env/bin/python tests/forensics/test_image_forensics.py
-          build/quality-env/bin/python tests/image/test_image_version_review.py
-          build/quality-env/bin/python tests/forensics/test_image_forensic_calibration.py
-          build/quality-env/bin/python tests/image/test_image_color_precision.py
-          build/quality-env/bin/python tests/image/test_image_learned_matching.py
-          build/quality-env/bin/python tests/image/test_image_evidence_maps.py
-          build/quality-env/bin/python tests/forensics/test_image_provenance.py
-          build/quality-env/bin/python tests/forensics/test_image_binary_forensics.py
-          build/quality-env/bin/python tests/forensics/test_image_compression_forensics.py
-          build/quality-env/bin/python tests/image/test_image_localization.py
-          build/quality-env/bin/python tests/image/test_image_production.py
-          build/quality-env/bin/python tests/forensics/test_image_upscale_forensics.py
-          build/quality-env/bin/python tests/image/test_image_pretrained_models.py
-          build/quality-env/bin/python tests/image/test_image_native_pixels.py
-          build/quality-env/bin/python tests/audio/test_audio_polyphonic_review.py
-          build/quality-env/bin/python tests/audio/test_audio_semantics.py
-          build/quality-env/bin/python tests/audio/test_audio_separation.py
-          build/quality-env/bin/python -m py_compile analysis/audio/audio_channel_review.py analysis/audio/audio_mos_calibration.py analysis/audio/audio_source_separation.py tooling/system/system_job.py qualification/system/verify_system_safety.py tooling/system/release_package.py
-          build/quality-env/bin/python tests/tooling/test_release_package.py
+          build/quality-env/bin/python -m py_compile intelligence/perceptual_quality/quality_reference_review.py intelligence/perceptual_quality/quality_mos_calibration.py intelligence/perceptual_quality/quality_joint_recommendation.py intelligence/perceptual_quality/quality_keeper_review.py intelligence/perceptual_quality/quality_playback_trace.py validation/quality_calibration/verify_perceptual_quality_gaps.py
+          build/quality-env/bin/python tests/perceptual_quality/test_quality_reference.py
+          build/quality-env/bin/python tests/perceptual_quality/test_quality_perception.py
+          build/quality-env/bin/python -m py_compile intelligence/audio_intelligence/audio_edit_review.py intelligence/audio_intelligence/audio_edit_index.py intelligence/audio_intelligence/audio_reference_quality.py intelligence/audio_intelligence/audio_visual_fusion.py validation/audio_precision/verify_audio_intelligence_gaps.py validation/audio_precision/verify_audio_edit_corpus.py intelligence/perceptual_quality/hdr_display_color.py validation/quality_calibration/verify_production_quality.py
+          build/quality-env/bin/python tests/audio_processing/test_audio_intelligence.py
+          build/quality-env/bin/python tests/audio_processing/test_audio_enhancement.py
+          build/quality-env/bin/python tests/audio_processing/test_audio_stream_restore.py
+          build/quality-env/bin/python tests/audio_processing/test_audio_neural_processing.py
+          build/quality-env/bin/python tests/audio_processing/test_audio_quality_recovery.py
+          build/quality-env/bin/python tests/audio_processing/test_audio_production.py
+          build/quality-env/bin/python tests/audio_processing/test_audio_preview.py
+          build/quality-env/bin/python tests/image_processing/test_image_precision_review.py
+          build/quality-env/bin/python tests/image_processing/test_image_restoration.py
+          build/quality-env/bin/python tests/image_processing/test_image_quality_precision.py
+          build/quality-env/bin/python tests/image_processing/test_image_model_precision.py
+          build/quality-env/bin/python tests/image_forensics/test_image_forensics.py
+          build/quality-env/bin/python tests/image_processing/test_image_version_review.py
+          build/quality-env/bin/python tests/image_forensics/test_image_forensic_calibration.py
+          build/quality-env/bin/python tests/image_processing/test_image_color_precision.py
+          build/quality-env/bin/python tests/image_processing/test_image_learned_matching.py
+          build/quality-env/bin/python tests/image_processing/test_image_evidence_maps.py
+          build/quality-env/bin/python tests/image_forensics/test_image_provenance.py
+          build/quality-env/bin/python tests/image_forensics/test_image_binary_forensics.py
+          build/quality-env/bin/python tests/image_forensics/test_image_compression_forensics.py
+          build/quality-env/bin/python tests/image_processing/test_image_localization.py
+          build/quality-env/bin/python tests/image_processing/test_image_production.py
+          build/quality-env/bin/python tests/image_forensics/test_image_upscale_forensics.py
+          build/quality-env/bin/python tests/image_processing/test_image_pretrained_models.py
+          build/quality-env/bin/python tests/image_processing/test_image_native_pixels.py
+          build/quality-env/bin/python tests/audio_processing/test_audio_polyphonic_review.py
+          build/quality-env/bin/python tests/audio_processing/test_audio_semantics.py
+          build/quality-env/bin/python tests/audio_processing/test_audio_separation.py
+          build/quality-env/bin/python -m py_compile intelligence/audio_intelligence/audio_channel_review.py intelligence/audio_intelligence/audio_mos_calibration.py intelligence/audio_intelligence/audio_source_separation.py infrastructure/system_services/system_job.py validation/system_reliability/verify_system_safety.py infrastructure/system_services/release_package.py
+          build/quality-env/bin/python tests/infrastructure/test_release_package.py
   sanitizers:
     runs-on: ubuntu-latest
     steps:

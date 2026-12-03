@@ -3,10 +3,10 @@ on:
   push:
     branches: [develop]
     paths:
-      - engine/index/fingerprint_cache.cpp
-      - include/runtime/bounded_queue.hpp
+      - compute/similarity_search/fingerprint_cache.cpp
+      - interfaces/execution_runtime/bounded_queue.hpp
       - tests/performance/media_benchmark.cpp
-      - qualification/performance/check_performance.py
+      - validation/performance/check_performance.py
       - .github/workflows/external-memory-verification.yml
   workflow_dispatch:
 permissions:
@@ -27,7 +27,7 @@ jobs:
           set -o pipefail
           mkdir -p build/external-evidence
           build/native/media_benchmark --external 100000 | tee build/external-evidence/result.json
-          python3 qualification/performance/check_performance.py build/external-evidence/result.json --files 100000 --max-seconds 300 --max-rss-mib 256
+          python3 validation/performance/check_performance.py build/external-evidence/result.json --files 100000 --max-seconds 300 --max-rss-mib 256
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: external-memory-evidence

@@ -14,7 +14,7 @@ jobs:
       - run: cmake --preset native
       - run: cmake --build --preset native --target media_cli --parallel
       - name: Query public OSV advisories for pinned legacy dependencies
-        run: python3 tooling/dependencies/dependency_report.py --manifest build/native/native-dependencies.txt --artifact build/native/media_cli --requirements requirements.txt --commit "$GITHUB_SHA" --output build/dependency-review --audit-legacy
+        run: python3 infrastructure/dependencies/dependency_report.py --manifest build/native/native-dependencies.txt --artifact build/native/media_cli --requirements requirements.txt --commit "$GITHUB_SHA" --output build/dependency-review --audit-legacy
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: dependency-review

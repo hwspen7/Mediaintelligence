@@ -3,10 +3,10 @@ on:
   push:
     branches: [develop]
     paths:
-      - .github/workflows/archive-qualification.yml
-      - qualification/library/verify_archived_database.py
-      - applications/cli/main.cpp
-      - fixtures/schema/**
+      - .github/workflows/archive-validation.yml
+      - validation/library_integrity/verify_archived_database.py
+      - applications/command_line/main.cpp
+      - datasets/database_schemas/**
   workflow_dispatch:
 permissions:
   contents: read
@@ -36,7 +36,7 @@ jobs:
           import sqlite3
           from pathlib import Path
           db = sqlite3.connect("build/historical.sqlite")
-          db.executescript(Path("fixtures/schema/features.sql").read_text())
+          db.executescript(Path("datasets/database_schemas/features.sql").read_text())
           db.execute("INSERT INTO fingerprints VALUES(?,?,?)",("historical-path","identity","a"*64))
           db.execute("INSERT INTO media_features VALUES(?,?,?,?,?)",("a"*64,"b"*64,"rgb",2,bytes.fromhex("0000803f00000040")))
           db.commit()
@@ -54,7 +54,7 @@ jobs:
           import tempfile
           from pathlib import Path
           with tempfile.TemporaryDirectory(prefix="media-archive-ci-") as scratch:
-              subprocess.run([sys.executable, "qualification/library/verify_archived_database.py",
+              subprocess.run([sys.executable, "validation/library_integrity/verify_archived_database.py",
                               sys.argv[1], "build/historical.sqlite", scratch], check=True)
               reports = list(Path(scratch).glob("media-archive-check-*/report.json"))
               if len(reports) != 1:

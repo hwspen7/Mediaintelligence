@@ -4,8 +4,8 @@ on:
     branches: [develop]
     paths:
       - .github/workflows/natural-video-verification.yml
-      - qualification/video/verify_video_media.py
-      - fixtures/corpora/natural-video.json
+      - validation/video_precision/verify_video_media.py
+      - datasets/reference_corpora/natural-video.json
   workflow_dispatch:
 permissions:
   contents: read
@@ -32,7 +32,7 @@ jobs:
           else
             cli=build/native/media_cli
           fi
-          python qualification/video/verify_video_media.py "$cli" fixtures/corpora/natural-video.json build/natural-video.json
+          python validation/video_precision/verify_video_media.py "$cli" datasets/reference_corpora/natural-video.json build/natural-video.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: natural-video-${{ matrix.os }}

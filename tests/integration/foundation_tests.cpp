@@ -1,7 +1,7 @@
-#include "index/duplicates.hpp"
-#include "security/io_faults.hpp"
-#include "runtime/resource_budget.hpp"
-#include "transaction/rename_plan.hpp"
+#include "similarity_search/duplicates.hpp"
+#include "system_security/io_faults.hpp"
+#include "execution_runtime/resource_budget.hpp"
+#include "file_transactions/rename_plan.hpp"
 #include <chrono>
 #include <fstream>
 #include <iostream>

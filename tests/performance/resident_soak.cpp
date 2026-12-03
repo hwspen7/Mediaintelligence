@@ -1,8 +1,8 @@
 // Repeated external scans in ONE process and ONE database connection.
 // This complements the existing independent-process soak harness.
-#include "index/fingerprint_cache.hpp"
-#include "security/private_workspace.hpp"
-#include "runtime/resource_budget.hpp"
+#include "similarity_search/fingerprint_cache.hpp"
+#include "system_security/private_workspace.hpp"
+#include "execution_runtime/resource_budget.hpp"
 #include <algorithm>
 #include <charconv>
 #include <chrono>

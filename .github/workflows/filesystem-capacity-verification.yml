@@ -4,7 +4,7 @@ on:
     branches: [develop]
     paths:
       - .github/workflows/filesystem-capacity-verification.yml
-      - tests/storage/filesystem_capacity_tests.cpp
+      - tests/storage_engine/filesystem_capacity_tests.cpp
   workflow_dispatch:
 permissions:
   contents: read

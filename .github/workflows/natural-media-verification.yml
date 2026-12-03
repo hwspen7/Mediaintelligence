@@ -4,10 +4,10 @@ on:
     branches: [develop]
     paths:
       - .github/workflows/natural-media-verification.yml
-      - qualification/image/verify_natural_media.py
-      - fixtures/corpora/natural-media.json
-      - engine/index/workspace_index.cpp
-      - applications/cli/main.cpp
+      - validation/image_precision/verify_natural_media.py
+      - datasets/reference_corpora/natural-media.json
+      - compute/similarity_search/workspace_index.cpp
+      - applications/command_line/main.cpp
   workflow_dispatch:
 permissions:
   contents: read
@@ -34,7 +34,7 @@ jobs:
           else
             cli=build/native/media_cli
           fi
-          python qualification/image/verify_natural_media.py "$cli" fixtures/corpora/natural-media.json build/natural-media.json
+          python validation/image_precision/verify_natural_media.py "$cli" datasets/reference_corpora/natural-media.json build/natural-media.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: natural-media-${{ matrix.os }}

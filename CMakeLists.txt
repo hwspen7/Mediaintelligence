@@ -8,39 +8,39 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 find_package(Threads REQUIRED)
 
 add_library(media_core STATIC
-  engine/storage/inventory.cpp
-  engine/storage/file_reader.cpp
-  engine/index/duplicates.cpp
-  engine/transaction/rename_plan.cpp
-  engine/runtime/parallel.cpp
-  engine/transaction/transaction.cpp
-  engine/security/path_policy.cpp
-  engine/index/fingerprint_cache.cpp
-  engine/runtime/resource_budget.cpp
-  engine/transaction/recovery_catalog.cpp
-  engine/runtime/io_scheduler.cpp
-  engine/security/mutation_gate.cpp
-  engine/storage/directory_watcher.cpp
-  engine/security/journal_protection.cpp
-  engine/storage/media_probe.cpp
-  engine/index/feature_vector.cpp
-  engine/security/integrity.cpp
-  engine/runtime/task_lifecycle.cpp
-  engine/runtime/platform_resources.cpp
-  engine/storage/linux_storage.cpp
-  engine/security/private_workspace.cpp
-  engine/security/worker_containment.cpp
-  engine/runtime/worker_budget.cpp
-  engine/inference/model_manifest.cpp
-  engine/index/workspace_index.cpp
-  engine/image/bmp_decode.cpp
-  engine/image/bmp_worker_ipc.cpp
-  engine/image/visual_features.cpp
-  engine/image/image_preprocess.cpp
-  engine/video/video_intelligence.cpp
-  engine/image/image_intelligence.cpp
+  compute/storage_engine/inventory.cpp
+  compute/storage_engine/file_reader.cpp
+  compute/similarity_search/duplicates.cpp
+  compute/file_transactions/rename_plan.cpp
+  compute/execution_runtime/parallel.cpp
+  compute/file_transactions/transaction.cpp
+  compute/system_security/path_policy.cpp
+  compute/similarity_search/fingerprint_cache.cpp
+  compute/execution_runtime/resource_budget.cpp
+  compute/file_transactions/recovery_catalog.cpp
+  compute/execution_runtime/io_scheduler.cpp
+  compute/system_security/mutation_gate.cpp
+  compute/storage_engine/directory_watcher.cpp
+  compute/system_security/journal_protection.cpp
+  compute/storage_engine/media_probe.cpp
+  compute/similarity_search/feature_vector.cpp
+  compute/system_security/integrity.cpp
+  compute/execution_runtime/task_lifecycle.cpp
+  compute/execution_runtime/platform_resources.cpp
+  compute/storage_engine/linux_storage.cpp
+  compute/system_security/private_workspace.cpp
+  compute/system_security/worker_containment.cpp
+  compute/execution_runtime/worker_budget.cpp
+  compute/model_inference/model_manifest.cpp
+  compute/similarity_search/workspace_index.cpp
+  compute/image_processing/bmp_decode.cpp
+  compute/image_processing/bmp_worker_ipc.cpp
+  compute/image_processing/visual_features.cpp
+  compute/image_processing/image_preprocess.cpp
+  compute/video_processing/video_intelligence.cpp
+  compute/image_processing/image_intelligence.cpp
 )
-target_include_directories(media_core PUBLIC include)
+target_include_directories(media_core PUBLIC interfaces)
 target_link_libraries(media_core PRIVATE Threads::Threads)
 if(WIN32)
   target_compile_definitions(media_core PRIVATE _WIN32_WINNT=0x0A00 WINVER=0x0A00)
@@ -64,23 +64,23 @@ function(media_warnings target)
 endfunction()
 media_warnings(media_core)
 
-add_executable(media_cli applications/cli/main.cpp)
+add_executable(media_cli applications/command_line/main.cpp)
 target_link_libraries(media_cli PRIVATE media_core)
 media_warnings(media_cli)
 if(NOT BUILD_TESTING)
-  add_executable(media_release_boundary tests/security/release_boundary.cpp)
+  add_executable(media_release_boundary tests/system_security/release_boundary.cpp)
   target_link_libraries(media_release_boundary PRIVATE media_core)
   media_warnings(media_release_boundary)
 endif()
 
 if(WIN32)
   # Explicit, separate trusted-user mutation surface. media_cli remains read-only.
-  add_executable(media_archive_review applications/cli/archive_review.cpp)
+  add_executable(media_archive_review applications/command_line/archive_review.cpp)
   target_link_libraries(media_archive_review PRIVATE media_core)
   media_warnings(media_archive_review)
-  add_executable(media_bmp_worker applications/worker/bmp_main.cpp applications/worker/image_decode.cpp engine/image/bmp_decode.cpp)
+  add_executable(media_bmp_worker applications/media_workers/bmp_main.cpp applications/media_workers/image_decode.cpp compute/image_processing/bmp_decode.cpp)
   target_compile_definitions(media_bmp_worker PRIVATE _WIN32_WINNT=0x0A00 WINVER=0x0A00)
-  target_include_directories(media_bmp_worker PRIVATE include)
+  target_include_directories(media_bmp_worker PRIVATE interfaces)
   target_link_libraries(media_bmp_worker PRIVATE advapi32 ole32 windowscodecs)
   if(MSVC)
     set_property(TARGET media_bmp_worker PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
@@ -88,9 +88,9 @@ if(WIN32)
     target_link_options(media_bmp_worker PRIVATE /SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup)
   endif()
   media_warnings(media_bmp_worker)
-  add_executable(media_video_worker applications/worker/bmp_main.cpp applications/worker/video_decode.cpp applications/worker/audio_decode.cpp)
+  add_executable(media_video_worker applications/media_workers/bmp_main.cpp applications/media_workers/video_decode.cpp applications/media_workers/audio_decode.cpp)
   target_compile_definitions(media_video_worker PRIVATE MEDIA_VIDEO_WORKER _WIN32_WINNT=0x0A00 WINVER=0x0A00)
-  target_include_directories(media_video_worker PRIVATE include)
+  target_include_directories(media_video_worker PRIVATE interfaces)
   target_link_libraries(media_video_worker PRIVATE advapi32 ole32 mfplat mfreadwrite mfuuid)
   if(MSVC)
     set_property(TARGET media_video_worker PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
@@ -100,12 +100,12 @@ if(WIN32)
 endif()
 if(BUILD_TESTING)
   target_compile_definitions(media_core PRIVATE MEDIA_ENABLE_FAULT_FIXTURES MEDIA_ENABLE_INTERNAL_MUTATION)
-  add_executable(media_bmp_decode_tests tests/image/bmp_decode_tests.cpp)
+  add_executable(media_bmp_decode_tests tests/image_processing/bmp_decode_tests.cpp)
   target_link_libraries(media_bmp_decode_tests PRIVATE media_core)
   media_warnings(media_bmp_decode_tests)
   if(WIN32)
-    add_executable(media_abnormal_bmp_worker tests/image/abnormal_bmp_worker.cpp)
-    target_include_directories(media_abnormal_bmp_worker PRIVATE include)
+    add_executable(media_abnormal_bmp_worker tests/image_processing/abnormal_bmp_worker.cpp)
+    target_include_directories(media_abnormal_bmp_worker PRIVATE interfaces)
     target_link_libraries(media_abnormal_bmp_worker PRIVATE ws2_32)
     if(MSVC)
       set_property(TARGET media_abnormal_bmp_worker PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
@@ -113,13 +113,13 @@ if(BUILD_TESTING)
     endif()
     media_warnings(media_abnormal_bmp_worker)
     add_dependencies(media_bmp_decode_tests media_bmp_worker media_abnormal_bmp_worker)
-    add_executable(media_decoder_isolation_tests tests/security/decoder_isolation_tests.cpp)
+    add_executable(media_decoder_isolation_tests tests/system_security/decoder_isolation_tests.cpp)
     target_link_libraries(media_decoder_isolation_tests PRIVATE media_core ws2_32)
     media_warnings(media_decoder_isolation_tests)
     add_dependencies(media_decoder_isolation_tests media_bmp_worker media_abnormal_bmp_worker)
     add_test(NAME decoder_isolation COMMAND media_decoder_isolation_tests $<TARGET_FILE:media_bmp_worker> $<TARGET_FILE:media_abnormal_bmp_worker>)
     set_tests_properties(decoder_isolation PROPERTIES TIMEOUT 300 RUN_SERIAL TRUE)
-    add_executable(media_video_runtime_tests tests/video/video_runtime_tests.cpp)
+    add_executable(media_video_runtime_tests tests/video_processing/video_runtime_tests.cpp)
     target_link_libraries(media_video_runtime_tests PRIVATE media_core)
     media_warnings(media_video_runtime_tests)
     add_dependencies(media_video_runtime_tests media_video_worker)
@@ -129,71 +129,71 @@ if(BUILD_TESTING)
   endif()
   set_tests_properties(bmp_decode PROPERTIES TIMEOUT 90)
   if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    add_executable(media_sqlite_allocation_tests tests/storage/sqlite_allocation_tests.cpp)
+    add_executable(media_sqlite_allocation_tests tests/storage_engine/sqlite_allocation_tests.cpp)
     target_link_libraries(media_sqlite_allocation_tests PRIVATE media_core)
     media_warnings(media_sqlite_allocation_tests)
     add_test(NAME sqlite_allocation COMMAND media_sqlite_allocation_tests)
     set_tests_properties(sqlite_allocation PROPERTIES TIMEOUT 180)
-    add_executable(media_filesystem_capacity_tests tests/storage/filesystem_capacity_tests.cpp)
+    add_executable(media_filesystem_capacity_tests tests/storage_engine/filesystem_capacity_tests.cpp)
     target_link_libraries(media_filesystem_capacity_tests PRIVATE media_core)
     media_warnings(media_filesystem_capacity_tests)
   endif()
   if(WIN32)
-    add_executable(media_windows_capacity_tests tests/storage/windows_capacity_tests.cpp)
+    add_executable(media_windows_capacity_tests tests/storage_engine/windows_capacity_tests.cpp)
     target_link_libraries(media_windows_capacity_tests PRIVATE media_core)
     media_warnings(media_windows_capacity_tests)
   endif()
-  add_executable(media_schema_history_tests tests/storage/schema_history_tests.cpp)
+  add_executable(media_schema_history_tests tests/storage_engine/schema_history_tests.cpp)
   target_link_libraries(media_schema_history_tests PRIVATE media_core)
   media_warnings(media_schema_history_tests)
-  add_test(NAME schema_history COMMAND media_schema_history_tests "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/schema")
+  add_test(NAME schema_history COMMAND media_schema_history_tests "${CMAKE_CURRENT_SOURCE_DIR}/datasets/database_schemas")
   set_tests_properties(schema_history PROPERTIES TIMEOUT 90)
-  set(media_test_source_allocation_fault tests/security/allocation_fault_tests.cpp)
-  set(media_test_source_ann_index tests/index/ann_index_tests.cpp)
-  set(media_test_source_batch tests/transaction/batch_tests.cpp)
-  set(media_test_source_bmp_decode tests/image/bmp_decode_tests.cpp)
-  set(media_test_source_budget tests/runtime/budget_tests.cpp)
-  set(media_test_source_cache tests/index/cache_tests.cpp)
-  set(media_test_source_containment tests/security/containment_tests.cpp)
-  set(media_test_source_controlled_runtime tests/runtime/controlled_runtime_tests.cpp)
-  set(media_test_source_database_concurrency tests/storage/database_concurrency_tests.cpp)
-  set(media_test_source_database_crash tests/storage/database_crash_tests.cpp)
-  set(media_test_source_decoder_isolation tests/security/decoder_isolation_tests.cpp)
-  set(media_test_source_external_duplicates tests/index/external_duplicates_tests.cpp)
-  set(media_test_source_feature_job tests/index/feature_job_tests.cpp)
-  set(media_test_source_feature_search tests/index/feature_search_tests.cpp)
-  set(media_test_source_filesystem_capacity tests/storage/filesystem_capacity_tests.cpp)
+  set(media_test_source_allocation_fault tests/system_security/allocation_fault_tests.cpp)
+  set(media_test_source_ann_index tests/similarity_search/ann_index_tests.cpp)
+  set(media_test_source_batch tests/file_transactions/batch_tests.cpp)
+  set(media_test_source_bmp_decode tests/image_processing/bmp_decode_tests.cpp)
+  set(media_test_source_budget tests/execution_runtime/budget_tests.cpp)
+  set(media_test_source_cache tests/similarity_search/cache_tests.cpp)
+  set(media_test_source_containment tests/system_security/containment_tests.cpp)
+  set(media_test_source_controlled_runtime tests/execution_runtime/controlled_runtime_tests.cpp)
+  set(media_test_source_database_concurrency tests/storage_engine/database_concurrency_tests.cpp)
+  set(media_test_source_database_crash tests/storage_engine/database_crash_tests.cpp)
+  set(media_test_source_decoder_isolation tests/system_security/decoder_isolation_tests.cpp)
+  set(media_test_source_external_duplicates tests/similarity_search/external_duplicates_tests.cpp)
+  set(media_test_source_feature_job tests/similarity_search/feature_job_tests.cpp)
+  set(media_test_source_feature_search tests/similarity_search/feature_search_tests.cpp)
+  set(media_test_source_filesystem_capacity tests/storage_engine/filesystem_capacity_tests.cpp)
   set(media_test_source_foundation tests/integration/foundation_tests.cpp)
-  set(media_test_source_image_preprocess tests/image/image_preprocess_tests.cpp)
-  set(media_test_source_index tests/index/index_tests.cpp)
+  set(media_test_source_image_preprocess tests/image_processing/image_preprocess_tests.cpp)
+  set(media_test_source_index tests/similarity_search/index_tests.cpp)
   set(media_test_source_intelligence_foundation tests/integration/intelligence_foundation_tests.cpp)
-  set(media_test_source_inventory tests/storage/inventory_tests.cpp)
-  set(media_test_source_journal_protection tests/security/journal_protection_tests.cpp)
-  set(media_test_source_linux_storage tests/storage/linux_storage_tests.cpp)
+  set(media_test_source_inventory tests/storage_engine/inventory_tests.cpp)
+  set(media_test_source_journal_protection tests/system_security/journal_protection_tests.cpp)
+  set(media_test_source_linux_storage tests/storage_engine/linux_storage_tests.cpp)
   set(media_test_source_media_probe tests/integration/media_probe_tests.cpp)
-  set(media_test_source_metadata_audit tests/security/metadata_audit_tests.cpp)
-  set(media_test_source_model_manifest tests/inference/model_manifest_tests.cpp)
+  set(media_test_source_metadata_audit tests/system_security/metadata_audit_tests.cpp)
+  set(media_test_source_model_manifest tests/model_inference/model_manifest_tests.cpp)
   set(media_test_source_p1_algorithms tests/integration/p1_algorithms_tests.cpp)
-  set(media_test_source_persistent_ann tests/index/persistent_ann_tests.cpp)
-  set(media_test_source_physical_scheduler tests/runtime/physical_scheduler_tests.cpp)
-  set(media_test_source_pipeline_protocol tests/runtime/pipeline_protocol_tests.cpp)
-  set(media_test_source_platform_resources tests/runtime/platform_resources_tests.cpp)
-  set(media_test_source_process_gate tests/security/process_gate_tests.cpp)
-  set(media_test_source_recovery_catalog tests/transaction/recovery_catalog_tests.cpp)
-  set(media_test_source_review_grouping tests/index/review_grouping_tests.cpp)
-  set(media_test_source_scheduler tests/runtime/scheduler_tests.cpp)
-  set(media_test_source_schema_history tests/storage/schema_history_tests.cpp)
-  set(media_test_source_sqlite_allocation tests/storage/sqlite_allocation_tests.cpp)
-  set(media_test_source_stream tests/runtime/stream_tests.cpp)
+  set(media_test_source_persistent_ann tests/similarity_search/persistent_ann_tests.cpp)
+  set(media_test_source_physical_scheduler tests/execution_runtime/physical_scheduler_tests.cpp)
+  set(media_test_source_pipeline_protocol tests/execution_runtime/pipeline_protocol_tests.cpp)
+  set(media_test_source_platform_resources tests/execution_runtime/platform_resources_tests.cpp)
+  set(media_test_source_process_gate tests/system_security/process_gate_tests.cpp)
+  set(media_test_source_recovery_catalog tests/file_transactions/recovery_catalog_tests.cpp)
+  set(media_test_source_review_grouping tests/similarity_search/review_grouping_tests.cpp)
+  set(media_test_source_scheduler tests/execution_runtime/scheduler_tests.cpp)
+  set(media_test_source_schema_history tests/storage_engine/schema_history_tests.cpp)
+  set(media_test_source_sqlite_allocation tests/storage_engine/sqlite_allocation_tests.cpp)
+  set(media_test_source_stream tests/execution_runtime/stream_tests.cpp)
   set(media_test_source_stress tests/performance/stress_tests.cpp)
-  set(media_test_source_transaction tests/transaction/transaction_tests.cpp)
-  set(media_test_source_transfer tests/transaction/transfer_tests.cpp)
-  set(media_test_source_video_intelligence tests/video/video_intelligence_tests.cpp)
-  set(media_test_source_video_runtime tests/video/video_runtime_tests.cpp)
-  set(media_test_source_visual_features tests/image/visual_features_tests.cpp)
-  set(media_test_source_watcher tests/storage/watcher_tests.cpp)
-  set(media_test_source_windows_capacity tests/storage/windows_capacity_tests.cpp)
-  set(media_test_source_workspace_index tests/index/workspace_index_tests.cpp)
+  set(media_test_source_transaction tests/file_transactions/transaction_tests.cpp)
+  set(media_test_source_transfer tests/file_transactions/transfer_tests.cpp)
+  set(media_test_source_video_intelligence tests/video_processing/video_intelligence_tests.cpp)
+  set(media_test_source_video_runtime tests/video_processing/video_runtime_tests.cpp)
+  set(media_test_source_visual_features tests/image_processing/visual_features_tests.cpp)
+  set(media_test_source_watcher tests/storage_engine/watcher_tests.cpp)
+  set(media_test_source_windows_capacity tests/storage_engine/windows_capacity_tests.cpp)
+  set(media_test_source_workspace_index tests/similarity_search/workspace_index_tests.cpp)
   foreach(test IN ITEMS inventory foundation stress transaction cache batch budget transfer index stream recovery_catalog scheduler process_gate watcher database_crash journal_protection media_probe intelligence_foundation platform_resources containment feature_search controlled_runtime model_manifest workspace_index metadata_audit feature_job external_duplicates pipeline_protocol physical_scheduler database_concurrency allocation_fault linux_storage visual_features image_preprocess video_intelligence review_grouping persistent_ann p1_algorithms)
     add_executable(media_${test}_tests ${media_test_source_${test}})
     target_link_libraries(media_${test}_tests PRIVATE media_core)
@@ -246,12 +246,12 @@ set(MEDIA_ONNX_ROOT "" CACHE PATH "Trusted ONNX Runtime CPU SDK root")
 if(MEDIA_ONNX_ROOT)
   find_path(MEDIA_ONNX_INCLUDE onnxruntime_cxx_api.h PATHS "${MEDIA_ONNX_ROOT}/include" NO_DEFAULT_PATH REQUIRED)
   find_library(MEDIA_ONNX_LIBRARY NAMES onnxruntime PATHS "${MEDIA_ONNX_ROOT}/lib" NO_DEFAULT_PATH REQUIRED)
-  add_library(media_onnx STATIC engine/inference/onnx_inference.cpp)
-  target_include_directories(media_onnx PUBLIC include)
+  add_library(media_onnx STATIC compute/model_inference/onnx_inference.cpp)
+  target_include_directories(media_onnx PUBLIC interfaces)
   target_include_directories(media_onnx SYSTEM PRIVATE "${MEDIA_ONNX_INCLUDE}")
   target_link_libraries(media_onnx PUBLIC media_core PRIVATE "${MEDIA_ONNX_LIBRARY}")
   media_warnings(media_onnx)
-  add_executable(media_onnx_probe applications/cli/onnx_probe.cpp)
+  add_executable(media_onnx_probe applications/command_line/onnx_probe.cpp)
   target_link_libraries(media_onnx_probe PRIVATE media_onnx)
   media_warnings(media_onnx_probe)
   if(WIN32)
@@ -270,8 +270,8 @@ endif()
 set(MEDIA_HNSW_ROOT "" CACHE PATH "Trusted HNSWlib source root")
 if(MEDIA_HNSW_ROOT)
   find_path(MEDIA_HNSW_INCLUDE hnswlib/hnswlib.h PATHS "${MEDIA_HNSW_ROOT}" NO_DEFAULT_PATH REQUIRED)
-  add_library(media_ann STATIC engine/index/ann_index.cpp)
-  target_include_directories(media_ann PUBLIC include)
+  add_library(media_ann STATIC compute/similarity_search/ann_index.cpp)
+  target_include_directories(media_ann PUBLIC interfaces)
   # Keep the pinned upstream checkout immutable. Initialize the local in
   # the unused replacement branch in a build-local copy; do not suppress C4701.
   set(MEDIA_HNSW_PATCHED "${CMAKE_BINARY_DIR}/hnsw-compat")
@@ -293,7 +293,7 @@ if(MEDIA_HNSW_ROOT)
   target_compile_definitions(media_ann PRIVATE NO_MANUAL_VECTORIZATION)
   media_warnings(media_ann)
   if(BUILD_TESTING)
-    add_executable(media_ann_tests tests/index/ann_index_tests.cpp)
+    add_executable(media_ann_tests tests/similarity_search/ann_index_tests.cpp)
     target_link_libraries(media_ann_tests PRIVATE media_ann)
     media_warnings(media_ann_tests)
     add_test(NAME ann_index COMMAND media_ann_tests)
@@ -320,7 +320,7 @@ endif()
 # Bounded integrated library review requires both explicitly provisioned
 # CPU dependencies. The default build remains independent of them.
 if(WIN32 AND TARGET media_onnx AND TARGET media_ann)
-  add_executable(media_library_review applications/cli/library_review.cpp)
+  add_executable(media_library_review applications/command_line/library_review.cpp)
   target_link_libraries(media_library_review PRIVATE media_onnx media_ann)
   media_warnings(media_library_review)
   add_dependencies(media_library_review media_bmp_worker media_video_worker)
@@ -339,7 +339,7 @@ if(MEDIA_BUILD_QT)
     message(FATAL_ERROR "Desktop review requires Windows and native ONNX/HNSW targets")
   endif()
   find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets Sql OPTIONAL_COMPONENTS Multimedia)
-  qt_add_executable(media_desktop WIN32 applications/gui/main.cpp)
+  qt_add_executable(media_desktop WIN32 applications/desktop/main.cpp)
   target_link_libraries(media_desktop PRIVATE Qt6::Widgets Qt6::Sql)
   if(TARGET Qt6::Multimedia)
     target_link_libraries(media_desktop PRIVATE Qt6::Multimedia)

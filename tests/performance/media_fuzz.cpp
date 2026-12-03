@@ -1,7 +1,7 @@
-#include "storage/media_probe.hpp"
-#include "image/bmp_decode.hpp"
-#include "runtime/binary_protocol.hpp"
-#include "index/feature_vector.hpp"
+#include "storage_engine/media_probe.hpp"
+#include "image_processing/bmp_decode.hpp"
+#include "execution_runtime/binary_protocol.hpp"
+#include "similarity_search/feature_vector.hpp"
 #include <cstdint>
 #include <cstdlib>
 #include <stdexcept>

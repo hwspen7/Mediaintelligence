@@ -9,8 +9,8 @@ import json
 import sqlite3
 import unittest
 from pathlib import Path
-from analysis.library.scale_library_review import build_catalog, groups, ingest, FULL
-from qualification.library.verify_p0_corpus import intervals, iou
+from intelligence.library_intelligence.scale_library_review import build_catalog, groups, ingest, FULL
+from validation.library_integrity.verify_p0_corpus import intervals, iou
 
 def rows():
     for i in (3,1,4,2):
