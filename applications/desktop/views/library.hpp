@@ -50,7 +50,7 @@ private:
     QLabel* index_location_=nullptr;
     QLabel* index_count_=nullptr;
     QComboBox* types_=nullptr;
-    QPushButton* up_=nullptr;
+    QWidget* type_bar_=nullptr;
     QStackedWidget* content_=nullptr;
     QString root_,current_,pending_file_;
     Mode mode_=Mode::All;

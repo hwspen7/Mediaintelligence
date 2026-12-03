@@ -7,6 +7,8 @@
 #include <QApplication>
 #include <QStyle>
 #include <QStyleOptionViewItem>
+#include <QTextOption>
+#include <QDebug>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QRegularExpression>
@@ -25,7 +27,10 @@ LibraryThumbnails::LibraryThumbnails(QListView* view,QFileSystemModel* model)
         if(output_.size()+bytes.size()>1024*1024){overflow_=true;process_.kill();return;}
         output_+=bytes;
     });
-    connect(&process_,&QProcess::readyReadStandardError,this,[this]{process_.readAllStandardError();});
+    connect(&process_,&QProcess::readyReadStandardError,this,[this]{
+        const auto diagnostic=process_.readAllStandardError().left(512);
+        if(!diagnostic.isEmpty())qWarning().noquote()<<"Library thumbnail:"<<QString::fromUtf8(diagnostic);
+    });
     connect(&process_,&QProcess::errorOccurred,this,[this](QProcess::ProcessError error){
         if(error==QProcess::FailedToStart)finish(-1,QProcess::CrashExit);
     });
@@ -62,6 +67,11 @@ QString LibraryThumbnails::identity(const QString& path){
     return resolved+'\n'+QString::number(info.size())+'\n'+QString::number(info.lastModified().toMSecsSinceEpoch());
 }
 
+bool LibraryThumbnails::has_thumbnail(const QString& source)const{
+    const auto* value=cache_.object(identity(source));
+    return value&&!value->isNull();
+}
+
 QImage LibraryThumbnails::parse_preview(const QByteArray& bytes){
     if(bytes.size()>1024*1024)return {};
     QJsonParseError error{};
@@ -80,6 +90,11 @@ QImage LibraryThumbnails::parse_preview(const QByteArray& bytes){
     return QImage(reinterpret_cast<const uchar*>(rgb.constData()),w,h,w*3,QImage::Format_RGB888).copy();
 }
 
+QSize LibraryThumbnails::sizeHint(const QStyleOptionViewItem& option,const QModelIndex& index)const{
+    if(view_->viewMode()==QListView::IconMode&&view_->gridSize().isValid())return view_->gridSize();
+    return QStyledItemDelegate::sizeHint(option,index);
+}
+
 void LibraryThumbnails::paint(QPainter* painter,const QStyleOptionViewItem& option,const QModelIndex& index) const{
     if(view_->viewMode()!=QListView::IconMode){QStyledItemDelegate::paint(painter,option,index);return;}
     QStyleOptionViewItem item(option);
@@ -93,12 +108,29 @@ void LibraryThumbnails::paint(QPainter* painter,const QStyleOptionViewItem& opti
             }else const_cast<LibraryThumbnails*>(this)->enqueue(source,key);
         }
     }
-    item.decorationPosition=QStyleOptionViewItem::Top;
-    item.decorationAlignment=Qt::AlignHCenter|Qt::AlignVCenter;
-    item.displayAlignment=Qt::AlignHCenter|Qt::AlignTop;
-    item.features|=QStyleOptionViewItem::WrapText;
-    const auto* style=item.widget?item.widget->style():QApplication::style();
-    style->drawControl(QStyle::CE_ItemViewItem,&item,painter,item.widget);
+    painter->save();
+    painter->setRenderHint(QPainter::Antialiasing);
+    const auto face=QRectF(item.rect).adjusted(2,2,-2,-2);
+    const bool selected=item.state.testFlag(QStyle::State_Selected);
+    const bool hover=item.state.testFlag(QStyle::State_MouseOver);
+    if(selected||hover){
+        painter->setPen(QPen(QColor(selected?"#c79d9d":"#e9dada"),1));
+        painter->setBrush(QColor(selected?"#f2e6e6":"#faf4f4"));
+        painter->drawRoundedRect(face,5,5);
+    }
+    const auto extent=view_->iconSize();
+    const QRect picture(qRound(face.center().x()-extent.width()/2.0),qRound(face.top()+6),extent.width(),extent.height());
+    item.icon.paint(painter,picture,Qt::AlignCenter,QIcon::Normal);
+    painter->setFont(item.font);
+    painter->setPen(QColor("#393333"));
+    const QRectF text_area(face.left()+5,picture.bottom()+5,face.width()-10,face.bottom()-picture.bottom()-8);
+    const QFontMetrics metrics(item.font);
+    QTextOption text_options(Qt::AlignHCenter|Qt::AlignTop);
+    text_options.setWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
+    const auto text=metrics.elidedText(item.text,Qt::ElideMiddle,qRound(text_area.width()*2.0));
+    painter->setClipRect(text_area);
+    painter->drawText(text_area,text,text_options);
+    painter->restore();
 }
 
 void LibraryThumbnails::enqueue(const QString& path,const QString& key){

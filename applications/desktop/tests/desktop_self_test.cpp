@@ -5,6 +5,8 @@
 #include "../components/library_thumbnails.hpp"
 #include <QEnterEvent>
 #include <QEventLoop>
+#include <QKeyEvent>
+#include <QImage>
 
 #include <cstdio>
 
@@ -45,7 +47,7 @@ bool Window::self_test(){
             {"scanAudioLibrary","openAudioEvidence","audioQuality"},
             {"batchRename","undoRename","undoArchive","recoveryStatus","crossVolumePlan","crossVolumeOperation"},
             {"initializeWorkspace","initializeQuarantine","openDiagnostics"},
-            {"libraryUp"}
+            {}
         };
         for(int i=0;i<page_names.size();++i){
             pages->setCurrentIndex(i);
@@ -57,6 +59,7 @@ bool Window::self_test(){
 #ifdef MEDIA_AUDIO_PLAYBACK
         if(!pages->widget(3)->findChild<QPushButton*>("audioAudition"))return fail(__LINE__, "optional audio audition control");
 #endif
+        if(pages->widget(6)->findChild<QLabel*>("pageTitle")||pages->widget(6)->findChild<QPushButton*>("libraryUp"))return fail(__LINE__,"clean library workspace");
         auto* diagnostics=findChild<QDialog*>("diagnosticsDialog");
         auto* queue=findChild<QListWidget*>("overviewQueue");
         auto* folders=findChild<QListWidget*>("folderNavigation");
@@ -172,6 +175,9 @@ bool Window::self_test(){
             QFile media_fixture(temp.filePath(QString::fromLatin1(filename)));
             if(!media_fixture.open(QIODevice::WriteOnly))return fail(__LINE__,"library filesystem fixture");
         }
+        QImage real_preview(32,24,QImage::Format_RGB888);
+        real_preview.fill(QColor(211,43,37));
+        if(!real_preview.save(temp.filePath("sample.png"),"PNG"))return fail(__LINE__,"real PNG fixture");
         library_view_->set_library(temp.path());
         auto* browser=library_view_->findChild<QTreeView*>("libraryFiles");
         auto* file_types=library_view_->findChild<QComboBox*>("libraryFileTypes");
@@ -262,6 +268,31 @@ bool Window::self_test(){
         if(decoded.size()!=QSize(1,1)||decoded.pixelColor(0,0)!=QColor(255,0,0)||!LibraryThumbnails::parse_preview("{\"width\":193}").isNull())return fail(__LINE__,"bounded thumbnail evidence");
         browser->selectionModel()->clearSelection();
         if(!details->isHidden())return fail(__LINE__,"clear selection hides details");
+        pages->setCurrentIndex(6);
+        arrangement->menu()->actions().at(3)->trigger();
+        library_view_->select_file(temp.filePath("sample.png"));
+#ifdef MEDIA_DESKTOP_NATIVE_PREVIEW
+        auto* preview=details->findChild<QLabel*>("libraryPreview");
+        auto* thumbnail_delegate=dynamic_cast<LibraryThumbnails*>(items->itemDelegate());
+        if(!preview||!thumbnail_delegate)return fail(__LINE__,"native preview controls");
+        const auto real_preview_loaded=[&]{
+            const auto picture=preview->pixmap().toImage();
+            if(picture.isNull())return false;
+            const auto pixel=picture.pixelColor(picture.width()/2,picture.height()/2);
+            return pixel.red()==211&&pixel.green()==43&&pixel.blue()==37&&
+                thumbnail_delegate->has_thumbnail(temp.filePath("sample.png"));
+        };
+        QElapsedTimer preview_deadline;preview_deadline.start();
+        while(!real_preview_loaded()&&preview_deadline.elapsed()<22000){
+            items->viewport()->update();
+            QEventLoop loop;QTimer::singleShot(40,&loop,&QEventLoop::quit);loop.exec();
+        }
+        if(!real_preview_loaded())return fail(__LINE__,"native PNG grid thumbnail and details preview");
+#endif
+        QKeyEvent escape(QEvent::KeyPress,Qt::Key_Escape,Qt::NoModifier);
+        QApplication::sendEvent(items,&escape);
+        if(!details->isHidden()||items->selectionModel()->hasSelection()||items->currentIndex().isValid())return fail(__LINE__,"escape releases file selection");
+        pages->setCurrentIndex(1);
         library_view_->set_library({});
         const auto fixture_path=temp.filePath("fixture.sqlite");
         const auto connection=QUuid::createUuid().toString(QUuid::Id128);

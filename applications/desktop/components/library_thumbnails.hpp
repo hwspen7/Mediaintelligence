@@ -26,6 +26,8 @@ public:
     void reset();
     void set_active(bool active);
     static QImage parse_preview(const QByteArray& bytes);
+    bool has_thumbnail(const QString& source)const;
+    QSize sizeHint(const QStyleOptionViewItem& option,const QModelIndex& index)const override;
     void paint(QPainter* painter,const QStyleOptionViewItem& option,const QModelIndex& index) const override;
 private:
     struct Request {QString path,key;};

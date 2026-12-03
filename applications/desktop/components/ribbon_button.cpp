@@ -5,6 +5,9 @@
 #include <QPainter>
 #include <QPaintEvent>
 #include <QFontMetrics>
+#include <QFocusEvent>
+#include <QMouseEvent>
+#include <QCursor>
 
 RibbonButton::RibbonButton(QWidget* parent):QToolButton(parent){
     setAttribute(Qt::WA_Hover);
@@ -56,6 +59,20 @@ void RibbonButton::changeEvent(QEvent* event){
     if(event->type()==QEvent::EnabledChange)animate_hover(isEnabled()&&underMouse()?1.0:0.0);
 }
 
+void RibbonButton::focusInEvent(QFocusEvent* event){
+    keyboard_focus_=event->reason()==Qt::TabFocusReason||event->reason()==Qt::BacktabFocusReason||event->reason()==Qt::ShortcutFocusReason;
+    QToolButton::focusInEvent(event);update();
+}
+void RibbonButton::focusOutEvent(QFocusEvent* event){
+    keyboard_focus_=false;QToolButton::focusOutEvent(event);update();
+}
+void RibbonButton::mousePressEvent(QMouseEvent* event){
+    keyboard_focus_=false;
+    QToolButton::mousePressEvent(event);
+    animate_hover(rect().contains(mapFromGlobal(QCursor::pos()))?1.0:0.0);
+    update();
+}
+
 void RibbonButton::paintEvent(QPaintEvent*){
     QPainter painter(this);
     painter.setRenderHint(QPainter::Antialiasing);
@@ -83,7 +100,7 @@ void RibbonButton::paintEvent(QPaintEvent*){
     painter.setPen(QPen(outline,1.0));
     painter.setBrush(fill);
     painter.drawRoundedRect(face,9.0,9.0);
-    if(hasFocus()&&enabled){
+    if(hasFocus()&&enabled&&keyboard_focus_){
         painter.setBrush(Qt::NoBrush);
         painter.setPen(QPen(QColor("#9b5558"),1.0,Qt::DashLine));
         painter.drawRoundedRect(face.adjusted(2.5,2.5,-2.5,-2.5),7.0,7.0);

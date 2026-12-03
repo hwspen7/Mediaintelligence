@@ -13,10 +13,14 @@ protected:
     void enterEvent(QEnterEvent* event) override;
     void leaveEvent(QEvent* event) override;
     void changeEvent(QEvent* event) override;
+    void focusInEvent(QFocusEvent* event) override;
+    void focusOutEvent(QFocusEvent* event) override;
+    void mousePressEvent(QMouseEvent* event) override;
     void paintEvent(QPaintEvent* event) override;
 private:
     void animate_hover(qreal target);
     QVariantAnimation hover_animation_;
     qreal hover_progress_{};
     bool compact_{};
+    bool keyboard_focus_{};
 };

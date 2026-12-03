@@ -4,6 +4,7 @@
 #include <QFileInfo>
 #include <QImage>
 #include <QPixmap>
+#include <QDebug>
 #include <QDateTime>
 #include <QDir>
 #include <QLocale>
@@ -31,7 +32,11 @@ LibraryDetails::LibraryDetails(QWidget* parent):QFrame(parent){
     auto* scroll=new QScrollArea;
     scroll->setWidgetResizable(true);
     scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    scroll->setObjectName("libraryDetailScroll");
     auto* content=new QWidget;
+    content->setObjectName("libraryDetailContent");
+    content->setMinimumWidth(0);
     auto* column=new QVBoxLayout(content);
     column->setContentsMargins(0,0,0,0);
     column->setSpacing(12);
@@ -39,16 +44,21 @@ LibraryDetails::LibraryDetails(QWidget* parent):QFrame(parent){
     preview_->setObjectName("libraryPreview");
     preview_->setAlignment(Qt::AlignCenter);
     preview_->setFixedHeight(156);
+    preview_->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Fixed);
+    preview_->setMinimumWidth(0);
     preview_->setWordWrap(true);
     column->addWidget(preview_);
     name_=new QLabel;
     name_->setObjectName("libraryDetailName");
     name_->setTextFormat(Qt::PlainText);
     name_->setWordWrap(true);
+    name_->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);
+    name_->setMinimumWidth(0);
     name_->setTextInteractionFlags(Qt::TextSelectableByMouse);
     column->addWidget(name_);
     auto* form=new QFormLayout;
     form->setRowWrapPolicy(QFormLayout::WrapAllRows);
+    form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
     form->setVerticalSpacing(6);
     const auto field=[form](const QString& label){
         auto* value=new QLabel;
@@ -79,7 +89,10 @@ LibraryDetails::LibraryDetails(QWidget* parent):QFrame(parent){
         if(output_.size()+bytes.size()>1024*1024){overflow_=true;process_.kill();return;}
         output_+=bytes;
     });
-    connect(&process_,&QProcess::readyReadStandardError,this,[this]{process_.readAllStandardError();});
+    connect(&process_,&QProcess::readyReadStandardError,this,[this]{
+        const auto diagnostic=process_.readAllStandardError().left(512);
+        if(!diagnostic.isEmpty())qWarning().noquote()<<"Library preview:"<<QString::fromUtf8(diagnostic);
+    });
     connect(&process_,&QProcess::errorOccurred,this,[this](QProcess::ProcessError error){
         if(error!=QProcess::FailedToStart)return;
         deadline_.stop();
@@ -114,9 +127,12 @@ void LibraryDetails::select_file(const QString& source){
     selected_=info.canonicalFilePath();
     if(selected_.isEmpty()){clear();return;}
     name_->setText(info.fileName());
+    name_->setToolTip(info.fileName());
     type_->setText(info.suffix().isEmpty()?QString("File"):info.suffix().toUpper()+" file");
     size_->setText(QLocale().formattedDataSize(info.size()));
-    path_->setText(QDir::toNativeSeparators(info.absoluteFilePath()));
+    const auto full_path=QDir::toNativeSeparators(info.absoluteFilePath());
+    path_->setText(path_->fontMetrics().elidedText(full_path,Qt::ElideMiddle,216));
+    path_->setToolTip(full_path);
     modified_->setText(QLocale().toString(info.lastModified(),QLocale::ShortFormat));
     preview_->clear();
     preview_->setPixmap(desktop_icon(DesktopGlyph::Files,QColor("#771719")).pixmap(48,48));
@@ -127,7 +143,7 @@ void LibraryDetails::select_file(const QString& source){
 void LibraryDetails::request_preview(){
     if(selected_.isEmpty()||!command_||process_.state()!=QProcess::NotRunning)return;
     const auto invocation=command_(selected_);
-    if(invocation.size()<2)return;
+    if(invocation.size()<2){preview_->setText("Preview unavailable");return;}
     const QFileInfo info(selected_);
     if(!info.isFile()||info.isSymLink())return;
     running_=selected_;
@@ -164,7 +180,7 @@ void LibraryDetails::finish_preview(int exit_code,QProcess::ExitStatus status){
                     const auto rgb=QByteArray::fromHex(hex);
                     if(rgb.size()==w*h*3){
                         const QImage image(reinterpret_cast<const uchar*>(rgb.constData()),w,h,w*3,QImage::Format_RGB888);
-                        preview_->setPixmap(QPixmap::fromImage(image.copy()).scaled(238,150,Qt::KeepAspectRatio,Qt::SmoothTransformation));
+                        preview_->setPixmap(QPixmap::fromImage(image.copy()).scaled(220,146,Qt::KeepAspectRatio,Qt::SmoothTransformation));
                         displayed=true;
                     }
                 }

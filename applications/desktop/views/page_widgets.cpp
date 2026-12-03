@@ -12,7 +12,7 @@ QVBoxLayout* Window::create_page(const QString& name,const QString& key,DesktopG
             auto* column=new QVBoxLayout(widget);
             column->setContentsMargins(key=="overviewPage"?0:18,key=="overviewPage"?0:16,key=="overviewPage"?0:18,key=="overviewPage"?0:16);
             column->setSpacing(10);
-            if(key!="overviewPage"){
+            if(key!="overviewPage"&&!name.isEmpty()){
                 auto* title=new QLabel(name);
                 title->setObjectName("pageTitle");
                 column->addWidget(title);

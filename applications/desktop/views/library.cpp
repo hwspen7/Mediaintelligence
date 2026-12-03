@@ -2,6 +2,11 @@
 #include "../components/ribbon_button.hpp"
 #include "../components/library_thumbnails.hpp"
 #include "../components/icons.hpp"
+#include "../services/library_preview_runtime.hpp"
+#include <memory>
+#include <QShortcut>
+#include <QClipboard>
+#include <QKeySequence>
 #include <QtWidgets>
 #include <QFileSystemModel>
 #include <QDir>
@@ -40,10 +45,10 @@ LibraryView::LibraryView(QWidget* parent):QWidget(parent){
     setObjectName("libraryBrowser");
     auto* layout=new QVBoxLayout(this);
     layout->setContentsMargins(0,0,0,0);
-    auto* bar=new QHBoxLayout;
-    up_=new QPushButton("Up");
-    up_->setObjectName("libraryUp");
-    bar->addWidget(up_);
+    layout->setSpacing(0);
+    type_bar_=new QWidget;
+    auto* bar=new QHBoxLayout(type_bar_);
+    bar->setContentsMargins(0,0,0,6);
     bar->addStretch();
     types_=new QComboBox;
     types_->setObjectName("libraryFileTypes");
@@ -53,7 +58,8 @@ LibraryView::LibraryView(QWidget* parent):QWidget(parent){
     for(const auto& pattern:extensions)types_->addItem(pattern.mid(2).toUpper(),pattern);
     types_->hide();
     bar->addWidget(types_);
-    layout->addLayout(bar);
+    layout->addWidget(type_bar_);
+    type_bar_->hide();
     content_=new QStackedWidget;
     auto* empty=new QLabel("Select a media library to browse files.");
     empty->setAlignment(Qt::AlignCenter);
@@ -160,7 +166,7 @@ LibraryView::LibraryView(QWidget* parent):QWidget(parent){
             items_->setMovement(QListView::Static);
             const int extent=index==1?20:index==2?48:index==3?96:160;
             items_->setIconSize(QSize(extent,extent));
-            items_->setGridSize(index==1?QSize():QSize(extent+30,extent+44));
+            items_->setGridSize(index==1?QSize():QSize(extent+34,extent+54));
             views->setCurrentIndex(1);
         }
         thumbnails_->set_active(index>=2&&mode_!=Mode::Indexed&&!root_.isEmpty());
@@ -217,9 +223,22 @@ LibraryView::LibraryView(QWidget* parent):QWidget(parent){
     index_layout->addStretch();
     content_->addWidget(index_panel);
     layout->addWidget(content_,1);
-    connect(up_,&QPushButton::clicked,this,[this]{
+    const auto parent_folder=[this]{
+        if(current_.isEmpty()||current_==root_||mode_==Mode::Indexed)return;
         QDir directory(current_);
         if(directory.cdUp())navigate(directory.absolutePath());
+    };
+    auto* parent_shortcut=new QShortcut(QKeySequence("Alt+Up"),this);
+    parent_shortcut->setContext(Qt::WidgetWithChildrenShortcut);
+    connect(parent_shortcut,&QShortcut::activated,this,parent_folder);
+    location_->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(location_,&QLabel::customContextMenuRequested,this,[this,parent_folder](const QPoint& point){
+        QMenu menu;
+        auto* copy=menu.addAction("Copy path");copy->setEnabled(!current_.isEmpty());
+        connect(copy,&QAction::triggered,this,[this]{QApplication::clipboard()->setText(QDir::toNativeSeparators(current_));});
+        auto* parent=menu.addAction("Parent folder");parent->setEnabled(!current_.isEmpty()&&current_!=root_&&mode_!=Mode::Indexed);
+        connect(parent,&QAction::triggered,this,parent_folder);
+        menu.exec(location_->mapToGlobal(point));
     });
     const auto enter=[this](const QModelIndex& entry){if(model_->isDir(entry))navigate(model_->filePath(entry));};
     connect(tree_,&QTreeView::doubleClicked,this,enter);
@@ -252,7 +271,6 @@ void LibraryView::navigate(const QString& path){
     items_->setRootIndex(index);
     location_->setText(QDir::toNativeSeparators(current_));
     location_->setToolTip(current_);
-    up_->setEnabled(current_!=root_);
 }
 
 void LibraryView::apply_filters(){
@@ -268,24 +286,22 @@ void LibraryView::apply_filters(){
 void LibraryView::select_mode(Mode mode){
     pending_file_.clear();
     mode_=mode;
+    type_bar_->setVisible(mode==Mode::FileTypes);
     types_->setVisible(mode==Mode::FileTypes);
     apply_filters();
     arrangement_->setEnabled(mode!=Mode::Indexed);
     sort_->setEnabled(mode!=Mode::Indexed);
     if(mode==Mode::Indexed){
         content_->setCurrentIndex(2);
-        up_->setEnabled(false);
         return;
     }
     if(root_.isEmpty()){
         location_->setText("No library selected");
         location_->setToolTip({});
-        up_->setEnabled(false);
         content_->setCurrentIndex(0);
     }else{
         if(!within_root(root_,current_))navigate(root_);
-        up_->setEnabled(current_!=root_);
-        content_->setCurrentIndex(1);
+            content_->setCurrentIndex(1);
     }
 }
 
@@ -307,6 +323,8 @@ void LibraryView::clear_selection(){
     selection_->clearSelection();
     selection_->clearCurrentIndex();
     details_->clear();
+    items_->viewport()->update();
+    tree_->viewport()->update();
 }
 
 void LibraryView::update_selection(){
@@ -342,7 +360,9 @@ bool LibraryView::eventFilter(QObject* watched,QEvent* event){
     if(event->type()==QEvent::MouseButtonPress){
         const auto* mouse=static_cast<QMouseEvent*>(event);
         if((watched==tree_->viewport()&&!tree_->indexAt(mouse->position().toPoint()).isValid())||
-            (watched==items_->viewport()&&!items_->indexAt(mouse->position().toPoint()).isValid()))clear_selection();
+            (watched==items_->viewport()&&!items_->indexAt(mouse->position().toPoint()).isValid())){
+            clear_selection();return true;
+        }
     }
     if(event->type()==QEvent::KeyPress&&static_cast<QKeyEvent*>(event)->key()==Qt::Key_Escape){
         clear_selection();return true;
@@ -399,19 +419,16 @@ void Window::choose_library_source(){
 
 
 void Window::build_library(){
-    auto* layout=create_page("Media library","libraryPage",DesktopGlyph::Folder);
+    auto* layout=create_page(QString(),"libraryPage",DesktopGlyph::Folder);
     library_view_=new LibraryView;
     layout->addWidget(library_view_,1);
-    library_view_->set_preview_command([this](const QString& source){
+    const auto preview_runtime=std::make_shared<LibraryPreviewRuntime>();
+    library_view_->set_preview_command([this,preview_runtime](const QString& source){
         const auto extension="*."+QFileInfo(source).suffix().toLower();
         if(!LibraryView::patterns(LibraryView::Mode::Images).contains(extension)&&!is_video(source))return QStringList();
-        if(workspace_->text().trimmed().isEmpty()||bin_->text().trimmed().isEmpty()||
-            !QFileInfo(path(workspace_)).isDir()||!QFileInfo(exe("media_cli")).isFile()||
-            process_.state()!=QProcess::NotRunning)return QStringList();
-        auto args=worker_args(source);
-        if(args.isEmpty())return QStringList();
-        args[0]+="-preview-appcontainer";
-        args.prepend(exe("media_cli"));
+        if(process_.state()!=QProcess::NotRunning)return QStringList();
+        const auto args=preview_runtime->command(source,is_video(source),bin_->text().trimmed());
+        if(args.isEmpty()&&!preview_runtime->error().isEmpty())append(preview_runtime->error());
         return args;
     });
     connect(library_,&QLineEdit::textChanged,this,[this]{

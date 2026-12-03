@@ -79,3 +79,7 @@ QListView#libraryItems { border: 0; background: white; }
 QListView#libraryItems::item { border: 1px solid transparent; border-radius: 5px; padding: 5px; }
 QListView#libraryItems::item:selected { border: 1px solid #c79d9d; background: #f2e6e6; color: #393333; }
 QListView#libraryItems::item:hover:!selected { border: 1px solid #e9dada; background: #faf4f4; }
+
+QScrollArea#libraryDetailScroll, QWidget#libraryDetailContent { background: #faf8f8; border: 0; }
+QFrame#libraryDetails QLabel { background: transparent; }
+QLabel#libraryPreview { background: #ffffff; }
