@@ -16,6 +16,7 @@
 #include <QUuid>
 #include <QTimer>
 #include <QCloseEvent>
+#include "sequence_review.hpp"
 #include <functional>
 #include <algorithm>
 #include <utility>
@@ -329,6 +330,11 @@ public:
         auto* pair=new QPushButton("Compare previews");inspect->addWidget(pair);
         auto* quality=new QPushButton("Selected file quality");inspect->addWidget(quality);
         auto* maps=new QPushButton("Image heatmaps");inspect->addWidget(maps);
+        auto* sequences=new QPushButton("Sequences");inspect->addWidget(sequences);
+        auto* sequence_menu=new QMenu(sequences);
+        auto* sequence_quality=sequence_menu->addAction("Frame quality");
+        auto* sequence_semantic=sequence_menu->addAction("Semantic comparison");
+        sequences->setMenu(sequence_menu);
         auto* status=new QPushButton("Recovery status");inspect->addWidget(status);
         auto* audio_scan=new QPushButton("Audio library review");inspect->addWidget(audio_scan);
         auto* audio_open=new QPushButton("Audio evidence");inspect->addWidget(audio_open);
@@ -466,6 +472,45 @@ public:
                 });
         });
 #endif
+        const auto sequence_action=[this](bool semantic){
+            if(bin_->text().trimmed().isEmpty()||workspace_->text().trimmed().isEmpty())return;
+            const auto filter="Image sequences (*.gif *.png *.apng *.webp *.tif *.tiff *.jxl *.heic *.heif *.avif *.heics *.heifs *.avifs)";
+            const auto source=QFileDialog::getOpenFileName(this,"Image sequence",path(library_),filter);
+            if(source.isEmpty())return;
+            const auto source_sha=evidence_hash(source);
+            auto args=worker_args(source);
+            if(source_sha.isEmpty()||args.isEmpty()||args[0]!="image"){append("Sequence source or worker unavailable");return;}
+            if(!semantic){
+                args[0]="image-sequence-analysis-jsonl-appcontainer";
+                start(exe("media_cli"),args,[this,source_sha](const QByteArray& data){
+                    sequence_review::Evidence evidence;
+                    if(!sequence_review::parse(data,source_sha,{},{},evidence)){append("Sequence evidence invalid");return;}
+                    sequence_review::show(this,evidence,false);
+                });
+                return;
+            }
+            const auto model=path(model_),model_sha=sha_->text();
+            const auto size=QFileInfo(model).size();
+            if(!sequence_review::digest(model_sha)||size<=0||size>128*1024*1024||evidence_hash(model)!=model_sha){
+                append("Trusted ONNX model and matching digest required");return;
+            }
+            const auto reference=QFileDialog::getOpenFileName(this,"Reference sequence",path(library_),filter);
+            if(reference.isEmpty())return;
+            const auto reference_sha=evidence_hash(reference);if(reference_sha.isEmpty())return;
+            bool ok=false;
+            const auto dimensions=QInputDialog::getItem(this,"Embedding dimensions","Model output dimensions",
+                {"512","576","768","960"},0,false,&ok);
+            if(!ok)return;
+            const QStringList command{"--sequence-semantic",args[1],model,QString::number(size),model_sha,dimensions,"1",
+                args[2],args[3],args[4],source,reference};
+            start(exe("media_library_review"),command,[this,source_sha,reference_sha,model_sha](const QByteArray& data){
+                sequence_review::Evidence evidence;
+                if(!sequence_review::parse(data,source_sha,model_sha,reference_sha,evidence)){append("Semantic evidence invalid");return;}
+                sequence_review::show(this,evidence,true);
+            });
+        };
+        connect(sequence_quality,&QAction::triggered,this,[sequence_action]{sequence_action(false);});
+        connect(sequence_semantic,&QAction::triggered,this,[sequence_action]{sequence_action(true);});
         connect(maps,&QPushButton::clicked,this,[this]{
             if(python_->text().trimmed().isEmpty()||repo_->text().trimmed().isEmpty())return;
             const auto cli=exe("media_cli"),worker=exe("media_bmp_worker");
@@ -731,6 +776,22 @@ public:
         });
     }
     bool self_test(){
+        {
+            const QString sha(64,'a');
+            QJsonObject frame{{"schema",1},{"kind","frame"},{"index",0},{"width",2},{"height",1},
+                {"rgba16le_sha256",sha},{"mean_alpha",1.},{"transparent_fraction",0.},{"duration",QJsonValue::Null},
+                {"black_background",QJsonObject{{"mean_luma",.5},{"clipped_fraction",0.}}},
+                {"white_background",QJsonObject{{"mean_luma",.5},{"clipped_fraction",0.}}}};
+            QJsonObject footer{{"schema",1},{"kind","footer"},{"frames",1},{"complete",true},{"review_only",true},
+                {"color_managed",false},{"source_sha256",sha}};
+            const auto encode=[](const QJsonObject& v){return QJsonDocument(v).toJson(QJsonDocument::Compact)+"\n";};
+            sequence_review::Evidence evidence;
+            const auto data=encode(frame)+encode(footer);
+            if(!sequence_review::parse(data,sha,{},{},evidence)||evidence.frames.size()!=1||
+                sequence_review::parse(encode(frame),sha,{},{},evidence)||
+                sequence_review::parse(data,QString(64,'b'),{},{},evidence)||
+                sequence_review::parse(encode(frame)+data,sha,{},{},evidence))return false;
+        }
         QTemporaryDir temp;
         if(!temp.isValid()||!QSqlDatabase::isDriverAvailable("QSQLITE"))return false;
         database_=temp.filePath("fixture.sqlite");review_root_=temp.path();library_->setText(review_root_);page_offset_=0;
