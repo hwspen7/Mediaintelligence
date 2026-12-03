@@ -308,5 +308,7 @@ void Window::analyze_library_file(const QString& source,const QString& kind){
             QMessageBox::warning(this,"Analysis","The native engine returned invalid evidence.");return;
         }
         if(auto* panel=dynamic_cast<LibraryDetails*>(library_view_->findChild<QFrame*>("libraryDetails")))panel->show_analysis(source,kind,result);
+    },[this,source](const QString& error){
+        if(auto* panel=dynamic_cast<LibraryDetails*>(library_view_->findChild<QFrame*>("libraryDetails")))panel->show_analysis_error(source,error);
     });
 }

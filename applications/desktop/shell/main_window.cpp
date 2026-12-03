@@ -3,6 +3,7 @@
 #include <QShowEvent>
 #include <QResizeEvent>
 #include "../components/title_bar.hpp"
+#include "../components/workspace_band.hpp"
 #ifdef Q_OS_WIN
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -70,11 +71,19 @@ Window::Window(){
         ribbon_band_layout->addWidget(ribbon);
         shell->addWidget(ribbon_band);
 
-        auto* body=new QWidget;
+        auto* body_band=new WorkspaceBand;
+        body_band->setObjectName("workspaceBand");
+        auto* band_layout=new QVBoxLayout(body_band);
+        band_layout->setContentsMargins(6,1,6,7);
+        band_layout->setSpacing(0);
+        auto* body=new QFrame;
+        body->setObjectName("workspaceSurface");
+        body_band->set_surface(body);
         auto* body_layout=new QHBoxLayout(body);
-        body_layout->setContentsMargins(0,0,0,0);
-        body_layout->setSpacing(0);
-        shell->addWidget(body,1);
+        body_layout->setContentsMargins(3,3,3,3);
+        body_layout->setSpacing(4);
+        band_layout->addWidget(body,1);
+        shell->addWidget(body_band,1);
         auto* folder_pane=new QWidget;
         folder_pane->setObjectName("folderPane");
         folder_pane->setFixedWidth(212);
@@ -97,6 +106,7 @@ Window::Window(){
         task_state_->hide();
         body_layout->addWidget(folder_pane);
         auto* work=new QWidget;
+        work->setObjectName("workspaceContent");
         auto* work_layout=new QVBoxLayout(work);
         work_layout->setContentsMargins(0,0,0,0);
         work_layout->setSpacing(0);
@@ -104,26 +114,31 @@ Window::Window(){
         auto* pages=new QStackedWidget;
         pages->setObjectName("desktopPages");
         work_layout->addWidget(pages,1);
-        auto* slide=new QPropertyAnimation(pages);
-        slide->setPropertyName("pos");
-        slide->setDuration(160);
-        slide->setEasingCurve(QEasingCurve::OutCubic);
-        connect(slide,&QPropertyAnimation::finished,pages,[pages,slide]{
-            if(auto* previous=qobject_cast<QWidget*>(slide->targetObject()))previous->move(pages->contentsRect().topLeft());
+        // Fade the incoming page without moving or relaying out its controls.
+        auto* fade=new QPropertyAnimation(pages);
+        fade->setPropertyName("opacity");
+        fade->setDuration(140);
+        fade->setEasingCurve(QEasingCurve::OutCubic);
+        connect(fade,&QPropertyAnimation::finished,pages,[fade]{
+            if(auto* effect=qobject_cast<QGraphicsOpacityEffect*>(fade->targetObject())){effect->setOpacity(1.0);effect->setEnabled(false);}
         });
-        connect(pages,&QStackedWidget::currentChanged,pages,[pages,slide,previous_index=0](int index) mutable {
+        connect(pages,&QStackedWidget::currentChanged,pages,[pages,fade](int index){
             if(index<0||index>=pages->count())return;
-            slide->stop();
-            if(auto* previous=qobject_cast<QWidget*>(slide->targetObject()))previous->move(pages->contentsRect().topLeft());
-            const int direction=index>previous_index?1:-1;
-            previous_index=index;
-            auto* current=pages->currentWidget();
-            const auto base=pages->contentsRect().topLeft();
+            fade->stop();
+            if(auto* prior=qobject_cast<QGraphicsOpacityEffect*>(fade->targetObject())){prior->setOpacity(1.0);prior->setEnabled(false);}
             if(!pages->isVisible()||QApplication::arguments().contains("--self-test"))return;
-            slide->setTargetObject(current);
-            slide->setStartValue(base+QPoint(18*direction,0));
-            slide->setEndValue(base);
-            slide->start();
+            auto* current=pages->currentWidget();
+            auto* effect=qobject_cast<QGraphicsOpacityEffect*>(current->graphicsEffect());
+            if(!effect){
+                if(current->graphicsEffect())return;
+                effect=new QGraphicsOpacityEffect(current);
+                current->setGraphicsEffect(effect);
+            }
+            effect->setEnabled(true);
+            fade->setTargetObject(effect);
+            fade->setStartValue(0.86);
+            fade->setEndValue(1.0);
+            fade->start();
         });
         setCentralWidget(panel_);
         pages_=pages;

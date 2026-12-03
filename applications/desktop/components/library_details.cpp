@@ -23,7 +23,8 @@ LibraryDetails::LibraryDetails(QWidget* parent):QFrame(parent){
     setFixedWidth(300);
     setSizePolicy(QSizePolicy::Fixed,QSizePolicy::Expanding);
     auto* outer=new QVBoxLayout(this);
-    outer->setContentsMargins(12,12,12,12);
+    outer->setContentsMargins(12,10,12,10);
+    outer->setSpacing(6);
     auto* header=new QHBoxLayout;
     auto* title=new QLabel("Details");
     title->setObjectName("sectionTitle");
@@ -45,11 +46,11 @@ LibraryDetails::LibraryDetails(QWidget* parent):QFrame(parent){
     content->setMinimumWidth(0);
     auto* column=new QVBoxLayout(content);
     column->setContentsMargins(0,0,0,0);
-    column->setSpacing(9);
+    column->setSpacing(6);
     preview_=new QLabel;
     preview_->setObjectName("libraryPreview");
     preview_->setAlignment(Qt::AlignCenter);
-    preview_->setFixedHeight(184);
+    preview_->setFixedHeight(156);
     preview_->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Fixed);
     preview_->setMinimumWidth(0);
     preview_->setWordWrap(true);
@@ -63,13 +64,13 @@ LibraryDetails::LibraryDetails(QWidget* parent):QFrame(parent){
         edit->setLineWrapMode(QTextEdit::WidgetWidth);
         edit->setWordWrapMode(QTextOption::WrapAnywhere);
         edit->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-        edit->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+        edit->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
         edit->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Fixed);
         edit->document()->setDocumentMargin(0);
         edit->setFixedHeight(height);
         return edit;
     };
-    name_=wrapped("libraryDetailName",50);
+    name_=wrapped("libraryDetailName",42);
     auto name_font=name_->font();name_font.setBold(true);name_->setFont(name_font);
     column->addWidget(name_);
     auto* properties_title=new QLabel("Properties");
@@ -81,7 +82,7 @@ LibraryDetails::LibraryDetails(QWidget* parent):QFrame(parent){
     form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
     form->setLabelAlignment(Qt::AlignLeft);
     form->setHorizontalSpacing(12);
-    form->setVerticalSpacing(7);
+    form->setVerticalSpacing(4);
     const auto field=[form](const QString& label){
         auto* value=new QLabel;
         value->setTextFormat(Qt::PlainText);
@@ -97,13 +98,13 @@ LibraryDetails::LibraryDetails(QWidget* parent):QFrame(parent){
     column->addLayout(form);
     auto* location_title=new QLabel("Location");
     column->addWidget(location_title);
-    path_=wrapped("libraryDetailPath",50);
+    path_=wrapped("libraryDetailPath",42);
     column->addWidget(path_);
     analysis_panel_=new QWidget;
     analysis_panel_->setObjectName("libraryAnalysis");
     auto* analysis_layout=new QVBoxLayout(analysis_panel_);
     analysis_layout->setContentsMargins(0,5,0,0);
-    analysis_layout->setSpacing(7);
+    analysis_layout->setSpacing(5);
     auto* analysis_title=new QLabel("Analysis");
     analysis_title->setObjectName("sectionTitle");
     analysis_layout->addWidget(analysis_title);
@@ -116,24 +117,36 @@ LibraryDetails::LibraryDetails(QWidget* parent):QFrame(parent){
     audio_->setObjectName("libraryAnalyzeAudio");
     for(auto* control:{quality_,advanced_,audio_})analysis_layout->addWidget(control);
     analysis_scope_=new QLabel;
+    analysis_scope_->setObjectName("libraryAnalysisScope");
     analysis_scope_->setWordWrap(true);
     analysis_scope_->setTextFormat(Qt::PlainText);
     analysis_scope_->hide();
     analysis_layout->addWidget(analysis_scope_);
-    metrics_=new QTreeWidget;
+    metrics_=new QLabel;
     metrics_->setObjectName("libraryAnalysisMetrics");
-    metrics_->setColumnCount(2);
-    metrics_->setHeaderLabels({"Metric","Value"});
-    metrics_->setEditTriggers(QAbstractItemView::NoEditTriggers);
-    metrics_->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+    metrics_->setTextFormat(Qt::PlainText);
+    metrics_->setWordWrap(true);
+    metrics_->setTextInteractionFlags(Qt::TextSelectableByMouse);
     metrics_->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);
-    metrics_->setMinimumWidth(0);
-    metrics_->header()->setSectionResizeMode(0,QHeaderView::Interactive);
-    metrics_->header()->resizeSection(0,144);
-    metrics_->header()->setSectionResizeMode(1,QHeaderView::Stretch);
-    metrics_->setMinimumHeight(200);
     metrics_->hide();
     analysis_layout->addWidget(metrics_);
+    report_=new QPushButton("Full report");
+    report_->setObjectName("libraryFullReport");
+    report_->hide();
+    analysis_layout->addWidget(report_);
+    connect(report_,&QPushButton::clicked,this,[this]{
+        if(report_text_.isEmpty())return;
+        QDialog dialog(this);
+        dialog.setWindowTitle("Analysis report");
+        dialog.resize(660,520);
+        auto* layout=new QVBoxLayout(&dialog);
+        auto* text=new QPlainTextEdit;
+        text->setReadOnly(true);text->setPlainText(report_text_);
+        layout->addWidget(text);
+        auto* close_button=new QDialogButtonBox(QDialogButtonBox::Close);
+        connect(close_button,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
+        layout->addWidget(close_button);dialog.exec();
+    });
     column->addWidget(analysis_panel_);
     connect(quality_,&QPushButton::clicked,this,[this]{if(analysis_action_&&!selected_.isEmpty())analysis_action_(selected_,media_kind(selected_));});
     connect(advanced_,&QPushButton::clicked,this,[this]{if(analysis_action_&&!selected_.isEmpty())analysis_action_(selected_,media_kind(selected_)=="image"?"heatmaps":"video-dense");});
@@ -182,7 +195,7 @@ void LibraryDetails::clear(){
     selected_.clear();
     debounce_.stop();
     preview_->clear();name_->clear();type_->clear();size_->clear();path_->clear();modified_->clear();
-    metrics_->clear();metrics_->hide();analysis_scope_->hide();analysis_panel_->hide();
+    metrics_->clear();metrics_->hide();analysis_scope_->hide();report_->hide();report_text_.clear();analysis_panel_->hide();
     hide();
 }
 
@@ -200,7 +213,7 @@ void LibraryDetails::select_file(const QString& source){
     path_->setToolTip(full_path);
     modified_->setText(QLocale().toString(info.lastModified(),QLocale::ShortFormat));
     const auto kind=media_kind(selected_);
-    metrics_->clear();metrics_->hide();analysis_scope_->hide();
+    metrics_->clear();metrics_->hide();analysis_scope_->hide();report_->hide();report_text_.clear();
     analysis_panel_->setVisible(!kind.isEmpty());
     quality_->setText(kind=="image"?"Image quality":kind=="video"?"Video quality":"Audio quality");
     advanced_->setText(kind=="image"?"Evidence heatmaps":"Dense video analysis");
@@ -241,7 +254,7 @@ void LibraryDetails::finish_preview(int exit_code,QProcess::ExitStatus status){
             info.canonicalFilePath()==running_&&info.size()==running_size_&&info.lastModified().toMSecsSinceEpoch()==running_mtime_){
             const auto image=LibraryThumbnails::parse_preview(output_);
             if(!image.isNull()){
-                preview_->setPixmap(QPixmap::fromImage(image).scaled(254,174,Qt::KeepAspectRatio,Qt::SmoothTransformation));
+                preview_->setPixmap(QPixmap::fromImage(image).scaled(254,146,Qt::KeepAspectRatio,Qt::SmoothTransformation));
                 displayed=true;
             }
         }
@@ -265,36 +278,53 @@ void LibraryDetails::set_analysis_action(AnalysisAction action){analysis_action_
 
 void LibraryDetails::show_analysis(const QString& source,const QString& kind,const QJsonObject& result){
     if(selected_.isEmpty()||QFileInfo(source).canonicalFilePath()!=selected_||result.isEmpty()||!result.value("review_only").toBool())return;
-    metrics_->clear();
     const auto label=[](QString key){
         key.replace('_',' ');
         if(!key.isEmpty())key[0]=key.at(0).toUpper();
         return key;
     };
+    QStringList summary,full;
     int count=0;
-    std::function<void(QTreeWidgetItem*,const QString&,const QJsonValue&,int)> add;
-    add=[&](QTreeWidgetItem* parent,const QString& key,const QJsonValue& value,int depth){
-        if(depth>6||count>=512)return;
-        auto* item=parent?new QTreeWidgetItem(parent):new QTreeWidgetItem(metrics_);
-        ++count;item->setText(0,label(key));
+    std::function<void(const QString&,const QJsonValue&,int)> flatten;
+    flatten=[&](const QString& key,const QJsonValue& value,int depth){
+        if(depth>8||count>=4096)return;
         if(value.isObject()){
             const auto object=value.toObject();
-            for(auto it=object.begin();it!=object.end()&&count<512;++it)add(item,it.key(),it.value(),depth+1);
+            for(auto it=object.begin();it!=object.end();++it)flatten(key.isEmpty()?label(it.key()):key+" / "+label(it.key()),it.value(),depth+1);
         }else if(value.isArray()){
             const auto array=value.toArray();
-            for(qsizetype index=0;index<array.size()&&count<512;++index)add(item,QString::number(index+1),array.at(index),depth+1);
+            for(qsizetype i=0;i<array.size();++i)flatten(key+" / "+QString::number(i+1),array.at(i),depth+1);
         }else{
+            ++count;
             QString display;
             if(value.isDouble())display=QString::number(value.toDouble(),'g',8);
             else if(value.isBool())display=value.toBool()?"Yes":"No";
             else if(value.isString())display=value.toString();
             else display="Not available";
-            item->setText(1,display);item->setToolTip(1,display);
+            full<<key+": "+display;
         }
     };
-    for(auto it=result.begin();it!=result.end()&&count<512;++it){
-        if(it.key()!="review_only")add(nullptr,it.key(),it.value(),0);
-    }
+    for(auto it=result.begin();it!=result.end();++it)if(it.key()!="review_only")flatten(label(it.key()),it.value(),0);
+    // Prefer interpretable native measurements; do not invent normalized scores.
+    const auto add=[&](const QString& title,const QJsonValue& value){
+        if(value.isDouble())summary<<title+": "+QString::number(value.toDouble(),'g',6);
+    };
+    add("Width",result.value("width"));add("Height",result.value("height"));
+    const auto quality=result.value("quality").toObject();
+    add("Mean luminance",quality.value("mean_luma"));add("Edge energy",quality.value("edge_energy"));
+    add("Clipped fraction",quality.value("clipped_fraction"));
+    const auto audio=result.value("audio").toObject();
+    add("RMS",audio.value("rms"));add("Peak",audio.value("peak"));add("Clipped fraction",audio.value("clipped_fraction"));
+    if(summary.isEmpty())for(const auto& line:full){if(summary.size()>=5)break;if(line.size()<=90)summary<<line;}
+    metrics_->setText(summary.join('\n'));metrics_->setVisible(!summary.isEmpty());
+    report_text_=QString::fromUtf8(QJsonDocument(result).toJson(QJsonDocument::Indented));
+    report_->setVisible(!report_text_.isEmpty());
     analysis_scope_->setText(kind=="video-dense"?"Dense sampled video diagnostics":kind=="video"?"Sampled video diagnostics":kind=="audio"?"Decoded audio diagnostics":"Image quality diagnostics");
-    analysis_scope_->show();metrics_->show();metrics_->expandToDepth(0);
+    analysis_scope_->show();
+}
+
+void LibraryDetails::show_analysis_error(const QString& source,const QString& error){
+    if(selected_.isEmpty()||QFileInfo(source).canonicalFilePath()!=selected_)return;
+    metrics_->clear();metrics_->hide();report_text_.clear();report_->hide();
+    analysis_scope_->setText(error.left(600));analysis_scope_->show();
 }

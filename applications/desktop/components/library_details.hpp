@@ -8,7 +8,6 @@
 
 class QLabel;
 class QPushButton;
-class QTreeWidget;
 class QJsonObject;
 class QTextEdit;
 
@@ -21,6 +20,7 @@ public:
     void set_preview_command(PreviewCommand command);
     void set_analysis_action(AnalysisAction action);
     void show_analysis(const QString& source,const QString& kind,const QJsonObject& result);
+    void show_analysis_error(const QString& source,const QString& error);
     static QString media_kind(const QString& source);
     void select_file(const QString& source);
     void clear();
@@ -31,7 +31,9 @@ private:
     QTextEdit *name_=nullptr,*path_=nullptr;
     QPushButton *quality_=nullptr,*advanced_=nullptr,*audio_=nullptr;
     QWidget* analysis_panel_=nullptr;
-    QTreeWidget* metrics_=nullptr;
+    QLabel* metrics_=nullptr;
+    QPushButton* report_=nullptr;
+    QString report_text_;
     QLabel* analysis_scope_=nullptr;
     AnalysisAction analysis_action_;
     QString selected_,running_;

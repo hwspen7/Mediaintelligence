@@ -85,7 +85,7 @@ LibraryView::LibraryView(QWidget* parent):QWidget(parent){
     auto* browser=new QWidget;
     auto* browser_layout=new QHBoxLayout(browser);
     browser_layout->setContentsMargins(0,0,0,0);
-    browser_layout->setSpacing(8);
+    browser_layout->setSpacing(6);
     auto* views=new QStackedWidget;
     views->setObjectName("libraryArrangements");
     views->addWidget(tree_);

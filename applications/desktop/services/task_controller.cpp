@@ -6,9 +6,9 @@ QString Window::exe(const QString& name)const{return QDir(path(bin_)).filePath(n
 
 void Window::append(const QString& value){log_->appendPlainText(value);}
 
-void Window::start(const QString& program,const QStringList& args,std::function<void(const QByteArray&)> done){
+void Window::start(const QString& program,const QStringList& args,std::function<void(const QByteArray&)> done,std::function<void(const QString&)> failed){
         if(process_.state()!=QProcess::NotRunning)return;
-        output_.clear();output_overflow_=false;completed_=std::move(done);panel_->setEnabled(false);
+        output_.clear();output_overflow_=false;completed_=std::move(done);failed_=std::move(failed);task_error_.clear();panel_->setEnabled(false);
         append("Running "+program);
         task_clock_.restart();task_state_->setText("Working...");task_state_->show();task_timer_.start(1000);
         process_.setProgram(program);process_.setArguments(args);process_.start();
@@ -28,19 +28,24 @@ void Window::bind_tasks(){
             output_+=bytes;
         });
         connect(&process_,&QProcess::readyReadStandardError,this,[this]{
-            append(QString::fromUtf8(process_.readAllStandardError()));
+            const auto error=QString::fromUtf8(process_.readAllStandardError());
+            append(error);task_error_=(task_error_+error).right(2048);
         });
         connect(&process_,&QProcess::errorOccurred,this,[this](QProcess::ProcessError error){
             append(process_.errorString());
-            if(error==QProcess::FailedToStart){completed_={};panel_->setEnabled(true);task_timer_.stop();task_state_->hide();if(diagnostics_)diagnostics_->show();}
+            if(error==QProcess::FailedToStart){completed_={};auto failure=std::move(failed_);failed_={};panel_->setEnabled(true);task_timer_.stop();task_state_->hide();if(failure)failure(process_.errorString());else if(diagnostics_)diagnostics_->show();}
         });
         connect(&process_,qOverload<int,QProcess::ExitStatus>(&QProcess::finished),this,[this](int code,QProcess::ExitStatus status){
-            output_+=process_.readAllStandardOutput();
+            const auto tail=process_.readAllStandardOutput();
+            if(output_.size()+tail.size()>16*1024*1024)output_overflow_=true;else output_+=tail;
+            const auto error_tail=QString::fromUtf8(process_.readAllStandardError());
+            if(!error_tail.isEmpty()){append(error_tail);task_error_=(task_error_+error_tail).right(2048);}
             task_timer_.stop();task_state_->hide();
-            panel_->setEnabled(true);auto done=std::move(completed_);completed_={};
+            panel_->setEnabled(true);auto done=std::move(completed_);completed_={};auto failure=std::move(failed_);failed_={};
             if(code!=0||status!=QProcess::NormalExit||output_overflow_){
                 append("Task failed or output limit exceeded; no automatic replay. Exit "+QString::number(code));
-                if(diagnostics_)diagnostics_->show();return;
+                if(failure)failure(task_error_.trimmed().isEmpty()?QString("Analysis failed (exit %1)").arg(code):task_error_.trimmed());
+                else if(diagnostics_)diagnostics_->show();return;
             }
             append(QString::fromUtf8(output_.left(8192)));
             if(done)done(output_);

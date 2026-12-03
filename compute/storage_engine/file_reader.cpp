@@ -206,10 +206,12 @@ FileIdentity FileReader::identity() const {
     FILE_ID_INFO id{};
     FILE_BASIC_INFO basic{};
     FILE_STANDARD_INFO standard{};
-    if (!GetFileInformationByHandleEx(state_->handle, FileIdInfo, &id, sizeof(id)) ||
-        !GetFileInformationByHandleEx(state_->handle, FileBasicInfo, &basic, sizeof(basic)) ||
-        !GetFileInformationByHandleEx(state_->handle, FileStandardInfo, &standard, sizeof(standard)))
-        os_error("Read file identity");
+    if (!GetFileInformationByHandleEx(state_->handle, FileIdInfo, &id, sizeof(id)))
+        os_error("Read file identity (FileIdInfo)");
+    if (!GetFileInformationByHandleEx(state_->handle, FileBasicInfo, &basic, sizeof(basic)))
+        os_error("Read file identity (FileBasicInfo)");
+    if (!GetFileInformationByHandleEx(state_->handle, FileStandardInfo, &standard, sizeof(standard)))
+        os_error("Read file identity (FileStandardInfo)");
     if (standard.Directory || standard.DeletePending || (basic.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) ||
         standard.EndOfFile.QuadPart < 0)
         throw std::runtime_error("Not a regular non-reparse file");

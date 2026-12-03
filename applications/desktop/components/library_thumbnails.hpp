@@ -7,6 +7,8 @@
 #include <QQueue>
 #include <QSet>
 #include <QImage>
+#include <QPersistentModelIndex>
+#include <QVariantAnimation>
 #include <QStringList>
 #include <QByteArray>
 #include <functional>
@@ -29,7 +31,13 @@ public:
     bool has_thumbnail(const QString& source)const;
     QSize sizeHint(const QStyleOptionViewItem& option,const QModelIndex& index)const override;
     void paint(QPainter* painter,const QStyleOptionViewItem& option,const QModelIndex& index) const override;
+protected:
+    bool eventFilter(QObject* watched,QEvent* event) override;
 private:
+    void set_hover(const QModelIndex& index);
+    QPersistentModelIndex hover_,previous_hover_,pressed_;
+    QVariantAnimation hover_animation_;
+    qreal hover_progress_{1.0};
     struct Request {QString path,key;};
     static QString identity(const QString& path);
     void enqueue(const QString& path,const QString& key);

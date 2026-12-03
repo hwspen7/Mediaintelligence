@@ -10,6 +10,8 @@
 #include <QTextOption>
 #include <QTextLayout>
 #include <QDebug>
+#include <QMouseEvent>
+#include <QEvent>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QRegularExpression>
@@ -17,6 +19,14 @@
 
 LibraryThumbnails::LibraryThumbnails(QListView* view,QFileSystemModel* model)
     :QStyledItemDelegate(view),view_(view),model_(model){
+    view_->viewport()->installEventFilter(this);
+    hover_animation_.setDuration(130);
+    hover_animation_.setEasingCurve(QEasingCurve::OutCubic);
+    connect(&hover_animation_,&QVariantAnimation::valueChanged,this,[this](const QVariant& value){
+        hover_progress_=value.toReal();
+        if(hover_.isValid())view_->viewport()->update(view_->visualRect(hover_));
+        if(previous_hover_.isValid())view_->viewport()->update(view_->visualRect(previous_hover_));
+    });
     dispatch_.setSingleShot(true);
     dispatch_.setInterval(35);
     deadline_.setSingleShot(true);
@@ -42,6 +52,31 @@ LibraryThumbnails::~LibraryThumbnails(){
     dispatch_.stop();deadline_.stop();
     QObject::disconnect(&process_,nullptr,this,nullptr);
     if(process_.state()!=QProcess::NotRunning){process_.kill();process_.waitForFinished(1000);}
+}
+
+void LibraryThumbnails::set_hover(const QModelIndex& index){
+    if(hover_==index)return;
+    hover_animation_.stop();
+    if(previous_hover_.isValid())view_->viewport()->update(view_->visualRect(previous_hover_));
+    previous_hover_=hover_;
+    hover_=index;
+    hover_progress_=0.0;
+    hover_animation_.setStartValue(0.0);hover_animation_.setEndValue(1.0);hover_animation_.start();
+}
+
+bool LibraryThumbnails::eventFilter(QObject* watched,QEvent* event){
+    if(watched==view_->viewport()){
+        if(event->type()==QEvent::MouseMove)set_hover(view_->indexAt(static_cast<QMouseEvent*>(event)->position().toPoint()));
+        else if(event->type()==QEvent::Leave){set_hover(QModelIndex());if(pressed_.isValid())view_->viewport()->update(view_->visualRect(pressed_));pressed_=QModelIndex();}
+        else if(event->type()==QEvent::MouseButtonPress&&static_cast<QMouseEvent*>(event)->button()==Qt::LeftButton){
+            pressed_=view_->indexAt(static_cast<QMouseEvent*>(event)->position().toPoint());
+            if(pressed_.isValid())view_->viewport()->update(view_->visualRect(pressed_));
+        }else if(event->type()==QEvent::MouseButtonRelease){
+            if(pressed_.isValid())view_->viewport()->update(view_->visualRect(pressed_));
+            pressed_=QModelIndex();
+        }
+    }
+    return QObject::eventFilter(watched,event);
 }
 
 void LibraryThumbnails::configure(Command command,Allow allow){
@@ -108,13 +143,18 @@ void LibraryThumbnails::paint(QPainter* painter,const QStyleOptionViewItem& opti
     }
     painter->save();
     painter->setRenderHint(QPainter::Antialiasing);
-    const auto face=QRectF(item.rect).adjusted(2,2,-2,-2);
     const bool selected=item.state.testFlag(QStyle::State_Selected);
-    const bool hover=item.state.testFlag(QStyle::State_MouseOver);
-    if(selected||hover){
-        painter->setPen(QPen(QColor(selected?"#c79d9d":"#e9dada"),1));
-        painter->setBrush(QColor(selected?"#f2e6e6":"#faf4f4"));
-        painter->drawRoundedRect(face,5,5);
+    const bool down=pressed_==index;
+    const qreal hover=hover_==index?hover_progress_:previous_hover_==index?1.0-hover_progress_:0.0;
+    const auto face=QRectF(item.rect).adjusted(3,3,-3,-3).translated(0,down?1.0:-hover);
+    if(selected||hover>0.0||down){
+        QColor shadow("#503333");shadow.setAlpha(qRound(14*hover));
+        if(!down){painter->setPen(Qt::NoPen);painter->setBrush(shadow);painter->drawRoundedRect(face.translated(0,2),8,8);}
+        QColor fill(down?"#ead8d8":selected?"#f2e6e6":"#faf4f4");
+        QColor outline(selected||down?"#c79d9d":"#e9dada");
+        if(!selected&&!down){fill.setAlpha(qRound(255*hover));outline.setAlpha(qRound(255*hover));}
+        painter->setPen(QPen(outline,1));painter->setBrush(fill);
+        painter->drawRoundedRect(face,8,8);
     }
     const auto extent=view_->iconSize();
     const QRect picture(qRound(face.center().x()-extent.width()/2.0),qRound(face.top()+6),extent.width(),extent.height());

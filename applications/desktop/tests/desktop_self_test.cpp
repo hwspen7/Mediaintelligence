@@ -83,6 +83,7 @@ bool Window::self_test(){
         }
         if(!LibraryView::patterns(LibraryView::Mode::Images).contains("*.png")||LibraryView::patterns(LibraryView::Mode::Images).contains("*.mp4")||
             !LibraryView::patterns(LibraryView::Mode::Videos).contains("*.mp4")||!LibraryView::patterns(LibraryView::Mode::Audio).contains("*.wav"))return fail(__LINE__,"library type filters");
+        if(!findChild<QFrame*>("workspaceSurface")||!findChild<QWidget*>("workspaceBand"))return fail(__LINE__,"rounded workspace surface");
         auto* ribbon=findChild<QFrame*>("commandRibbon");
         if(!ribbon||findChild<QFrame*>("menuRow"))return fail(__LINE__, "single ribbon");
         const QStringList command_names{"Library","Scan","Review","Compare","Image","Video","Audio","Archive","Rename","Recovery","Settings"};
@@ -327,10 +328,12 @@ bool Window::self_test(){
         auto* quality_button=details->findChild<QPushButton*>("libraryAnalyzeQuality");
         auto* advanced_button=details->findChild<QPushButton*>("libraryAnalyzeAdvanced");
         auto* audio_button=details->findChild<QPushButton*>("libraryAnalyzeAudio");
-        auto* metrics=details->findChild<QTreeWidget*>("libraryAnalysisMetrics");
+        auto* metrics=details->findChild<QLabel*>("libraryAnalysisMetrics");
         if(!detail_component||!quality_button||!advanced_button||!audio_button||!metrics||quality_button->text()!="Image quality"||advanced_button->isHidden()||!audio_button->isHidden())return fail(__LINE__,"contextual image analysis controls");
         detail_component->show_analysis(temp.filePath("sample.png"),"image",QJsonObject{{"review_only",true},{"width",32},{"height",24}});
-        if(metrics->isHidden()||metrics->topLevelItemCount()!=2)return fail(__LINE__,"analysis evidence rendering");
+        if(metrics->isHidden()||!metrics->text().contains("Width: 32")||!metrics->text().contains("Height: 24")||details->findChild<QTreeWidget*>("libraryAnalysisMetrics"))return fail(__LINE__,"flat analysis evidence rendering");
+        detail_component->show_analysis_error(temp.filePath("sample.png"),"Read file identity failed");
+        if(!metrics->isHidden()||!details->findChild<QLabel*>("libraryAnalysisScope")->text().contains("Read file identity"))return fail(__LINE__,"inline analysis error");
 #ifdef MEDIA_DESKTOP_NATIVE_PREVIEW
         auto* preview=details->findChild<QLabel*>("libraryPreview");
         auto* thumbnail_delegate=dynamic_cast<LibraryThumbnails*>(items->itemDelegate());

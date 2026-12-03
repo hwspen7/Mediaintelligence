@@ -43,6 +43,8 @@ class Window final : public QMainWindow {
     QPushButton *previous_=new QPushButton("Previous"),*next_=new QPushButton("Next");
     QLabel* page_label_=new QLabel;
     std::function<void(const QByteArray&)> completed_;
+    std::function<void(const QString&)> failed_;
+    QString task_error_;
     bool output_overflow_{};
     QElapsedTimer task_clock_;
     QTimer task_timer_;
@@ -96,7 +98,8 @@ class Window final : public QMainWindow {
     void append(const QString& value);
     void field(QFormLayout* form,const QString& title,QLineEdit* edit,bool directory);
     bool config()const;
-    void start(const QString& program,const QStringList& args,std::function<void(const QByteArray&)> done);
+    void start(const QString& program,const QStringList& args,std::function<void(const QByteArray&)> done,
+        std::function<void(const QString&)> failed={});
     static QJsonObject json(const QByteArray& bytes);
     void load_groups();
     static bool audio_page(const QString& database,const QString& library,qint64 offset,
