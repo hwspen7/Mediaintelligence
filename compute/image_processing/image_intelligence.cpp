@@ -6,6 +6,7 @@
 #include "image_processing/native_tiff_ipc.hpp"
 #include "image_processing/image_route.hpp"
 #include "image_processing/typed_rgb_projection.hpp"
+#include "image_processing/exr_rgb_projection.hpp"
 #include <cstring>
 #include <algorithm>
 #include <cmath>
@@ -103,6 +104,22 @@ void visit_image_pixels(const std::filesystem::path& workspace,
         if(reader.identity()!=before)throw std::runtime_error("Image changed during feature extraction");
         return;
     }
+    if(route.still==ImageRoute::exr&&!color_managed&&limits.isolation==WorkerIsolation::app_container){
+        const auto evidence=fingerprint(source,stop);
+        if(evidence.identity!=before)throw std::runtime_error("EXR source identity changed");
+        auto lease=image_buffers().acquire_now(image_buffers().capacity());
+        ExrRgbProjection projection;
+        const auto summary=native_exr::visit_in_worker(worker,artifact,layout.temporary,source,
+            [&](const native_exr::Block& block){projection.accept(block);},limits,stop);
+        auto image=projection.finish(summary);
+        if(!audit_unchanged(source,evidence,stop)||reader.identity()!=before)
+            throw std::runtime_error("EXR source changed");
+        visitor({image.dimensions.width,image.dimensions.height,image.rgb,"exr_linear_review_rgb8"},
+            evidence.sha256,sha256_bytes(image.rgb));
+        if(stop.stop_requested())throw Cancelled{};
+        if(reader.identity()!=before)throw std::runtime_error("EXR source changed during analysis");
+        return;
+    }
     if(route.still==ImageRoute::sequence||route.still==ImageRoute::exr)
         throw std::runtime_error("Image requires a complete sequence or EXR channel observation");
 #endif
@@ -138,7 +155,8 @@ void visit_image_pixels(const std::filesystem::path& workspace,
     // Cache keyed by actual decoded pixel bytes and geometry. Codec updates
     // cannot reuse a feature for a different decoded image.
     const auto pixel_digest=sha256_bytes(image.rgb);
-    visitor({image.dimensions.width,image.dimensions.height,image.rgb},source_digest,pixel_digest);
+    visitor({image.dimensions.width,image.dimensions.height,image.rgb,
+        color_managed?"icc_managed_srgb8_white":professional_raw_extension(format->extension)?"raw_demosaiced_review_rgb8":"native_rgb8"},source_digest,pixel_digest);
     if(stop.stop_requested())throw Cancelled{};
     if(reader.identity()!=before)throw std::runtime_error("Image changed during feature extraction");
 }
