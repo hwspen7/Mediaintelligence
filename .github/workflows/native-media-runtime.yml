@@ -8,6 +8,7 @@ on:
       - applications/command_line/main.cpp
       - compute/image_processing/image_intelligence.cpp
       - interfaces/image_processing/image_intelligence.hpp
+      - interfaces/image_processing/raw_signature.hpp
       - compute/image_processing/visual_features.cpp
       - compute/image_processing/bmp_worker_ipc.cpp
       - compute/video_processing/video_intelligence.cpp
