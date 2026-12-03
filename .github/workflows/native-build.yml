@@ -60,6 +60,22 @@ jobs:
             --worker build/native/Release/media_bmp_worker.exe `
             --output "$env:RUNNER_TEMP/native-tiff-precision.json" --large
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Qualify passive SVG raster and hostile XML
+        if: ${{ !cancelled() && runner.os == 'Windows' && steps.native_build.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          python validation/media_precision/verify_native_svg.py `
+            --cli build/native/Release/media_cli.exe `
+            --worker build/native/Release/media_bmp_worker.exe `
+            --output "$env:RUNNER_TEMP/native-svg.json"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Retain SVG evidence
+        if: runner.os == 'Windows' && always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: native-svg
+          path: ${{ runner.temp }}/native-svg.json
+          if-no-files-found: warn
       - name: Retain native TIFF precision evidence
         if: runner.os == 'Windows' && always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
