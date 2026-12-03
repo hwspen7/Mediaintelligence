@@ -29,9 +29,7 @@ struct Plane {
     }
 };
 inline Plane plane(RgbView image,std::stop_token stop){
-    if(!valid_analysis_geometry(image.width,image.height)||
-        static_cast<std::uint64_t>(image.width)*image.height*3!=image.pixels.size()||
-        image.pixels.size()>rgb_analysis_bytes)throw std::invalid_argument("Invalid local image extent");
+    validate_review_rgb(image);
     const auto longest=std::max(image.width,image.height);
     const auto divisor=std::max(192u,longest);
     Plane p{std::max(1u,image.width*192/divisor),std::max(1u,image.height*192/divisor),{}};
@@ -41,11 +39,10 @@ inline Plane plane(RgbView image,std::stop_token stop){
         for(unsigned x=0;x<p.w;++x){
             const auto x0=x*image.width/p.w,x1=(x+1)*image.width/p.w;
             const auto y0=y*image.height/p.h,y1=(y+1)*image.height/p.h;
-            std::uint64_t sum{};
+            double sum{};
             for(unsigned yy=y0;yy<y1;++yy)for(unsigned xx=x0;xx<x1;++xx){
                 const auto i=(static_cast<std::size_t>(yy)*image.width+xx)*3;
-                sum+=77u*std::to_integer<unsigned>(image.pixels[i])+150u*std::to_integer<unsigned>(image.pixels[i+1])+
-                    29u*std::to_integer<unsigned>(image.pixels[i+2]);
+                sum+=77.*review_sample255(image,i)+150.*review_sample255(image,i+1)+29.*review_sample255(image,i+2);
             }
             p.pixels[y*p.w+x]=static_cast<float>(static_cast<double>(sum)/(256.*255*(x1-x0)*(y1-y0)));
         }

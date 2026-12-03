@@ -140,14 +140,15 @@ class ExrStructuredBuilder {
     void finish_part(const ExrPartVisitor& visitor){
         if(!projection_)return;
         std::optional<DecodedImage> image;
+        std::vector<double> precise;
         try{
             deep_.flush(*projection_);
-            image=projection_->finish({1,0,0});
+            image=projection_->finish({1,0,0},&precise);
         }catch(const std::runtime_error& e){disable(e.what());return;}
         auto& p=result_.parts.back();p.projected=true;
         p.projection_reason=p.storage>=2?"deep_point_rgba_white_review":"flat_linear_rgb_white_review";
         // Consumer errors must propagate, not be mistaken for unsupported display.
-        visitor(p.part,{image->dimensions.width,image->dimensions.height,image->rgb,"exr_part_review_rgb8"});
+        visitor(p.part,{image->dimensions.width,image->dimensions.height,image->rgb,"exr_part_prequantization_review",{},precise});
         projection_.reset();
     }
 public:
@@ -159,7 +160,7 @@ public:
             finish_part(visitor);
             if(c.part!=result_.parts.size())throw std::runtime_error("EXR part order");
             result_.parts.push_back({c.part,c.storage,false,"not_requested"});
-            if(display_requested_)projection_=std::make_unique<ExrRgbProjection>();
+            if(display_requested_)projection_=std::make_unique<ExrRgbProjection>(true);
             deep_=DeepPointProjection{};
         }
         // Digest the complete native block header, channel name and sample
@@ -200,7 +201,7 @@ inline ExrStructuredReview observe_exr_structure(const std::filesystem::path& wo
     const ExrPartVisitor& visitor={},std::stop_token stop={},
     WorkerLimits limits={256*1024*1024,600000,WorkerIsolation::app_container}){
     const auto layout=open_workspace_layout(workspace);const auto before=fingerprint(source,stop);
-    static ResourceBudget budget(512ull*1024*1024);
+    static ResourceBudget budget(2ull*1024*1024*1024);
     auto lease=budget.acquire_now(visitor?budget.capacity():64ull*1024*1024);
     ExrStructuredBuilder builder(static_cast<bool>(visitor));
     const auto summary=native_exr::visit_in_worker(worker,artifact,layout.temporary,source,

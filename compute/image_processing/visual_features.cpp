@@ -25,12 +25,12 @@ VisualGrid grid(RgbView view,Region r,std::stop_token stop){
         for(unsigned gx=0;gx<side;++gx){
             const auto x0=r.x+gx*r.w/side;
             const auto x1=r.x+std::max(gx*r.w/side+1,(gx+1)*r.w/side);
-            std::array<std::uint64_t,3> sum{};
+            std::array<double,3> sum{};
             for(unsigned y=y0;y<y1;++y){
                 cancel(stop);
                 for(unsigned x=x0;x<x1;++x){
                     const auto index=(static_cast<std::size_t>(y)*view.width+x)*3;
-                    for(unsigned c=0;c<3;++c)sum[c]+=std::to_integer<unsigned>(view.pixels[index+c]);
+                    for(unsigned c=0;c<3;++c)sum[c]+=review_sample255(view,index+c);
                 }
             }
             const auto denominator=255.0*static_cast<double>(x1-x0)*static_cast<double>(y1-y0);
@@ -79,9 +79,7 @@ double fraction(std::uint64_t a,std::uint64_t b) noexcept{
 }
 }
 ImageSignature describe_image(RgbView view,std::stop_token stop){
-    if(!valid_analysis_geometry(view.width,view.height)||
-       static_cast<std::uint64_t>(view.width)*view.height*3!=view.pixels.size()||
-       view.pixels.size()>rgb_analysis_bytes)throw std::invalid_argument("Invalid RGB extent");
+    validate_review_rgb(view);
     const auto w=view.width,h=view.height,half_w=std::max(1u,w/2),half_h=std::max(1u,h/2);
     const std::array<Region,6> regions{{{0,0,w,h},{(w-half_w)/2,(h-half_h)/2,half_w,half_h},
         {0,0,half_w,half_h},{w-half_w,0,half_w,half_h},

@@ -46,9 +46,7 @@ std::vector<float> NativeEmbeddingBuilder::finish()const{
     return result;
 }
 std::vector<float> preprocess_embedding(RgbView image,std::stop_token stop){
-    if(!valid_analysis_geometry(image.width,image.height)||
-       static_cast<std::uint64_t>(image.width)*image.height*3!=image.pixels.size()||
-       image.pixels.size()>rgb_analysis_bytes)throw std::invalid_argument("Invalid embedding RGB extent");
+    validate_review_rgb(image);
     if(stop.stop_requested())throw Cancelled{};
     if(!image.native_embedding_input.empty()){
         if(image.native_embedding_input.size()!=embedding_input_count)
@@ -56,6 +54,17 @@ std::vector<float> preprocess_embedding(RgbView image,std::stop_token stop){
         for(float value:image.native_embedding_input)
             if(!std::isfinite(value)||std::abs(value)>100.f)throw std::invalid_argument("Invalid native embedding tensor");
         return {image.native_embedding_input.begin(),image.native_embedding_input.end()};
+    }
+    if(!image.precise_rgb.empty()){
+        NativeEmbeddingBuilder builder(image.width,image.height);
+        for(unsigned y=0;y<image.height;++y){
+            if(stop.stop_requested())throw Cancelled{};
+            for(unsigned x=0;x<image.width;++x){
+                const auto i=(static_cast<std::size_t>(y)*image.width+x)*3;
+                builder.append(x,y,{image.precise_rgb[i],image.precise_rgb[i+1],image.precise_rgb[i+2]});
+            }
+        }
+        return builder.finish();
     }
     constexpr unsigned side=embedding_side;
     constexpr std::array<double,3> mean{0.48145466,0.4578275,0.40821073};

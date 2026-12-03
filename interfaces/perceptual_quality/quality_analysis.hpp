@@ -51,12 +51,10 @@ template<class Sample> PixelQuality analyze(unsigned w,unsigned h,Sample at,std:
 }
 }
 inline PixelQuality analyze_pixels(RgbView image,std::stop_token stop={}){
-    if(static_cast<std::uint64_t>(image.width)*image.height*3!=image.pixels.size()||image.pixels.size()>rgb_analysis_bytes)
-        throw std::invalid_argument("Invalid RGB quality extent");
+    validate_review_rgb(image);
     return quality_detail::analyze(image.width,image.height,[&](unsigned x,unsigned y){
         const auto i=(static_cast<std::size_t>(y)*image.width+x)*3;
-        return (77.*std::to_integer<unsigned>(image.pixels[i])+150.*std::to_integer<unsigned>(image.pixels[i+1])+
-            29.*std::to_integer<unsigned>(image.pixels[i+2]))/(256*255);
+        return review_luma(image,i);
     },stop);
 }
 // Native visible-pixel area pyramid. Reduced scales are independent
@@ -94,12 +92,10 @@ template<class Sample> inline QualityPyramid analyze_quality_pyramid(unsigned w,
     return result;
 }
 inline QualityPyramid analyze_image_pyramid(RgbView image,std::stop_token stop={}){
-    if(static_cast<std::uint64_t>(image.width)*image.height*3!=image.pixels.size()||image.pixels.size()>rgb_analysis_bytes)
-        throw std::invalid_argument("Invalid RGB pyramid extent");
+    validate_review_rgb(image);
     return analyze_quality_pyramid(image.width,image.height,[&](unsigned x,unsigned y){
         const auto i=(static_cast<std::size_t>(y)*image.width+x)*3;
-        return (77.*std::to_integer<unsigned>(image.pixels[i])+150.*std::to_integer<unsigned>(image.pixels[i+1])+
-            29.*std::to_integer<unsigned>(image.pixels[i+2]))/(256*255);
+        return review_luma(image,i);
     },stop);
 }
 inline PixelQuality analyze_thumbnail(const ImageDetail& detail){

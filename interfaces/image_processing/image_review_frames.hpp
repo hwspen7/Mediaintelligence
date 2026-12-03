@@ -38,6 +38,19 @@ inline std::vector<float> sequence_embedding_input(const sequence::PageView& pag
     }
     return builder.finish();
 }
+inline std::vector<double> sequence_precise_rgb(const sequence::PageView& page,std::stop_token stop={}){
+    const auto count=sequence::pixels(page.width,page.height,sequence::Limits{});
+    if(count>bmp_ipc_limit/8||page.rgba16le.size()!=count*8)
+        throw std::runtime_error("Invalid sequence precision extent");
+    std::vector<double> result(count*3);
+    for(std::size_t i=0;i<count;++i){
+        if(i%page.width==0&&stop.stop_requested())throw Cancelled{};
+        const auto p=sequence::pixel_at(page.rgba16le,i);
+        const std::array<unsigned,3> color{p.r,p.g,p.b};
+        for(unsigned c=0;c<3;++c)result[i*3+c]=(static_cast<double>(color[c])*p.a+65535.*(65535u-p.a))/(65535.*65535.);
+    }
+    return result;
+}
 using ReviewFrameVisitor=std::function<void(RgbView,std::size_t,const std::string&)>;
 // The single-image path and sequence path share the same consumer contract.
 // Only a decode failure before a callback permits sequence fallback. Consumer,
@@ -73,7 +86,8 @@ inline std::optional<sequence::SequenceObservation> visit_review_frames(
         [&](const sequence::PageView& page){
             auto rgb=project_sequence_frame(page,stop);
             const auto tensor=sequence_embedding_input(page,stop);
-            visitor({page.width,page.height,rgb,"rgba16_white_review_rgb8",tensor},page.index,before.sha256);
+            const auto precise=sequence_precise_rgb(page,stop);
+            visitor({page.width,page.height,rgb,"rgba16_white_review_rgb8",tensor,precise},page.index,before.sha256);
         });
     if(observation.source_sha256!=before.sha256||!audit_unchanged(source,before,stop))
         throw std::runtime_error("Sequence review identity mismatch");

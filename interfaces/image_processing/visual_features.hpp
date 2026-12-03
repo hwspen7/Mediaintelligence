@@ -5,6 +5,8 @@
 #include <span>
 #include <cstdint>
 #include <string_view>
+#include <cmath>
+#include <stdexcept>
 namespace media {
 inline constexpr unsigned visual_grid_side=8;
 inline constexpr unsigned visual_dimensions=visual_grid_side*visual_grid_side*3;
@@ -15,7 +17,27 @@ struct RgbView {
     // Optional verified model tensor, built before display quantization.
     // Lifetime is the synchronous pixel visitor only.
     std::span<const float> native_embedding_input{};
+    // Normalized, prequantization review-space samples. Raw sensor/HDR
+    // scientific measurements remain in their separately reported native domains.
+    std::span<const double> precise_rgb{};
 };
+inline void validate_review_rgb(const RgbView& image){
+    if(!valid_analysis_geometry(image.width,image.height)||
+        image.pixels.size()!=static_cast<std::uint64_t>(image.width)*image.height*3||
+        image.pixels.size()>rgb_analysis_bytes||
+        (!image.precise_rgb.empty()&&image.precise_rgb.size()!=image.pixels.size()))
+        throw std::invalid_argument("Invalid review RGB extent");
+}
+inline double review_sample255(const RgbView& image,std::size_t i){
+    if(image.precise_rgb.empty())return std::to_integer<unsigned>(image.pixels[i]);
+    const auto value=image.precise_rgb[i];
+    if(!std::isfinite(value)||value<0.||value>1.)
+        throw std::invalid_argument("Invalid prequantization review sample");
+    return value*255.;
+}
+inline double review_luma(const RgbView& image,std::size_t i){
+    return (77.*review_sample255(image,i)+150.*review_sample255(image,i+1)+29.*review_sample255(image,i+2))/(256.*255.);
+}
 struct VisualGrid {
     unsigned width{},height{};
     std::array<float,visual_dimensions> values{};

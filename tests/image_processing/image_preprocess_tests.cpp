@@ -1,4 +1,7 @@
 #include "image_processing/image_preprocess.hpp"
+#include "image_processing/image_detail.hpp"
+#include "image_processing/local_geometry.hpp"
+#include "perceptual_quality/quality_analysis.hpp"
 #include <cmath>
 #include <iostream>
 #include <stdexcept>
@@ -47,6 +50,13 @@ int main(){
         require(std::abs(native_area[0]-subpixel[0])<1e-6f&&native_area[1]==subpixel[1],"Native fractional area parity");
         const std::array black_pair{std::byte{0},std::byte{0},std::byte{0},std::byte{0},std::byte{0},std::byte{0}};
         require(media::preprocess_embedding({2,1,black_pair,"integer_sample_space_rgb8",ta})==ta,"Verified tensor dispatch");
+        const std::array<double,6> pa{257./65535.,257./65535.,257./65535.,257./65535.,257./65535.,257./65535.};
+        const std::array<double,6> pb{258./65535.,258./65535.,258./65535.,258./65535.,258./65535.,258./65535.};
+        const media::RgbView va{2,1,black_pair,"precise",{},pa},vb{2,1,black_pair,"precise",{},pb};
+        require(media::describe_image(va).regions[0].values!=media::describe_image(vb).regions[0].values,"Native spatial distinction");
+        require(media::describe_detail(va).luma!=media::describe_detail(vb).luma,"Native detail distinction");
+        require(media::analyze_pixels(va).mean_luma!=media::analyze_pixels(vb).mean_luma,"Native quality distinction");
+        require(media::preprocess_embedding(va)!=media::preprocess_embedding(vb),"Native tensor distinction");
         std::stop_source stop;stop.request_stop();
         bool cancelled=false;try{static_cast<void>(media::preprocess_embedding({1,1,pixel},stop.get_token()));}
         catch(const media::Cancelled&){cancelled=true;}require(cancelled,"Cancellation");

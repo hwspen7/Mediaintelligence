@@ -9,9 +9,7 @@ struct ImageDetail {
     std::array<float,detail_side*detail_side> luma{};
 };
 inline ImageDetail describe_detail(RgbView image,std::stop_token stop={}){
-    if(!valid_analysis_geometry(image.width,image.height)||
-       static_cast<std::uint64_t>(image.width)*image.height*3!=image.pixels.size()||
-       image.pixels.size()>rgb_analysis_bytes)throw std::invalid_argument("Invalid detail image");
+    validate_review_rgb(image);
     ImageDetail result;
     for(unsigned gy=0;gy<detail_side;++gy){
         if(stop.stop_requested())throw Cancelled{};
@@ -20,12 +18,10 @@ inline ImageDetail describe_detail(RgbView image,std::stop_token stop={}){
         for(unsigned gx=0;gx<detail_side;++gx){
             const auto x0=gx*image.width/detail_side;
             const auto x1=std::max(x0+1,(gx+1)*image.width/detail_side);
-            std::uint64_t sum{};
+            double sum{};
             for(unsigned y=y0;y<y1;++y)for(unsigned x=x0;x<x1;++x){
                 const auto p=(static_cast<std::size_t>(y)*image.width+x)*3;
-                sum+=77u*std::to_integer<unsigned>(image.pixels[p])+
-                    150u*std::to_integer<unsigned>(image.pixels[p+1])+
-                    29u*std::to_integer<unsigned>(image.pixels[p+2]);
+                sum+=77.*review_sample255(image,p)+150.*review_sample255(image,p+1)+29.*review_sample255(image,p+2);
             }
             const auto n=static_cast<double>(x1-x0)*static_cast<double>(y1-y0);
             result.luma[gy*detail_side+gx]=static_cast<float>(static_cast<double>(sum)/(n*256*255));

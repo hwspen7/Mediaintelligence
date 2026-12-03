@@ -8,14 +8,14 @@ namespace media {
 // All native chunks (including non-display channels and reduced levels) must
 // still pass the independent worker coverage validation before publication.
 class ExrRgbProjection {
-    struct Tile {unsigned x{},y{},w{},h{};std::vector<std::byte> rgb;};
+    struct Tile {unsigned x{},y{},w{},h{};std::vector<std::byte> rgb;std::vector<double> precise;};
     std::vector<Tile> tiles_;
     native_exr::Chunk current_{};
     std::array<std::vector<double>,5> values_;
     unsigned nominal_w_{},nominal_h_{},width_{},height_{};
     std::int32_t origin_x_{},origin_y_{};
     std::uint64_t pixels_{};
-    bool active_{},projectable_{true};
+    bool active_{},projectable_{true},retain_precision_{};
     static constexpr std::uint64_t pixel_limit=32ull*1024*1024;
     static unsigned channel(std::string_view name){
         if(name=="R")return 0;
@@ -52,7 +52,8 @@ class ExrRgbProjection {
         }
         if(n>pixel_limit-pixels_||tiles_.size()>=native_exr::chunk_limit)
             throw std::runtime_error("EXR review raster budget");
-        Tile tile{x,y,c.width,c.height,std::vector<std::byte>(n*3)};
+        Tile tile{x,y,c.width,c.height,std::vector<std::byte>(n*3),{}};
+        if(retain_precision_)tile.precise.resize(n*3);
         for(std::size_t i=0;i<n;++i){
             const auto a=values_[4].empty()?1.:values_[4][i];
             if(!std::isfinite(a)||a<0||a>1)throw std::runtime_error("EXR alpha outside review range");
@@ -64,7 +65,11 @@ class ExrRgbProjection {
                 color[k]=a>0?v/a:0.;
             }
             color=project_linear_review(color);
-            for(unsigned k=0;k<3;++k)tile.rgb[i*3+k]=review_quantize(color[k]*a+1.-a);
+            for(unsigned k=0;k<3;++k){
+                const auto v=std::clamp(color[k]*a+1.-a,0.,1.);
+                tile.rgb[i*3+k]=review_quantize(v);
+                if(retain_precision_)tile.precise[i*3+k]=v;
+            }
         }
         width_=std::max(width_,x+c.width);height_=std::max(height_,y+c.height);
         pixels_+=n;tiles_.push_back(std::move(tile));
@@ -72,6 +77,7 @@ class ExrRgbProjection {
         active_=false;
     }
 public:
+    explicit ExrRgbProjection(bool retain_precision=false):retain_precision_(retain_precision){}
     void accept(const native_exr::Block& b){
         const auto& c=b.chunk;
         if(c.part||c.deep()){projectable_=false;return;}
@@ -89,22 +95,27 @@ public:
         values_[k].resize(n);
         for(std::size_t i=0;i<n;++i)values_[k][i]=native_tiff::sample_value(b.data.subspan(i*stride,stride),type);
     }
-    DecodedImage finish(const native_exr::Summary& summary){
+    DecodedImage finish(const native_exr::Summary& summary,std::vector<double>* precise=nullptr){
+        if(precise&&!retain_precision_)throw std::invalid_argument("EXR precision was not retained");
         if(!projectable_||summary.parts!=1)
             throw std::runtime_error("Multipart or deep EXR requires structured native analysis, not a single RGB projection");
         flush();
         if(!valid_analysis_geometry(width_,height_)||pixels_!=static_cast<std::uint64_t>(width_)*height_)
             throw std::runtime_error("Incomplete EXR review raster");
         DecodedImage out{{width_,height_,static_cast<std::size_t>(pixels_)*3},std::vector<std::byte>(static_cast<std::size_t>(pixels_)*3)};
+        if(precise)precise->resize(static_cast<std::size_t>(pixels_)*3);
         // Require contiguous row bands and no overlapping or missing tiles.
         unsigned band_y=0,band_x=0,band_h=0;
         for(const auto& t:tiles_){
             if(t.y!=band_y||t.x!=band_x||t.w>width_-band_x||t.h>height_-band_y||
                 (band_x&&t.h!=band_h))throw std::runtime_error("EXR review tile coverage");
             if(!band_x)band_h=t.h;
-            for(unsigned y=0;y<t.h;++y)
-                std::memcpy(out.rgb.data()+(static_cast<std::size_t>(t.y+y)*width_+t.x)*3,
-                    t.rgb.data()+static_cast<std::size_t>(y)*t.w*3,static_cast<std::size_t>(t.w)*3);
+            for(unsigned y=0;y<t.h;++y){
+                const auto dst=(static_cast<std::size_t>(t.y+y)*width_+t.x)*3;
+                const auto src=static_cast<std::size_t>(y)*t.w*3;
+                std::memcpy(out.rgb.data()+dst,t.rgb.data()+src,static_cast<std::size_t>(t.w)*3);
+                if(precise)std::copy_n(t.precise.data()+src,static_cast<std::size_t>(t.w)*3,precise->data()+dst);
+            }
             band_x+=t.w;
             if(band_x==width_){band_x=0;band_y+=band_h;}
         }

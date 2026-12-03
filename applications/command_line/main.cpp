@@ -716,7 +716,7 @@ int run(const std::vector<fs::path>& args) {
                 std::cout<<"]}";
             };
             media::PixelQuality quality;media::NaturalStatistics nss;media::QualityPyramid pyramid{};
-            unsigned w{},h{};std::string domain,source_sha;
+            unsigned w{},h{};std::string domain,source_sha;bool prequantization=false;
             std::optional<media::sequence::SequenceObservation> sequence;
             try{
             sequence=media::visit_review_frames(layout.root,args[5],args[2],expected,
@@ -726,7 +726,7 @@ int run(const std::vector<fs::path>& args) {
                     // native RGBA16 diagnostics for each displayed page.
                     if(image.sample_domain=="rgba16_white_review_rgb8")return;
                     if(index)throw std::runtime_error("Unexpected still frame index");
-                    w=image.width;h=image.height;domain=image.sample_domain;
+                    w=image.width;h=image.height;domain=image.sample_domain;prequantization=!image.precise_rgb.empty();
                     quality=media::analyze_pixels(image);
                     pyramid=media::analyze_image_pyramid(image);
                     nss=media::natural_statistics(media::describe_detail(image));
@@ -766,7 +766,7 @@ int run(const std::vector<fs::path>& args) {
             json_string(domain);std::cout<<",\"quality\":";
             print_quality(quality);std::cout<<",\"natural_statistics\":";print_nss(nss);
             std::cout<<",\"quality_pyramid\":";print_pyramid(pyramid,w,h,1.);
-            std::cout<<",\"visual_projection_complete\":true";print_native();std::cout<<"}\n";return 0;
+            std::cout<<",\"visual_projection_complete\":true,\"quality_precision\":\""<<(prequantization?"float64_prequantization_review":"rgb8_review")<<"\"";print_native();std::cout<<"}\n";return 0;
         }
         if(args[0]=="audio-quality-appcontainer"){
             const auto audio=media::observe_audio(args[2],expected,layout.temporary,args[5],limits);

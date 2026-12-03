@@ -17,8 +17,9 @@ namespace media {
 namespace {
 constexpr std::size_t signature_dimensions=1+6*visual_dimensions;
 ResourceBudget& image_buffers(){static ResourceBudget budget(256ull*1024*1024);return budget;}
-FeatureKey key_for(unsigned w,unsigned h){
-    std::string profile="media-intelligence-rgb8-area-grid-8-six-regions";
+ResourceBudget& precise_buffers(){static ResourceBudget budget(2ull*1024*1024*1024);return budget;}
+FeatureKey key_for(unsigned w,unsigned h,bool precise){
+    std::string profile=precise?"media-intelligence-f64-review-area-grid-8-six-regions":"media-intelligence-rgb8-area-grid-8-six-regions";
     return {sha256_bytes(std::as_writable_bytes(std::span(profile))),
         "rgb8-grid-"+std::to_string(w)+"-"+std::to_string(h),signature_dimensions};
 }
@@ -81,6 +82,8 @@ void visit_image_pixels(const std::filesystem::path& workspace,
         ResourceBudget::Lease lease;
         DecodedImage streamed;
         std::unique_ptr<NativeEmbeddingBuilder> embedding;
+        ResourceBudget::Lease precise_lease;
+        std::vector<double> precise;
         std::uint64_t covered=0;
         std::string_view domain=color_managed?"icc_managed_srgb8_white":raw_projection?"raw_demosaiced_review_rgb8":"native_rgb8";
         const auto pages=native_tiff::visit_in_worker(worker,artifact,layout.temporary,source,
@@ -95,7 +98,11 @@ void visit_image_pixels(const std::filesystem::path& workspace,
                     streamed.dimensions={w,h,bytes};streamed.rgb.resize(bytes);
                     if(route.still==ImageRoute::typed&&!managed_wic&&!color_managed){
                         domain=raw_projection?"raw_demosaiced_rgb16_review":professional_still?"decoded_rgba16_review":p.sample_format==3?"floating_linear_review_rgb8":"integer_sample_space_rgb8";
-                        if(p.bits>8||p.sample_format!=1)embedding=std::make_unique<NativeEmbeddingBuilder>(w,h);
+                        if(p.bits>8||p.sample_format!=1){
+                            precise_lease=precise_buffers().acquire_now(bytes*sizeof(double)+4u*1024u*1024u);
+                            precise.resize(bytes);
+                            embedding=std::make_unique<NativeEmbeddingBuilder>(w,h);
+                        }
                     }
                 }
                 if(streamed.dimensions.width!=w||streamed.dimensions.height!=h)
@@ -109,8 +116,11 @@ void visit_image_pixels(const std::filesystem::path& workspace,
                 }else if(embedding){
                     visit_typed_colors(block,[&](unsigned x,unsigned y,const std::array<double,3>& color){
                         embedding->append(x,y,color);
-                        for(unsigned c=0;c<3;++c)
-                            streamed.rgb[(static_cast<std::size_t>(y)*w+x)*3+c]=review_quantize(color[c]);
+                        const auto i=(static_cast<std::size_t>(y)*w+x)*3;
+                        for(unsigned c=0;c<3;++c){
+                            precise[i+c]=color[c];
+                            streamed.rgb[i+c]=review_quantize(color[c]);
+                        }
                     });
                 }else project_typed_block(block,streamed.rgb);
                 covered+=static_cast<std::uint64_t>(r.width)*r.height;
@@ -118,9 +128,9 @@ void visit_image_pixels(const std::filesystem::path& workspace,
         if(pages!=1||!covered||covered!=static_cast<std::uint64_t>(streamed.dimensions.width)*streamed.dimensions.height||
             reader.identity()!=before||!audit_unchanged(source,source_evidence,stop))
             throw std::runtime_error("Incomplete or changed streamed RGB source");
-        const auto pixel_digest=sha256_bytes(streamed.rgb);
+        const auto pixel_digest=precise.empty()?sha256_bytes(streamed.rgb):sha256_bytes(std::as_writable_bytes(std::span(precise)));
         const auto tensor=embedding?embedding->finish():std::vector<float>{};
-        visitor({streamed.dimensions.width,streamed.dimensions.height,streamed.rgb,domain,tensor},source_evidence.sha256,pixel_digest);
+        visitor({streamed.dimensions.width,streamed.dimensions.height,streamed.rgb,domain,tensor,precise},source_evidence.sha256,pixel_digest);
         if(stop.stop_requested())throw Cancelled{};
         if(reader.identity()!=before)throw std::runtime_error("Image changed during feature extraction");
         return;
@@ -129,14 +139,16 @@ void visit_image_pixels(const std::filesystem::path& workspace,
         const auto evidence=fingerprint(source,stop);
         if(evidence.identity!=before)throw std::runtime_error("EXR source identity changed");
         auto lease=image_buffers().acquire_now(image_buffers().capacity());
-        ExrRgbProjection projection;
+        auto precise_lease=precise_buffers().acquire_now(precise_buffers().capacity());
+        ExrRgbProjection projection(true);
+        std::vector<double> precise;
         const auto summary=native_exr::visit_in_worker(worker,artifact,layout.temporary,source,
             [&](const native_exr::Block& block){projection.accept(block);},limits,stop);
-        auto image=projection.finish(summary);
+        auto image=projection.finish(summary,&precise);
         if(!audit_unchanged(source,evidence,stop)||reader.identity()!=before)
             throw std::runtime_error("EXR source changed");
-        visitor({image.dimensions.width,image.dimensions.height,image.rgb,"exr_linear_review_rgb8"},
-            evidence.sha256,sha256_bytes(image.rgb));
+        visitor({image.dimensions.width,image.dimensions.height,image.rgb,"exr_linear_prequantization_review",{},precise},
+            evidence.sha256,sha256_bytes(std::as_writable_bytes(std::span(precise))));
         if(stop.stop_requested())throw Cancelled{};
         if(reader.identity()!=before)throw std::runtime_error("EXR source changed during analysis");
         return;
@@ -189,7 +201,7 @@ ImageObservation observe_image(const std::filesystem::path& workspace,
     const auto settings=load_workspace_settings(workspace).value;
     visit_image_pixels(workspace,source,worker,artifact,[&](RgbView view,const std::string& source_digest,const std::string& pixel_digest){
     observation.source_sha256=source_digest;
-    const auto key=key_for(view.width,view.height);
+    const auto key=key_for(view.width,view.height,!view.precise_rgb.empty());
     FingerprintCache cache(layout.cache/"visual.sqlite",DatabaseOpenPolicy::trusted_shared);
     static_cast<void>(cache.set_database_page_limit(settings.database_pages));
     if(auto cached=cache.load_feature(pixel_digest,key)){
