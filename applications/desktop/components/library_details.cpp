@@ -74,6 +74,7 @@ LibraryDetails::LibraryDetails(QWidget* parent):QFrame(parent){
     analysis_scope_->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);analysis_layout->addWidget(analysis_scope_);
     metrics_=new QLabel;metrics_->setObjectName("libraryAnalysisMetrics");metrics_->setTextFormat(Qt::PlainText);metrics_->setWordWrap(false);
     metrics_->setMargin(0);metrics_->setIndent(0);metrics_->installEventFilter(this);
+    pages_->installEventFilter(this);
     metrics_->setAlignment(Qt::AlignTop|Qt::AlignLeft);metrics_->setTextInteractionFlags(Qt::TextSelectableByMouse);
     metrics_->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Ignored);analysis_layout->addWidget(metrics_,1);
     pages_->addWidget(analysis);outer->addWidget(pages_,1);
@@ -171,7 +172,7 @@ void LibraryDetails::select_file(const QString& source){
 }
 
 bool LibraryDetails::eventFilter(QObject* watched,QEvent* event){
-    if(watched==metrics_&&(event->type()==QEvent::Resize||event->type()==QEvent::FontChange)&&!refresh_queued_){
+    if((watched==metrics_||watched==pages_)&&(event->type()==QEvent::Resize||event->type()==QEvent::FontChange)&&!refresh_queued_){
         if(event->type()==QEvent::FontChange)paginated_kind_.clear();
         refresh_queued_=true;
         QTimer::singleShot(0,this,[this]{refresh_queued_=false;refresh_page();});
@@ -190,6 +191,7 @@ void LibraryDetails::show_page(int index,bool last){
 }
 
 void LibraryDetails::turn_page(int direction){
+    refresh_page();
     const int category=page_number_->property("index").toInt();
     const int next=report_index_+direction;
     if(next>=0&&next<report_pages_.size()){report_index_=next;refresh_page();return;}
@@ -199,8 +201,8 @@ void LibraryDetails::turn_page(int direction){
 void LibraryDetails::paginate(const QString& report){
     report_pages_.clear();
     const QFontMetrics font(metrics_->font());
-    const int width=qMax(1,metrics_->contentsRect().width()-4);
-    const int rows=qMax(1,(metrics_->contentsRect().height()-4)/qMax(1,font.lineSpacing()));
+    const int width=qMax(1,pages_->contentsRect().width()-8);
+    const int rows=qMax(1,(pages_->contentsRect().height()-8)/qMax(1,font.lineSpacing()));
     QTextOption options;options.setWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
     QStringList current;
     const auto append=[&](const QString& line){
@@ -236,9 +238,9 @@ void LibraryDetails::refresh_page(){
         const bool has_report=has_result&&!it->report.isEmpty();
         metrics_->setVisible(has_report);
         if(has_report){
-            if(paginated_kind_!=key||paginated_size_!=metrics_->contentsRect().size()){
+            if(paginated_kind_!=key||paginated_size_!=pages_->contentsRect().size()){
                 paginate(it->report);
-                paginated_kind_=key;paginated_size_=metrics_->contentsRect().size();
+                paginated_kind_=key;paginated_size_=pages_->contentsRect().size();
             }
             metrics_->setText(report_pages_.value(report_index_));
         }else{metrics_->clear();report_pages_.clear();paginated_kind_.clear();report_index_=0;}
