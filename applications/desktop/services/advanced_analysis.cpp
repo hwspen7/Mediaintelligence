@@ -134,7 +134,7 @@ void Window::open_advanced_analysis(int medium){
     const auto algorithm=method->currentText();
     const auto out=QDir(path(workspace_)).filePath("analysis-"+QUuid::createUuid().toString(QUuid::WithoutBraces));
     const auto digest=[this](const QString& file){return evidence_hash(file,4ll*1024*1024*1024);};
-    const auto finish=[this,key,out](const QByteArray& bytes){
+    const auto finish=[this,key,out,source](const QByteArray& bytes){
         QByteArray display=bytes;
         QFile report(out+".json");
         if(report.isFile()&&report.size()<=8*1024*1024&&report.open(QIODevice::ReadOnly))display=report.readAll();
@@ -149,6 +149,39 @@ void Window::open_advanced_analysis(int medium){
         location->setTextInteractionFlags(Qt::TextSelectableByMouse);location->setWordWrap(true);box->addWidget(location);
         auto* view=new QPlainTextEdit;view->setReadOnly(true);
         QJsonParseError error{};auto doc=QJsonDocument::fromJson(display,&error);
+        if(error.error==QJsonParseError::NoError&&doc.isObject()&&doc.object().value("segments").isArray()&&
+            QStringList{"edits","variable","crossrate","audiovideo"}.contains(key)){
+            const auto data=doc.object(),segments=data.value("segments").toArray();
+            auto* timeline=new QTreeWidget;
+            timeline->setObjectName("videoEditTimeline");
+            timeline->setHeaderLabels({"Source time","Target time","Speed","Similarity"});
+            timeline->setRootIsDecorated(false);
+            const int source_period=data.value("source_period_ms").toInt(data.value("left_period_ms").toInt(data.value("period_ms").toInt(1000)));
+            const int target_period=data.value("target_period_ms").toInt(data.value("right_period_ms").toInt(data.value("period_ms").toInt(1000)));
+            for(int i=0;i<std::min(static_cast<int>(segments.size()),512);++i){
+                const auto row=segments[i].toObject();
+                const auto start=row.contains("source_first")?row.value("source_first").toInt(-1)*source_period:row.value("left_start_ms").toInt(-1);
+                const auto end=row.contains("source_last")?row.value("source_last").toInt(-1)*source_period:row.value("left_end_ms").toInt(-1);
+                const auto target=row.contains("target_first")?row.value("target_first").toInt(-1)*target_period:row.value("right_start_ms").toInt(-1);
+                if(start<0||end<start||target<0)continue;
+                auto* item=new QTreeWidgetItem(timeline,{QString("%1 – %2 s").arg(start/1000.0,0,'f',2).arg(end/1000.0,0,'f',2),
+                    QString::number(target/1000.0,'f',2)+" s",
+                    QString::number(row.value("speed_ratio").toDouble(1.0),'f',2)+"×",
+                    QString::number(row.value("mean_similarity").toDouble(),'f',3)});
+                item->setData(0,Qt::UserRole,start);
+            }
+            if(timeline->topLevelItemCount()){
+                box->addWidget(timeline,1);
+                auto* jump=new QPushButton("Open source frames at selected segment");
+                box->addWidget(jump);
+                connect(jump,&QPushButton::clicked,&result,[this,&result,timeline,source]{
+                    const auto* selected=timeline->currentItem();if(!selected)return;
+                    const auto second=selected->data(0,Qt::UserRole).toInt()/1000;
+                    result.accept();
+                    QTimer::singleShot(0,this,[this,source,second]{inspect_video_contact(source,(std::clamp(second/12,0,5460))*12);});
+                });
+            }else delete timeline;
+        }
         view->setPlainText(display.isEmpty()?"Completed. The evidence file is shown above.":
             error.error==QJsonParseError::NoError?QString::fromUtf8(doc.toJson(QJsonDocument::Indented)):
             QString::fromUtf8(display.left(1024*1024)));
