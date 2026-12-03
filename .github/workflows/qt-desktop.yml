@@ -1,0 +1,46 @@
+name: Qt desktop workspace
+on:
+  push:
+    paths:
+      - applications/desktop/**
+      - tests/desktop_ui/**
+      - .github/workflows/qt-desktop.yml
+  pull_request:
+    paths:
+      - applications/desktop/**
+      - tests/desktop_ui/**
+      - .github/workflows/qt-desktop.yml
+permissions:
+  contents: read
+jobs:
+  desktop:
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install Qt 6.8.3
+        shell: pwsh
+        run: |
+          python -m pip install --disable-pip-version-check aqtinstall==3.3.0
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m aqt install-qt windows desktop 6.8.3 win64_msvc2022_64 -O "$env:RUNNER_TEMP\Qt"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Build Qt desktop
+        shell: pwsh
+        run: |
+          $qtRoot = Join-Path $env:RUNNER_TEMP 'Qt\6.8.3\msvc2022_64'
+          cmake -S tests/desktop_ui -B build/desktop-ui -G 'Visual Studio 17 2022' -A x64 "-DCMAKE_PREFIX_PATH=$qtRoot"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build/desktop-ui --config Release --parallel 4
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Exercise Qt workspace
+        shell: pwsh
+        run: |
+          $qtRoot = Join-Path $env:RUNNER_TEMP 'Qt\6.8.3\msvc2022_64'
+          $env:PATH = "$qtRoot\bin;$env:PATH"
+          $env:QT_PLUGIN_PATH = Join-Path $qtRoot 'plugins'
+          $env:QT_QPA_PLATFORM = 'offscreen'
+          & build/desktop-ui/Release/media_desktop_ui.exe --self-test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
