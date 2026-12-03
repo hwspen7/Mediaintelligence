@@ -118,9 +118,10 @@ int main(int argc,char** argv){
         const auto request_type=media::wire_read(source,4);
         const bool image_sequence=request_type==media::sequence::request_kind;
         const bool typed_tiff=request_type==media::native_tiff::request_kind;
+        const bool color_managed=request_type==media::color_managed_request_kind;
         const bool streaming=image_sequence||typed_tiff;
         if((streaming&&argc!=9)||(!streaming&&argc!=7))return 2;
-        const auto request=media::open_frame(source,streaming?request_type:media::bmp_request_kind);
+        const auto request=media::open_frame(source,(streaming||color_managed)?request_type:media::bmp_request_kind);
 #endif
         if(request.size()<=media::request_nonce_bytes)return 2;
         if(!SetEvent(reinterpret_cast<HANDLE>(number(argv[6]))))return 2;
@@ -174,7 +175,7 @@ int main(int argc,char** argv){
             return 0;
         }
         const auto decoded=decode_image_rgb(request.subspan(media::request_nonce_bytes),
-            target.subspan(media::bmp_response_header));
+            target.subspan(media::bmp_response_header),color_managed);
         std::copy_n(request.begin(),media::request_nonce_bytes,target.begin()+media::frame_header_bytes);
         media::wire_write(target,32,decoded.width);media::wire_write(target,36,decoded.height);
         media::seal_frame(target,media::rgb_frame_kind,decoded.bytes+media::request_nonce_bytes+8);
