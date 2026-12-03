@@ -57,6 +57,8 @@ def load_manifest(path,expected):
         "Untrusted package manifest digest")
     require(path.stat().st_size<=8*1024**2,"Manifest budget")
     m=json.loads(path.read_text(encoding="utf-8"))
+    require(m.get("profile","standard")== "standard" and not any(row.get("path")=="QUALIFICATION-ONLY.txt" for row in m.get("files",[]) if isinstance(row,dict)),
+        "Qualification-only candidates cannot be installed as a release")
     require(m["schema"]==1 and VERSION.fullmatch(m["version"]) and isinstance(m["files"],list) and
         1<=len(m["files"])<=10000,"Invalid package manifest")
     seen=set();total=0

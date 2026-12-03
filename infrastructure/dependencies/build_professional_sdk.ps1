@@ -1,6 +1,10 @@
 param(
     [Parameter(Mandatory=$true)][string]$Root,
-    [string]$BuildDirectory = "build/professional"
+    [string]$BuildDirectory = "build/professional",
+    [string]$QtRoot = "",
+    [string]$OnnxRoot = "",
+    [string]$HnswRoot = "",
+    [string]$StageDirectory = ""
 )
 $ErrorActionPreference = "Stop"
 $revision = "259647f0608545963fa235c5829cfd4db3d28acf"
@@ -27,7 +31,50 @@ if ($LASTEXITCODE -ne 0) { throw "vcpkg bootstrap failed" }
 & (Join-Path $vcpkg "vcpkg.exe") install --triplet=x64-windows-static --host-triplet=x64-windows "--x-manifest-root=$manifest" "--x-install-root=$installed"
 if ($LASTEXITCODE -ne 0) { throw "Professional dependency build failed" }
 $toolchain = Join-Path $vcpkg "scripts/buildsystems/vcpkg.cmake"
-cmake -S $repository -B $BuildDirectory -DBUILD_TESTING=ON -DCMAKE_BUILD_TYPE=Release "-DCMAKE_TOOLCHAIN_FILE=$toolchain" -DVCPKG_MANIFEST_MODE=OFF "-DVCPKG_INSTALLED_DIR=$installed" -DVCPKG_TARGET_TRIPLET=x64-windows-static "-DMEDIA_PROFESSIONAL_VCPKG_ROOT=$vcpkg" -DMEDIA_PROFESSIONAL_CODECS=ON
+$desktop = $QtRoot -or $OnnxRoot -or $HnswRoot -or $StageDirectory
+$desktopArgs = @()
+if ($desktop) {
+    if (-not $QtRoot -or -not $OnnxRoot -or -not $HnswRoot -or -not $StageDirectory) { throw "Desktop requires explicit Qt, ONNX, HNSW and staging roots" }
+    $QtRoot = (Resolve-Path $QtRoot).Path
+    $OnnxRoot = (Resolve-Path $OnnxRoot).Path
+    $HnswRoot = (Resolve-Path $HnswRoot).Path
+    $StageDirectory = [IO.Path]::GetFullPath($StageDirectory)
+    if (Test-Path $StageDirectory) { throw "Desktop staging directory must not exist" }
+    if (-not (Test-Path (Join-Path $QtRoot "bin/windeployqt.exe"))) { throw "Qt deploy tool unavailable" }
+    if ((git -C $HnswRoot rev-parse HEAD) -ne "3f3429661187e4c24a490a0f148fc6bc89042b3d") { throw "HNSW revision mismatch" }
+    if (git -C $HnswRoot status --porcelain --untracked-files=no) { throw "Modified HNSW checkout" }
+    $desktopArgs = @("-DMEDIA_BUILD_QT=ON", "-DCMAKE_PREFIX_PATH=$QtRoot", "-DMEDIA_ONNX_ROOT=$OnnxRoot", "-DMEDIA_HNSW_ROOT=$HnswRoot")
+}
+cmake -S $repository -B $BuildDirectory -DBUILD_TESTING=ON -DCMAKE_BUILD_TYPE=Release "-DCMAKE_TOOLCHAIN_FILE=$toolchain" -DVCPKG_MANIFEST_MODE=OFF "-DVCPKG_INSTALLED_DIR=$installed" -DVCPKG_TARGET_TRIPLET=x64-windows-static "-DMEDIA_PROFESSIONAL_VCPKG_ROOT=$vcpkg" -DMEDIA_PROFESSIONAL_CODECS=ON @desktopArgs
 if ($LASTEXITCODE -ne 0) { throw "Professional configure failed" }
 cmake --build $BuildDirectory --config Release --target media_cli media_bmp_worker media_video_worker media_exr_fixture media_native_flac_tests media_lcms_precision_tests --parallel 4
 if ($LASTEXITCODE -ne 0) { throw "Professional worker build failed" }
+
+if ($desktop) {
+    cmake --build $BuildDirectory --config Release --target media_desktop --parallel 4
+    if ($LASTEXITCODE -ne 0) { throw "Professional desktop build failed" }
+    $bin = Join-Path (Resolve-Path $BuildDirectory).Path "Release"
+    $env:PATH = (Join-Path $QtRoot "bin") + ";" + $env:PATH
+    ctest --test-dir $BuildDirectory -C Release -R "^(desktop_smoke|desktop_review_self_test)$" --output-on-failure
+    if ($LASTEXITCODE -ne 0) { throw "Desktop self-test failed" }
+    New-Item -ItemType Directory -Path $StageDirectory | Out-Null
+    foreach ($name in @("media_desktop.exe","media_cli.exe","media_bmp_worker.exe","media_video_worker.exe","media_library_review.exe","media_archive_review.exe","onnxruntime.dll")) {
+        Copy-Item (Join-Path $bin $name) $StageDirectory
+    }
+    $provider = Join-Path $bin "onnxruntime_providers_shared.dll"
+    if (Test-Path $provider) { Copy-Item $provider $StageDirectory }
+    $desktopExe = Join-Path $StageDirectory "media_desktop.exe"
+    & (Join-Path $QtRoot "bin/windeployqt.exe") --release --no-translations --dir $StageDirectory $desktopExe
+    if ($LASTEXITCODE -ne 0) { throw "Qt deployment failed" }
+    $licenses = Join-Path $StageDirectory "licenses"
+    New-Item -ItemType Directory -Path $licenses | Out-Null
+    Copy-Item (Join-Path $repository "docs/licenses/libwebp-COPYING") $licenses
+    Copy-Item (Join-Path (Resolve-Path $BuildDirectory).Path "licenses/professional") $licenses -Recurse
+    Copy-Item (Join-Path $installed "vcpkg/status") (Join-Path $StageDirectory "vcpkg-status.txt")
+    # This stage is deliberately a qualification candidate. The existing
+    # trusted installation gate must not accept it as a signed release.
+    Set-Content -LiteralPath (Join-Path $StageDirectory "QUALIFICATION-ONLY.txt") -Encoding utf8 -Value "Not a distributable release. Signature, license/relink review and same-build media qualification required."
+    $p = Start-Process -FilePath $desktopExe -ArgumentList "--self-test" -WorkingDirectory $StageDirectory -PassThru
+    if (-not $p.WaitForExit(60000)) { $p.Kill(); throw "Staged desktop self-test timeout" }
+    if ($p.ExitCode -ne 0) { throw "Staged desktop self-test failed" }
+}
