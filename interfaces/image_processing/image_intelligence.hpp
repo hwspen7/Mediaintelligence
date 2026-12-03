@@ -8,7 +8,7 @@ namespace media {
 using ImagePixelVisitor=std::function<void(RgbView,const std::string&,const std::string&)>;
 void visit_image_pixels(const std::filesystem::path& workspace,const std::filesystem::path& source,
     const std::filesystem::path& worker,const ArtifactExpectation& artifact,
-    const ImagePixelVisitor& visitor,std::stop_token stop={},WorkerLimits limits={});
+    const ImagePixelVisitor& visitor,std::stop_token stop={},WorkerLimits limits={},bool color_managed=false);
 struct ImageObservation {
     ImageSignature signature;
     std::string source_sha256;
