@@ -481,7 +481,8 @@ void LibraryDetails::show_analysis(const QString& source,const QString& kind,con
         }
         // Ordinary 8-bit raster images already have a quality report; avoid
         // an unnecessary duplicate tab unless the rendered analysis failed.
-        if(bits==8&&!results_.value("image").report.isEmpty()){
+        if(bits==8&&channels<4&&result.value("frame_count").toInt(1)==1&&
+            domain!="decoded_color_code"&&!results_.value("image").report.isEmpty()){
             set_result(kind,{"","Not needed for 8-bit raster"});return;
         }
         if(!page_keys_.contains(kind)){page_keys_<<kind;update_categories();}
