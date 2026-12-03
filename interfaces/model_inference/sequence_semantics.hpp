@@ -49,6 +49,32 @@ inline SemanticObservation observe_semantics(CpuEmbeddingModel& model,const std:
         throw std::runtime_error("Incomplete sequence semantic observation");
     return result;
 }
+struct StillFrameMatch {
+    std::size_t best_index{},matched_frames{},total_frames{};
+    double semantic_similarity{},visual_similarity{};
+};
+// A white-background frame resemblance is partial review evidence only.
+// Even a single-frame animation retains its separate media semantics.
+inline StillFrameMatch compare_still_frames(const EmbeddingObservation& still,const SemanticObservation& seq,
+    double semantic_min=.9,double visual_min=.97,std::stop_token stop={}){
+    if(seq.features.empty()||seq.features.size()!=seq.sequence.frames.size()||
+        still.key.model_sha256!=seq.key.model_sha256||still.key.dimensions!=seq.key.dimensions)
+        throw std::invalid_argument("Incompatible still and sequence features");
+    StillFrameMatch result;result.total_frames=seq.features.size();
+    double best=-1.;
+    for(std::size_t i=0;i<seq.features.size();++i){
+        if(stop.stop_requested())throw Cancelled{};
+        const auto semantic=std::clamp(cosine_similarity(still.values,seq.features[i]),0.,1.);
+        const auto visual=compare_grids(still.spatial.regions[0],seq.sequence.frames[i].white_grid);
+        if(semantic<semantic_min||visual<visual_min)continue;
+        ++result.matched_frames;
+        const auto score=std::min(semantic,visual);
+        if(score>best){
+            best=score;result.best_index=i;result.semantic_similarity=semantic;result.visual_similarity=visual;
+        }
+    }
+    return result;
+}
 struct SemanticMatch {
     SequenceMatch visual;
     double semantic_similarity{},mean_aligned_cosine{};

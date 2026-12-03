@@ -61,6 +61,9 @@ int main(){
         auto different_repeat=a;different_repeat.summary.repeat_count=2;
         require(sequence_review_digest(a)!=sequence_review_digest(different_repeat)&&!compare_sequences(a,different_repeat).full_review_match(),"Repeat model isolation");
         require(sequence_review_digest(a)!=sequence_review_digest(animation({blue,red})),"Frame order digest");
+        auto managed=a;managed.frames[0].color=FrameColor::icc_srgb;
+        require(sequence_review_digest(a)!=sequence_review_digest(managed)&&!compare_sequences(a,managed).full_review_match(),"Native and managed domain isolation");
+        require(std::abs(red.white_grid.values[0]-1.f)<1e-7&&red.white_grid.values[1]==0.f,"White grid evidence");
         const auto exact=compare_sequences(a,a);
         require(exact.exact_decoded_frames&&exact.visual_similarity==1&&exact.same_repeat_model,"Exact timeline");
         auto pages=a;pages.summary={Kind::pages,Codec::tiff,2,0,0,Repeat::unspecified,0,0,0};

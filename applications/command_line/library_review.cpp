@@ -105,6 +105,7 @@ struct Evidence {
     std::optional<media::sequence::SemanticMatch> sequence{};
     bool exr_native_equal{};
     double exr_visual_coverage{};
+    std::optional<media::sequence::StillFrameMatch> still_frame{};
 };
 std::vector<float> frame_vector(const media::VisualGrid& g,unsigned turn=0){
     std::vector<float> result;result.reserve(1+media::visual_dimensions);
@@ -1031,6 +1032,42 @@ int wmain(int argc,wchar_t** argv){
                 evidence.push_back(std::move(row));
             }
         }
+        std::size_t still_sequence_pairs{};
+        if(sequences&&images){
+            std::set<Pair> candidates;
+            // Small libraries and verification tiles use full cross-product;
+            // larger libraries retrieve against a still-only index so the
+            // sequence's own frames cannot crowd out still-image neighbors.
+            if(force_subset||static_cast<std::uint64_t>(images)*sequence_frames<=65536){
+                for(std::size_t i=0;i<items.size();++i)if(items[i].embedding)
+                    for(std::size_t j=0;j<items.size();++j)if(items[j].sequence&&eligible(i,j))add_pair(candidates,i,j);
+            }else{
+                media::ApproximateFeatureIndex index(model_key,images,ann_budget);
+                std::map<std::string,std::size_t> still_ids;
+                for(std::size_t i=0;i<items.size();++i)if(items[i].embedding){
+                    const auto id=label(i);still_ids.emplace(id,i);index.add({id,items[i].embedding->values});
+                }
+                for(std::size_t j=0;j<items.size();++j)if(items[j].sequence)
+                    for(const auto& f:items[j].sequence->features)
+                        for(const auto& hit:index.search(f,32,64,128))
+                            if(hit.similarity>=cnn_candidate&&eligible(still_ids.at(hit.content_sha256),j))
+                                add_pair(candidates,still_ids.at(hit.content_sha256),j);
+            }
+            std::uint64_t remaining=1000000000;
+            for(const auto& pair:candidates){
+                const auto i=items[pair.first].embedding?pair.first:pair.second;
+                const auto j=i==pair.first?pair.second:pair.first;
+                const auto& seq=*items[j].sequence;
+                const auto work=static_cast<std::uint64_t>(seq.features.size())*(model_key.dimensions+media::visual_dimensions);
+                if(work>remaining)throw std::runtime_error("Still sequence verification work budget");
+                remaining-=work;
+                const auto match=media::sequence::compare_still_frames(*items[i].embedding,seq,cnn_review,visual_review);
+                if(!match.matched_frames)continue;
+                Evidence row{};row.pair=pair;row.kind="still_sequence_frame_candidate";
+                row.cnn=match.semantic_similarity;row.visual=match.visual_similarity;row.still_frame=match;
+                evidence.push_back(std::move(row));++still_sequence_pairs;
+            }
+        }
         std::size_t video_anchor_count{},video_anchor_added_pairs{},video_cnn_count{},video_cnn_added_pairs{},video_cnn_cache_hits{},video_cnn_deferred{},variable_deferred{},variable_cells{},variable_alignment_work{},fixed_deferred{},fixed_work{},dense_frames{},adaptive_cross_rate_count{},adaptive_cadence_unavailable{};
         std::size_t edit_pair_work{},edit_transition_work{},edit_geometry_work{},edit_deferred{},edit_added_pairs{},edit_suppressed_keys{};
         if(frames){
@@ -1367,7 +1404,7 @@ int wmain(int argc,wchar_t** argv){
         if(secondary)write_json_string(secondary->rgb_feature_key().model_sha256);else std::cout<<"null";
         std::cout<<",\"images\":"<<(images+sequences+exr_files)<<",\"exr_files\":"<<exr_files<<",\"exr_parts\":"<<exr_parts
             <<",\"exr_visual_parts\":"<<exr_visual_parts<<",\"still_images\":"<<images<<",\"sequences\":"<<sequences
-            <<",\"sequence_frames\":"<<sequence_frames<<",\"sequence_pairs\":"<<sequence_pairs
+            <<",\"sequence_frames\":"<<sequence_frames<<",\"sequence_pairs\":"<<sequence_pairs<<",\"still_sequence_pairs\":"<<still_sequence_pairs
             <<",\"sequence_graph_nodes\":"<<sequence_nodes<<",\"sequence_cache_hits\":"<<sequence_cache_hits<<",\"sequence_inserted\":"<<sequence_update.inserted
             <<",\"sequence_retained\":"<<sequence_update.retained<<",\"sequence_removed\":"<<sequence_update.removed
             <<",\"videos\":"<<videos<<",\"embedding_cache_hits\":"<<cache_hits
@@ -1441,6 +1478,12 @@ int wmain(int argc,wchar_t** argv){
             std::cout<<"{\"left\":"<<e.pair.first<<",\"right\":"<<e.pair.second<<",\"kind\":";write_json_string(e.kind);
             std::cout<<",\"cnn\":"<<e.cnn<<",\"visual\":"<<e.visual<<",\"detail_luma\":"<<e.detail_luma<<",\"detail_gradient\":"<<e.detail_gradient<<",\"left_region\":"<<e.left_region
                 <<",\"right_region\":"<<e.right_region<<",\"quarter_turns\":"<<e.rotation;
+            if(e.still_frame){
+                const auto& match=*e.still_frame;
+                std::cout<<",\"still_sequence\":{\"sequence_side\":\""<<(items[e.pair.first].sequence?"left":"right")
+                    <<"\",\"best_frame_index\":"<<match.best_index<<",\"matched_frames\":"<<match.matched_frames
+                    <<",\"total_frames\":"<<match.total_frames<<",\"full_file_match\":false,\"review_only\":true}";
+            }
             if(e.sequence){
                 const auto& match=*e.sequence;
                 std::cout<<",\"sequence\":{\"coverage\":"<<match.visual.coverage
@@ -1455,7 +1498,7 @@ int wmain(int argc,wchar_t** argv){
                 std::cout<<",\"exr\":{\"same_native_block_layout\":"<<(e.exr_native_equal?"true":"false")
                     <<",\"visual_part_coverage\":"<<e.exr_visual_coverage<<",\"review_only\":true,\"metadata_equivalence\":false}";
             }
-            if(!e.video&&!e.sequence&&e.kind!="exr_structured_candidate"){
+            if(!e.video&&!e.sequence&&!e.still_frame&&e.kind!="exr_structured_candidate"){
                 std::cout<<",\"secondary_cnn\":"<<e.secondary_cnn<<",\"phash_distance\":"<<e.hash.p_distance
                     <<",\"dhash_distance\":"<<e.hash.d_distance<<",\"hash_turn\":"<<e.hash.turn
                     <<",\"hash_informative\":"<<(e.hash.informative?"true":"false");

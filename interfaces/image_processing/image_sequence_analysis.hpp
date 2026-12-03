@@ -13,6 +13,7 @@ struct FrameEvidence {
     // Premultiplied review-space RGB and alpha. FrameColor records whether
     // the source was color-converted or is still native/unmanaged.
     std::array<double,grid_dimensions> grid{};
+    VisualGrid white_grid;
     PixelQuality black_background,white_background;
     double transparent_fraction{},mean_alpha{};
     FrameColor color{};
@@ -57,6 +58,7 @@ inline FrameEvidence analyze_frame(const PageView& page,std::stop_token stop={})
         }
     }
     result.white_background=quality_detail::analyze(page.width,page.height,at,stop);
+    result.white_grid.width=page.width;result.white_grid.height=page.height;
     for(std::size_t gy=0;gy<grid_side;++gy){
         if(stop.stop_requested())throw Cancelled{};
         const auto y0=gy*page.height/grid_side;
@@ -65,16 +67,23 @@ inline FrameEvidence analyze_frame(const PageView& page,std::stop_token stop={})
             const auto x0=gx*page.width/grid_side;
             const auto x1=std::max(x0+1,(gx+1)*page.width/grid_side);
             std::array<std::uint64_t,4> sums{};
+            std::array<double,3> white{};
             for(auto y=y0;y<y1;++y)for(auto x=x0;x<x1;++x){
                 const auto p=pixel_at(page.rgba16le,y*page.width+x);
                 sums[0]+=static_cast<std::uint64_t>(p.r)*p.a;
                 sums[1]+=static_cast<std::uint64_t>(p.g)*p.a;
                 sums[2]+=static_cast<std::uint64_t>(p.b)*p.a;
                 sums[3]+=static_cast<std::uint64_t>(p.a)*65535u;
+                const std::array<unsigned,3> rgb{p.r,p.g,p.b};
+                for(unsigned c=0;c<3;++c)white[c]+=page.color==FrameColor::native?
+                    (static_cast<double>(rgb[c])*p.a+65535.*(65535u-p.a))/(65535.*65535.):
+                    color::composite_srgb(rgb[c]/65535.,p.a/65535.);
             }
             const auto scale=65535.*65535.*static_cast<double>((y1-y0)*(x1-x0));
             for(std::size_t c=0;c<4;++c)
                 result.grid[(gy*grid_side+gx)*4+c]=static_cast<double>(sums[c])/scale;
+            for(unsigned c=0;c<3;++c)result.white_grid.values[(gy*grid_side+gx)*3+c]=
+                static_cast<float>(std::clamp(white[c]/static_cast<double>((y1-y0)*(x1-x0)),0.,1.));
         }
     }
     if(stop.stop_requested())throw Cancelled{};
@@ -88,13 +97,13 @@ inline FrameEvidence analyze_frame(const PageView& page,std::stop_token stop={})
 inline std::string sequence_review_digest(const SequenceObservation& obs){
     if(obs.frames.empty()||obs.frames.size()!=obs.summary.frames||obs.frames.size()>Limits{}.max_frames)
         throw std::invalid_argument("Incomplete sequence digest");
-    std::string data="sequence-review-v1:"+std::to_string(static_cast<unsigned>(obs.summary.kind))+":"+
+    std::string data="sequence-review-v2:"+std::to_string(static_cast<unsigned>(obs.summary.kind))+":"+
         std::to_string(static_cast<unsigned>(obs.summary.repeat))+":"+std::to_string(obs.summary.repeat_count)+":";
     for(const auto& f:obs.frames){
         if(f.rgba_sha256.size()!=64||!f.width||!f.height)throw std::invalid_argument("Invalid sequence frame digest");
         const auto gcd=std::gcd(f.duration.numerator,f.duration.denominator);
         const auto n=gcd?f.duration.numerator/gcd:0u,d=gcd?f.duration.denominator/gcd:0u;
-        data+=std::to_string(f.width)+":"+std::to_string(f.height)+":"+std::to_string(n)+":"+std::to_string(d)+":"+f.rgba_sha256+";";
+        data+=std::to_string(f.width)+":"+std::to_string(f.height)+":"+std::to_string(n)+":"+std::to_string(d)+":"+(f.color==FrameColor::native?"native:":"managed:")+f.rgba_sha256+";";
     }
     return sha256_bytes(std::as_writable_bytes(std::span(data)));
 }
@@ -156,7 +165,7 @@ inline SequenceMatch compare_sequences(const SequenceObservation& a,const Sequen
     for(std::size_t i=0;i<n;++i){
         if(stop.stop_requested())throw Cancelled{};
         const auto& l=a.frames[i];const auto& r=b.frames[i];
-        if(l.width!=r.width||l.height!=r.height||l.rgba_sha256!=r.rgba_sha256||
+        if(l.width!=r.width||l.height!=r.height||(l.color==FrameColor::native)!=(r.color==FrameColor::native)||l.rgba_sha256!=r.rgba_sha256||
            !same_duration(l.duration,r.duration))result.exact_decoded_frames=false;
     }
     if(a.summary.kind==Kind::pages){
