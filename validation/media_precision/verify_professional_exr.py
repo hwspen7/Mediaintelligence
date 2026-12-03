@@ -103,7 +103,7 @@ def main():
         def srgb(x):
             return round(255*(12.92*x if x<=.0031308 else 1.055*x**(1/2.4)-.055))
         flat=(srgb(.5),srgb(.25),0)
-        deep=tuple(round(.75*srgb(c/2)+.25*255) for c in (2/3,1/3,0))
+        deep=tuple(srgb(.75*c/2+.25) for c in (2/3,1/3,0))
         for row,expected_rgb in zip(q["visual_projections"],(flat,deep)):
             require(row["quality_precision"]=="float64_prequantization_review","EXR visual precision route")
             luma=(77*expected_rgb[0]+150*expected_rgb[1]+29*expected_rgb[2])/(256*255)

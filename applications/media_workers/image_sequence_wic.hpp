@@ -1,6 +1,9 @@
 #pragma once
 
 #include "image_processing/apng_sequence.hpp"
+#include "image_processing/image_sequence_ipc.hpp"
+#include "color_managed_decode.hpp"
+#include "sequence_color.hpp"
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
@@ -43,6 +46,7 @@ public:
             IID_PPV_ARGS(decoder_.GetAddressOf())),"Create explicit WIC sequence codec");
         check(decoder_->Initialize(stream_.Get(),WICDecodeMetadataCacheOnDemand),"Open WIC sequence");
     }
+    IWICImagingFactory* factory() const{return factory_.Get();}
     UINT count() const {
         UINT count{};
         check(decoder_->GetFrameCount(&count),"Read WIC sequence count");
@@ -74,6 +78,21 @@ public:
         return result;
     }
 };
+inline std::vector<std::byte> png_profile(std::span<const std::byte> source,const Limits& limits){
+    MemoryDecoder decoder(source,CLSID_WICPngDecoder,limits);
+    const auto frame=decoder.page(0);
+    auto context=managed::source_context(decoder.factory(),frame.Get(),true);
+    if(!context)return {};
+    WICColorContextType kind{};managed::check(context->GetType(&kind),"APNG color context");
+    if(kind!=WICColorContextProfile)return {};
+    UINT bytes{},got{};
+    managed::check(context->GetProfileBytes(0,nullptr,&bytes),"APNG ICC size");
+    if(bytes<132||bytes>4u*1024u*1024u)throw std::runtime_error("APNG ICC extent");
+    std::vector<std::byte> profile(bytes);
+    managed::check(context->GetProfileBytes(bytes,reinterpret_cast<BYTE*>(profile.data()),&got),"APNG ICC");
+    if(got!=bytes)throw std::runtime_error("APNG ICC size changed");
+    return profile;
+}
 inline std::vector<Pixel> decode_png_patch(std::span<const std::byte> source,
     std::uint32_t width,std::uint32_t height,const Limits& limits) {
     MemoryDecoder decoder(source,CLSID_WICPngDecoder,limits);
@@ -101,7 +120,7 @@ media::sequence::ApngInfo decode_apng_wic(std::span<const std::byte> input,Sink&
 // arbitrary scientific samples. No filesystem path is passed to WIC.
 template<class Sink>
 std::uint32_t decode_tiff_pages_wic(std::span<const std::byte> input,Sink&& sink,
-    media::sequence::Limits limits={}) {
+    media::sequence::Limits limits={},bool managed_color=false) {
     if(input.size()<4||!((input[0]==std::byte{'I'}&&input[1]==std::byte{'I'}&&
        input[2]==std::byte{42}&&input[3]==std::byte{0})||
        (input[0]==std::byte{'M'}&&input[1]==std::byte{'M'}&&
@@ -116,8 +135,24 @@ std::uint32_t decode_tiff_pages_wic(std::span<const std::byte> input,Sink&& sink
         UINT w{},h{};
         sequence_detail::check(frame->GetSize(&w,&h),"Read TIFF page dimensions");
         static_cast<void>(budget.accept(w,h));
-        const auto pixels=decoder.rgba16(frame.Get(),w,h,limits);
-        sink(i,w,h,std::span<const media::sequence::Pixel>(pixels));
+        if(managed_color){
+            const auto n=media::sequence::pixels(w,h,limits);
+            WICPixelFormatGUID native{};sequence_detail::check(frame->GetPixelFormat(&native),"TIFF page color layout");
+            if(native==GUID_WICPixelFormat128bppRGBAFloat||native==GUID_WICPixelFormat128bppRGBFloat||
+                native==GUID_WICPixelFormat32bppGrayFloat||native==GUID_WICPixelFormat64bppRGBAHalf)
+                throw std::runtime_error("Floating TIFF page requires separate native color projection");
+            std::vector<double> rgba(n*4);
+            unsigned domain=0;
+            const auto d=managed::convert(decoder.factory(),frame.Get(),w,h,false,true,{},rgba,true,&domain);
+            std::vector<media::sequence::Pixel> p(n);
+            for(std::size_t k=0;k<n;++k)p[k]={sequence_color::encode(rgba[k*4]),sequence_color::encode(rgba[k*4+1]),
+                sequence_color::encode(rgba[k*4+2]),sequence_color::encode(rgba[k*4+3])};
+            const auto color=domain==1?media::sequence::FrameColor::icc_srgb:domain==5?media::sequence::FrameColor::exif_srgb:media::sequence::FrameColor::assumed_srgb;
+            sink(i,d.width,d.height,std::span<const media::sequence::Pixel>(p),color);
+        }else{
+            const auto p=decoder.rgba16(frame.Get(),w,h,limits);
+            sink(i,w,h,std::span<const media::sequence::Pixel>(p),media::sequence::FrameColor::native);
+        }
     }
     return count;
 }

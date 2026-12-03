@@ -1,5 +1,6 @@
 #pragma once
 #include "image_processing/image_sequence_ipc.hpp"
+#include "sequence_color.hpp"
 #include <jxl/decode.h>
 #include <memory>
 #include <numeric>
@@ -9,7 +10,7 @@ namespace media_worker {
 // floating-point HDR or ICC preservation. The SDK must be explicitly supplied.
 template<class Sink>
 media::sequence::Summary decode_jxl_sequence(std::span<const std::byte> source,Sink&& sink,
-    media::sequence::Limits limits={}){
+    media::sequence::Limits limits={},bool managed=false){
     using namespace media::sequence;
     if(source.size()<2||source.size()>limits.max_input_bytes)
         throw std::runtime_error("JPEG XL input exceeds policy");
@@ -29,13 +30,14 @@ media::sequence::Summary decode_jxl_sequence(std::span<const std::byte> source,S
     check(JxlDecoderSetUnpremultiplyAlpha(decoder.get(),JXL_TRUE));
     check(JxlDecoderSetKeepOrientation(decoder.get(),JXL_FALSE));
     check(JxlDecoderSubscribeEvents(decoder.get(),
-        JXL_DEC_BASIC_INFO|JXL_DEC_FRAME|JXL_DEC_FULL_IMAGE));
+        JXL_DEC_BASIC_INFO|JXL_DEC_COLOR_ENCODING|JXL_DEC_FRAME|JXL_DEC_FULL_IMAGE));
     check(JxlDecoderSetInput(decoder.get(),bytes,source.size()));
     JxlDecoderCloseInput(decoder.get());
     JxlBasicInfo info{};
     JxlFrameHeader header{};
     const JxlPixelFormat format{4,JXL_TYPE_UINT16,JXL_NATIVE_ENDIAN,0};
     std::vector<Pixel> rgba;
+    std::vector<std::byte> profile;
     std::uint32_t count=0;
     std::uint64_t work=0;
     bool known=false,pending=false,buffer=false,last=false;
@@ -65,6 +67,15 @@ media::sequence::Summary decode_jxl_sequence(std::span<const std::byte> source,S
                 n=pixels(info.xsize,info.ysize,limits);
                 known=true;
                 break;
+            case JXL_DEC_COLOR_ENCODING:
+                if(managed){
+                    std::size_t size{};
+                    check(JxlDecoderGetICCProfileSize(decoder.get(),JXL_COLOR_PROFILE_TARGET_DATA,&size));
+                    if(size<132||size>4u*1024u*1024u)throw std::runtime_error("JPEG XL sequence ICC extent");
+                    profile.resize(size);
+                    check(JxlDecoderGetColorAsICCProfile(decoder.get(),JXL_COLOR_PROFILE_TARGET_DATA,reinterpret_cast<std::uint8_t*>(profile.data()),size));
+                }
+                break;
             case JXL_DEC_FRAME:
                 if(!known||pending||last||count>=limits.max_frames||
                     work>limits.max_total_pixels||n>limits.max_total_pixels-work)
@@ -84,7 +95,11 @@ media::sequence::Summary decode_jxl_sequence(std::span<const std::byte> source,S
             case JXL_DEC_FULL_IMAGE:{
                 if(!pending||!buffer)throw std::runtime_error("Incomplete JPEG XL frame");
                 const Frame frame{{0,0,info.xsize,info.ysize},duration(),Blend::source,Disposal::keep,{}};
-                sink(count,info.xsize,info.ysize,frame,std::span<const Pixel>(rgba));
+                if(managed){
+                    if(profile.empty())throw std::runtime_error("Missing JPEG XL sequence color profile");
+                    const auto converted=sequence_color::icc(rgba,profile);
+                    sink(count,info.xsize,info.ysize,frame,std::span<const Pixel>(converted),FrameColor::icc_srgb);
+                }else sink(count,info.xsize,info.ysize,frame,std::span<const Pixel>(rgba),FrameColor::native);
                 ++count;work+=n;last=header.is_last!=0;pending=false;buffer=false;
                 break;
             }

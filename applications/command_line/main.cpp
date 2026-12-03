@@ -612,7 +612,9 @@ int run(const std::vector<fs::path>& args) {
                     if(i)std::cout<<',';
                     const auto& p=report.parts[i];
                     std::cout<<"{\"part\":"<<p.part<<",\"storage\":"<<p.storage<<",\"projected\":"<<(p.projected?"true":"false")<<",\"projection_reason\":";
-                    json_string(p.projection_reason);std::cout<<'}';
+                    json_string(p.projection_reason);std::cout<<",\"chromaticities\":";
+                    if(p.has_chromaticities){std::cout<<'[';for(unsigned k=0;k<8;++k){if(k)std::cout<<',';std::cout<<p.chromaticities[k];}std::cout<<']';}else std::cout<<"null";
+                    std::cout<<'}';
                 }
                 std::cout<<"],\"channels\":[";bool first=true;
                 for(const auto& [key,s]:report.channels){
@@ -750,13 +752,13 @@ int run(const std::vector<fs::path>& args) {
                 throw std::runtime_error("Native and visual quality source digests differ");
             if(sequence){
                 std::cout<<"{\"schema\":1,\"review_only\":true,\"complete\":true,\"mutation_authorized\":false"
-                    <<",\"quality_scope\":\"all_sequence_frames\",\"sample_domain\":\"rgba16_sample_space\""
-                    <<",\"source_sha256\":\""<<sequence->source_sha256<<"\",\"color_managed\":false,\"frames\":[";
+                    <<",\"quality_scope\":\"all_sequence_frames\",\"sample_domain\":\"rgba16_color_review\""
+                    <<",\"source_sha256\":\""<<sequence->source_sha256<<"\",\"color_policy\":\"per_frame\",\"frames\":[";
                 for(std::size_t i=0;i<sequence->frames.size();++i){
                     const auto& f=sequence->frames[i];if(i)std::cout<<',';
                     std::cout<<"{\"index\":"<<i<<",\"width\":"<<f.width<<",\"height\":"<<f.height
                         <<",\"rgba16le_sha256\":\""<<f.rgba_sha256<<"\",\"mean_alpha\":"<<f.mean_alpha
-                        <<",\"transparent_fraction\":"<<f.transparent_fraction<<",\"duration\":";
+                        <<",\"transparent_fraction\":"<<f.transparent_fraction<<",\"color_domain\":"<<static_cast<unsigned>(f.color)<<",\"duration\":";
                     if(sequence->summary.kind==media::sequence::Kind::pages)std::cout<<"null";
                     else std::cout<<"{\"numerator\":"<<f.duration.numerator<<",\"denominator\":"<<f.duration.denominator<<"}";
                     std::cout<<",\"black_background\":";print_quality(f.black_background);

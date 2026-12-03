@@ -123,7 +123,7 @@ int main(int argc,char** argv){
         const auto request=media::open_frame(source,media::video_request_kind);
 #else
         const auto request_type=media::wire_read(source,4);
-        const bool image_sequence=request_type==media::sequence::request_kind;
+        const bool image_sequence=request_type==media::sequence::request_kind||request_type==media::sequence::managed_request_kind;
         const bool typed_tiff=request_type==media::native_tiff::request_kind;
         const bool color_managed=request_type==media::color_managed_request_kind;
         const bool raw_image=request_type==media::raw_image_request_kind;
@@ -194,7 +194,7 @@ int main(int argc,char** argv){
                 throw std::runtime_error("Professional EXR SDK not built");
 #endif
             }else bytes=typed_tiff?media_worker::decode_native_tiff_request(payload,output_payload,publish):
-                media_worker::decode_sequence_request(payload,output_payload,publish);
+                media_worker::decode_sequence_request(payload,output_payload,publish,request_type==media::sequence::managed_request_kind);
             std::copy_n(request.begin(),media::request_nonce_bytes,target.begin()+media::frame_header_bytes);
             media::seal_frame(target,response_type,bytes+media::request_nonce_bytes);
             return 0;

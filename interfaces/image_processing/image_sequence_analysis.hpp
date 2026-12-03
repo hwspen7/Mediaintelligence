@@ -1,5 +1,6 @@
 #pragma once
 #include "image_processing/image_sequence_ipc.hpp"
+#include "image_processing/high_precision_color.hpp"
 #include "perceptual_quality/quality_analysis.hpp"
 #include <numeric>
 
@@ -13,6 +14,7 @@ struct FrameEvidence {
     std::array<double,grid_dimensions> grid{};
     PixelQuality black_background,white_background;
     double transparent_fraction{},mean_alpha{};
+    FrameColor color{};
 };
 struct SequenceObservation {
     Summary summary;
@@ -25,7 +27,7 @@ inline FrameEvidence analyze_frame(const PageView& page,std::stop_token stop={})
     if(count>bmp_ipc_limit/8||page.rgba16le.size()!=count*8)
         throw std::invalid_argument("Invalid sequence analysis pixel extent");
     FrameEvidence result;
-    result.width=page.width;result.height=page.height;result.duration=page.control.duration;
+    result.width=page.width;result.height=page.height;result.duration=page.control.duration;result.color=page.color;
     std::vector<double> luma(count);
     std::uint64_t transparent=0,alpha_sum=0;
     for(std::uint32_t y=0;y<page.height;++y){
@@ -36,7 +38,8 @@ inline FrameEvidence analyze_frame(const PageView& page,std::stop_token stop={})
             const auto alpha=static_cast<double>(p.a)/65535.;
             transparent+=p.a==0?1u:0u;
             alpha_sum+=p.a;
-            luma[i]=(77.*p.r+150.*p.g+29.*p.b)/(256.*65535.)*alpha;
+            if(page.color==FrameColor::native)luma[i]=(77.*p.r+150.*p.g+29.*p.b)/(256.*65535.)*alpha;
+            else luma[i]=(77.*color::composite_srgb(p.r/65535.,alpha,0.)+150.*color::composite_srgb(p.g/65535.,alpha,0.)+29.*color::composite_srgb(p.b/65535.,alpha,0.))/256.;
         }
     }
     result.mean_alpha=static_cast<double>(alpha_sum)/(65535.*static_cast<double>(count));
@@ -48,7 +51,8 @@ inline FrameEvidence analyze_frame(const PageView& page,std::stop_token stop={})
         for(std::uint32_t x=0;x<page.width;++x){
             const auto i=static_cast<std::size_t>(y)*page.width+x;
             const auto p=pixel_at(page.rgba16le,i);
-            luma[i]=std::clamp(luma[i]+(65535.-p.a)/65535.,0.,1.);
+            if(page.color==FrameColor::native)luma[i]=std::clamp(luma[i]+(65535.-p.a)/65535.,0.,1.);
+            else luma[i]=(77.*color::composite_srgb(p.r/65535.,p.a/65535.)+150.*color::composite_srgb(p.g/65535.,p.a/65535.)+29.*color::composite_srgb(p.b/65535.,p.a/65535.))/256.;
         }
     }
     result.white_background=quality_detail::analyze(page.width,page.height,at,stop);
@@ -182,5 +186,5 @@ inline SequenceMatch compare_sequences(const SequenceObservation& a,const Sequen
     const std::filesystem::path& source,const std::filesystem::path& worker,
     const ArtifactExpectation& artifact,std::stop_token stop={},
     WorkerLimits worker_limits={256*1024*1024,120000,WorkerIsolation::app_container},
-    const std::function<void(const PageView&)>& visitor={});
+    const std::function<void(const PageView&)>& visitor={},bool managed=false);
 } // namespace media::sequence

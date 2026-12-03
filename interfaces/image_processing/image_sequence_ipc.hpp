@@ -5,9 +5,10 @@
 #include <functional>
 
 namespace media::sequence {
-inline constexpr std::uint32_t request_kind=6,response_kind=7;
-inline constexpr std::uint32_t protocol_version=1;
-inline constexpr std::size_t page_header=64,summary_bytes=44;
+inline constexpr std::uint32_t request_kind=6,response_kind=7,managed_request_kind=16;
+inline constexpr std::uint32_t protocol_version=2;
+inline constexpr std::size_t page_header=68,summary_bytes=44;
+enum class FrameColor : std::uint32_t { native=0,assumed_srgb=1,icc_srgb=2,nclx_sdr=3,nclx_pq=4,nclx_hlg=5,exif_srgb=6 };
 enum class Kind : std::uint32_t { animation=1,pages=2 };
 enum class Codec : std::uint32_t { gif=1,apng=2,webp=3,tiff=4,jxl=5,heif=6 };
 enum class Repeat : std::uint32_t { unspecified=0,gif_repeats=1,total_plays=2,webp_loop=3 };
@@ -16,6 +17,7 @@ struct PageView {
     Kind kind{};
     Frame control{};
     std::span<const std::byte> rgba16le;
+    FrameColor color{};
 };
 struct Summary {
     Kind kind{};
@@ -65,11 +67,14 @@ inline PageView read_page(std::span<const std::byte> b,Limits limits={}) {
             f.blend!=Blend::source||f.disposal!=Disposal::keep||f.background!=Pixel{})
             throw std::runtime_error("Independent page has animation controls");
     } else throw std::runtime_error("Unknown sequence kind");
+    const auto color=wire_read(b,64);
+    if(color>6)throw std::runtime_error("Invalid sequence color domain");
+    page.color=static_cast<FrameColor>(color);
     page.rgba16le=b.subspan(page_header);
     return page;
 }
 inline std::size_t write_page(std::span<std::byte> target,std::uint32_t index,Kind kind,
-    std::uint32_t w,std::uint32_t h,const Frame& f,std::span<const Pixel> rgba,Limits limits={}) {
+    std::uint32_t w,std::uint32_t h,const Frame& f,std::span<const Pixel> rgba,Limits limits={},FrameColor color=FrameColor::native) {
     const auto n=pixels(w,h,limits);
     if(n!=rgba.size()||target.size()<page_header||n>(target.size()-page_header)/8)
         throw std::runtime_error("Sequence page output exceeds mapping");
@@ -80,6 +85,7 @@ inline std::size_t write_page(std::span<std::byte> target,std::uint32_t index,Ki
         static_cast<std::uint32_t>(f.blend),static_cast<std::uint32_t>(f.disposal),
         pack16(f.background.r,f.background.g),pack16(f.background.b,f.background.a)};
     for(std::size_t i=0;i<fields.size();++i)wire_write(page,i*4,fields[i]);
+    wire_write(page,64,static_cast<std::uint32_t>(color));
     for(std::size_t i=0;i<n;++i) {
         const auto p=rgba[i];
         wire_write(page,page_header+i*8,pack16(p.r,p.g));
@@ -134,5 +140,5 @@ inline std::size_t write_summary(std::span<std::byte> target,const Summary& s,Li
 [[nodiscard]] Summary visit_in_worker(const std::filesystem::path& executable,
     const ArtifactExpectation& expected,const std::filesystem::path& workspace,
     std::span<const std::byte> input,const std::function<void(const PageView&)>& sink,
-    std::size_t page_limit=bmp_ipc_limit,WorkerLimits limits={},std::stop_token stop={});
+    std::size_t page_limit=bmp_ipc_limit,WorkerLimits limits={},std::stop_token stop={},bool managed=false);
 } // namespace media::sequence

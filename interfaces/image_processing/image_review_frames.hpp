@@ -16,9 +16,8 @@ inline std::vector<std::byte> project_sequence_frame(const sequence::PageView& p
         const auto p=sequence::pixel_at(page.rgba16le,i);
         const std::array<std::uint16_t,3> color{p.r,p.g,p.b};
         for(unsigned c=0;c<3;++c){
-            const auto value=(static_cast<std::uint64_t>(color[c])*p.a+
-                65535ull*(65535u-p.a)+32767u)/65535u;
-            rgb[i*3+c]=static_cast<std::byte>((value+128u)/257u);
+            const auto value=page.color==sequence::FrameColor::native?(static_cast<double>(color[c])*p.a+65535.*(65535u-p.a))/(65535.*65535.):media::color::composite_srgb(color[c]/65535.,p.a/65535.);
+            rgb[i*3+c]=static_cast<std::byte>(static_cast<unsigned>(std::lround(value*255.)));
         }
     }
     return rgb;
@@ -32,7 +31,7 @@ inline std::vector<float> sequence_embedding_input(const sequence::PageView& pag
         if(stop.stop_requested())throw Cancelled{};
         for(unsigned x=0;x<page.width;++x){
             const auto p=sequence::pixel_at(page.rgba16le,static_cast<std::size_t>(y)*page.width+x);
-            const auto color=[&](unsigned v){return (static_cast<double>(v)*p.a+65535.*(65535u-p.a))/(65535.*65535.);};
+            const auto color=[&](unsigned v){return page.color==sequence::FrameColor::native?(static_cast<double>(v)*p.a+65535.*(65535u-p.a))/(65535.*65535.):media::color::composite_srgb(v/65535.,p.a/65535.);};
             builder.append(x,y,{color(p.r),color(p.g),color(p.b)});
         }
     }
@@ -47,7 +46,7 @@ inline std::vector<double> sequence_precise_rgb(const sequence::PageView& page,s
         if(i%page.width==0&&stop.stop_requested())throw Cancelled{};
         const auto p=sequence::pixel_at(page.rgba16le,i);
         const std::array<unsigned,3> color{p.r,p.g,p.b};
-        for(unsigned c=0;c<3;++c)result[i*3+c]=(static_cast<double>(color[c])*p.a+65535.*(65535u-p.a))/(65535.*65535.);
+        for(unsigned c=0;c<3;++c)result[i*3+c]=page.color==sequence::FrameColor::native?(static_cast<double>(color[c])*p.a+65535.*(65535u-p.a))/(65535.*65535.):media::color::composite_srgb(color[c]/65535.,p.a/65535.);
     }
     return result;
 }
@@ -88,7 +87,7 @@ inline std::optional<sequence::SequenceObservation> visit_review_frames(
             const auto tensor=sequence_embedding_input(page,stop);
             const auto precise=sequence_precise_rgb(page,stop);
             visitor({page.width,page.height,rgb,"rgba16_white_review_rgb8",tensor,precise},page.index,before.sha256);
-        });
+        },true);
     if(observation.source_sha256!=before.sha256||!audit_unchanged(source,before,stop))
         throw std::runtime_error("Sequence review identity mismatch");
     return observation;

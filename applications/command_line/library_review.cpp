@@ -1392,8 +1392,8 @@ int wmain(int argc,wchar_t** argv){
             if(item.issue.empty())std::cout<<"null";else write_json_string(item.issue);
             std::cout<<",\"analysis_color_domain\":";
             if(item.embedding)write_json_string(item.embedding->sample_domain);
-            else if(item.sequence)write_json_string("unmanaged_rgba16_sample_space");
-            else if(item.exr)write_json_string("exr_linear_review_unmanaged_chromaticities");
+            else if(item.sequence)write_json_string("per_frame_rgba16_color_review");
+            else if(item.exr)write_json_string("exr_per_part_chromaticities_review");
             else if(item.video)write_json_string("video_profile_dependent_review");
             else std::cout<<"null";
             std::cout<<",\"alpha_evidence\":";

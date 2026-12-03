@@ -261,7 +261,7 @@ std::vector<std::byte> exchange_worker(const std::filesystem::path& executable,
     Handle page_ready,ack,child_page_ready,child_ack;
     if(on_page){
         const bool video=source_handle&&response_kind==video_response_kind;
-        const bool image=!source_handle&&request_kind==sequence::request_kind&&response_kind==sequence::response_kind;
+        const bool image=!source_handle&&(request_kind==sequence::request_kind||request_kind==sequence::managed_request_kind)&&response_kind==sequence::response_kind;
         const bool typed=source_handle&&request_kind==native_tiff::request_kind&&response_kind==native_tiff::response_kind;
         const bool exr=source_handle&&request_kind==native_exr::request_kind&&response_kind==native_exr::response_kind;
         const bool raw=source_handle&&request_kind==native_raw::request_kind&&response_kind==native_raw::response_kind;
@@ -428,7 +428,7 @@ std::vector<std::byte> exchange_worker(const std::filesystem::path& executable,
 sequence::Summary sequence::visit_in_worker(const std::filesystem::path& executable,
     const ArtifactExpectation& expected,const std::filesystem::path& workspace,
     std::span<const std::byte> input,const std::function<void(const PageView&)>& sink,
-    std::size_t page_limit,WorkerLimits worker_limits,std::stop_token stop){
+    std::size_t page_limit,WorkerLimits worker_limits,std::stop_token stop,bool managed){
     if(!sink||page_limit<page_header+8||page_limit>bmp_ipc_limit||
        worker_limits.isolation!=WorkerIsolation::app_container)
         throw std::invalid_argument("Sequence requires bounded AppContainer streaming");
@@ -440,8 +440,9 @@ sequence::Summary sequence::visit_in_worker(const std::filesystem::path& executa
     std::uint32_t count{},width{},height{};
     PageBudget budget(limits);
     const auto result=exchange_worker(executable,expected,workspace,input,page_limit,worker_limits,stop,
-        request_kind,response_kind,0,[&](std::span<const std::byte> raw){
+        managed?managed_request_kind:request_kind,response_kind,0,[&](std::span<const std::byte> raw){
             const auto page=read_page(raw,limits);
+            if(managed!=(page.color!=FrameColor::native))throw std::runtime_error("Sequence color policy mismatch");
             if(page.index!=count)throw std::runtime_error("Sequence page order mismatch");
             if(!count){kind=page.kind;width=page.width;height=page.height;}
             if(page.kind!=kind||(kind==Kind::animation&&(page.width!=width||page.height!=height)))

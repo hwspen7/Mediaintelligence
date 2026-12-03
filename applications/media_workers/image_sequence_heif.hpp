@@ -1,5 +1,6 @@
 #pragma once
 #include "image_processing/image_sequence_ipc.hpp"
+#include "sequence_color.hpp"
 #include <libheif/heif.h>
 #include <libheif/heif_sequences.h>
 #include <libheif/heif_security.h>
@@ -59,7 +60,7 @@ inline std::uint16_t unassociate(std::uint16_t value,std::uint16_t alpha){
 // static SDK. RGB is an analysis projection, not native ICC/HDR evidence.
 template<class Sink>
 media::sequence::Summary decode_heif_sequence(std::span<const std::byte> source,Sink&& sink,
-    media::sequence::Limits limits={}){
+    media::sequence::Limits limits={},bool managed=false){
     using namespace media::sequence;
     using heif_sequence_detail::check;
     if(source.size()<16||source.size()>limits.max_input_bytes)
@@ -143,7 +144,26 @@ media::sequence::Summary decode_heif_sequence(std::span<const std::byte> source,
         }
         const Frame f{{0,0,width,height},{heif_image_get_duration(image.get()),timescale},
             Blend::source,Disposal::keep,{}};
-        sink(count,width,height,f,std::span<const Pixel>(rgba));
+        FrameColor color=FrameColor::native;
+        if(managed){
+            heif_color_profile_nclx* raw_profile=nullptr;
+            const auto status=heif_image_get_nclx_color_profile(image.get(),&raw_profile);
+            std::unique_ptr<heif_color_profile_nclx,decltype(&heif_nclx_color_profile_free)> profile(raw_profile,&heif_nclx_color_profile_free);
+            if(status.code!=heif_error_Ok&&status.code!=heif_error_Color_profile_does_not_exist)check(status);
+            const auto size=heif_image_get_raw_color_profile_size(image.get());
+            const bool hdr=profile&&(profile->transfer_characteristics==16||profile->transfer_characteristics==18);
+            if(size&&!hdr){
+                if(size>4u*1024u*1024u)throw std::runtime_error("HEIF frame ICC extent");
+                std::vector<std::byte> icc(size);check(heif_image_get_raw_color_profile(image.get(),icc.data()));
+                rgba=sequence_color::icc(rgba,icc);color=FrameColor::icc_srgb;
+            }else if(profile){
+                const media::color::Nclx spec{static_cast<std::uint16_t>(profile->color_primaries),
+                    static_cast<std::uint16_t>(profile->transfer_characteristics),static_cast<std::uint16_t>(profile->matrix_coefficients),profile->full_range_flag!=0};
+                sequence_color::nclx(rgba,spec);
+                color=spec.transfer==16?FrameColor::nclx_pq:spec.transfer==18?FrameColor::nclx_hlg:FrameColor::nclx_sdr;
+            }else throw std::runtime_error("Missing HEIF frame color profile");
+        }
+        sink(count,width,height,f,std::span<const Pixel>(rgba),color);
         ++count;work+=n;
     }
     return {Kind::animation,Codec::heif,count,width,height,Repeat::total_plays,
