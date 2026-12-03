@@ -1,4 +1,5 @@
 #include "image_processing/high_precision_color.hpp"
+#include "video_processing/video_p010.hpp"
 #include "perceptual_quality/float64_quality.hpp"
 #include <iostream>
 
@@ -47,6 +48,9 @@ int main(){
         require(pq_review[0]>.7&&pq_review[0]<1.&&std::abs(pq_review[0]-pq_review[1])<1e-12,"PQ review conversion");
         const auto hlg_review=nclx_review_rgb({.5,.5,.5},{9,18,9,true});
         require(hlg_review[0]>0.&&hlg_review[0]<1.,"HLG review conversion");
+        const auto pq_video=media::p010_proxy({.508078421517399,.508078421517399,.508078421517399},
+            media::VideoYuvMatrix::bt2020,media::VideoTransfer::pq);
+        require(std::abs(static_cast<double>(pq_video[0])-pq_review[0]*255.)<1.,"Image/video HDR review policy agreement");
         const auto alpha=unpremultiply({.1,.2,.3,.5});
         near(alpha[0],.2,1e-14,"Unassociated alpha");
         require(unpremultiply({.1,.2,.3,0.})==RGBA{},"Zero alpha policy");

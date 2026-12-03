@@ -1,5 +1,6 @@
 #pragma once
 #include "video_processing/video_yuv_surface.hpp"
+#include "image_processing/high_precision_color.hpp"
 #include <cmath>
 namespace media {
 enum class VideoTransfer { sdr, pq, hlg };
@@ -70,13 +71,9 @@ inline std::array<double,3> p010_linear(std::array<double,3> rgb,VideoYuvMatrix 
 }
 inline std::array<unsigned,3> p010_encode_proxy(std::array<double,3> rgb,VideoTransfer transfer){
     if(transfer!=VideoTransfer::sdr){
-        const auto r=rgb[0],g=rgb[1],b=rgb[2];
-        rgb={1.660491*r-.587641*g-.072850*b,-.124550*r+1.132900*g-.008349*b,
-            -.018151*r-.100579*g+1.118730*b};
-        for(auto& x:rgb)x=std::max(0.,x);
-        const auto l=.2126*rgb[0]+.7152*rgb[1]+.0722*rgb[2];
-        const auto scale=1/(203+l);
-        for(auto& x:rgb){x=std::clamp(x*scale,0.,1.);x=x<=.0031308?12.92*x:1.055*std::pow(x,1/2.4)-.055;}
+        rgb=color::tone_map(rgb,9,transfer==VideoTransfer::pq?10000.:1000.,100.,60.);
+        rgb=color::convert_to_bt709(rgb,9);
+        for(auto& x:rgb)x=color::srgb_signal(std::clamp(x/100.,0.,1.));
     }
     std::array<unsigned,3> out{};
     for(unsigned i=0;i<3;++i)out[i]=static_cast<unsigned>(std::lround(std::clamp(rgb[i],0.,1.)*255));

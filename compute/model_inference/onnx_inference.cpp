@@ -125,7 +125,7 @@ EmbeddingObservation observe_embedding(CpuEmbeddingModel& model,
         if(result.secondary_key==result.key)throw std::invalid_argument("Secondary model must be distinct");
     }
     visit_image_pixels(workspace,source,worker,artifact,[&](RgbView view,const std::string& source_digest,const std::string& pixel_digest){
-        result.source_sha256=source_digest;result.pixel_sha256=pixel_digest;
+        result.source_sha256=source_digest;result.pixel_sha256=pixel_digest;result.sample_domain=view.sample_domain;
         result.spatial=describe_image(view,stop);
         result.detail=describe_detail(view,stop);
         result.perceptual=perceptual_image(result.detail);

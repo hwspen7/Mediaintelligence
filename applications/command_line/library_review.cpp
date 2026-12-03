@@ -1390,6 +1390,12 @@ int wmain(int argc,wchar_t** argv){
             first=false;
             std::cout<<"{\"path\":";path_json(item.file.path);std::cout<<",\"issue\":";
             if(item.issue.empty())std::cout<<"null";else write_json_string(item.issue);
+            std::cout<<",\"analysis_color_domain\":";
+            if(item.embedding)write_json_string(item.embedding->sample_domain);
+            else if(item.sequence)write_json_string("unmanaged_rgba16_sample_space");
+            else if(item.exr)write_json_string("exr_linear_review_unmanaged_chromaticities");
+            else if(item.video)write_json_string("video_profile_dependent_review");
+            else std::cout<<"null";
             std::cout<<'}';
         }
         const auto group_list=[&](const auto& list){

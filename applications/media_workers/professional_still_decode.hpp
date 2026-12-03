@@ -183,20 +183,22 @@ media::DecodedDimensions heif_impl(std::span<const std::byte> input,Prepare&& pr
     media::color::Nclx nclx{};
     if(managed){
         const auto profile_size=heif_image_get_raw_color_profile_size(image.get());
-        if(profile_size){
-            if(profile_size>4u*1024u*1024u)throw std::runtime_error("HEIF ICC profile exceeds policy");
-            icc.resize(profile_size);
-            check(heif_image_get_raw_color_profile(image.get(),icc.data()));
-        }else{
-            heif_color_profile_nclx* raw_profile=nullptr;
-            check(heif_image_get_nclx_color_profile(image.get(),&raw_profile));
-            std::unique_ptr<heif_color_profile_nclx,decltype(&heif_nclx_color_profile_free)> profile(
-                raw_profile,&heif_nclx_color_profile_free);
+        heif_color_profile_nclx* raw_profile=nullptr;
+        const auto status=heif_image_get_nclx_color_profile(image.get(),&raw_profile);
+        std::unique_ptr<heif_color_profile_nclx,decltype(&heif_nclx_color_profile_free)> profile(
+            raw_profile,&heif_nclx_color_profile_free);
+        if(status.code==heif_error_Ok){
             if(!profile)throw std::runtime_error("Missing HEIF NCLX profile");
             nclx={static_cast<std::uint16_t>(profile->color_primaries),
                 static_cast<std::uint16_t>(profile->transfer_characteristics),
                 static_cast<std::uint16_t>(profile->matrix_coefficients),profile->full_range_flag!=0};
-        }
+        }else if(status.code!=heif_error_Color_profile_does_not_exist)check(status);
+        // HDR transfer metadata must not be silently replaced by an SDR ICC path.
+        if(nclx.transfer!=16&&nclx.transfer!=18&&profile_size){
+            if(profile_size>4u*1024u*1024u)throw std::runtime_error("HEIF ICC profile exceeds policy");
+            icc.resize(profile_size);
+            check(heif_image_get_raw_color_profile(image.get(),icc.data()));
+        }else if(!profile)throw std::runtime_error("No supported HEIF source color profile");
     }
     // No second full-resolution RGBA16 image for HEIF. Retain only a band
     // of normalized samples while the isolated codec owns its decoded planes.

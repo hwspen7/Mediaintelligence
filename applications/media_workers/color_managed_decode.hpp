@@ -176,6 +176,10 @@ inline media::DecodedDimensions convert(IWICImagingFactory* factory,IWICBitmapFr
             "Initialize embedded color transform");
         check(transform.As(&converted),"Read color-transformed source");
     }else{
+        WICPixelFormatGUID native{};
+        check(frame->GetPixelFormat(&native),"Read untagged source format");
+        if(native==GUID_WICPixelFormat32bppCMYK||native==GUID_WICPixelFormat64bppCMYK)
+            throw std::runtime_error("Untagged CMYK requires an explicit source profile");
         ComPtr<IWICFormatConverter> converter;
         check(factory->CreateFormatConverter(converter.GetAddressOf()),"Create untagged RGB converter");
         check(converter->Initialize(frame,GUID_WICPixelFormat64bppRGBA,WICBitmapDitherTypeNone,nullptr,0.,WICBitmapPaletteTypeCustom),

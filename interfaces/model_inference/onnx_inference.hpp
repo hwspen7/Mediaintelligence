@@ -27,7 +27,7 @@ private:
     std::unique_ptr<State> state_;
 };
 struct EmbeddingObservation {
-    std::string source_sha256,pixel_sha256;
+    std::string source_sha256,pixel_sha256,sample_domain;
     FeatureKey key;
     std::vector<float> values;
     ImageSignature spatial;

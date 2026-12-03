@@ -84,6 +84,22 @@ PageStatistics analyze(const B& b){
 }
 int main(){
     try{
+        {
+            const Page p{0,1,1,3,64,3,2,1,true,{},0,ColorDomain::icc_srgb};
+            const std::array<double,3> samples{.125,.5,.75};
+            std::array<std::byte,block_header+sizeof(samples)> raw{};
+            const auto n=write_block(raw,p,{0,0,1,1},std::as_bytes(std::span(samples)));
+            const auto block=read_block(std::span<const std::byte>(raw).first(n));
+            require(same_page(p,block.page)&&block.page.color_domain==ColorDomain::icc_srgb,"Managed provenance round trip");
+            media::wire_write(raw,80,7);
+            bool invalid=false;
+            try{static_cast<void>(read_block(raw));}catch(const std::runtime_error&){invalid=true;}
+            require(invalid,"Unknown color domain rejected");
+            media::wire_write(raw,80,1);media::wire_write(raw,24,32);
+            invalid=false;
+            try{static_cast<void>(read_block(raw));}catch(const std::runtime_error&){invalid=true;}
+            require(invalid,"Managed transport precision downgrade rejected");
+        }
         for(bool big:{false,true})for(bool little:{false,true}){
             const auto result=analyze(fixture(big,little,false));
             const auto d=std::ldexp(1.,-40);
