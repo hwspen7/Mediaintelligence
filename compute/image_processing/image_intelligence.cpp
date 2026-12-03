@@ -61,8 +61,10 @@ void visit_image_pixels(const std::filesystem::path& workspace,
     // Full-resolution, handle-based common still decoding. Keep the legacy
     // restricted-token API and explicit ICC mode unchanged.
     if(!color_managed&&limits.isolation==WorkerIsolation::app_container&&
-        (format->extension==u8".jpg"||format->extension==u8".jpeg"||format->extension==u8".png")){
+        (format->extension==u8".jpg"||format->extension==u8".jpeg"||format->extension==u8".png"||
+            format->extension==u8".jxr"||format->extension==u8".psd")){
         if(worker.empty()||artifact.sha256.empty())throw std::invalid_argument("Trusted decoder worker required");
+        const bool psd=format->extension==u8".psd";
         const auto source_evidence=fingerprint(source,stop);
         if(source_evidence.identity!=before)throw std::runtime_error("Image changed before streaming");
         ResourceBudget::Lease lease;
@@ -72,8 +74,11 @@ void visit_image_pixels(const std::filesystem::path& workspace,
             [&](const native_tiff::BlockView& block){
                 const auto& p=block.page;const auto& r=block.region;
                 const auto bytes=static_cast<std::uint64_t>(p.width)*p.height*3;
-                if(p.index||p.channels!=3||p.bits!=8||p.sample_format!=1||p.photometric!=2||
-                    p.orientation!=1||p.extra_count||r.x||r.y!=rows||r.width!=p.width||
+                const bool valid_samples=psd?
+                    ((p.channels==3&&p.photometric==2)||(p.channels==1&&p.photometric==1))&&
+                        (p.bits==8||p.bits==16)&&p.sample_format==1:
+                    p.channels==3&&p.bits==8&&p.sample_format==1&&p.photometric==2;
+                if(p.index||!valid_samples||p.orientation!=1||p.extra_count||r.x||r.y!=rows||r.width!=p.width||
                     bytes>192ull*1024*1024)
                     throw std::runtime_error("Invalid streamed RGB geometry");
                 if(!rows){
@@ -83,10 +88,18 @@ void visit_image_pixels(const std::filesystem::path& workspace,
                 }
                 if(streamed.dimensions.width!=p.width||streamed.dimensions.height!=p.height)
                     throw std::runtime_error("Streamed RGB geometry changed");
-                std::memcpy(streamed.rgb.data()+static_cast<std::size_t>(rows)*p.width*3,
-                    block.samples.data(),block.samples.size());
+                auto* dst=streamed.rgb.data()+static_cast<std::size_t>(rows)*p.width*3;
+                if(!psd)std::memcpy(dst,block.samples.data(),block.samples.size());
+                else{
+                    const auto n=static_cast<std::size_t>(r.width)*r.height;
+                    for(std::size_t i=0;i<n;++i)for(unsigned channel=0;channel<3;++channel){
+                        const auto offset=(i*p.channels+(p.channels==1?0u:channel))*(p.bits/8);
+                        const auto sample=native_tiff::integer(block.samples,offset,p.bits/8,p.little_endian);
+                        dst[i*3+channel]=static_cast<std::byte>(p.bits==8?sample:(sample+128)/257);
+                    }
+                }
                 rows+=r.height;
-            },limits,stop,5);
+            },limits,stop,psd?6u:5u);
         if(pages!=1||!rows||rows!=streamed.dimensions.height||
             reader.identity()!=before||!audit_unchanged(source,source_evidence,stop))
             throw std::runtime_error("Incomplete or changed streamed RGB source");

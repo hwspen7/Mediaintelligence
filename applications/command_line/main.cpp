@@ -275,8 +275,10 @@ int run(const std::vector<fs::path>& args) {
         return 0;
     }
     if(args.size()==6&&(args[0]=="image-native-tiff-jsonl-appcontainer"||args[0]=="image-native-compressed-tiff-jsonl-appcontainer"||args[0]=="image-native-dng-blocks-jsonl-appcontainer"||
-        args[0]=="image-native-pfm-jsonl-appcontainer"||args[0]=="image-native-rgbe-jsonl-appcontainer")){
-        const std::uint32_t codec=args[0]=="image-native-rgbe-jsonl-appcontainer"?4u:
+        args[0]=="image-native-pfm-jsonl-appcontainer"||args[0]=="image-native-rgbe-jsonl-appcontainer"||
+        args[0]=="image-native-psd-jsonl-appcontainer")){
+        const std::uint32_t codec=args[0]=="image-native-psd-jsonl-appcontainer"?6u:
+            args[0]=="image-native-rgbe-jsonl-appcontainer"?4u:
             args[0]=="image-native-pfm-jsonl-appcontainer"?3u:
             args[0]=="image-native-dng-blocks-jsonl-appcontainer"?2u:
             args[0]=="image-native-compressed-tiff-jsonl-appcontainer"?1u:0u;
@@ -321,7 +323,7 @@ int run(const std::vector<fs::path>& args) {
             std::cout<<"]}\n";
         }
         std::cout<<"{\"schema\":1,\"kind\":\"footer\",\"complete\":true,\"review_only\":true,\"pages\":"<<count
-            <<",\"source_sha256\":\""<<before.sha256<<"\",\"color_managed\":false,\"sample_domain\":\""<<(codec==4?"rgbe_stored_linear_midpoint":codec==3?"pfm_scaled_float64":codec==2?"native_dng_cfa_blocks":"native_tiff")<<"\"}\n";
+            <<",\"source_sha256\":\""<<before.sha256<<"\",\"color_managed\":false,\"sample_domain\":\""<<(codec==6?"psd_merged_native":codec==4?"rgbe_stored_linear_midpoint":codec==3?"pfm_scaled_float64":codec==2?"native_dng_cfa_blocks":"native_tiff")<<"\"}\n";
         return 0;
     }
     if(args.size()==7&&args[0]=="image-sequence-compare-appcontainer"){

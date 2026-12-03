@@ -36,8 +36,8 @@ inline constexpr std::array<ImageFormatEntry,31> image_format_registry{{
     {u8".raf","Fujifilm RAW",professional_raw_available}, {u8".orf","Olympus RAW",professional_raw_available},
     {u8".rw2","Panasonic RAW",professional_raw_available}, {u8".pef","Pentax RAW",professional_raw_available},
     {u8".exr","OpenEXR",false}, {u8".hdr","Radiance HDR",false},
-    {u8".pfm","PFM",false}, {u8".psd","PSD",false},
-    {u8".svg","SVG",true}, {u8".jxr","JPEG XR",false}
+    {u8".pfm","PFM",false}, {u8".psd","PSD",true},
+    {u8".svg","SVG",true}, {u8".jxr","JPEG XR",true}
 }};
 
 [[nodiscard]] inline constexpr const ImageFormatEntry* find_image_format(std::u8string_view extension){
