@@ -94,31 +94,48 @@ bool Window::self_test(){
         navigation->setCurrentRow(1);
         QTemporaryDir temp;
         if(!temp.isValid()||!QSqlDatabase::isDriverAvailable("QSQLITE"))return fail(__LINE__, "temporary database and SQLite");
-        database_=temp.filePath("fixture.sqlite");review_root_=temp.path();library_->setText(review_root_);page_offset_=0;
+        const auto fixture_path=temp.filePath("fixture.sqlite");
         const auto connection=QUuid::createUuid().toString(QUuid::Id128);
+        QString fixture_error;
         bool built=false;
         {
-            auto db=QSqlDatabase::addDatabase("QSQLITE",connection);db.setDatabaseName(database_);
-            if(db.open()){
-                QSqlQuery q(db);
-                built=q.exec("CREATE TABLE metadata(key TEXT,value TEXT)")&&
-                    q.exec("INSERT INTO metadata VALUES('status','complete')")&&
-                    q.exec("CREATE TABLE file(id INTEGER PRIMARY KEY,path TEXT,sha TEXT)")&&
-                    q.exec("CREATE TABLE grouped(category TEXT,representative INTEGER,member INTEGER)")&&
-                    q.exec(R"sql(INSERT INTO metadata VALUES('summary','{"complete":true,"review_only":true,"mutation_authorized":false,"files":202,"exact_groups":1,"review_groups":0,"edges":201}'))sql");
-                if(built){
-                    q.prepare("INSERT INTO metadata VALUES('library',?)");q.addBindValue(review_root_);built=q.exec();
-                    for(int i=1;built&&i<=202;++i){
-                        q.prepare("INSERT INTO file VALUES(?,?,?)");q.addBindValue(i);
-                        q.addBindValue(QString("%1.png").arg(i));q.addBindValue(QString(64,'a'));built=q.exec();
-                        if(built&&i>1){q.prepare("INSERT INTO grouped VALUES('exact',1,?)");q.addBindValue(i);built=q.exec();}
+            auto db=QSqlDatabase::addDatabase("QSQLITE",connection);
+            db.setDatabaseName(fixture_path);
+            if(!db.open())fixture_error="Open database: "+db.lastError().text();
+            else if(!db.transaction())fixture_error="Begin transaction: "+db.lastError().text();
+            else {
+                const auto exec=[&](const QString& sql,const QVariantList& values=QVariantList()){
+                    QSqlQuery query(db);
+                    if(!query.prepare(sql)){
+                        fixture_error="Prepare: "+sql+" | "+query.lastError().text();return false;
                     }
+                    for(qsizetype index=0;index<values.size();++index)
+                        query.bindValue(static_cast<int>(index),values[index]);
+                    if(!query.exec()){
+                        fixture_error="Execute: "+sql+" | "+query.lastError().text();return false;
+                    }
+                    return true;
+                };
+                built=exec("CREATE TABLE metadata(key TEXT,value TEXT)")&&
+                    exec("INSERT INTO metadata VALUES(?,?)",{"status","complete"})&&
+                    exec("CREATE TABLE file(id INTEGER PRIMARY KEY,path TEXT,sha TEXT)")&&
+                    exec("CREATE TABLE grouped(category TEXT,representative INTEGER,member INTEGER)")&&
+                    exec("INSERT INTO metadata VALUES(?,?)",{"summary",QString::fromLatin1(R"json({"complete":true,"review_only":true,"mutation_authorized":false,"files":202,"exact_groups":1,"review_groups":0,"edges":201})json")})&&
+                    exec("INSERT INTO metadata VALUES(?,?)",{"library",temp.path()});
+                for(int i=1;built&&i<=202;++i){
+                    built=exec("INSERT INTO file VALUES(?,?,?)",{i,QString("%1.png").arg(i),QString(64,'a')});
+                    if(built&&i>1)built=exec("INSERT INTO grouped VALUES(?,?,?)",{"exact",1,i});
                 }
-                db.close();
+                if(built&&!db.commit()){
+                    fixture_error="Commit: "+db.lastError().text();built=false;
+                }
+                if(!built)db.rollback();
             }
+            db.close();
         }
         QSqlDatabase::removeDatabase(connection);
-        if(!built)return fail(__LINE__, "review fixture creation");
+        if(!built)return fail(__LINE__,qPrintable("review fixture creation: "+fixture_error));
+        database_=fixture_path;review_root_=temp.path();library_->setText(review_root_);page_offset_=0;
         load_groups();
         if(groups_->topLevelItemCount()!=200||!next_->isEnabled()||previous_->isEnabled()||
             queue->count()!=200||!overview_next_->isEnabled()||overview_previous_->isEnabled()||
@@ -156,26 +173,45 @@ bool Window::self_test(){
             archive_exact_action->isEnabled()||video_compare_action->isEnabled()||keeper_advice_action->isEnabled())return fail(__LINE__, "review invalidation");
         const auto audio_db=temp.filePath("audio.sqlite");
         const auto audio_connection=QUuid::createUuid().toString(QUuid::Id128);
+        QString audio_error;
         bool audio_built=false;
         {
             auto db=QSqlDatabase::addDatabase("QSQLITE",audio_connection);db.setDatabaseName(audio_db);
-            if(db.open()){
-                QSqlQuery q(db);
-                audio_built=q.exec("CREATE TABLE metadata(key TEXT,value TEXT)")&&
-                    q.exec("INSERT INTO metadata VALUES('status','complete')")&&
-                    q.exec("CREATE TABLE file(id INTEGER PRIMARY KEY,path TEXT)")&&
-                    q.exec("INSERT INTO file VALUES(1,'a.wav'),(2,'b.wav')")&&
-                    q.exec("CREATE TABLE edge(a INTEGER,b INTEGER,evidence TEXT)")&&
-                    q.exec("INSERT INTO edge VALUES(1,2,'{}')")&&
-                    q.exec("CREATE TABLE edit_edge(a INTEGER,b INTEGER,evidence TEXT)")&&
-                    q.exec("INSERT INTO edit_edge VALUES(1,2,'{}')");
-                if(audio_built){q.prepare("INSERT INTO metadata VALUES('library',?)");q.addBindValue(temp.path());audio_built=q.exec();}
-                db.close();
+            if(!db.open())audio_error="Open database: "+db.lastError().text();
+            else if(!db.transaction())audio_error="Begin transaction: "+db.lastError().text();
+            else {
+                const auto exec=[&](const QString& sql,const QVariantList& values=QVariantList()){
+                    QSqlQuery query(db);
+                    if(!query.prepare(sql)){
+                        audio_error="Prepare: "+sql+" | "+query.lastError().text();return false;
+                    }
+                    for(qsizetype index=0;index<values.size();++index)
+                        query.bindValue(static_cast<int>(index),values[index]);
+                    if(!query.exec()){
+                        audio_error="Execute: "+sql+" | "+query.lastError().text();return false;
+                    }
+                    return true;
+                };
+                audio_built=exec("CREATE TABLE metadata(key TEXT,value TEXT)")&&
+                    exec("INSERT INTO metadata VALUES(?,?)",{"status","complete"})&&
+                    exec("CREATE TABLE file(id INTEGER PRIMARY KEY,path TEXT)")&&
+                    exec("INSERT INTO file VALUES(1,'a.wav'),(2,'b.wav')")&&
+                    exec("CREATE TABLE edge(a INTEGER,b INTEGER,evidence TEXT)")&&
+                    exec("INSERT INTO edge VALUES(1,2,'{}')")&&
+                    exec("CREATE TABLE edit_edge(a INTEGER,b INTEGER,evidence TEXT)")&&
+                    exec("INSERT INTO edit_edge VALUES(1,2,'{}')")&&
+                    exec("INSERT INTO metadata VALUES(?,?)",{"library",temp.path()});
+                if(audio_built&&!db.commit()){
+                    audio_error="Commit: "+db.lastError().text();audio_built=false;
+                }
+                if(!audio_built)db.rollback();
             }
+            db.close();
         }
         QSqlDatabase::removeDatabase(audio_connection);
+        if(!audio_built)return fail(__LINE__,qPrintable("audio fixture creation: "+audio_error));
         QList<QStringList> rows;bool more{};QString error;
-        if(!(audio_built&&audio_page(audio_db,temp.path(),0,rows,more,error)&&rows.size()==2&&!more&&
+        if(!(audio_page(audio_db,temp.path(),0,rows,more,error)&&rows.size()==2&&!more&&
             !audio_page(audio_db,temp.filePath("missing"),0,rows,more,error)))return fail(__LINE__,"audio database qualification");
         const auto report=qEnvironmentVariable("MEDIA_DESKTOP_TEST_REPORT");
         if(!report.isEmpty()){
