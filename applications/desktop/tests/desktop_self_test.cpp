@@ -222,9 +222,22 @@ bool Window::self_test(){
             arrangement->menu()->actions().size()!=5||sort_control->menu()->actions().size()!=7||
             !arrangement->menu()->actions().at(3)->isChecked())return fail(__LINE__,"compact library controls");
         sort_control->menu()->actions().at(2)->trigger();
-        sort_control->menu()->actions().at(6)->trigger();
-        if(auto* file_model=qobject_cast<QFileSystemModel*>(browser->model());!file_model||file_model->sortColumn()!=1||file_model->sortOrder()!=Qt::DescendingOrder)return fail(__LINE__,"library sorting");
+        if(!sort_control->menu()->actions().at(2)->isChecked())return fail(__LINE__,"library sort field");
         sort_control->menu()->actions().at(0)->trigger();
+        sort_control->menu()->actions().at(6)->trigger();
+        const auto descending_names=[browser]{
+            QStringList names;
+            for(int row=0;row<browser->model()->rowCount(browser->rootIndex());++row){
+                const auto name=browser->model()->index(row,0,browser->rootIndex()).data().toString();
+                if(name.startsWith("sample."))names.push_back(name);
+            }
+            return names==QStringList{"sample.wav","sample.png","sample.mp4"};
+        };
+        QElapsedTimer sort_deadline;sort_deadline.start();
+        while(!descending_names()&&sort_deadline.elapsed()<5000){
+            QEventLoop loop;QTimer::singleShot(25,&loop,&QEventLoop::quit);loop.exec();
+        }
+        if(!descending_names())return fail(__LINE__,"library descending sort");
         sort_control->menu()->actions().at(5)->trigger();
         library_view_->select_file(temp.filePath("sample.png"));
         if(details->isHidden()||library_view_->findChild<QLabel*>("libraryDetailName")->text()!="sample.png")return fail(__LINE__,"selected file details");
