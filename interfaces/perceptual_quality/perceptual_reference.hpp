@@ -86,7 +86,7 @@ inline double gradient(std::span<const float> v,unsigned w,unsigned x,unsigned y
 inline ReferenceQuality compare_luma_quality(std::span<const float> a,std::span<const float> b,
     unsigned w,unsigned h,std::stop_token stop={}){
     const auto n=static_cast<std::size_t>(w)*h;
-    if(w<11||h<11||w>8192||h>8192||n>bmp_ipc_limit/3||a.size()!=n||b.size()!=n)
+    if(w<11||h<11||!valid_analysis_geometry(w,h)||a.size()!=n||b.size()!=n)
         throw std::invalid_argument("Incompatible reference extent");
     ReferenceQuality q;q.pixels=n;
     for(std::size_t i=0;i<n;++i){
@@ -131,8 +131,8 @@ inline ReferenceQuality compare_luma_quality(std::span<const float> a,std::span<
     return q;
 }
 inline std::vector<float> reference_luma(RgbView image){
-    if(!image.width||!image.height||image.width>8192||image.height>8192||
-       static_cast<std::uint64_t>(image.width)*image.height*3!=image.pixels.size()||image.pixels.size()>bmp_ipc_limit)
+    if(!valid_analysis_geometry(image.width,image.height)||
+       static_cast<std::uint64_t>(image.width)*image.height*3!=image.pixels.size()||image.pixels.size()>rgb_analysis_bytes)
         throw std::invalid_argument("Invalid reference RGB");
     std::vector<float> out(image.pixels.size()/3);
     for(std::size_t i=0;i<out.size();++i){

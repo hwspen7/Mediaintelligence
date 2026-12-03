@@ -277,6 +277,20 @@ jobs:
             --cjxl $cjxl.FullName `
             --output "$env:RUNNER_TEMP/professional-stills.json"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Qualify large professional stills beyond legacy IPC
+        if: ${{ !cancelled() && steps.professional_build.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          python -m pip install --timeout 90 --retries 6 Pillow==11.3.0
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $cjxl = Get-ChildItem "$env:RUNNER_TEMP/media-professional-sdk/installed/x64-windows-static/tools/libjxl" -Filter cjxl.exe -Recurse | Select-Object -First 1
+          if (-not $cjxl) { throw "Pinned JPEG XL encoder is missing" }
+          python validation/media_precision/verify_large_professional_stills.py `
+            --cli build/professional/Release/media_cli.exe `
+            --worker build/professional/Release/media_bmp_worker.exe `
+            --cjxl $cjxl.FullName `
+            --output "$env:RUNNER_TEMP/large-professional-stills.json"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Qualify pinned real RAW sensor sample
         if: ${{ !cancelled() && steps.professional_build.outcome == 'success' }}
         shell: pwsh
@@ -361,6 +375,7 @@ jobs:
             ${{ runner.temp }}/professional-tiff.json
             ${{ runner.temp }}/professional-icc.json
             ${{ runner.temp }}/professional-stills.json
+            ${{ runner.temp }}/large-professional-stills.json
             ${{ runner.temp }}/professional-raw.json
             ${{ runner.temp }}/native-svg.json
             ${{ runner.temp }}/native-float-raster.json
