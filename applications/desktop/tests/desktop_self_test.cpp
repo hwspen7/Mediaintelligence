@@ -76,6 +76,29 @@ bool Window::self_test(){
             for(const auto& name:action_names[i])
                 if(!current->findChild<QPushButton*>(name))return fail(__LINE__, "required page control");
         }
+        {
+            QTemporaryDir inputs;
+            if(!inputs.isValid())return fail(__LINE__,"advanced analysis fixture");
+            const auto saved_workspace=workspace_->text(),saved_library=library_->text();
+            workspace_->setText(inputs.path());library_->setText(inputs.path());
+            for(int medium=0;medium<3;++medium){
+                bool observed=false;
+                QTimer::singleShot(0,this,[&,medium]{
+                    for(auto* top:QApplication::topLevelWidgets()){
+                        auto* dialog=qobject_cast<QDialog*>(top);
+                        if(!dialog||!dialog->isVisible())continue;
+                        auto* choices=dialog->findChild<QComboBox*>("analysisWorkflow");
+                        if(!choices)continue;
+                        observed=choices->count()==(medium==2?8:6)&&
+                            dialog->findChild<QCheckBox*>()!=nullptr;
+                        dialog->reject();
+                    }
+                });
+                open_advanced_analysis(medium);
+                if(!observed)return fail(__LINE__,"typed advanced analysis workflow");
+            }
+            workspace_->setText(saved_workspace);library_->setText(saved_library);
+        }
 #ifdef MEDIA_AUDIO_PLAYBACK
         if(!pages->widget(3)->findChild<QPushButton*>("audioAudition"))return fail(__LINE__, "optional audio audition control");
 #endif
