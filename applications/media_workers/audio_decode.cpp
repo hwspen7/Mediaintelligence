@@ -41,11 +41,13 @@ std::size_t decode_audio_samples(std::span<const std::byte> request,std::span<st
     const bool iso=h.substr(4,4)=="ftyp",wav=h.substr(0,4)=="RIFF"&&h.substr(8,4)=="WAVE";
     const bool mp3=h.substr(0,3)=="ID3"||(static_cast<unsigned char>(header[0])==255&&
         (static_cast<unsigned char>(header[1])&224u)==224u);
-    if(!iso&&!wav&&!mp3)throw std::runtime_error("Unsupported audio container");
+    const bool flac=h.substr(0,4)=="fLaC";
+    if(!iso&&!wav&&!mp3&&!flac)throw std::runtime_error("Unsupported audio container");
     stream.Reset();stream.Attach(new media_worker::VideoStream(source));
     ComPtr<IMFByteStream> bytes;check(MFCreateMFByteStreamOnStream(stream.Get(),bytes.GetAddressOf()),"Audio byte stream");
     ComPtr<IMFAttributes> attrs;check(bytes.As(&attrs),"Audio byte attributes");
-    check(attrs->SetString(MF_BYTESTREAM_CONTENT_TYPE,iso?L"video/mp4":wav?L"audio/wav":L"audio/mpeg"),"Audio content type");
+    check(attrs->SetString(MF_BYTESTREAM_CONTENT_TYPE,iso?L"video/mp4":wav?L"audio/wav":
+        flac?L"audio/flac":L"audio/mpeg"),"Audio content type");
     ComPtr<IMFAttributes> settings;check(MFCreateAttributes(settings.GetAddressOf(),1),"Audio settings");
     check(settings->SetUINT32(MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS,FALSE),"Disable hardware transforms");
     ComPtr<IMFSourceReader> reader;check(MFCreateSourceReaderFromByteStream(bytes.Get(),settings.Get(),reader.GetAddressOf()),"Open audio");
@@ -54,7 +56,8 @@ std::size_t decode_audio_samples(std::span<const std::byte> request,std::span<st
     check(reader->SetStreamSelection(audio,TRUE),"Select audio track");
     ComPtr<IMFMediaType> native;check(reader->GetNativeMediaType(audio,0,native.GetAddressOf()),"Native audio type");
     GUID subtype{};check(native->GetGUID(MF_MT_SUBTYPE,&subtype),"Audio subtype");
-    if(subtype!=MFAudioFormat_PCM&&subtype!=MFAudioFormat_AAC&&subtype!=MFAudioFormat_MP3)
+    if(subtype!=MFAudioFormat_PCM&&subtype!=MFAudioFormat_AAC&&subtype!=MFAudioFormat_MP3&&
+       subtype!=MFAudioFormat_FLAC&&subtype!=MFAudioFormat_Float)
         throw std::runtime_error("Unsupported audio codec");
     UINT32 rate{},channels{};
     check(native->GetUINT32(MF_MT_AUDIO_SAMPLES_PER_SECOND,&rate),"Audio sample rate");

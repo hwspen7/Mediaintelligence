@@ -19,7 +19,7 @@ def main():
     root=Path(__file__).resolve().parents[2]
     entries=subprocess.check_output(["git","-C",str(root),"ls-files","-z"]).split(b"\0")
     # These are explicitly tracked binary assets, not documentation or code.
-    binaries={".pth",".mp4"}
+    binaries={".pth",".mp4",".flac"}
     scanned=0;python_files=0;issues=[]
     from collections import Counter
     paths=[Path(entry.decode("utf-8")) for entry in entries if entry]

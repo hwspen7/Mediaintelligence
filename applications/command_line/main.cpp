@@ -96,7 +96,7 @@ int run(const std::vector<fs::path>& args) {
             if(audio_inventory){
                 auto ext=file.path.extension().u8string();
                 for(auto& ch:ext)if(ch>=u8'A'&&ch<=u8'Z')ch=static_cast<char8_t>(ch-u8'A'+u8'a');
-                if(ext!=u8".wav"&&ext!=u8".mp3"&&ext!=u8".m4a")return true;
+                if(ext!=u8".wav"&&ext!=u8".mp3"&&ext!=u8".m4a"&&ext!=u8".flac")return true;
             }else if(file.kind==media::MediaKind::other)return true;
             const auto fp=media::fingerprint(file.path);
             if(fp.identity.size!=file.size)throw std::runtime_error("Discovery identity changed");
@@ -463,7 +463,7 @@ int run(const std::vector<fs::path>& args) {
         const auto scan=media::scan_stream(root,[&](const media::MediaFile& file){
             auto extension=file.path.extension().u8string();
             for(auto& ch:extension)if(ch>=u8'A'&&ch<=u8'Z')ch=static_cast<char8_t>(ch-u8'A'+u8'a');
-            const bool audio=extension==u8".wav"||extension==u8".mp3"||extension==u8".m4a";
+            const bool audio=extension==u8".wav"||extension==u8".mp3"||extension==u8".m4a"||extension==u8".flac";
             const bool video=args[0]=="audio-library-with-video-appcontainer"&&
                 (extension==u8".mp4"||extension==u8".mov"||extension==u8".m4v");
             if(!audio&&!video)return true;
