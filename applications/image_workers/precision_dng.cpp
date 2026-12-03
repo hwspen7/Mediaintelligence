@@ -44,7 +44,7 @@ std::optional<media::PrecisionImage> decode_simple_dng(std::span<const std::byte
     // Require explicit CFA pattern metadata before calling this raw evidence.
     if(!tags.contains(33421)||!tags.contains(33422))return {};
     const auto bits=get(258,0);
-    if(bits!=16&&bits!=8)return {};
+    if(bits!=8&&bits!=10&&bits!=12&&bits!=14&&bits!=16)return {};
     if(index)throw std::invalid_argument("DNG frame index unavailable");
     const auto w=get(256,0),h=get(257,0);
     const auto pixels=static_cast<std::uint64_t>(w)*h;
@@ -70,12 +70,26 @@ std::optional<media::PrecisionImage> decode_simple_dng(std::span<const std::byte
         const auto offset=table(tiled?324u:273u,n),length=table(tiled?325u:279u,n);
         const auto visible_w=std::min(tw,w-bx*tw),visible_h=std::min(th,h-by*th);
         const auto stored_h=tiled?th:visible_h;
-        const auto expected=static_cast<std::uint64_t>(tw)*stored_h*(bits/8);
+        const auto row_bytes=(static_cast<std::uint64_t>(tw)*bits+7)/8;
+        const auto expected=row_bytes*stored_h;
         if(offset<next+4||expected!=length||offset>input.size()||length>input.size()-offset)
             throw std::invalid_argument("Invalid uncompressed DNG block extent");
         ranges.emplace_back(offset,static_cast<std::uint64_t>(offset)+length);
-        for(unsigned y=0;y<visible_h;++y)for(unsigned x=0;x<visible_w;++x)
-            stats.append(read(static_cast<std::size_t>(offset)+(static_cast<std::size_t>(y)*tw+x)*(bits/8),bits/8));
+        for(unsigned y=0;y<visible_h;++y)for(unsigned x=0;x<visible_w;++x){
+            const auto row=static_cast<std::size_t>(offset+static_cast<std::uint64_t>(y)*row_bytes);
+            if(bits==8||bits==16)stats.append(read(row+static_cast<std::size_t>(x)*(bits/8),bits/8));
+            else{
+                // TIFF FillOrder=1 packed samples, most significant bit first.
+                const auto bit=static_cast<std::uint64_t>(x)*bits;
+                std::uint32_t value{};
+                for(unsigned k=0;k<bits;++k){
+                    const auto position=bit+k;
+                    const auto byte=std::to_integer<unsigned>(input[row+static_cast<std::size_t>(position/8)]);
+                    value=(value<<1)|((byte>>(7u-static_cast<unsigned>(position%8)))&1u);
+                }
+                stats.append(value);
+            }
+        }
     }
     std::sort(ranges.begin(),ranges.end());
     for(std::size_t n=1;n<ranges.size();++n)

@@ -7,6 +7,7 @@
 #include <OpenEXR/ImfFrameBuffer.h>
 #include <OpenEXR/ImfVersion.h>
 #include <OpenEXR/ImfTileDescription.h>
+#include <OpenEXR/ImfChromaticitiesAttribute.h>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -39,6 +40,9 @@ struct Stats{
     media::PrecisionImage result;
     std::array<media::SampleAccumulator,4> accum;
     std::vector<std::string> names;
+    media::LightAccumulator light;
+    media::LightBasis basis=media::LightBasis::exr_default_rec709;
+    std::array<double,3> weights=media::rec709_luminance;
     explicit Stats(const exr::Header& header){
         const auto& box=header.dataWindow();
         const auto w=extent(box.min.x,box.max.x),h=extent(box.min.y,box.max.y);
@@ -47,6 +51,12 @@ struct Stats{
         if(channels.findChannel("R")&&channels.findChannel("G")&&channels.findChannel("B"))names={"R","G","B"};
         else if(channels.findChannel("Y"))names={"Y"};
         else throw std::runtime_error("EXR requires RGB or luminance channels");
+        if(names.size()==1)basis=media::LightBasis::exr_y;
+        else if(const auto* attribute=header.findTypedAttribute<exr::ChromaticitiesAttribute>("chromaticities")){
+            const auto& c=attribute->value();
+            weights=media::luminance_weights({c.red.x,c.red.y,c.green.x,c.green.y,c.blue.x,c.blue.y,c.white.x,c.white.y});
+            basis=media::LightBasis::exr_chromaticities;
+        }
         if(channels.findChannel("A"))names.emplace_back("A");
         std::size_t count=0;
         for(auto it=channels.begin();it!=channels.end();++it){
@@ -67,12 +77,17 @@ struct Stats{
             buffer.insert(names[c],exr::Slice::Make(exr::FLOAT,pixels.data()+c,box,
                 names.size()*sizeof(float),static_cast<std::size_t>(stride)*names.size()*sizeof(float)));
         file.setFrameBuffer(buffer);read();
-        for(unsigned y=0;y<height;++y)for(unsigned x=0;x<width;++x)
-            for(std::size_t c=0;c<names.size();++c)
-                accum[c].append(pixels[(static_cast<std::size_t>(y)*stride+x)*names.size()+c]);
+        for(unsigned y=0;y<height;++y)for(unsigned x=0;x<width;++x){
+            const auto* values=pixels.data()+(static_cast<std::size_t>(y)*stride+x)*names.size();
+            for(std::size_t c=0;c<names.size();++c)accum[c].append(values[c]);
+            const auto luminance=basis==media::LightBasis::exr_y?static_cast<double>(values[0]):
+                weights[0]*values[0]+weights[1]*values[1]+weights[2]*values[2];
+            light.append(luminance);
+        }
     }
     media::PrecisionImage finish(){
         for(unsigned c=0;c<result.channels;++c)result.channel[c]=accum[c].finish();
+        result.light=light.finish(basis);
         media::validate_precision(result);return result;
     }
 };

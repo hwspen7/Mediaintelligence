@@ -132,6 +132,7 @@ media::PrecisionImage wic(std::span<const std::byte> bytes,const std::shared_ptr
 #ifdef MEDIA_EXTENDED_CODECS
     std::unique_ptr<media_worker::LinearColorTransform> transform;
     unsigned orientation=0;
+    media::LightAccumulator light;
     if(color_managed){
         if(format.channels<3||format.floating)throw std::runtime_error("ICC color route requires unassociated RGB integer pixels");
         transform=media_worker::make_wic_color_transform(frame.Get());
@@ -161,6 +162,7 @@ media::PrecisionImage wic(std::span<const std::byte> bytes,const std::shared_ptr
                 const auto scale=std::ldexp(1.,static_cast<int>(format.bits))-1.;
                 for(unsigned c=0;c<format.channels;++c)values[c]/=scale;
                 transform->apply(values);
+                light.append(media::rec709_luminance[0]*values[0]+media::rec709_luminance[1]*values[1]+media::rec709_luminance[2]*values[2]);
             }
 #endif
             for(unsigned c=0;c<format.channels;++c)stats[c].append(values[c]);
@@ -170,7 +172,7 @@ media::PrecisionImage wic(std::span<const std::byte> bytes,const std::shared_ptr
     media::PrecisionImage result{w,h,format.channels,format.bits,index,count,
         format.floating?media::PixelDomain::floating_code:media::PixelDomain::unsigned_code,0,0,0,{}};
  #ifdef MEDIA_EXTENDED_CODECS
-    if(transform){result.domain=media::PixelDomain::linear_srgb;result.bits=32;result.orientation=orientation;}
+    if(transform){result.domain=media::PixelDomain::linear_srgb;result.bits=32;result.orientation=orientation;result.light=light.finish(media::LightBasis::icc_linear_srgb);}
 #endif
     for(unsigned c=0;c<format.channels;++c)result.channel[c]=stats[c].finish();
     return result;

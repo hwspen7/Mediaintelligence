@@ -276,7 +276,17 @@ int run(const std::vector<fs::path>& args) {
                 <<",\"minimum\":"<<channel.minimum<<",\"maximum\":"<<channel.maximum
                 <<",\"mean\":"<<channel.mean<<",\"variance\":"<<channel.variance<<'}';
         }
-        std::cout<<"]}\n";return 0;
+        std::cout<<"]";
+        const auto& light=evidence.light;
+        if(light.basis!=media::LightBasis::none){
+            const char* basis=light.basis==media::LightBasis::icc_linear_srgb?"icc_linear_srgb":light.basis==media::LightBasis::exr_y?"exr_y":
+                light.basis==media::LightBasis::exr_chromaticities?"exr_chromaticities":"exr_default_rec709";
+            std::cout<<",\"relative_luminance\":{\"basis\":\""<<basis<<"\",\"minimum\":"<<light.luminance.minimum
+                <<",\"maximum\":"<<light.luminance.maximum<<",\"mean\":"<<light.luminance.mean<<",\"variance\":"<<light.luminance.variance
+                <<",\"nonpositive_count\":"<<light.nonpositive<<",\"above_reference_white_count\":"<<light.above_one
+                <<",\"minimum_positive\":"<<light.minimum_positive<<",\"positive_range_stops\":"<<light.range_stops<<'}';
+        }
+        std::cout<<"}\n";return 0;
     }
     if(args.size()==6&&(args[0]=="image-quality-appcontainer"||args[0]=="video-quality-appcontainer"||
         args[0]=="video-quality-with-audio-appcontainer"||args[0]=="video-quality-dense-appcontainer"||

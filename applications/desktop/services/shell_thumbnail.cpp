@@ -192,12 +192,12 @@ int run_library_thumbnail(const QStringList& arguments){
 int run_library_analysis(const QStringList& arguments){
     if(arguments.size()!=5)return 2;
     const auto kind=arguments[3];
-    if(kind!="image"&&kind!="video"&&kind!="video-dense"&&kind!="audio"&&kind!="precision")return 2;
+    if(kind!="image"&&kind!="video"&&kind!="video-dense"&&kind!="audio"&&kind!="precision"&&kind!="color")return 2;
     LibraryPreviewRuntime runtime;
-    auto command=runtime.command(arguments[2],kind!="image"&&kind!="precision",arguments[4]);
+    auto command=runtime.command(arguments[2],kind!="image"&&kind!="precision"&&kind!="color",arguments[4]);
     if(command.size()!=7){std::fprintf(stderr,"%s\n",qPrintable(runtime.error()));return 3;}
     const auto program=command.takeFirst();
-    command[0]=kind=="precision"?"image-precision-appcontainer":kind=="video-dense"?"video-quality-dense-appcontainer":kind+"-quality-appcontainer";
+    command[0]=kind=="color"?"image-color-appcontainer":kind=="precision"?"image-precision-appcontainer":kind=="video-dense"?"video-quality-dense-appcontainer":kind+"-quality-appcontainer";
     QProcess process;
     QByteArray output,error;
     bool overflow=false;
