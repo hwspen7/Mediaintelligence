@@ -30,7 +30,7 @@ import time
 import traceback
 import wave
 from infrastructure.system_services.system_job import run_job
-from infrastructure.system_services.release_package import REQUIRED,install,activate,digest,require
+from infrastructure.system_services.release_package import REQUIRED,REQUIRED_LICENSES,install,activate,digest,require
 
 def sparse_mp4(source,target,free_bytes):
     import msvcrt
@@ -296,12 +296,15 @@ def main():
     def packaging():
         staged=base/"portable-stage";staged.mkdir()
         for name in REQUIRED:shutil.copyfile(exe/name,staged/name)
+        for name in REQUIRED_LICENSES:
+            target=staged/name;target.parent.mkdir(parents=True,exist_ok=True)
+            shutil.copyfile(a.build/name,target)
         for dll in exe.glob("*.dll"):shutil.copyfile(dll,staged/dll.name)
         root=base/"portable-install";records=[]
         for version in ("qualification-a","qualification-b"):
             m=base/(version+".json")
-            m.write_text(json.dumps({"schema":1,"version":version,"files":[{"path":x.name,"bytes":x.stat().st_size,
-                "sha256":digest(x)} for x in sorted(staged.iterdir())]}),encoding="utf-8")
+            m.write_text(json.dumps({"schema":1,"version":version,"files":[{"path":x.relative_to(staged).as_posix(),"bytes":x.stat().st_size,
+                "sha256":digest(x)} for x in sorted(staged.rglob("*")) if x.is_file()]}),encoding="utf-8")
             records.append((version,digest(m)));install(root,staged,m,records[-1][1])
         activate(root,*records[0])
         installed=root/"versions"/records[0][0]/"media_cli.exe"
