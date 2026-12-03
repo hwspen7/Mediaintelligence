@@ -1,6 +1,7 @@
 #include "audio_decode.hpp"
 #include "video_stream.hpp"
 #include "audio_processing/audio_intelligence.hpp"
+#include "audio_processing/native_wave.hpp"
 #include "video_processing/video_intelligence.hpp"
 #include <mfapi.h>
 #include <mfidl.h>
@@ -15,6 +16,37 @@ struct Com{Com(){check(CoInitializeEx(nullptr,COINIT_MULTITHREADED),"Audio COM")
 struct Foundation{Foundation(){check(MFStartup(MF_VERSION,MFSTARTUP_LITE),"Audio MF");}~Foundation(){MFShutdown();}};
 std::uint64_t read64(std::span<const std::byte> r,std::size_t offset){
     return media::wire_read(r,offset)|(static_cast<std::uint64_t>(media::wire_read(r,offset+4))<<32);
+}
+std::size_t encode_observation(const media::AudioObservation& observation,std::span<std::byte> response){
+    media::wire_write(response,0,static_cast<std::uint32_t>(observation.frames.size()));
+    media::wire_write(response,4,observation.source_rate);media::wire_write(response,8,observation.channels);
+    media::wire_write(response,12,static_cast<std::uint32_t>(observation.input_frames));
+    media::wire_write(response,16,static_cast<std::uint32_t>(observation.input_frames>>32));
+    media::wire_write(response,20,static_cast<std::uint32_t>(observation.clipped_samples));
+    media::wire_write(response,24,static_cast<std::uint32_t>(observation.clipped_samples>>32));
+    media::audio_put_double(response,28,observation.rms);
+    media::audio_put_double(response,36,observation.peak_amplitude);
+    for(std::size_t i=0;i<observation.frames.size();++i){
+        const auto& frame=observation.frames[i];
+        auto out=response.subspan(media::audio_wire_header+i*media::audio_wire_frame,media::audio_wire_frame);
+        out[0]=static_cast<std::byte>(frame.informative?1:0);
+        out[1]=static_cast<std::byte>(frame.peak&255u);out[2]=static_cast<std::byte>(frame.peak>>8);
+        for(unsigned j=0;j<media::audio_bands;++j)out[j+3]=static_cast<std::byte>(frame.bands[j]);
+    }
+    const auto offset=media::audio_wire_header+observation.frames.size()*media::audio_wire_frame;
+    auto quality=response.subspan(offset,media::audio_quality_bytes);
+    const auto put=[&](std::size_t index,double value,bool = false){
+        media::audio_put_double(quality,index*8,value);
+    };
+    const auto& cq=observation.channel_quality;
+    put(0,cq.downmix_rms);put(1,cq.cancellation_ratio);
+    for(unsigned j=0;j<media::audio_channel_limit;++j){
+        const auto& c=cq.channel[j];const auto k=2+8*j;
+        put(k,c.rms);put(k+1,c.peak);put(k+2,c.dc,true);put(k+3,c.difference_rms);
+        put(k+4,c.quiet_fraction);put(k+5,c.clipped_fraction);put(k+6,c.block_rms_min);put(k+7,c.block_rms_max);
+    }
+    for(std::size_t j=0;j<cq.correlation.size();++j)put(2+8*media::audio_channel_limit+j,cq.correlation[j],true);
+    return offset+media::audio_quality_bytes;
 }
 }
 std::size_t decode_audio_samples(std::span<const std::byte> request,std::span<std::byte> response){
@@ -38,7 +70,30 @@ std::size_t decode_audio_samples(std::span<const std::byte> request,std::span<st
     check(stream->Read(header.data(),static_cast<ULONG>(header.size()),&got),"Read audio header");
     if(got!=header.size())throw std::runtime_error("Truncated audio header");
     const std::string_view h(header.data(),header.size());
-    const bool iso=h.substr(4,4)=="ftyp",wav=h.substr(0,4)=="RIFF"&&h.substr(8,4)=="WAVE";
+    const bool iso=h.substr(4,4)=="ftyp",
+        wav=(h.substr(0,4)=="RIFF"||h.substr(0,4)=="RF64")&&h.substr(8,4)=="WAVE";
+    if(wav){
+        const auto read=[&](std::uint64_t offset,std::span<std::byte> buffer){
+            if(offset>length||buffer.size()>length-offset||buffer.size()>std::numeric_limits<ULONG>::max())
+                throw std::runtime_error("WAVE read outside source");
+            LARGE_INTEGER position{};position.QuadPart=static_cast<LONGLONG>(offset);
+            check(stream->Seek(position,STREAM_SEEK_SET,nullptr),"Seek native WAVE");
+            ULONG actual{};
+            check(stream->Read(buffer.data(),static_cast<ULONG>(buffer.size()),&actual),"Read native WAVE");
+            if(actual!=buffer.size())throw std::runtime_error("Incomplete native WAVE read");
+        };
+        const auto format=media::wave::parse(length,read);
+        const auto selection=media::wire_read(request,28);
+        if(selection>format.channels)throw std::invalid_argument("WAVE channel unavailable");
+        media::AudioFingerprintBuilder builder(format.rate,selection?1u:format.channels,limit);
+        media::wave::decode(format,read,[&](const auto& values){
+            if(selection){
+                std::array<double,media::audio_channel_limit> selected{};
+                selected[0]=values[selection-1];builder.append_frame(selected);
+            }else builder.append_frame(values);
+        });
+        return encode_observation(builder.finish(),response);
+    }
     const bool mp3=h.substr(0,3)=="ID3"||(static_cast<unsigned char>(header[0])==255&&
         (static_cast<unsigned char>(header[1])&224u)==224u);
     const bool flac=h.substr(0,4)=="fLaC";
@@ -115,34 +170,5 @@ std::size_t decode_audio_samples(std::span<const std::byte> request,std::span<st
         if(flags&MF_SOURCE_READERF_ENDOFSTREAM){ended=true;break;}
     }
     if(!ended)throw std::runtime_error("Audio decode did not complete");
-    const auto observation=builder.finish();
-    media::wire_write(response,0,static_cast<std::uint32_t>(observation.frames.size()));
-    media::wire_write(response,4,rate);media::wire_write(response,8,output_channels);
-    media::wire_write(response,12,static_cast<std::uint32_t>(observation.input_frames));
-    media::wire_write(response,16,static_cast<std::uint32_t>(observation.input_frames>>32));
-    media::wire_write(response,20,static_cast<std::uint32_t>(observation.clipped_samples));
-    media::wire_write(response,24,static_cast<std::uint32_t>(observation.clipped_samples>>32));
-    media::wire_write(response,28,static_cast<std::uint32_t>(std::lround(observation.rms*1000000)));
-    media::wire_write(response,32,static_cast<std::uint32_t>(std::lround(observation.peak_amplitude*1000000)));
-    for(std::size_t i=0;i<observation.frames.size();++i){
-        const auto& frame=observation.frames[i];
-        auto out=response.subspan(media::audio_wire_header+i*media::audio_wire_frame,media::audio_wire_frame);
-        out[0]=static_cast<std::byte>(frame.informative?1:0);
-        out[1]=static_cast<std::byte>(frame.peak&255u);out[2]=static_cast<std::byte>(frame.peak>>8);
-        for(unsigned j=0;j<media::audio_bands;++j)out[j+3]=static_cast<std::byte>(frame.bands[j]);
-    }
-    const auto offset=media::audio_wire_header+observation.frames.size()*media::audio_wire_frame;
-    auto quality=response.subspan(offset,media::audio_quality_bytes);
-    const auto put=[&](std::size_t index,double value,bool signed_value=false){
-        media::wire_write(quality,index*4,static_cast<std::uint32_t>(std::llround((value+(signed_value?1.:0.))*1000000)));
-    };
-    const auto& cq=observation.channel_quality;
-    put(0,cq.downmix_rms);put(1,cq.cancellation_ratio);
-    for(unsigned j=0;j<media::audio_channel_limit;++j){
-        const auto& c=cq.channel[j];const auto k=2+8*j;
-        put(k,c.rms);put(k+1,c.peak);put(k+2,c.dc,true);put(k+3,c.difference_rms);
-        put(k+4,c.quiet_fraction);put(k+5,c.clipped_fraction);put(k+6,c.block_rms_min);put(k+7,c.block_rms_max);
-    }
-    for(std::size_t j=0;j<cq.correlation.size();++j)put(2+8*media::audio_channel_limit+j,cq.correlation[j],true);
-    return offset+media::audio_quality_bytes;
+    return encode_observation(builder.finish(),response);
 }
