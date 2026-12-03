@@ -54,6 +54,9 @@ void visit_image_pixels(const std::filesystem::path& workspace,
     if(!visitor)throw std::invalid_argument("Image pixel visitor required");
     if(stop.stop_requested())throw Cancelled{};
     const auto* format=image_format_for_path(source);
+#ifndef _WIN32
+    static_cast<void>(analysis_color);
+#endif
 #ifdef _WIN32
     if(!format||image_route(format->extension,professional_raw_available).still==ImageRoute::unavailable)
 #else
@@ -72,7 +75,8 @@ void visit_image_pixels(const std::filesystem::path& workspace,
     const bool auto_wic=analysis_color&&limits.isolation==WorkerIsolation::app_container&&
         (ext==u8".png"||ext==u8".jpg"||ext==u8".jpeg");
     const bool auto_professional=analysis_color&&professional_still&&limits.isolation==WorkerIsolation::app_container;
-    const bool managed_transport=managed_wic||auto_wic||auto_professional||(color_managed&&professional_still);
+    const bool auto_webp=analysis_color&&ext==u8".webp"&&limits.isolation==WorkerIsolation::app_container;
+    const bool managed_transport=managed_wic||auto_wic||auto_webp||auto_professional||(color_managed&&professional_still);
     if(!color_managed&&route.still==ImageRoute::typed&&limits.isolation!=WorkerIsolation::app_container){
         // Retain the existing low-depth PNG compatibility path, but do not
         // silently send an explicitly high-precision image through RGB8.
@@ -96,7 +100,7 @@ void visit_image_pixels(const std::filesystem::path& workspace,
         // Bound concurrent high-memory worker reservations across callers.
         static ResourceBudget worker_budget(large_still_worker_memory);
         auto worker_lease=worker_budget.acquire_now(limits.memory_bytes);
-        const auto codec=managed_wic?17u:auto_wic?18u:(auto_professional||color_managed)?19u:route.typed_codec;
+        const auto codec=managed_wic?17u:auto_wic?18u:auto_webp?20u:(auto_professional||color_managed)?19u:route.typed_codec;
         if(worker.empty()||artifact.sha256.empty())throw std::invalid_argument("Trusted decoder worker required");
         const auto source_evidence=fingerprint(source,stop);
         if(source_evidence.identity!=before)throw std::runtime_error("Image changed before streaming");

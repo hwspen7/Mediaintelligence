@@ -49,6 +49,15 @@ def main():
             if error > 3 or meta["encoding"] != "icc_managed_srgb8_white":
                 raise RuntimeError(f"sRGB identity oracle error: {error}")
             cases.append({"file": source.name, "max_channel_error": error})
+        # Explicit ICC must participate in ordinary quality, not only export.
+        path = root / "alpha.png"
+        Image.new("RGBA",(64,32),(0,0,0,128)).save(path,icc_profile=profile)
+        common=(workspace,worker,worker.stat().st_size,worker_hash,path)
+        quality=json.loads(run(cli,"image-quality-appcontainer",*common))
+        expected=1.055*(1-128/255)**(1/2.4)-.055
+        if not quality["color_managed"] or quality["sample_domain"]!="icc_srgb_prequantization" or abs(quality["quality"]["mean_luma"]-expected)>.005:
+            raise RuntimeError("Ordinary ICC alpha must composite in linear light")
+        cases.append({"file":path.name,"linear_alpha_mean":quality["quality"]["mean_luma"]})
         path = root / "orientation.jpg"
         exif = Image.Exif();exif[274] = 6
         image.save(path, quality=100, subsampling=0, icc_profile=profile, exif=exif)

@@ -63,6 +63,32 @@ inline void project_icc(std::span<const Pixel> rgba,std::span<const std::byte> p
         at+=n;
     }
 }
+inline void project_float_icc(std::span<const float> rgba,std::span<const std::byte> profile,
+    std::span<double> precise){
+    const auto info=media::color::validate_icc(profile);
+    const bool gray=media::color::signature_is(info.color_space,"GRAY");
+    if(!gray&&!media::color::signature_is(info.color_space,"RGB "))
+        throw std::runtime_error("Float ICC requires RGB or gray");
+    if(rgba.empty()||rgba.size()%4||precise.size()!=rgba.size()/4*3)
+        throw std::invalid_argument("Float ICC raster extent");
+    const unsigned channels=gray?1u:3u;
+    media::color::LcmsTransform transform(profile,gray?media::color::Model::gray:media::color::Model::rgb,
+        INTENT_RELATIVE_COLORIMETRIC,true);
+    std::vector<float> input(4096u*channels);
+    std::vector<double> mapped(4096u*3);
+    for(std::size_t at=0;at<rgba.size()/4;){
+        const auto n=std::min<std::size_t>(4096,rgba.size()/4-at);
+        for(std::size_t i=0;i<n;++i){
+            const auto p=(at+i)*4;
+            if(gray&&(rgba[p]!=rgba[p+1]||rgba[p]!=rgba[p+2]))throw std::runtime_error("Float gray ICC channels differ");
+            for(unsigned c=0;c<channels;++c)input[i*channels+c]=rgba[p+c];
+        }
+        transform.convert_float(std::span<const float>(input).first(n*channels),std::span(mapped).first(n*3));
+        for(std::size_t i=0;i<n;++i)for(unsigned c=0;c<3;++c)
+            precise[(at+i)*3+c]=media::color::composite_srgb(std::clamp(mapped[i*3+c],0.,1.),rgba[(at+i)*4+3]);
+        at+=n;
+    }
+}
 inline void project_unmanaged(std::span<const Pixel> rgba,std::span<std::byte> output){
     for(std::size_t i=0;i<rgba.size();++i){
         output[i*3]=quantize(rgba[i].r/65535.);
@@ -288,7 +314,11 @@ media::DecodedDimensions jxl_impl(std::span<const std::byte> input,Prepare&& pre
                         const auto n=std::min(rows,info.ysize-y);
                         const auto start=static_cast<std::size_t>(y)*info.xsize;
                         const auto length=static_cast<std::size_t>(n)*info.xsize;
-                        if(float_output)floating(info.xsize,info.ysize,y,std::span<const float>(rgba_float).subspan(start*4,length*4));
+                        if(float_output&&managed_band){
+                            std::vector<double> precise(length*3);
+                            project_float_icc(std::span<const float>(rgba_float).subspan(start*4,length*4),profile,precise);
+                            managed_band(info.xsize,info.ysize,y,precise,1);
+                        }else if(float_output)floating(info.xsize,info.ysize,y,std::span<const float>(rgba_float).subspan(start*4,length*4));
                         else if(managed_band){
                             std::vector<double> precise(length*3);
                             project_icc(std::span<const Pixel>(rgba).subspan(start,length),profile,{},precise);

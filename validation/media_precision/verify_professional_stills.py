@@ -76,6 +76,9 @@ def main():
                 path.write_bytes(source[:len(source)//2])
                 run(*command,good=False)
                 path.write_bytes(source)
+            quality=json.loads(run(cli,"image-quality-appcontainer",workspace,worker,worker.stat().st_size,worker_sha,path))
+            require(quality["complete"] and quality["color_managed"] and quality["quality_precision"]=="float64_prequantization_review",
+                    "Professional ordinary managed quality route")
         # Independently encoded 16-bit grayscale: both images have the same
         # RGB8 preview, but native means and reference MSE must distinguish them.
         for suffix in ("png","jxl"):

@@ -5,6 +5,7 @@
 #include "execution_runtime/binary_protocol.hpp"
 #include <windows.h>
 #include <webp/decode.h>
+#include "image_processing/high_precision_color.hpp"
 #ifdef MEDIA_PROFESSIONAL_CODECS
 #include "professional_still_decode.hpp"
 #include "raw_native_decode.hpp"
@@ -49,6 +50,65 @@ std::uint32_t decode(HANDLE handle,std::uint64_t length,unsigned codec,Sink&& si
                 const typed::Page page{0,w,h,3,8,1,2,1,true,{},0};
                 sink(page,typed::Region{0,y,w,rows},pixels);
             });
+        return 1;
+    }
+    if(codec==20){
+        const auto* input=reinterpret_cast<const std::uint8_t*>(in.data());
+        WebPBitstreamFeatures features{};
+        if(WebPGetFeatures(input,in.size(),&features)!=VP8_STATUS_OK||features.has_animation||
+            features.width<=0||features.height<=0)throw std::runtime_error("Invalid static WebP color source");
+        const auto w=static_cast<unsigned>(features.width),h=static_cast<unsigned>(features.height);
+        if(!media::valid_analysis_geometry(w,h))throw std::runtime_error("WebP color raster budget");
+        const auto tag=[&](std::size_t at,std::string_view s){
+            return at<=in.size()&&s.size()<=in.size()-at&&
+                std::string_view(reinterpret_cast<const char*>(in.data()+at),s.size())==s;
+        };
+        if(in.size()<12||!tag(0,"RIFF")||!tag(8,"WEBP")||
+            typed::integer(in,4,4,true)+8!=in.size())throw std::runtime_error("Invalid WebP RIFF extent");
+        std::span<const std::byte> icc;
+        for(std::size_t at=12;at<in.size();){
+            if(in.size()-at<8)throw std::runtime_error("Truncated WebP chunk");
+            const auto n=typed::integer(in,at+4,4,true);
+            if(n+(n&1u)>in.size()-at-8)throw std::runtime_error("Invalid WebP chunk size");
+            if(tag(at,"ICCP")){
+                if(!icc.empty()||n<132||n>4u*1024u*1024u)throw std::runtime_error("Invalid WebP ICC extent");
+                icc=in.subspan(at+8,static_cast<std::size_t>(n));
+            }
+            at+=8+static_cast<std::size_t>(n+(n&1u));
+        }
+        std::vector<std::uint8_t> rgba(static_cast<std::size_t>(w)*h*4);
+        if(!WebPDecodeRGBAInto(input,in.size(),rgba.data(),rgba.size(),features.width*4))
+            throw std::runtime_error("WebP RGBA decode failed");
+#ifndef MEDIA_PROFESSIONAL_CODECS
+        if(!icc.empty())throw std::runtime_error("WebP embedded ICC requires professional color engine");
+#endif
+        const auto stride=static_cast<std::size_t>(w)*3;
+        const auto rows=std::min(h,std::max(1u,static_cast<unsigned>(typed::Limits{}.chunk_bytes/(stride*sizeof(double)))));
+        const typed::Page page{0,w,h,3,64,3,2,1,true,{},0,icc.empty()?typed::ColorDomain::assumed_srgb:typed::ColorDomain::icc_srgb};
+        for(unsigned y=0;y<h;){
+            const auto take=std::min(rows,h-y);
+            const auto n=static_cast<std::size_t>(w)*take;
+            std::vector<double> precise(n*3);
+            if(icc.empty()){
+                for(std::size_t i=0;i<n;++i){
+                    const auto at=(static_cast<std::size_t>(y)*w+i)*4;
+                    for(unsigned c=0;c<3;++c)precise[i*3+c]=media::color::composite_srgb(rgba[at+c]/255.,rgba[at+3]/255.);
+                }
+            }
+#ifdef MEDIA_PROFESSIONAL_CODECS
+            else{
+                std::vector<media::sequence::Pixel> p(n);
+                for(std::size_t i=0;i<n;++i){
+                    const auto at=(static_cast<std::size_t>(y)*w+i)*4;
+                    p[i]={static_cast<std::uint16_t>(rgba[at]*257u),static_cast<std::uint16_t>(rgba[at+1]*257u),
+                        static_cast<std::uint16_t>(rgba[at+2]*257u),static_cast<std::uint16_t>(rgba[at+3]*257u)};
+                }
+                professional_still::project_icc(p,icc,{},precise);
+            }
+#endif
+            sink(page,typed::Region{0,y,w,take},std::as_bytes(std::span<const double>(precise)));
+            y+=take;
+        }
         return 1;
     }
     std::vector<std::byte> rgb;

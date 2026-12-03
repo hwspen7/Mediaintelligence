@@ -18,9 +18,10 @@ class LcmsTransform {
     std::unique_ptr<void,ProfileDeleter> source_,destination_;
     std::unique_ptr<void,TransformDeleter> transform_;
     Model model_;
+    bool floating_{};
 public:
     explicit LcmsTransform(std::span<const std::byte> profile,Model model,
-        unsigned intent=INTENT_RELATIVE_COLORIMETRIC):model_(model){
+        unsigned intent=INTENT_RELATIVE_COLORIMETRIC,bool floating=false):model_(model),floating_(floating){
         const auto info=validate_icc(profile);
         const auto expected=model==Model::gray?"GRAY":model==Model::rgb?"RGB ":"CMYK";
         if(!signature_is(info.color_space,expected)||intent>INTENT_ABSOLUTE_COLORIMETRIC)
@@ -31,7 +32,9 @@ public:
         source_.reset(cmsOpenProfileFromMemTHR(ctx,profile.data(),static_cast<cmsUInt32Number>(profile.size())));
         destination_.reset(cmsCreate_sRGBProfileTHR(ctx));
         if(!source_||!destination_)throw std::runtime_error("Cannot open ICC source or destination");
-        const auto in=model==Model::gray?TYPE_GRAY_16:model==Model::rgb?TYPE_RGB_16:TYPE_CMYK_16;
+        if(floating&&model==Model::cmyk)throw std::invalid_argument("Float CMYK domain is not qualified");
+        const auto in=floating?(model==Model::gray?TYPE_GRAY_FLT:TYPE_RGB_FLT):
+            (model==Model::gray?TYPE_GRAY_16:model==Model::rgb?TYPE_RGB_16:TYPE_CMYK_16);
         const auto color_space=model==Model::gray?cmsSigGrayData:model==Model::rgb?cmsSigRgbData:cmsSigCmykData;
         if(cmsGetColorSpace(source_.get())!=color_space||!cmsIsIntentSupported(source_.get(),intent,LCMS_USED_AS_INPUT))
             throw std::runtime_error("ICC model or intent unsupported by profile");
@@ -41,11 +44,19 @@ public:
     }
     void convert(std::span<const std::uint16_t> input,std::span<double> output){
         const auto n=channels(model_);
-        if(input.empty()||input.size()%n||input.size()/n>65536||
+        if(floating_||input.empty()||input.size()%n||input.size()/n>65536||
             output.size()!=input.size()/n*3)
             throw std::invalid_argument("ICC transform batch geometry");
         cmsDoTransform(transform_.get(),input.data(),output.data(),static_cast<cmsUInt32Number>(input.size()/n));
         for(auto sample:output)if(!std::isfinite(sample))throw std::runtime_error("Nonfinite ICC output");
+    }
+    void convert_float(std::span<const float> input,std::span<double> output){
+        const auto n=channels(model_);
+        if(!floating_||input.empty()||input.size()%n||input.size()/n>65536||
+            output.size()!=input.size()/n*3)throw std::invalid_argument("Float ICC batch geometry");
+        for(float v:input)if(!std::isfinite(v))throw std::invalid_argument("Nonfinite ICC input");
+        cmsDoTransform(transform_.get(),input.data(),output.data(),static_cast<cmsUInt32Number>(input.size()/n));
+        for(double v:output)if(!std::isfinite(v))throw std::runtime_error("Nonfinite float ICC output");
     }
 };
 }
