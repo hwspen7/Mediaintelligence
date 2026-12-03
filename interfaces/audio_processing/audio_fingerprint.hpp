@@ -78,28 +78,39 @@ public:
             throw std::invalid_argument("Unsupported PCM geometry or budget");
         window_.reserve(audio_window);
     }
-    // Interleaved signed 16-bit little-endian PCM. Box anti-aliasing is
-    // bounded and deterministic; not a mastering-quality resampler.
+    // Accept original normalized samples without a PCM16 quantization step.
+    void append_frame(const std::array<double,audio_channel_limit>& values){
+        if(input_>=static_cast<std::uint64_t>(rate_)*7200)
+            throw std::runtime_error("Audio sample budget exceeded");
+        double mono{};
+        for(unsigned c=0;c<channels_;++c){
+            const auto value=values[c];
+            if(!std::isfinite(value)||value< -1.||value>1.)
+                throw std::invalid_argument("Invalid normalized PCM sample");
+            mono+=value;square_sum_+=value*value;
+            peak_amplitude_=std::max(peak_amplitude_,std::abs(value));
+            if(std::abs(value)>=32760./32768.)++clipped_;
+        }
+        channel_quality_.append(values);
+        ++input_;accum_+=mono/channels_;++accum_count_;phase_+=audio_rate;
+        if(phase_>=rate_){
+            phase_-=rate_;window_.push_back(accum_/accum_count_);accum_=0;accum_count_=0;
+            if(window_.size()==audio_window)emit();
+        }
+    }
+    // Legacy signed PCM16 entry remains bit-compatible with existing callers.
     void append(std::span<const std::byte> pcm,std::stop_token stop={}){
         const auto stride=2u*channels_;
         if(pcm.size()%stride)throw std::invalid_argument("Misaligned PCM");
         for(std::size_t i=0;i<pcm.size();i+=stride){
-            if((i&4095u)==0&&stop.stop_requested())throw Cancelled{};
-            double mono{};std::array<double,audio_channel_limit> values{};
+            if(stop.stop_requested())throw Cancelled{};
+            std::array<double,audio_channel_limit> values{};
             for(unsigned c=0;c<channels_;++c){
                 const auto raw=std::to_integer<unsigned>(pcm[i+2*c])|(std::to_integer<unsigned>(pcm[i+2*c+1])<<8);
                 const auto signed_value=raw>=32768?static_cast<int>(raw)-65536:static_cast<int>(raw);
-                const auto value=signed_value/32768.;
-                values[c]=value;mono+=value;square_sum_+=value*value;
-                peak_amplitude_=std::max(peak_amplitude_,std::abs(value));
-                if(std::abs(signed_value)>=32760)++clipped_;
+                values[c]=signed_value/32768.;
             }
-            channel_quality_.append(values);
-            ++input_;accum_+=mono/channels_;++accum_count_;phase_+=audio_rate;
-            if(phase_>=rate_){
-                phase_-=rate_;window_.push_back(accum_/accum_count_);accum_=0;accum_count_=0;
-                if(window_.size()==audio_window)emit();
-            }
+            append_frame(values);
         }
     }
     [[nodiscard]] AudioObservation finish(){
