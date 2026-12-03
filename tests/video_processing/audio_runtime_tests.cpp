@@ -6,6 +6,8 @@
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
+#include <string_view>
+#include <string>
 
 namespace {
 void require(bool ok,const char* reason){if(!ok)throw std::runtime_error(reason);}
@@ -41,9 +43,20 @@ int wmain(int argc,wchar_t** argv){
             const auto second=media::observe_audio(worker,artifact,workspace.path,source,limits,{},2);
             require(both.source_rate==48000&&both.channels==2&&!both.frames.empty(),
                 "Audio geometry or decode missing");
-            require((!item.lossy&&both.input_frames==96000)||
-                (item.lossy&&both.input_frames>=95000&&both.input_frames<=98000),
-                "Audio duration oracle mismatch");
+            // The digest-pinned MP3 contains 86 MPEG-1 Layer III frames of
+            // 1152 samples, including the Info header; its gapless metadata
+            // describes 85 audio frames minus 576 delay and 1344 padding.
+            // The M4A edit list exposes 96000 samples, mdhd declares 97024,
+            // and its 95 AAC access units can expand to 97280 decoded samples.
+            // Windows decoders may expose encoded padding instead of the
+            // presentation timeline. Never allow an unbounded tolerance.
+            const std::string_view name=item.filename;
+            const std::uint64_t max_frames=name=="stereo-tone.mp3"?99072u:
+                name=="stereo-tone.m4a"?97280u:96000u;
+            if(both.input_frames<96000||both.input_frames>max_frames)
+                throw std::runtime_error(std::string(item.filename)+" duration oracle mismatch: "+
+                    std::to_string(both.input_frames)+" samples, expected [96000,"+
+                    std::to_string(max_frames)+"]");
             require(first.source_rate==48000&&second.source_rate==48000&&first.channels==1&&second.channels==1&&
                 first.input_frames==both.input_frames&&second.input_frames==both.input_frames,
                 "Selected audio channel or timeline mismatch");
