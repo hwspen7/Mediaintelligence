@@ -635,9 +635,91 @@ int run(const std::vector<fs::path>& args) {
                 }
                 std::cout<<"]}\n";return 0;
             }
+            // Native evidence is independent of the display/model RGB8 projection.
+            // Never substitute projected samples for a failed native observation.
+            namespace tiff=media::native_tiff;
+            const auto* format=media::image_format_for_path(args[5]);
+            const auto route=format?media::image_route(format->extension,media::professional_raw_available):media::ImageRoutePlan{};
+            const bool jxr=format&&(format->extension==u8".jxr"||format->extension==u8".wdp"||format->extension==u8".hdp");
+            const bool raw=format&&media::professional_raw_available&&media::professional_raw_extension(format->extension);
+            const bool typed=route.still==media::ImageRoute::typed||jxr;
+            std::vector<tiff::PageStatistics> native_pages;
+            std::string native_sha,native_domain,native_failure;
+            if(typed||raw){
+                const auto before=media::fingerprint(args[5]);
+                native_sha=before.sha256;
+                std::unique_ptr<tiff::StatisticsBuilder> current;
+                try{
+                    if(raw){
+                        native_domain="native_raw_sensor_single_plane";
+                        const auto metadata=media::native_raw::visit_in_worker(args[2],expected,layout.temporary,args[5],
+                            [&](const media::native_raw::Metadata& m,const media::native_raw::Block& b){
+                                const tiff::Page page{0,m.width,m.height,1,m.bits,m.format,1,1,true,{},0};
+                                if(!current)current=std::make_unique<tiff::StatisticsBuilder>(page);
+                                current->append({page,{0,b.first_row,m.width,b.rows},b.samples});
+                            },limits);
+                        if(!current||!metadata.width||!metadata.height)throw std::runtime_error("Missing RAW native coverage");
+                        native_pages.push_back(current->finish());
+                    }else{
+                        const auto codec=jxr?13u:route.typed_codec;
+                        native_domain=codec==13?"wic_jxr_decoded_native_codes":codec==6?"psd_merged_native":
+                            codec==4?"rgbe_stored_linear_midpoint":codec==3?"pfm_scaled_float64":"native_tiff";
+                        const auto count=tiff::visit_in_worker(args[2],expected,layout.temporary,args[5],
+                            [&](const tiff::BlockView& block){
+                                if(!current||block.page.index!=native_pages.size()){
+                                    if(current)native_pages.push_back(current->finish());
+                                    if(block.page.index!=native_pages.size())throw std::runtime_error("Native quality page order");
+                                    current=std::make_unique<tiff::StatisticsBuilder>(block.page);
+                                }
+                                current->append(block);
+                            },limits,{},codec);
+                        if(current)native_pages.push_back(current->finish());
+                        if(native_pages.size()!=count||!count)throw std::runtime_error("Incomplete native quality page coverage");
+                    }
+                }catch(const std::bad_alloc&){throw;}
+                catch(const media::Cancelled&){throw;}
+                catch(const std::exception& e){
+                    native_pages.clear();native_failure=e.what();
+                }
+                if(!media::audit_unchanged(args[5],before))
+                    throw std::runtime_error("Source changed during native quality observation");
+            }else native_failure="No native typed quality route selected";
+            const auto print_native=[&]{
+                std::cout<<",\"native_precision\":{\"complete\":"<<(!native_pages.empty()?"true":"false")
+                    <<",\"sample_domain\":";
+                if(native_pages.empty())std::cout<<"null";else json_string(native_domain);
+                std::cout<<",\"reason\":";
+                if(native_pages.empty())json_string(native_failure);else std::cout<<"null";
+                std::cout<<",\"pages\":[";
+                for(std::size_t i=0;i<native_pages.size();++i){
+                    if(i)std::cout<<',';
+                    const auto& stats=native_pages[i];const auto& p=stats.page;
+                    std::cout<<"{\"index\":"<<p.index<<",\"width\":"<<p.width<<",\"height\":"<<p.height
+                        <<",\"bits\":"<<p.bits<<",\"sample_format\":"<<p.sample_format<<",\"channels\":"<<p.channels
+                        <<",\"orientation\":"<<p.orientation<<",\"photometric\":"<<p.photometric
+                        <<",\"pixels\":"<<stats.pixels<<",\"native_bytes\":"<<stats.bytes<<",\"statistics\":[";
+                    for(unsigned c=0;c<p.channels;++c){
+                        if(c)std::cout<<',';
+                        const auto& q=stats.channel[c];
+                        std::cout<<"{\"finite\":"<<q.finite<<",\"nonfinite\":"<<q.nonfinite
+                            <<",\"nan\":"<<q.nan<<",\"positive_infinity\":"<<q.positive_infinity
+                            <<",\"negative_infinity\":"<<q.negative_infinity;
+                        if(q.finite)std::cout<<",\"min\":"<<q.minimum<<",\"max\":"<<q.maximum
+                            <<",\"mean\":"<<q.mean<<",\"variance\":"<<q.variance;
+                        else std::cout<<",\"min\":null,\"max\":null,\"mean\":null,\"variance\":null";
+                        std::cout<<",\"horizontal_mad\":"<<q.horizontal_mean_absolute_difference
+                            <<",\"vertical_mad\":"<<q.vertical_mean_absolute_difference
+                            <<",\"horizontal_pairs\":"<<q.horizontal_pairs<<",\"vertical_pairs\":"<<q.vertical_pairs<<'}';
+                    }
+                    std::cout<<"]}";
+                }
+                std::cout<<"]}";
+            };
             media::PixelQuality quality;media::NaturalStatistics nss;media::QualityPyramid pyramid{};
             unsigned w{},h{};std::string domain,source_sha;
-            const auto sequence=media::visit_review_frames(layout.root,args[5],args[2],expected,
+            std::optional<media::sequence::SequenceObservation> sequence;
+            try{
+            sequence=media::visit_review_frames(layout.root,args[5],args[2],expected,
                 [&](media::RgbView image,std::size_t index,const std::string& sha){
                     source_sha=sha;
                     // The sequence branch already computes full-resolution
@@ -649,6 +731,20 @@ int run(const std::vector<fs::path>& args) {
                     pyramid=media::analyze_image_pyramid(image);
                     nss=media::natural_statistics(media::describe_detail(image));
                 },{},limits);
+            }catch(const std::bad_alloc&){throw;}
+            catch(const media::Cancelled&){throw;}
+            catch(const std::exception& e){
+                if(native_pages.empty())throw;
+                if(media::fingerprint(args[5]).sha256!=native_sha)
+                    throw std::runtime_error("Source changed before native-only quality report");
+                std::cout<<"{\"schema\":2,\"review_only\":true,\"complete\":true,\"mutation_authorized\":false"
+                    <<",\"quality_scope\":\"native_samples_only\",\"sample_domain\":";
+                json_string(native_domain);
+                std::cout<<",\"source_sha256\":\""<<native_sha<<"\",\"visual_projection_complete\":false,\"visual_projection_error\":";
+                json_string(e.what());print_native();std::cout<<"}\n";return 0;
+            }
+            if(!native_sha.empty()&&(sequence?sequence->source_sha256:source_sha)!=native_sha)
+                throw std::runtime_error("Native and visual quality source digests differ");
             if(sequence){
                 std::cout<<"{\"schema\":1,\"review_only\":true,\"complete\":true,\"mutation_authorized\":false"
                     <<",\"quality_scope\":\"all_sequence_frames\",\"sample_domain\":\"rgba16_sample_space\""
@@ -663,13 +759,14 @@ int run(const std::vector<fs::path>& args) {
                     std::cout<<",\"black_background\":";print_quality(f.black_background);
                     std::cout<<",\"white_background\":";print_quality(f.white_background);std::cout<<'}';
                 }
-                std::cout<<"]}\n";return 0;
+                std::cout<<"]";print_native();std::cout<<"}\n";return 0;
             }
             std::cout<<"{\"review_only\":true,\"complete\":true,\"quality_scope\":\"single_full_image\",\"width\":"<<w
                 <<",\"height\":"<<h<<",\"source_sha256\":\""<<source_sha<<"\",\"sample_domain\":";
             json_string(domain);std::cout<<",\"quality\":";
             print_quality(quality);std::cout<<",\"natural_statistics\":";print_nss(nss);
-            std::cout<<",\"quality_pyramid\":";print_pyramid(pyramid,w,h,1.);std::cout<<"}\n";return 0;
+            std::cout<<",\"quality_pyramid\":";print_pyramid(pyramid,w,h,1.);
+            std::cout<<",\"visual_projection_complete\":true";print_native();std::cout<<"}\n";return 0;
         }
         if(args[0]=="audio-quality-appcontainer"){
             const auto audio=media::observe_audio(args[2],expected,layout.temporary,args[5],limits);
