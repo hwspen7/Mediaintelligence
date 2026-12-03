@@ -268,10 +268,10 @@ class Window final : public QMainWindow {
         if(args.isEmpty()){append("Worker unavailable");return;}
         args[0]+="-preview-appcontainer";
         start(exe("media_cli"),args,[this,expected,done=std::move(done)](const QByteArray& b){
-            const auto data=json(b);
-            const int w=data.value("width").toInt(),h=data.value("height").toInt();
-            const auto hex=data.value("rgb_hex").toString().toLatin1();
-            if(w<=0||h<=0||w>192||h>192||hex.size()!=w*h*6||data.value("source_sha256").toString()!=expected){
+            const auto preview_result=json(b);
+            const int w=preview_result.value("width").toInt(),h=preview_result.value("height").toInt();
+            const auto hex=preview_result.value("rgb_hex").toString().toLatin1();
+            if(w<=0||h<=0||w>192||h>192||hex.size()!=w*h*6||preview_result.value("source_sha256").toString()!=expected){
                 append("Preview evidence changed or malformed");return;
             }
             const auto rgb=QByteArray::fromHex(hex);
@@ -299,12 +299,12 @@ class Window final : public QMainWindow {
         return ok&&QRegularExpression("^[0-9a-f]{64}$").match(tip_->text()).hasMatch();
     }
     void update_anchor(const QByteArray& bytes){
-        const auto data=json(bytes);
-        if(!data.value("enrolled").toBool()||!data.contains("anchor_count")||!data.contains("anchor_tip")){
+        const auto receipt_result=json(bytes);
+        if(!receipt_result.value("enrolled").toBool()||!receipt_result.contains("anchor_count")||!receipt_result.contains("anchor_tip")){
             append("Receipt enrollment not confirmed. Reconcile before retry.");return;
         }
-        count_->setText(QString::number(data.value("anchor_count").toInteger()));
-        tip_->setText(data.value("anchor_tip").toString());
+        count_->setText(QString::number(receipt_result.value("anchor_count").toInteger()));
+        tip_->setText(receipt_result.value("anchor_tip").toString());
         append("Retain anchor independently: "+count_->text()+" "+tip_->text());
     }
 public:
@@ -678,9 +678,9 @@ public:
             QFile plan_file(proposal);
             if(!plan_file.open(QIODevice::ReadOnly)||plan_file.size()>1024*1024)return;
             const auto raw=plan_file.readAll();plan_file.close();
-            const auto data=json(raw);
-            if(data.value("schema").toInt()!=1||data.value("mutation_authorized").toBool(true)||
-                QFileInfo(data.value("workspace").toString()).canonicalFilePath()!=QFileInfo(path(workspace_)).canonicalFilePath())return;
+            const auto plan_result=json(raw);
+            if(plan_result.value("schema").toInt()!=1||plan_result.value("mutation_authorized").toBool(true)||
+                QFileInfo(plan_result.value("workspace").toString()).canonicalFilePath()!=QFileInfo(path(workspace_)).canonicalFilePath())return;
             const auto sha=QString::fromLatin1(QCryptographicHash::hash(raw,QCryptographicHash::Sha256).toHex());
             bool ok{};
             const auto stage=QInputDialog::getItem(this,"Cross-volume operation","Choose separate step",
@@ -692,8 +692,8 @@ public:
             if(stage=="status"){start(path(python_),prefix+QStringList{"status"}+common+anchors,{});return;}
             const auto receipt=proposal+"."+stage+".receipt.json";
             if(QFileInfo::exists(receipt)){append("Existing intent; inspect status before proceeding.");return;}
-            const auto message="Source: "+data.value("source").toString()+"\nDestination: "+data.value("destination").toString()+
-                "\nQuarantine: "+data.value("quarantine").toString()+"\nPlan SHA-256: "+sha;
+            const auto message="Source: "+plan_result.value("source").toString()+"\nDestination: "+plan_result.value("destination").toString()+
+                "\nQuarantine: "+plan_result.value("quarantine").toString()+"\nPlan SHA-256: "+sha;
             if(stage=="copy"){
                 if(QMessageBox::question(this,"Approve verified copy",message+"\nCopy only; retain original.",
                     QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes)return;
@@ -730,9 +730,9 @@ public:
                     if(sha.size()!=64||!plan_file.open(QIODevice::ReadOnly)||plan_file.size()>8*1024*1024)return;
                     const auto raw=plan_file.readAll();plan_file.close();
                     if(QString::fromLatin1(QCryptographicHash::hash(raw,QCryptographicHash::Sha256).toHex())!=sha)return;
-                    const auto data=json(raw);
-                    const auto entries=data.value("entries").toArray();
-                    if(data.value("category").toString()!="exact"||entries.isEmpty()||entries.size()>1000)return;
+                    const auto batch_result=json(raw);
+                    const auto entries=batch_result.value("entries").toArray();
+                    if(batch_result.value("category").toString()!="exact"||entries.isEmpty()||entries.size()>1000)return;
                     QDialog dialog(this);dialog.setWindowTitle("Select exact duplicates for reversible archive");dialog.resize(950,500);
                     auto* layout=new QVBoxLayout(&dialog);auto* tree=new QTreeWidget;
                     tree->setHeaderLabels({"Archive candidate","Keeper"});layout->addWidget(tree);
@@ -841,9 +841,9 @@ public:
             const QStringList common{path(workspace_),src,keep,path(quarantine_),id,mode};
             start(exe("media_archive_review"),QStringList{"preview"}+common,
                 [this,common,id,src,keep,mode,source_sha,keeper_sha](const QByteArray& b){
-                    const auto data=json(b);const auto approval=data.value("approval_sha256").toString();
-                    if(approval.size()!=64||data.value("source_sha256").toString()!=source_sha||
-                        data.value("keeper_sha256").toString()!=keeper_sha){append("Review evidence stale. Rescan before approval.");return;}
+                    const auto approval_result=json(b);const auto approval=approval_result.value("approval_sha256").toString();
+                    if(approval.size()!=64||approval_result.value("source_sha256").toString()!=source_sha||
+                        approval_result.value("keeper_sha256").toString()!=keeper_sha){append("Review evidence stale. Rescan before approval.");return;}
                     const auto message="Move to private quarantine (reversible).\nCandidate: "+src+"\nKeeper: "+keep+
                         "\nMode: "+mode+"\nApproval: "+approval+"\nRequest ID: "+id+
                         "\nConfirm only after reviewing both files. No permanent deletion.";
