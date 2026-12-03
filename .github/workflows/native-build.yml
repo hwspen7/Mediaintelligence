@@ -385,6 +385,23 @@ jobs:
             --video-worker build/ai/Release/media_video_worker.exe `
             --output "$env:RUNNER_TEMP/sequence-semantics.json"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Qualify mixed formats through ordinary and scalable review
+        shell: pwsh
+        run: |
+          python validation/media_precision/verify_unified_image_entry.py `
+            --cli build/ai/Release/media_cli.exe `
+            --review build/ai/Release/media_library_review.exe `
+            --worker build/ai/Release/media_bmp_worker.exe `
+            --video-worker build/ai/Release/media_video_worker.exe `
+            --output "$env:RUNNER_TEMP/unified-image-entry.json"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Retain mixed format entry evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: unified-image-entry
+          path: ${{ runner.temp }}/unified-image-entry.json
+          if-no-files-found: warn
       - name: Retain sequence semantic evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
