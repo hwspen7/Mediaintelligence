@@ -150,11 +150,13 @@ def sparse_candidates(db, review, common, root, log, budget,edit_postings=200000
         require(isinstance(value,str) and len(value)==64 and all(c in "0123456789abcdef" for c in value),"Missing semantic feature identity")
         db.execute("INSERT OR IGNORE INTO frame_feature VALUES(?,?)",(value,file_id))
     def node(nid,file_id,hits):
-        require(isinstance(nid,str) and len(nid)==64,"Invalid graph node")
+        require(isinstance(nid,str) and len(nid)==64 and all(c in "0123456789abcdef" for c in nid),"Invalid graph node")
+        db.execute("INSERT INTO seen_frame VALUES(?)",(nid,))
         db.execute("INSERT OR IGNORE INTO node VALUES(?,?)",(nid,file_id))
         require(db.execute("SELECT file_id FROM node WHERE node_id=?",(nid,)).fetchone()==(file_id,),"Conflicting graph node owner")
         for hit in hits:
-            require(len(hit["id"])==64 and math.isfinite(hit["cosine"]) and -1<=hit["cosine"]<=1,"Invalid graph hit")
+            require(isinstance(hit["id"],str) and len(hit["id"])==64 and hit["id"]!=nid and math.isfinite(hit["cosine"]) and -1<=hit["cosine"]<=1,"Invalid graph hit")
+            db.execute("INSERT OR IGNORE INTO seen_hit VALUES(?)",(hit["id"],))
             db.execute("INSERT OR IGNORE INTO hit VALUES(?,?)",(nid,hit["id"]))
     channels=[("image","--stream-images",common[:13]),("image","--stream-image-grid",common[:13]),
               ("image","--stream-image-hash",common[:13]),("video","--stream-videos",common[:13]),
@@ -175,6 +177,7 @@ def sparse_candidates(db, review, common, root, log, budget,edit_postings=200000
                 last_source_index=-1
                 db.execute("CREATE TEMP TABLE seen_stream(file_id INTEGER PRIMARY KEY)")
                 db.execute("CREATE TEMP TABLE seen_frame(node_id TEXT PRIMARY KEY)")
+                db.execute("CREATE TEMP TABLE seen_hit(node_id TEXT PRIMARY KEY)")
                 for raw in proc.stdout:
                     require(not footer and len(raw)<=262144,"Invalid streaming response")
                     row=json.loads(raw)
@@ -196,7 +199,6 @@ def sparse_candidates(db, review, common, root, log, budget,edit_postings=200000
                         require(type(source_index) is int and source_index>last_source_index,"Frame source index order")
                         last_source_index=source_index
                         require(row["id"]!=owner,"Frame aliases its file owner")
-                        db.execute("INSERT INTO seen_frame VALUES(?)",(row["id"],))
                         node(row["id"],owner_record,row["candidates"])
                         if flag=="--stream-images":feature(row,owner_record)
                         pending-=1
@@ -210,7 +212,6 @@ def sparse_candidates(db, review, common, root, log, budget,edit_postings=200000
                         require(record is not None,"Graph stream disagrees with source catalog")
                         db.execute("INSERT INTO seen_stream VALUES(?)",record)
                         if media=="image":
-                            node(row["id"],record[0],row["candidates"])
                             if frame_schema:
                                 pending=row["sequence_frames"]
                                 require(type(pending) is int and 0<=pending<=4096,"Invalid sequence frame count")
@@ -234,10 +235,13 @@ def sparse_candidates(db, review, common, root, log, budget,edit_postings=200000
                                     db.execute("INSERT OR IGNORE INTO exr_native VALUES(?,?)",(record[0],native))
                                     require(db.execute("SELECT layout_sha FROM exr_native WHERE file_id=?",record).fetchone()==(native,),
                                             "EXR native evidence changed between streams")
-                                if pending:
-                                    require(not row["candidates"],"Sequence owner must not masquerade as a still node")
-                                elif row.get("owner_indexed",row["owner_type"]=="still"):
+                                indexed=row.get("owner_indexed",row["owner_type"]=="still" and not pending)
+                                require(type(indexed) is bool and (not indexed or (row["owner_type"]=="still" and not pending)),"Invalid owner index policy")
+                                if indexed:
+                                    node(row["id"],record[0],row["candidates"])
                                     frame_nodes+=1
+                                else:
+                                    require(not row["candidates"],"Unindexed owner must not emit hits")
                         else:
                             for anchor in row["anchors"]:
                                 node(anchor["id"],record[0],anchor["candidates"])
@@ -251,8 +255,11 @@ def sparse_candidates(db, review, common, root, log, budget,edit_postings=200000
                         tail=diagnostic.read(8192).decode("utf-8",errors="replace")
                     raise ValueError(f"Graph stream {flag} failed: exit={code} (0x{code & 0xffffffff:08x}), "
                         f"header={header}, footer={footer}, records={count}/{expected}; native stderr: {tail}")
+                require(db.execute("SELECT 1 FROM seen_hit h LEFT JOIN seen_frame f ON f.node_id=h.node_id WHERE f.node_id IS NULL LIMIT 1").fetchone() is None,
+                        "Graph hit refers to a node outside this retrieval channel")
                 db.execute("DROP TABLE seen_stream")
                 db.execute("DROP TABLE seen_frame")
+                db.execute("DROP TABLE seen_hit")
             finally:
                 if proc.poll() is None:
                     proc.kill()
@@ -341,6 +348,8 @@ def main():
         log=a.output.with_suffix(".inventory.log")
         with log.open("xb"): pass
         build_catalog(db,inventory(a.cli,a.library,log))
+        db.execute("INSERT INTO metadata VALUES('status','incomplete')")
+        db.commit()
         n=db.execute("SELECT count(*) FROM file").fetchone()[0]
         blocks=(n+a.block-1)//a.block
         sparse=a.mode=="sparse"
@@ -353,7 +362,6 @@ def main():
             channels=0
             total=blocks*(blocks+1)//2
         require(total<=a.max_tiles,"Tile budget exceeded; no complete report published")
-        db.execute("INSERT INTO metadata VALUES('status','incomplete')")
         db.execute("INSERT INTO metadata VALUES('mode',?)",(a.mode,))
         db.execute("INSERT INTO metadata VALUES('library',?)",(str(a.library),))
         db.execute("INSERT INTO metadata VALUES('primary_model_sha256',?)",(a.model_sha256,))
