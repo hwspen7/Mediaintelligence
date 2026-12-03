@@ -309,50 +309,187 @@ class Window final : public QMainWindow {
     }
 public:
     Window(){
-        setWindowTitle("MediaIntelligence - review workspace");resize(1140,850);
+        setWindowTitle("MediaIntelligence");
+        resize(1280,850);
+        setMinimumSize(900,620);
         auto* root=new QVBoxLayout(panel_);
-        auto* heading=new QLabel("MediaIntelligence | CPU media review");
-        heading->setStyleSheet("font-size:22px;font-weight:600;padding:8px 0;");root->addWidget(heading);
-        root->addLayout(form_);
-        field("Python executable",python_,false);field("Repository",repo_,true);field("Release binaries",bin_,true);
-        field("Private workspace",workspace_,true);field("Media library",library_,true);field("Primary ONNX",model_,false);
-        form_->addRow("Trusted model SHA-256",sha_);field("Private quarantine",quarantine_,true);
-        form_->addRow("History anchor count",count_);form_->addRow("History anchor tip",tip_);
-        auto* actions=new QHBoxLayout;root->addLayout(actions);
-        auto* init=new QPushButton("Initialize workspace");actions->addWidget(init);
-        auto* init_quarantine=new QPushButton("Initialize quarantine");actions->addWidget(init_quarantine);
-        auto* scan=new QPushButton("Scan and review");actions->addWidget(scan);
-        auto* reopen=new QPushButton("Open review database");actions->addWidget(reopen);
-        auto* archive=new QPushButton("Review selected archive");actions->addWidget(archive);
-        auto* undo=new QPushButton("Undo recorded archive");actions->addWidget(undo);
-        auto* inspect=new QHBoxLayout;root->addLayout(inspect);
-        auto* pair=new QPushButton("Compare previews");inspect->addWidget(pair);
-        auto* quality=new QPushButton("Selected file quality");inspect->addWidget(quality);
-        auto* maps=new QPushButton("Image heatmaps");inspect->addWidget(maps);
-        auto* status=new QPushButton("Recovery status");inspect->addWidget(status);
-        auto* audio_scan=new QPushButton("Audio library review");inspect->addWidget(audio_scan);
-        auto* audio_open=new QPushButton("Audio evidence");inspect->addWidget(audio_open);
-        auto* audio_quality=new QPushButton("Audio quality");inspect->addWidget(audio_quality);
-#ifdef MEDIA_AUDIO_PLAYBACK
-        auto* audition=new QPushButton("Audio A/B audition");inspect->addWidget(audition);
-#endif
-        auto* rename=new QPushButton("Batch rename");inspect->addWidget(rename);
-        auto* rename_undo=new QPushButton("Undo rename");inspect->addWidget(rename_undo);
-        auto* recommend=new QPushButton("Keeper recommendations");inspect->addWidget(recommend);
-        auto* batch_archive=new QPushButton("Archive exact group");actions->addWidget(batch_archive);
-        auto* cross_plan=new QPushButton("Cross-volume plan");inspect->addWidget(cross_plan);
-        auto* cross_step=new QPushButton("Cross-volume operation");inspect->addWidget(cross_step);
+        root->setContentsMargins(16,12,16,12);
+        root->setSpacing(12);
+        auto* header=new QHBoxLayout;
+        auto* heading=new QLabel("MediaIntelligence");
+        heading->setStyleSheet("font-size:22px;font-weight:600;");
+        header->addWidget(heading);
+        header->addStretch();
+        task_state_->setObjectName("taskState");
+        header->addWidget(task_state_);
+        root->addLayout(header);
+
+        auto* splitter=new QSplitter(Qt::Vertical);
+        splitter->setChildrenCollapsible(false);
+        auto* work=new QWidget;
+        auto* work_layout=new QHBoxLayout(work);
+        work_layout->setContentsMargins(0,0,0,0);
+        work_layout->setSpacing(16);
+        auto* navigation=new QListWidget;
+        navigation->setObjectName("desktopNavigation");
+        navigation->setAccessibleName("Desktop navigation");
+        navigation->setSelectionMode(QAbstractItemView::SingleSelection);
+        navigation->setMinimumWidth(160);
+        navigation->setMaximumWidth(210);
+        navigation->setSpacing(4);
+        work_layout->addWidget(navigation);
+        auto* pages=new QStackedWidget;
+        pages->setObjectName("desktopPages");
+        work_layout->addWidget(pages,1);
+        connect(navigation,&QListWidget::currentRowChanged,pages,&QStackedWidget::setCurrentIndex);
+
+        const auto page=[&](const QString& name,const QString& key,const QString& description){
+            auto* widget=new QWidget;
+            widget->setObjectName(key);
+            auto* column=new QVBoxLayout(widget);
+            column->setContentsMargins(8,0,8,0);
+            column->setSpacing(10);
+            auto* title=new QLabel(name);
+            title->setStyleSheet("font-size:20px;font-weight:600;");
+            column->addWidget(title);
+            auto* note=new QLabel(description);
+            note->setWordWrap(true);
+            column->addWidget(note);
+            pages->addWidget(widget);
+            navigation->addItem(name);
+            return column;
+        };
+        const auto section=[](QVBoxLayout* column,const QString& name){
+            auto* group=new QGroupBox(name);
+            auto* grid=new QGridLayout(group);
+            grid->setColumnStretch(0,1);
+            grid->setColumnStretch(1,1);
+            column->addWidget(group);
+            return grid;
+        };
+        const auto action=[](QGridLayout* grid,const QString& label,const QString& key,int row,int col){
+            auto* button=new QPushButton(label);
+            button->setObjectName(key);
+            button->setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Preferred);
+            button->setMinimumHeight(32);
+            grid->addWidget(button,row,col);
+            return button;
+        };
+
+        auto* setup=page("Workspace","workspacePage",
+            "Configure trusted executables, model assets and private storage before running an analysis.");
+        auto* setup_scroll=new QScrollArea;
+        setup_scroll->setWidgetResizable(true);
+        setup_scroll->setFrameShape(QFrame::NoFrame);
+        auto* setup_content=new QWidget;
+        auto* setup_layout=new QVBoxLayout(setup_content);
+        setup_layout->setContentsMargins(0,0,0,0);
+        setup_layout->addLayout(form_);
+        form_->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+        form_->setRowWrapPolicy(QFormLayout::WrapLongRows);
+        field("Python executable",python_,false);
+        field("Repository",repo_,true);
+        field("Release binaries",bin_,true);
+        field("Private workspace",workspace_,true);
+        field("Media library",library_,true);
+        field("Primary ONNX",model_,false);
+        form_->addRow("Trusted model SHA-256",sha_);
+        field("Private quarantine",quarantine_,true);
+        form_->addRow("History anchor count",count_);
+        form_->addRow("History anchor tip",tip_);
+        auto* setup_actions=section(setup_layout,"Private storage");
+        auto* init=action(setup_actions,"Initialize workspace","initializeWorkspace",0,0);
+        auto* init_quarantine=action(setup_actions,"Initialize quarantine","initializeQuarantine",0,1);
+        auto* anchor_note=new QLabel("Retain transaction history anchors independently. Never reset an existing anchor to bypass recovery.");
+        anchor_note->setWordWrap(true);
+        setup_layout->addWidget(anchor_note);
+        setup_layout->addStretch();
+        setup_scroll->setWidget(setup_content);
+        setup->addWidget(setup_scroll,1);
+
+        auto* review=page("Duplicate Review","duplicateReviewPage",
+            "Analyze a media library and inspect evidence before authorizing reversible file operations.");
+        auto* review_actions=section(review,"Library evidence");
+        auto* scan=action(review_actions,"Scan and review","scanLibrary",0,0);
+        auto* reopen=action(review_actions,"Open review database","openReview",0,1);
+        auto* pair=action(review_actions,"Compare previews","comparePreviews",1,0);
+        auto* quality=action(review_actions,"Selected file quality","selectedQuality",1,1);
+        auto* recommend=action(review_actions,"Keeper recommendations","keeperRecommendations",2,0);
+        groups_->setObjectName("reviewGroups");
         groups_->setHeaderLabels({"Category","Group","Archive candidate","Keeper"});
         groups_->setSelectionMode(QAbstractItemView::SingleSelection);
-        groups_->header()->setSectionResizeMode(QHeaderView::ResizeToContents);
-        root->addWidget(task_state_);
-        connect(&task_timer_,&QTimer::timeout,this,[this]{task_state_->setText(QString("Running: %1 s").arg(task_clock_.elapsed()/1000));});
-        root->addWidget(groups_,3);
-        auto* pagination=new QHBoxLayout;pagination->addWidget(previous_);pagination->addWidget(page_label_);pagination->addWidget(next_);root->addLayout(pagination);
-        previous_->setEnabled(false);next_->setEnabled(false);
+        groups_->setEditTriggers(QAbstractItemView::NoEditTriggers);
+        groups_->setAlternatingRowColors(true);
+        groups_->setUniformRowHeights(true);
+        groups_->header()->setSectionResizeMode(QHeaderView::Interactive);
+        groups_->header()->resizeSection(0,100);
+        groups_->header()->resizeSection(1,80);
+        groups_->header()->resizeSection(2,310);
+        review->addWidget(groups_,1);
+        auto* pagination=new QHBoxLayout;
+        previous_->setObjectName("previousReviewPage");
+        next_->setObjectName("nextReviewPage");
+        pagination->addWidget(previous_);
+        pagination->addWidget(page_label_);
+        pagination->addWidget(next_);
+        pagination->addStretch();
+        review->addLayout(pagination);
+        previous_->setEnabled(false);
+        next_->setEnabled(false);
         connect(previous_,&QPushButton::clicked,this,[this]{page_offset_=std::max<qint64>(0,page_offset_-page_size_);load_groups();});
         connect(next_,&QPushButton::clicked,this,[this]{page_offset_+=page_size_;load_groups();});
-        log_->setReadOnly(true);log_->setMaximumBlockCount(2000);root->addWidget(log_,1);
+        auto* review_transactions=section(review,"Explicit archive approval");
+        auto* archive=action(review_transactions,"Review selected archive","archiveSelected",0,0);
+        auto* batch_archive=action(review_transactions,"Archive exact group","archiveExactGroup",0,1);
+
+        auto* image=page("Image Analysis","imageAnalysisPage",
+            "Inspect verified image heatmaps, quality measurements, registered differences and optional model evidence.");
+        auto* image_actions=section(image,"Image evidence");
+        auto* maps=action(image_actions,"Image heatmaps","imageHeatmaps",0,0);
+        auto* image_note=new QLabel("Analysis is read-only. Forensic scores and heatmaps do not establish authenticity.");
+        image_note->setWordWrap(true);
+        image->addWidget(image_note);
+        image->addStretch();
+
+        auto* audio=page("Audio Analysis","audioAnalysisPage",
+            "Inspect native audio quality and transformed-excerpt matches without modifying source media.");
+        auto* audio_actions=section(audio,"Audio evidence");
+        auto* audio_scan=action(audio_actions,"Audio library review","scanAudioLibrary",0,0);
+        auto* audio_open=action(audio_actions,"Audio evidence","openAudioEvidence",0,1);
+        auto* audio_quality=action(audio_actions,"Audio quality","audioQuality",1,0);
+#ifdef MEDIA_AUDIO_PLAYBACK
+        auto* audition=action(audio_actions,"Audio A/B audition","audioAudition",1,1);
+#endif
+        audio->addStretch();
+
+        auto* transactions=page("File Operations","fileOperationsPage",
+            "Preview and explicitly approve supported file operations. Recovery requires verified transaction evidence.");
+        auto* rename_actions=section(transactions,"Rename");
+        auto* rename=action(rename_actions,"Batch rename","batchRename",0,0);
+        auto* rename_undo=action(rename_actions,"Undo rename","undoRename",0,1);
+        auto* recovery_actions=section(transactions,"Archive and recovery");
+        auto* undo=action(recovery_actions,"Undo recorded archive","undoArchive",0,0);
+        auto* status=action(recovery_actions,"Recovery status","recoveryStatus",0,1);
+        auto* transfer_actions=section(transactions,"Cross-volume operations");
+        auto* cross_plan=action(transfer_actions,"Cross-volume plan","crossVolumePlan",0,0);
+        auto* cross_step=action(transfer_actions,"Cross-volume operation","crossVolumeOperation",0,1);
+        transactions->addStretch();
+
+        navigation->setCurrentRow(0);
+        splitter->addWidget(work);
+        auto* activity=new QWidget;
+        auto* activity_layout=new QVBoxLayout(activity);
+        activity_layout->setContentsMargins(0,0,0,0);
+        activity_layout->addWidget(new QLabel("Activity log"));
+        log_->setObjectName("activityLog");
+        log_->setReadOnly(true);
+        log_->setMaximumBlockCount(2000);
+        activity_layout->addWidget(log_,1);
+        splitter->addWidget(activity);
+        splitter->setStretchFactor(0,4);
+        splitter->setStretchFactor(1,1);
+        root->addWidget(splitter,1);
+        connect(&task_timer_,&QTimer::timeout,this,[this]{task_state_->setText(QString("Running: %1 s").arg(task_clock_.elapsed()/1000));});
         setCentralWidget(panel_);
         connect(&process_,&QProcess::readyReadStandardOutput,this,[this]{
             const auto bytes=process_.readAllStandardOutput();
@@ -731,6 +868,29 @@ public:
         });
     }
     bool self_test(){
+        auto* navigation=findChild<QListWidget*>("desktopNavigation");
+        auto* pages=findChild<QStackedWidget*>("desktopPages");
+        if(!navigation||!pages||navigation->count()!=5||pages->count()!=5)return false;
+        const QStringList page_names{"workspacePage","duplicateReviewPage","imageAnalysisPage","audioAnalysisPage","fileOperationsPage"};
+        const QList<QStringList> action_names{
+            {"initializeWorkspace","initializeQuarantine"},
+            {"scanLibrary","openReview","comparePreviews","selectedQuality","keeperRecommendations","archiveSelected","archiveExactGroup"},
+            {"imageHeatmaps"},
+            {"scanAudioLibrary","openAudioEvidence","audioQuality"},
+            {"batchRename","undoRename","undoArchive","recoveryStatus","crossVolumePlan","crossVolumeOperation"}
+        };
+        for(int i=0;i<page_names.size();++i){
+            navigation->setCurrentRow(i);
+            auto* current=pages->currentWidget();
+            if(!current||pages->currentIndex()!=i||current->objectName()!=page_names[i])return false;
+            for(const auto& name:action_names[i])
+                if(!current->findChild<QPushButton*>(name))return false;
+        }
+#ifdef MEDIA_AUDIO_PLAYBACK
+        if(!pages->widget(3)->findChild<QPushButton*>("audioAudition"))return false;
+#endif
+        if(!pages->widget(1)->isAncestorOf(groups_)||!log_->isReadOnly()||pages->isAncestorOf(log_))return false;
+        navigation->setCurrentRow(1);
         QTemporaryDir temp;
         if(!temp.isValid()||!QSqlDatabase::isDriverAvailable("QSQLITE"))return false;
         database_=temp.filePath("fixture.sqlite");review_root_=temp.path();library_->setText(review_root_);page_offset_=0;
