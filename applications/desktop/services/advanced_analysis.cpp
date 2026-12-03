@@ -38,11 +38,17 @@ void Window::open_advanced_analysis(int medium){
     auto* type=new QComboBox;type->setObjectName("analysisWorkflow");
     for(const auto& item:workflows)type->addItem(QString::fromLatin1(item.title),QString::fromLatin1(item.key));
     form->addRow("Analysis",type);
+    QStringList version_files;
     auto file_row=[&](const QString& label,const QString& filter,bool directory=false){
         auto* row=new QWidget;auto* h=new QHBoxLayout(row);h->setContentsMargins(0,0,0,0);
         auto* edit=new QLineEdit;edit->setReadOnly(true);h->addWidget(edit,1);
         auto* browse=new QPushButton("Browse");h->addWidget(browse);
-        connect(browse,&QPushButton::clicked,&dialog,[this,edit,label,filter,directory,type]{
+        connect(browse,&QPushButton::clicked,&dialog,[this,edit,label,filter,directory,type,&version_files]{
+            if(label=="Source"&&type->currentData().toString()=="version"){
+                const auto files=QFileDialog::getOpenFileNames(this,"Select 2–16 trusted versions",path(library_),filter);
+                if(!files.isEmpty()){version_files=files;edit->setText(QString("%1 selected images").arg(files.size()));}
+                return;
+            }
             const bool choose_directory=directory||(label=="Model or trust bundle"&&type->currentData().toString()=="semantic");
             auto selected=choose_directory?QFileDialog::getExistingDirectory(this,label,path(library_)):
                 QFileDialog::getOpenFileName(this,label,path(library_),filter);
@@ -71,10 +77,10 @@ void Window::open_advanced_analysis(int medium){
     const auto update=[=]{
         const auto key=type->currentData().toString();
         const bool pair=QStringList{"upscale","edits","variable","crossrate","audiovideo","polyphonic","audioedit","audioquality"}.contains(key);
-        primary.first->setVisible(key!="semanticindex"&&key!="version");
+        primary.first->setVisible(key!="semanticindex");
         if(auto* label=qobject_cast<QLabel*>(form->labelForField(primary.first))){
             label->setVisible(primary.first->isVisible());
-            label->setText(key=="semanticsearch"?"Evidence database":"Source");
+            label->setText(key=="semanticsearch"?"Evidence database":key=="version"?"Versions":"Source");
         }
         secondary.first->setVisible(pair);
         if(auto* label=form->labelForField(secondary.first))label->setVisible(pair);
@@ -105,7 +111,8 @@ void Window::open_advanced_analysis(int medium){
         const auto key=type->currentData().toString();
         const auto source=primary.second->text(),reference=secondary.second->text();
         if(!trusted->isChecked()){QMessageBox::warning(&dialog,"Trusted inputs","Confirm the selected files are trusted local inputs.");return;}
-        if((key!="semanticindex"&&key!="version"&&source.isEmpty())||(secondary.first->isVisible()&&reference.isEmpty())||
+        if((key!="semanticindex"&&key!="version"&&source.isEmpty())||(key=="version"&&(version_files.size()<2||version_files.size()>16))||
+            (secondary.first->isVisible()&&reference.isEmpty())||
             (model.first->isVisible()&&model.second->text().isEmpty()&&key!="separation")||
             (manifest.first->isVisible()&&manifest.second->text().isEmpty()&&key!="separation")||
             (decoder.first->isVisible()&&(decoder.second->text().isEmpty()||probe.second->text().isEmpty()))||
@@ -230,9 +237,7 @@ void Window::open_advanced_analysis(int medium){
             key=="compression"?"image_compression_forensics.py":key=="upscale"?"image_upscale_forensics.py":
             key=="forensics"?"image_forensics.py":"image_restoration.py";
         if(key=="version"){
-            const auto files=QFileDialog::getOpenFileNames(this,"Select 2–16 trusted versions",path(library_),pair_filter(0).first());
-            if(files.size()<2||files.size()>16){QMessageBox::warning(this,"Version review","Select 2 to 16 images.");return;}
-            args<<"--images";args<<files;add("output",out+".json");args<<"--trusted-images";
+            args<<"--images";args<<version_files;add("output",out+".json");args<<"--trusted-images";
         }else{
             add("source",source);add("source-sha256",digest(source));
             add("output",key=="restoration"?out+".png":out+".json");args<<"--trusted-images";
