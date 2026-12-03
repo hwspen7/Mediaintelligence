@@ -73,7 +73,8 @@ void visit_image_pixels(const std::filesystem::path& workspace,
     DecodedImage image;
 #ifdef _WIN32
     if(worker.empty()||artifact.sha256.empty())throw std::invalid_argument("Trusted decoder worker required");
-    image=decode_bmp_in_worker(worker,artifact,layout.temporary,encoded,bmp_ipc_limit,limits,stop,color_managed);
+    const bool raw=professional_raw_available&&professional_raw_extension(format->extension);
+    image=decode_bmp_in_worker(worker,artifact,layout.temporary,encoded,bmp_ipc_limit,limits,stop,color_managed,raw);
 #else
     if(limits.isolation!=WorkerIsolation::restricted_token)throw std::invalid_argument("AppContainer requires Windows");
     if(!worker.empty()||!artifact.sha256.empty())throw std::invalid_argument("External decoder unsupported on this platform");

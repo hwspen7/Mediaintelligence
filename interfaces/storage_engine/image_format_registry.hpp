@@ -13,6 +13,16 @@ struct ImageFormatEntry {
     bool native_rgb8_single_frame;
 };
 
+inline constexpr bool professional_raw_available=
+#ifdef MEDIA_PROFESSIONAL_CODECS
+    true;
+#else
+    false;
+#endif
+[[nodiscard]] inline constexpr bool professional_raw_extension(std::u8string_view e){
+    return e==u8".dng"||e==u8".cr2"||e==u8".cr3"||e==u8".nef"||e==u8".arw"||
+        e==u8".raf"||e==u8".orf"||e==u8".rw2"||e==u8".pef";
+}
 inline constexpr std::array<ImageFormatEntry,31> image_format_registry{{
     ImageFormatEntry{u8".jpg","JPEG",true}, {u8".jpeg","JPEG",true},
     {u8".png","PNG",true}, {u8".apng","APNG",false}, {u8".bmp","BMP",true},
@@ -20,11 +30,11 @@ inline constexpr std::array<ImageFormatEntry,31> image_format_registry{{
     {u8".webp","WebP",true}, {u8".heic","HEIF",false},
     {u8".heif","HEIF",false}, {u8".avif","AVIF",false}, {u8".heics","HEIF sequence",false},
     {u8".heifs","HEIF sequence",false}, {u8".avifs","AVIF sequence",false},
-    {u8".jxl","JPEG XL",false}, {u8".dng","DNG",false},
-    {u8".cr2","Canon RAW",false}, {u8".cr3","Canon RAW",false},
-    {u8".nef","Nikon RAW",false}, {u8".arw","Sony RAW",false},
-    {u8".raf","Fujifilm RAW",false}, {u8".orf","Olympus RAW",false},
-    {u8".rw2","Panasonic RAW",false}, {u8".pef","Pentax RAW",false},
+    {u8".jxl","JPEG XL",false}, {u8".dng","DNG",professional_raw_available},
+    {u8".cr2","Canon RAW",professional_raw_available}, {u8".cr3","Canon RAW",professional_raw_available},
+    {u8".nef","Nikon RAW",professional_raw_available}, {u8".arw","Sony RAW",professional_raw_available},
+    {u8".raf","Fujifilm RAW",professional_raw_available}, {u8".orf","Olympus RAW",professional_raw_available},
+    {u8".rw2","Panasonic RAW",professional_raw_available}, {u8".pef","Pentax RAW",professional_raw_available},
     {u8".exr","OpenEXR",false}, {u8".hdr","Radiance HDR",false},
     {u8".pfm","PFM",false}, {u8".psd","PSD",false},
     {u8".svg","SVG",true}, {u8".jxr","JPEG XR",false}

@@ -1,0 +1,47 @@
+{
+  "name": "media-professional-codecs",
+  "version-string": "2026.12",
+  "builtin-baseline": "259647f0608545963fa235c5829cfd4db3d28acf",
+  "dependencies": [
+    {
+      "name": "libraw",
+      "features": [
+        "dng-lossy"
+      ]
+    },
+    {
+      "name": "openexr",
+      "features": [
+        "tools"
+      ]
+    },
+    {
+      "name": "libjxl",
+      "features": [
+        "tools"
+      ]
+    },
+    {
+      "name": "libheif",
+      "default-features": false,
+      "features": [
+        "libde265",
+        "aom",
+        "header-compression"
+      ]
+    },
+    "lcms",
+    {
+      "name": "tiff",
+      "default-features": false,
+      "features": [
+        "jpeg",
+        "zip",
+        "zstd",
+        "lzma",
+        "libdeflate"
+      ]
+    },
+    "libflac"
+  ]
+}

@@ -7,6 +7,9 @@
 #else
 #include "image_decode.hpp"
 #include "image_sequence_dispatch.hpp"
+#ifdef MEDIA_PROFESSIONAL_CODECS
+#include "raw_native_decode.hpp"
+#endif
 #endif
 #include "execution_runtime/binary_protocol.hpp"
 #include <charconv>
@@ -119,9 +122,10 @@ int main(int argc,char** argv){
         const bool image_sequence=request_type==media::sequence::request_kind;
         const bool typed_tiff=request_type==media::native_tiff::request_kind;
         const bool color_managed=request_type==media::color_managed_request_kind;
+        const bool raw_image=request_type==media::raw_image_request_kind;
         const bool streaming=image_sequence||typed_tiff;
         if((streaming&&argc!=9)||(!streaming&&argc!=7))return 2;
-        const auto request=media::open_frame(source,(streaming||color_managed)?request_type:media::bmp_request_kind);
+        const auto request=media::open_frame(source,(streaming||color_managed||raw_image)?request_type:media::bmp_request_kind);
 #endif
         if(request.size()<=media::request_nonce_bytes)return 2;
         if(!SetEvent(reinterpret_cast<HANDLE>(number(argv[6]))))return 2;
@@ -174,7 +178,21 @@ int main(int argc,char** argv){
             media::seal_frame(target,response_type,bytes+media::request_nonce_bytes);
             return 0;
         }
-        const auto decoded=decode_image_rgb(request.subspan(media::request_nonce_bytes),
+        media::DecodedDimensions decoded;
+        if(raw_image){
+#ifdef MEDIA_PROFESSIONAL_CODECS
+            DWORD appcontainer{},token_size{};HANDLE token{};
+            if(!OpenProcessToken(GetCurrentProcess(),TOKEN_QUERY,&token))
+                throw std::runtime_error("RAW requires AppContainer");
+            const auto valid=GetTokenInformation(token,TokenIsAppContainer,&appcontainer,sizeof(appcontainer),&token_size);
+            CloseHandle(token);
+            if(!valid||!appcontainer)throw std::runtime_error("RAW requires AppContainer");
+            decoded=media_worker::decode_raw_rgb(request.subspan(media::request_nonce_bytes),
+                target.subspan(media::bmp_response_header));
+#else
+            throw std::runtime_error("Professional RAW SDK not built");
+#endif
+        }else decoded=decode_image_rgb(request.subspan(media::request_nonce_bytes),
             target.subspan(media::bmp_response_header),color_managed);
         std::copy_n(request.begin(),media::request_nonce_bytes,target.begin()+media::frame_header_bytes);
         media::wire_write(target,32,decoded.width);media::wire_write(target,36,decoded.height);
