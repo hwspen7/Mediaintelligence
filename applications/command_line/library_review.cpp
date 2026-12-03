@@ -143,7 +143,7 @@ int stream_images(const media::WorkspaceLayout& layout,const fs::path& library,
     media::CpuEmbeddingModel& model,const fs::path& worker,const media::ArtifactExpectation& artifact,
     const media::RuntimeSettings& settings){
     auto key=model.rgb_feature_key();
-    key.preprocessing+="-all-frame-retrieval-v3";
+    key.preprocessing+="-all-frame-retrieval-v4";
     const auto scope=stable_digest(path_text(library)+":"+key.model_sha256+":"+key.preprocessing);
     media::PersistentGraphIndex graph(layout.cache/("stream-ann-"+scope+".sqlite"),key,settings.database_pages);
     const auto limits=media::large_image_limits();
@@ -191,7 +191,7 @@ int stream_images(const media::WorkspaceLayout& layout,const fs::path& library,
     });
     if(graph.size()!=indexed_frames)throw std::runtime_error("Streaming frame graph membership mismatch");
     const auto version=graph.data_version();
-    std::cout<<std::setprecision(17)<<"{\"kind\":\"header\",\"review_only\":true,\"mutation_authorized\":false,\"scope\":\"image_candidates\",\"exhaustive\":false,\"frame_index_schema\":2}\n";
+    std::cout<<std::setprecision(17)<<"{\"kind\":\"header\",\"review_only\":true,\"mutation_authorized\":false,\"scope\":\"image_candidates\",\"exhaustive\":false,\"frame_index_schema\":3}\n";
     std::size_t queried{},queried_frames{};
     const auto hits_for=[&](const std::string& id){
         const auto values=graph.load(id);
@@ -207,19 +207,19 @@ int stream_images(const media::WorkspaceLayout& layout,const fs::path& library,
     };
     visit([&](const media::MediaFile& file,const media::Fingerprint& source,const std::string& id){
         if(media::is_exr_source(file.path)){
-            std::vector<std::string> nodes;
+            std::vector<std::pair<unsigned,std::string>> nodes;
             const auto native=media::observe_exr_structure(layout.root,file.path,worker,artifact,
-                [&](unsigned part,media::RgbView){nodes.push_back(frame_id(id,part));}, {},limits);
+                [&](unsigned part,media::RgbView){nodes.emplace_back(part,frame_id(id,part));}, {},limits);
             if(native.source_sha256!=source.sha256)throw std::runtime_error("EXR query source mismatch");
             std::cout<<"{\"kind\":\"image\",\"id\":";write_json_string(id);
             std::cout<<",\"path\":";path_json(file.path);
             std::cout<<",\"source_sha256\":";write_json_string(source.sha256);
             std::cout<<",\"native_exr_layout_sha256\":";write_json_string(native.native_layout_sha256);
-            std::cout<<",\"sequence_frames\":"<<nodes.size()<<",\"candidates\":[]}\n";
+            std::cout<<",\"owner_type\":\"exr\",\"sequence_frames\":"<<nodes.size()<<",\"candidates\":[]}\n";
             for(std::size_t i=0;i<nodes.size();++i){
                 std::cout<<"{\"kind\":\"image_frame\",\"owner\":";write_json_string(id);
-                std::cout<<",\"index\":"<<i<<",\"id\":";write_json_string(nodes[i]);
-                std::cout<<",\"candidates\":";hits_for(nodes[i]);std::cout<<"}\n";
+                std::cout<<",\"index\":"<<i<<",\"source_index\":"<<nodes[i].first<<",\"id\":";write_json_string(nodes[i].second);
+                std::cout<<",\"candidates\":";hits_for(nodes[i].second);std::cout<<"}\n";
             }
             ++queried;queried_frames+=nodes.size();return;
         }
@@ -234,6 +234,8 @@ int stream_images(const media::WorkspaceLayout& layout,const fs::path& library,
         std::cout<<"{\"kind\":\"image\",\"id\":";write_json_string(id);
         std::cout<<",\"path\":";path_json(file.path);
         std::cout<<",\"source_sha256\":";write_json_string(source.sha256);
+        std::cout<<",\"owner_type\":";write_json_string(seq?"sequence":"still");
+        if(seq){std::cout<<",\"sequence_review_sha256\":";write_json_string(media::sequence::sequence_review_digest(*seq));}
         std::cout<<",\"sequence_frames\":"<<(seq?nodes.size():0)<<",\"candidates\":";
         if(seq)std::cout<<"[]";else hits_for(id);
         std::cout<<"}\n";
@@ -963,7 +965,8 @@ int wmain(int argc,wchar_t** argv){
             row.exr_native_equal=equal;row.exr_visual_coverage=coverage;row.cnn=score;row.visual=equal?1.:score;
             evidence.push_back(std::move(row));
         }
-        std::size_t sequence_pairs{},sequence_nodes{};
+        std::size_t sequence_pairs{},sequence_nodes{},sequence_cache_hits{};
+        std::vector<media::ReviewEdge> sequence_edges;
         media::PersistentGraphUpdate sequence_update;
         if(sequences){
             std::vector<media::FeatureRecord> records;
@@ -972,6 +975,7 @@ int wmain(int argc,wchar_t** argv){
             std::optional<media::FeatureKey> key;
             for(std::size_t i=0;i<items.size();++i)if(items[i].sequence){
                 const auto& obs=*items[i].sequence;
+                sequence_cache_hits+=obs.cache_hits;
                 if(!key)key=obs.key;
                 if(*key!=obs.key)throw std::runtime_error("Sequence feature namespace mismatch");
                 for(std::size_t frame=0;frame<obs.features.size();++frame){
@@ -1004,6 +1008,14 @@ int wmain(int argc,wchar_t** argv){
                 const auto result=media::search_sharded(*key,records);
                 for(std::size_t k=0;k<records.size();++k)collect(k,result.matches[k]);
             }
+            // Deterministic decoded timeline equality must not depend on ANN
+            // recall, even when thousands of same-owner frames crowd top-k.
+            std::map<std::string,std::vector<std::size_t>> exact_timelines;
+            for(std::size_t i=0;i<items.size();++i)if(items[i].sequence){
+                auto& prior=exact_timelines[media::sequence::sequence_review_digest(items[i].sequence->sequence)];
+                for(auto j:prior)if(eligible(j,i))add_pair(candidates,j,i);
+                prior.push_back(i);
+            }
             if(force_subset)for(std::size_t i=0;i<items.size();++i)if(items[i].sequence)
                 for(std::size_t j=i+1;j<items.size();++j)if(items[j].sequence&&eligible(i,j))add_pair(candidates,i,j);
             sequence_pairs=candidates.size();
@@ -1021,6 +1033,7 @@ int wmain(int argc,wchar_t** argv){
                 Evidence row{};
                 row.pair=pair;row.kind="sequence_candidate";
                 row.cnn=match.semantic_similarity;row.visual=match.visual.visual_similarity;row.sequence=match;
+                if(match.visual.full_review_match())sequence_edges.push_back({pair.first,pair.second,1.});
                 evidence.push_back(std::move(row));
             }
         }
@@ -1324,6 +1337,7 @@ int wmain(int argc,wchar_t** argv){
         }
         if(evidence.size()>max_pairs)throw std::runtime_error("Combined evidence budget exceeded");
         const auto groups=media::review_cliques(items.size(),edges);
+        const auto sequence_groups=media::review_cliques(items.size(),sequence_edges);
         std::vector<media::ReviewQuality> qualities;
         for(const auto& item:items){
             media::ReviewQuality q{0,item.identity.size,0,false};
@@ -1360,7 +1374,7 @@ int wmain(int argc,wchar_t** argv){
         std::cout<<",\"images\":"<<(images+sequences+exr_files)<<",\"exr_files\":"<<exr_files<<",\"exr_parts\":"<<exr_parts
             <<",\"exr_visual_parts\":"<<exr_visual_parts<<",\"still_images\":"<<images<<",\"sequences\":"<<sequences
             <<",\"sequence_frames\":"<<sequence_frames<<",\"sequence_pairs\":"<<sequence_pairs
-            <<",\"sequence_graph_nodes\":"<<sequence_nodes<<",\"sequence_inserted\":"<<sequence_update.inserted
+            <<",\"sequence_graph_nodes\":"<<sequence_nodes<<",\"sequence_cache_hits\":"<<sequence_cache_hits<<",\"sequence_inserted\":"<<sequence_update.inserted
             <<",\"sequence_retained\":"<<sequence_update.retained<<",\"sequence_removed\":"<<sequence_update.removed
             <<",\"videos\":"<<videos<<",\"embedding_cache_hits\":"<<cache_hits
             <<",\"secondary_cache_hits\":"<<secondary_hits<<",\"secondary_added_pairs\":"<<secondary_added_pairs
@@ -1398,6 +1412,8 @@ int wmain(int argc,wchar_t** argv){
             else if(item.exr)write_json_string("exr_per_part_chromaticities_review");
             else if(item.video)write_json_string("video_profile_dependent_review");
             else std::cout<<"null";
+            if(item.sequence){std::cout<<",\"sequence_review_sha256\":";write_json_string(media::sequence::sequence_review_digest(item.sequence->sequence));
+                std::cout<<",\"sequence_frames\":"<<item.sequence->features.size();}
             std::cout<<",\"alpha_evidence\":";
             if(item.embedding&&item.embedding->alpha.pixels){
                 const auto& a=item.embedding->alpha;
@@ -1413,6 +1429,7 @@ int wmain(int argc,wchar_t** argv){
         };
         std::cout<<"],\"exact_groups\":[";group_list(exact_groups);
         std::cout<<"],\"review_groups\":[";group_list(groups);
+        std::cout<<"],\"sequence_review_groups\":[";group_list(sequence_groups);
         std::cout<<"],\"exact_representatives\":[";
         for(std::size_t i=0;i<exact_groups.size();++i){
             if(i)std::cout<<',';
@@ -1437,7 +1454,8 @@ int wmain(int argc,wchar_t** argv){
                     <<",\"same_repeat_model\":"<<(match.visual.same_repeat_model?"true":"false")
                     <<",\"exact_decoded_frames\":"<<(match.visual.exact_decoded_frames?"true":"false")
                     <<",\"mean_aligned_cosine\":"<<match.mean_aligned_cosine
-                    <<",\"color_managed\":false,\"review_only\":true}";
+                    <<",\"full_review_match\":"<<(match.visual.full_review_match()?"true":"false")
+                    <<",\"sample_domain\":\"managed_rgba16_review\",\"review_only\":true}";
             }
             if(e.kind=="exr_structured_candidate"){
                 std::cout<<",\"exr\":{\"same_native_block_layout\":"<<(e.exr_native_equal?"true":"false")

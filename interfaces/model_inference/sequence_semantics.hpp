@@ -1,29 +1,47 @@
 #pragma once
 #include "image_processing/image_review_frames.hpp"
 #include "model_inference/onnx_inference.hpp"
+#include "similarity_search/workspace_index.hpp"
 
 namespace media::sequence {
 struct SemanticObservation {
     SequenceObservation sequence;
     FeatureKey key;
     std::vector<std::vector<float>> features;
+    std::size_t cache_hits{};
 };
 inline SemanticObservation observe_semantics(CpuEmbeddingModel& model,const std::filesystem::path& workspace,
     const std::filesystem::path& source,const std::filesystem::path& worker,
     const ArtifactExpectation& artifact,std::stop_token stop={},std::size_t max_frames=4096){
     SemanticObservation result;
     result.key=model.rgb_feature_key();
-    result.key.preprocessing+="-managed-rgba16-linear-alpha";
+    result.key.preprocessing+="-managed-rgba16-linear-alpha-v2";
     validate_feature_key(result.key);
     const auto limit=std::min<std::uint64_t>(max_frames,64ull*1024*1024/(result.key.dimensions*sizeof(float)));
     if(!limit)throw std::runtime_error("Sequence semantic feature budget");
+    const auto layout=open_workspace_layout(workspace);
+    FingerprintCache cache(layout.cache/"sequence-embedding.sqlite",DatabaseOpenPolicy::trusted_shared);
+    const auto settings=load_workspace_settings(workspace).value;
+    static_cast<void>(cache.set_database_page_limit(settings.database_pages));
     result.sequence=observe_sequence(workspace,source,worker,artifact,stop,
         WorkerLimits{256*1024*1024,600000,WorkerIsolation::app_container},
         [&](const PageView& page){
             if(page.index!=result.features.size()||result.features.size()>=limit)
                 throw std::runtime_error("Sequence semantic frame or feature budget");
-            const auto tensor=sequence_embedding_input(page,stop);
-            auto embedding=normalize_feature(model.infer(tensor));
+            auto tensor=sequence_embedding_input(page,stop);
+            const auto digest=sha256_bytes(std::as_writable_bytes(std::span(tensor)));
+            std::vector<float> embedding;
+            if(auto cached=cache.load_feature(digest,result.key)){
+                const auto normalized=normalize_feature(*cached);
+                for(std::size_t i=0;i<cached->size();++i)
+                    if(std::abs(static_cast<double>((*cached)[i])-normalized[i])>1e-6)
+                        throw std::runtime_error("Invalid cached sequence embedding");
+                embedding=std::move(*cached);++result.cache_hits;
+            }else{
+                embedding=normalize_feature(model.infer(tensor));
+                const std::array records{FeatureRecord{digest,embedding}};
+                cache.store_features(result.key,records,256ull*1024*1024,stop);
+            }
             if(embedding.size()!=result.key.dimensions)throw std::runtime_error("Semantic model dimension mismatch");
             result.features.push_back(std::move(embedding));
         },true);

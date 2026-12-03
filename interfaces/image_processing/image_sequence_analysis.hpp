@@ -82,6 +82,21 @@ inline FrameEvidence analyze_frame(const PageView& page,std::stop_token stop={})
     return result;
 }
 
+// Ordered decoded review-raster identity, not source bytes or native metadata
+// equivalence. Canonicalize rational timing without floating point.
+inline std::string sequence_review_digest(const SequenceObservation& obs){
+    if(obs.frames.empty()||obs.frames.size()!=obs.summary.frames||obs.frames.size()>Limits{}.max_frames)
+        throw std::invalid_argument("Incomplete sequence digest");
+    std::string data="sequence-review-v1:"+std::to_string(static_cast<unsigned>(obs.summary.kind))+":"+
+        std::to_string(static_cast<unsigned>(obs.summary.repeat))+":"+std::to_string(obs.summary.repeat_count)+":";
+    for(const auto& f:obs.frames){
+        if(f.rgba_sha256.size()!=64||!f.width||!f.height)throw std::invalid_argument("Invalid sequence frame digest");
+        const auto gcd=std::gcd(f.duration.numerator,f.duration.denominator);
+        const auto n=gcd?f.duration.numerator/gcd:0u,d=gcd?f.duration.denominator/gcd:0u;
+        data+=std::to_string(f.width)+":"+std::to_string(f.height)+":"+std::to_string(n)+":"+std::to_string(d)+":"+f.rgba_sha256+";";
+    }
+    return sha256_bytes(std::as_writable_bytes(std::span(data)));
+}
 inline double frame_similarity(const FrameEvidence& a,const FrameEvidence& b) {
     if(!a.width||!a.height||!b.width||!b.height)
         throw std::invalid_argument("Invalid sequence comparison geometry");
@@ -106,6 +121,7 @@ inline bool same_duration(Duration a,Duration b) {
 struct SequenceMatch {
     double visual_similarity{},duration_similarity{},coverage{};
     bool exact_decoded_frames{},same_repeat_model{},comparable{};
+    bool full_review_match()const noexcept{return comparable&&exact_decoded_frames&&same_repeat_model&&coverage==1.;}
 };
 
 // Full ordered coverage, not best-subclip matching. Animation frames are
