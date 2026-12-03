@@ -11,6 +11,9 @@
 #include <libraw/libraw.h>
 #include "precision_tiff.hpp"
 #include "modern_image.hpp"
+#include "precision_exr.hpp"
+#include "precision_dng.hpp"
+#include "color_transform.hpp"
 #endif
 namespace {
 using Microsoft::WRL::ComPtr;
@@ -91,7 +94,10 @@ Format pixel_format(const WICPixelFormatGUID& pixel){
     if(pixel==GUID_WICPixelFormat128bppRGBAFloat)return {4,32,true};
     throw std::runtime_error("Native pixel layout is not qualified for exact sample analysis");
 }
-media::PrecisionImage wic(std::span<const std::byte> bytes,const std::shared_ptr<media_worker::FileSource>& source,unsigned index){
+media::PrecisionImage wic(std::span<const std::byte> bytes,const std::shared_ptr<media_worker::FileSource>& source,unsigned index,bool color_managed){
+#ifndef MEDIA_EXTENDED_CODECS
+    if(color_managed)throw std::runtime_error("ICC color management requires the extended build");
+#endif
     const std::string_view signature(reinterpret_cast<const char*>(bytes.data()),bytes.size());
     const auto has=[&](std::string_view prefix){return signature.starts_with(prefix);};
     const CLSID* codec=nullptr;
@@ -123,6 +129,15 @@ media::PrecisionImage wic(std::span<const std::byte> bytes,const std::shared_ptr
     WICPixelFormatGUID pixel{};check(frame->GetPixelFormat(&pixel),"Read native pixel layout");
     const auto format=pixel_format(pixel);
     const auto sample_bytes=format.bits/8;
+#ifdef MEDIA_EXTENDED_CODECS
+    std::unique_ptr<media_worker::LinearColorTransform> transform;
+    unsigned orientation=0;
+    if(color_managed){
+        if(format.channels<3||format.floating)throw std::runtime_error("ICC color route requires unassociated RGB integer pixels");
+        transform=media_worker::make_wic_color_transform(frame.Get());
+        orientation=media_worker::wic_orientation(frame.Get());
+    }
+#endif
     const auto stored=format.stored_channels?format.stored_channels:format.channels;
     const auto stride=w*stored*sample_bytes;
     const auto rows=std::max(1u,std::min(128u,(1024u*1024u)/stride));
@@ -132,17 +147,31 @@ media::PrecisionImage wic(std::span<const std::byte> bytes,const std::shared_ptr
         const auto height=std::min(rows,h-y);
         WICRect rect{0,static_cast<INT>(y),static_cast<INT>(w),static_cast<INT>(height)};
         check(frame->CopyPixels(&rect,stride,stride*height,reinterpret_cast<BYTE*>(block.data())),"Read native precision rows");
-        for(std::size_t p=0;p<static_cast<std::size_t>(w)*height;++p)for(unsigned c=0;c<format.channels;++c){
+        for(std::size_t pixel_index=0;pixel_index<static_cast<std::size_t>(w)*height;++pixel_index){
+            std::array<double,4> values{};
+            for(unsigned c=0;c<format.channels;++c){
             const auto source_channel=format.bgr&&c<3?2u-c:c;
-            const auto* sample=block.data()+(p*stored+source_channel)*sample_bytes;
-            if(format.floating){float value{};std::memcpy(&value,sample,sizeof(value));stats[c].append(value);}
-            else if(format.bits==16){std::uint16_t value{};std::memcpy(&value,sample,sizeof(value));stats[c].append(value);}
-            else stats[c].append(std::to_integer<unsigned>(*sample));
+            const auto* sample=block.data()+(pixel_index*stored+source_channel)*sample_bytes;
+            if(format.floating){float value{};std::memcpy(&value,sample,sizeof(value));values[c]=value;}
+            else if(format.bits==16){std::uint16_t value{};std::memcpy(&value,sample,sizeof(value));values[c]=value;}
+            else values[c]=std::to_integer<unsigned>(*sample);
+            }
+#ifdef MEDIA_EXTENDED_CODECS
+            if(transform){
+                const auto scale=std::ldexp(1.,static_cast<int>(format.bits))-1.;
+                for(unsigned c=0;c<format.channels;++c)values[c]/=scale;
+                transform->apply(values);
+            }
+#endif
+            for(unsigned c=0;c<format.channels;++c)stats[c].append(values[c]);
         }
         y+=height;
     }
     media::PrecisionImage result{w,h,format.channels,format.bits,index,count,
         format.floating?media::PixelDomain::floating_code:media::PixelDomain::unsigned_code,0,0,0,{}};
+ #ifdef MEDIA_EXTENDED_CODECS
+    if(transform){result.domain=media::PixelDomain::linear_srgb;result.bits=32;result.orientation=orientation;}
+#endif
     for(unsigned c=0;c<format.channels;++c)result.channel[c]=stats[c].finish();
     return result;
 }
@@ -150,7 +179,10 @@ media::PrecisionImage wic(std::span<const std::byte> bytes,const std::shared_ptr
 std::size_t decode_precision_image(std::span<const std::byte> request,std::span<std::byte> output){
     if(request.size()!=media::precision_request_bytes||media::wire_read(request,0)!=media::precision_version)
         throw std::invalid_argument("Unknown image precision request");
-    const auto index=media::wire_read(request,4);
+    const auto mode=media::wire_read(request,4);
+    const bool color_managed=(mode&media::precision_color_flag)!=0;
+    const auto index=mode&~media::precision_color_flag;
+    if(index>=1024)throw std::invalid_argument("Precision frame index exceeds budget");
     const auto length=media::precision_get64(request,16);
     const auto handle=reinterpret_cast<HANDLE>(static_cast<std::uintptr_t>(media::precision_get64(request,8)));
     if(!handle||!length||length>media::precision_source_limit)throw std::invalid_argument("Precision source exceeds budget");
@@ -163,8 +195,13 @@ std::size_t decode_precision_image(std::span<const std::byte> request,std::span<
     View view{MapViewOfFile(mapping.value,FILE_MAP_READ,0,0,static_cast<SIZE_T>(length))};
     if(!view.value)throw std::runtime_error("Read precision source mapping failed");
     const std::span<const std::byte> bytes(static_cast<const std::byte*>(view.value),static_cast<std::size_t>(length));
+    if(color_managed){
+        if(media::is_raw_candidate(bytes))throw std::runtime_error("RAW camera calibration is not ICC raster conversion");
+        return media::write_precision(output,wic(bytes,source,index,true));
+    }
     if(media::is_raw_candidate(bytes)){
 #ifdef MEDIA_EXTENDED_CODECS
+        if(const auto direct=media_worker::decode_simple_dng(bytes,index))return media::write_precision(output,*direct);
         return media::write_precision(output,sensor(bytes,index));
 #else
         throw std::runtime_error("Camera RAW precision requires the extended decoder build");
@@ -173,7 +210,8 @@ std::size_t decode_precision_image(std::span<const std::byte> request,std::span<
 #ifdef MEDIA_EXTENDED_CODECS
     if(media_worker::modern_image_kind(bytes)!=media_worker::ModernImageKind::none)
         return media::write_precision(output,media_worker::decode_modern_precision(bytes,index));
+    if(media_worker::is_exr(bytes))return media::write_precision(output,media_worker::decode_exr_precision(bytes,index));
     if(is_precision_tiff(bytes))return media::write_precision(output,decode_precision_tiff(bytes,index));
 #endif
-    return media::write_precision(output,wic(bytes,source,index));
+    return media::write_precision(output,wic(bytes,source,index,false));
 }

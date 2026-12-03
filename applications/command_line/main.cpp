@@ -80,7 +80,7 @@ int run(const std::vector<fs::path>& args) {
 #ifdef _WIN32
     // Explicit single-source read-only commands only. Never stage mutations,
     // persistent scans, reference comparisons or recovery.
-    if((((args.size()==6||args.size()==7)&&args[0]=="image-precision-appcontainer")||(args.size()==6&&(args[0]=="image-preview-appcontainer"||args[0]=="video-preview-appcontainer"||
+    if((((args.size()==6||args.size()==7)&&(args[0]=="image-precision-appcontainer"||args[0]=="image-color-appcontainer"))||(args.size()==6&&(args[0]=="image-preview-appcontainer"||args[0]=="video-preview-appcontainer"||
         args[0]=="image-rgb-appcontainer"||args[0]=="image-quality-appcontainer"||
         args[0]=="video-quality-appcontainer"||args[0]=="video-quality-dense-appcontainer"||
         args[0]=="video-quality-with-audio-appcontainer"||args[0]=="audio-quality-appcontainer"||
@@ -249,23 +249,26 @@ int run(const std::vector<fs::path>& args) {
         std::cout<<",\"ssim_windows\":"<<q.ssim_windows<<",\"gradient_windows\":"<<q.gradient_windows
             <<",\"identical_luma\":"<<(q.mse==0?"true":"false")<<"}\n";return 0;
     }
-    if((args.size()==6||args.size()==7)&&args[0]=="image-precision-appcontainer"){
+    if((args.size()==6||args.size()==7)&&(args[0]=="image-precision-appcontainer"||args[0]=="image-color-appcontainer")){
         const auto layout=media::open_workspace_layout(args[1]);
         const media::ArtifactExpectation expected{unsigned_value(args[3]),args[4].string()};
         const auto index=args.size()==7?unsigned_value(args[6]):0u;
         if(index>=1024)throw std::invalid_argument("Precision frame index exceeds budget");
-        const auto evidence=media::observe_image_precision(args[2],expected,layout.temporary,args[5],static_cast<unsigned>(index));
+        const auto evidence=media::observe_image_precision(args[2],expected,layout.temporary,args[5],static_cast<unsigned>(index),{1024ull*1024*1024,120000,media::WorkerIsolation::app_container},{},args[0]=="image-color-appcontainer");
         const char* domain=evidence.domain==media::PixelDomain::raw_unsigned_sensor?"raw_unsigned_sensor":
             evidence.domain==media::PixelDomain::raw_float_sensor?"raw_float_sensor":
             evidence.domain==media::PixelDomain::floating_code?"floating_code":
             evidence.domain==media::PixelDomain::signed_code?"signed_code":
             evidence.domain==media::PixelDomain::decoded_color_code?"decoded_color_code":
-            evidence.domain==media::PixelDomain::decoded_color_float?"decoded_color_float":"unsigned_code";
+            evidence.domain==media::PixelDomain::decoded_color_float?"decoded_color_float":
+            evidence.domain==media::PixelDomain::exr_float_code?"exr_float_code":
+            evidence.domain==media::PixelDomain::linear_srgb?"linear_srgb":"unsigned_code";
         std::cout<<std::setprecision(17)<<"{\"review_only\":true,\"pixel_domain\":\""<<domain
             <<"\",\"width\":"<<evidence.width<<",\"height\":"<<evidence.height<<",\"sample_bits\":"<<evidence.bits
             <<",\"frame_index\":"<<evidence.frame<<",\"frame_count\":"<<evidence.frames<<",\"channel_count\":"<<evidence.channels
             <<",\"raw_black_code\":"<<evidence.black_code<<",\"raw_white_code\":"<<evidence.white_code
-            <<",\"raw_orientation_code\":"<<evidence.orientation<<",\"sample_statistics\":[";
+            <<",\"raw_orientation_code\":"<<(evidence.domain==media::PixelDomain::linear_srgb?0u:evidence.orientation)
+            <<",\"exif_orientation\":"<<(evidence.domain==media::PixelDomain::linear_srgb?evidence.orientation:0u)<<",\"sample_statistics\":[";
         for(unsigned c=0;c<evidence.channels;++c){
             if(c)std::cout<<',';
             const auto& channel=evidence.channel[c];

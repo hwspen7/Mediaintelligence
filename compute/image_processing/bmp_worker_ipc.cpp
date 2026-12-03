@@ -431,7 +431,7 @@ DecodedImage decode_bmp_in_worker(const std::filesystem::path& executable,
     return {{w,h,bytes},std::move(frame)};
 }
 PrecisionImage observe_image_precision(const std::filesystem::path& worker,const ArtifactExpectation& artifact,
-    const std::filesystem::path& workspace,const std::filesystem::path& source,unsigned frame,WorkerLimits limits,std::stop_token stop){
+    const std::filesystem::path& workspace,const std::filesystem::path& source,unsigned frame,WorkerLimits limits,std::stop_token stop,bool color_managed){
     if(limits.isolation!=WorkerIsolation::app_container||frame>=1024)throw std::invalid_argument("Precision image requires bounded AppContainer");
     if(stop.stop_requested())throw Cancelled{};
 #ifdef _WIN32
@@ -440,7 +440,7 @@ PrecisionImage observe_image_precision(const std::filesystem::path& worker,const
     if(!before.size||before.size>precision_source_limit)throw std::invalid_argument("Precision source exceeds budget");
     Handle held{reinterpret_cast<HANDLE>(reader.duplicate_worker_read_handle())};
     std::array<std::byte,precision_request_bytes> request{};
-    wire_write(request,0,precision_version);wire_write(request,4,frame);
+    wire_write(request,0,precision_version);wire_write(request,4,frame|(color_managed?precision_color_flag:0u));
     precision_put64(request,8,static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(held.value)));
     precision_put64(request,16,before.size);
     // Reserve diagnostics space as well as the constant-size result.
@@ -449,10 +449,10 @@ PrecisionImage observe_image_precision(const std::filesystem::path& worker,const
     if(reader.identity()!=before)throw std::runtime_error("Image changed during precision decoding");
     if(stop.stop_requested())throw Cancelled{};
     auto evidence=parse_precision(result);
-    if(evidence.frame!=frame)throw std::runtime_error("Image frame response mismatch");
+    if(evidence.frame!=frame||(color_managed!=(evidence.domain==PixelDomain::linear_srgb)))throw std::runtime_error("Image frame or color domain response mismatch");
     return evidence;
 #else
-    static_cast<void>(worker);static_cast<void>(artifact);static_cast<void>(workspace);static_cast<void>(source);
+    static_cast<void>(worker);static_cast<void>(artifact);static_cast<void>(workspace);static_cast<void>(source);static_cast<void>(color_managed);
     throw std::runtime_error("Precision image decoding requires Windows");
 #endif
 }
