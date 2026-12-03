@@ -11,6 +11,7 @@ namespace media_worker::professional_still {
 using media::color::RGB;
 using media::sequence::Pixel;
 using NativeBand=std::function<void(unsigned,unsigned,unsigned,std::span<const Pixel>)>;
+using FloatBand=std::function<void(unsigned,unsigned,unsigned,std::span<const float>)>;
 inline constexpr std::uint64_t pixel_limit=media::rgb_analysis_pixels;
 inline std::size_t geometry(unsigned w,unsigned h){
     const auto count=static_cast<std::uint64_t>(w)*h;
@@ -191,7 +192,7 @@ media::DecodedDimensions heif_impl(std::span<const std::byte> input,Prepare&& pr
     return {w,h,count*3};
 }
 template<class Prepare>
-media::DecodedDimensions jxl_impl(std::span<const std::byte> input,Prepare&& prepare,bool managed,const NativeBand& native={}){
+media::DecodedDimensions jxl_impl(std::span<const std::byte> input,Prepare&& prepare,bool managed,const NativeBand& native={},const FloatBand& floating={}){
     if(native&&managed)throw std::invalid_argument("Native and managed JPEG XL output are separate domains");
     std::span<std::byte> output;
     if(JxlDecoderVersion()!=13000u)throw std::runtime_error("Unqualified JPEG XL SDK");
@@ -206,9 +207,11 @@ media::DecodedDimensions jxl_impl(std::span<const std::byte> input,Prepare&& pre
     JxlDecoderCloseInput(decoder.get());
     JxlBasicInfo info{};
     JxlFrameHeader frame{};
-    const JxlPixelFormat format{4,JXL_TYPE_UINT16,JXL_NATIVE_ENDIAN,0};
+    JxlPixelFormat format{4,JXL_TYPE_UINT16,JXL_NATIVE_ENDIAN,0};
     static_assert(sizeof(Pixel)==8);
     std::vector<Pixel> rgba;
+    std::vector<float> rgba_float;
+    bool float_output=false;
     std::vector<std::byte> profile;
     bool basic=false,color=false,pending=false,buffer=false,complete=false;
     std::size_t count=0;
@@ -217,9 +220,15 @@ media::DecodedDimensions jxl_impl(std::span<const std::byte> input,Prepare&& pre
             case JXL_DEC_BASIC_INFO:
                 if(basic)throw std::runtime_error("Duplicate JPEG XL header");
                 check(JxlDecoderGetBasicInfo(decoder.get(),&info));
-                if(info.have_animation||!info.bits_per_sample||info.bits_per_sample>16||info.exponent_bits_per_sample||
-                    info.alpha_bits>16||info.alpha_exponent_bits||info.num_extra_channels>(info.alpha_bits?1u:0u))
-                    throw std::runtime_error("JPEG XL requires a single integer image with optional alpha");
+                if(info.have_animation||!info.bits_per_sample||info.bits_per_sample>32||
+                    info.alpha_bits>32||info.num_extra_channels>(info.alpha_bits?1u:0u))
+                    throw std::runtime_error("JPEG XL requires a single RGB/gray image with optional alpha");
+                float_output=info.exponent_bits_per_sample||info.alpha_exponent_bits||
+                    info.bits_per_sample>16||info.alpha_bits>16;
+                if(float_output){
+                    if(!native||!floating||managed)throw std::runtime_error("JPEG XL high-range samples require native float transport");
+                    format.data_type=JXL_TYPE_FLOAT;
+                }
                 count=geometry(info.xsize,info.ysize);
                 if(!native){output=prepare(info.xsize,info.ysize);
                     if(output.size()!=count*3)throw std::runtime_error("JPEG XL output geometry");}
@@ -243,9 +252,15 @@ media::DecodedDimensions jxl_impl(std::span<const std::byte> input,Prepare&& pre
             case JXL_DEC_NEED_IMAGE_OUT_BUFFER:{
                 if(!pending||buffer)throw std::runtime_error("Unexpected JPEG XL output buffer");
                 std::size_t extent=0;check(JxlDecoderImageOutBufferSize(decoder.get(),&format,&extent));
-                if(extent!=count*sizeof(Pixel))throw std::runtime_error("JPEG XL output extent");
-                rgba.resize(count);
-                check(JxlDecoderSetImageOutBuffer(decoder.get(),&format,rgba.data(),extent));
+                if(float_output){
+                    if(extent!=count*4*sizeof(float))throw std::runtime_error("JPEG XL float output extent");
+                    rgba_float.resize(count*4);
+                    check(JxlDecoderSetImageOutBuffer(decoder.get(),&format,rgba_float.data(),extent));
+                }else{
+                    if(extent!=count*sizeof(Pixel))throw std::runtime_error("JPEG XL output extent");
+                    rgba.resize(count);
+                    check(JxlDecoderSetImageOutBuffer(decoder.get(),&format,rgba.data(),extent));
+                }
                 buffer=true;break;
             }
             case JXL_DEC_FULL_IMAGE:
@@ -257,8 +272,10 @@ media::DecodedDimensions jxl_impl(std::span<const std::byte> input,Prepare&& pre
                     const auto rows=std::max(1u,262144u/info.xsize);
                     for(unsigned y=0;y<info.ysize;){
                         const auto n=std::min(rows,info.ysize-y);
-                        native(info.xsize,info.ysize,y,std::span<const Pixel>(rgba).subspan(
-                            static_cast<std::size_t>(y)*info.xsize,static_cast<std::size_t>(n)*info.xsize));
+                        const auto start=static_cast<std::size_t>(y)*info.xsize;
+                        const auto length=static_cast<std::size_t>(n)*info.xsize;
+                        if(float_output)floating(info.xsize,info.ysize,y,std::span<const float>(rgba_float).subspan(start*4,length*4));
+                        else native(info.xsize,info.ysize,y,std::span<const Pixel>(rgba).subspan(start,length));
                         y+=n;
                     }
                 }else if(managed)project_icc(rgba,profile,output);else project_unmanaged(rgba,output);

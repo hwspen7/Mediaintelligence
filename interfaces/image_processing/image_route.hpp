@@ -12,7 +12,7 @@ struct ImageRoutePlan {
 constexpr ImageRoutePlan image_route(std::u8string_view ext,bool professional) noexcept{
     if(ext==u8".jpg"||ext==u8".jpeg")return {ImageRoute::scanlines,5,false};
     if(ext==u8".jxr"||ext==u8".wdp"||ext==u8".hdp")return {ImageRoute::typed,13,false};
-    if(ext==u8".png")return {ImageRoute::scanlines,5,true};
+    if(ext==u8".png")return {ImageRoute::typed,16,true};
     if(ext==u8".psd"||ext==u8".psb")return {ImageRoute::typed,6,false};
     if(ext==u8".pfm")return {ImageRoute::typed,3,false};
     if(ext==u8".hdr")return {ImageRoute::typed,4,false};

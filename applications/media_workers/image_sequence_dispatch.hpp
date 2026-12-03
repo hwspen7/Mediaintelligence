@@ -108,7 +108,7 @@ std::size_t decode_native_tiff_request(std::span<const std::byte> request,
     std::span<std::byte> output,Publish&& publish){
     namespace tiff=media::native_tiff;
     if(request.size()!=tiff::request_bytes||media::wire_read(request,0)!=tiff::version||
-        output.size()<tiff::block_header+tiff::max_chunk_bytes||media::wire_read(request,20)>15)
+        output.size()<tiff::block_header+tiff::max_chunk_bytes||media::wire_read(request,20)>16)
         throw std::runtime_error("Invalid typed TIFF worker request");
     const auto u64=[&](std::size_t at){
         return media::wire_read(request,at)|(static_cast<std::uint64_t>(media::wire_read(request,at+4))<<32);
@@ -140,7 +140,8 @@ std::size_t decode_native_tiff_request(std::span<const std::byte> request,
     };
     std::uint32_t pages{};
     const auto codec=media::wire_read(request,20);
-    if(codec==13)pages=wic_streaming::decode(handle,length,read,sink,false,true);
+    if(codec==16)pages=wic_streaming::decode(handle,length,read,sink,false,false,true);
+    else if(codec==13)pages=wic_streaming::decode(handle,length,read,sink,false,true);
     else if(codec==11)pages=wic_streaming::decode(handle,length,read,sink,true);
     else if(codec>=7)pages=large_still::decode(handle,length,codec,sink);
     else if(codec==6)pages=media::psd::decode(length,read,sink);

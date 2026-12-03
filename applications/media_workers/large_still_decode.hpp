@@ -69,7 +69,15 @@ std::uint32_t decode(HANDLE handle,std::uint64_t length,unsigned codec,Sink&& si
             sink(page,typed::Region{0,y,w,static_cast<unsigned>(p.size()/w)},std::as_bytes(p));
         };
         if(professional_still::is_heif(in))static_cast<void>(professional_still::heif_impl(in,prepare,false,band));
-        else if(professional_still::is_jxl(in))static_cast<void>(professional_still::jxl_impl(in,prepare,false,band));
+        else if(professional_still::is_jxl(in)){
+            const auto float_band=[&](unsigned w,unsigned h,unsigned y,std::span<const float> p){
+                const typed::Page page{0,w,h,4,32,3,2,1,true,{2},1};
+                if(p.empty()||p.size()%(static_cast<std::size_t>(w)*4)||p.size_bytes()>typed::Limits{}.chunk_bytes)
+                    throw std::runtime_error("Invalid JPEG XL float band");
+                sink(page,typed::Region{0,y,w,static_cast<unsigned>(p.size()/(static_cast<std::size_t>(w)*4))},std::as_bytes(p));
+            };
+            static_cast<void>(professional_still::jxl_impl(in,prepare,false,band,float_band));
+        }
         else throw std::runtime_error("Not a professional still image");
         return 1;
     }

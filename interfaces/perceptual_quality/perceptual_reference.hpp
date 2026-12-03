@@ -131,14 +131,11 @@ inline ReferenceQuality compare_luma_quality(std::span<const float> a,std::span<
     return q;
 }
 inline std::vector<float> reference_luma(RgbView image){
-    if(!valid_analysis_geometry(image.width,image.height)||
-       static_cast<std::uint64_t>(image.width)*image.height*3!=image.pixels.size()||image.pixels.size()>rgb_analysis_bytes)
-        throw std::invalid_argument("Invalid reference RGB");
+    validate_review_rgb(image);
     std::vector<float> out(image.pixels.size()/3);
     for(std::size_t i=0;i<out.size();++i){
         const auto p=i*3;
-        out[i]=static_cast<float>((77.*std::to_integer<unsigned>(image.pixels[p])+150.*std::to_integer<unsigned>(image.pixels[p+1])+
-            29.*std::to_integer<unsigned>(image.pixels[p+2]))/(256*255));
+        out[i]=static_cast<float>(review_luma(image,p));
     }
     return out;
 }

@@ -21,7 +21,7 @@ struct Com {
 // The host sees full-resolution RGB8 rows, not an implicit thumbnail.
 // Original high-depth samples use the separate typed sample domain.
 template<class Read,class Sink>
-std::uint32_t decode(HANDLE handle,std::uint64_t length,Read&& read,Sink&& sink,bool managed_mode=false,bool native_jxr=false){
+std::uint32_t decode(HANDLE handle,std::uint64_t length,Read&& read,Sink&& sink,bool managed_mode=false,bool native_jxr=false,bool native_png=false){
     namespace typed=media::native_tiff;
     if(length<12||length>1024ull*1024*1024)throw std::runtime_error("Streaming image source extent");
     std::array<std::byte,12> header{};read(0,header);
@@ -39,6 +39,16 @@ std::uint32_t decode(HANDLE handle,std::uint64_t length,Read&& read,Sink&& sink,
         throw std::runtime_error("Unsupported streaming WIC still");
     if(managed_mode&&!is_png&&!is_jpeg&&!is_tiff)throw std::runtime_error("Unsupported streaming ICC codec");
     if(native_jxr&&!is_jxr)throw std::runtime_error("Native JPEG XR source signature");
+    if(native_png&&!is_png)throw std::runtime_error("Native PNG source signature");
+    bool high_png=false;
+    if(native_png){
+        if(length<33)throw std::runtime_error("Incomplete PNG IHDR");
+        std::array<std::byte,17> ihdr{};read(8,ihdr);
+        if(typed::integer(ihdr,0,4,false)!=13||
+            std::string_view(reinterpret_cast<const char*>(ihdr.data()+4),4)!="IHDR")
+            throw std::runtime_error("Invalid PNG IHDR");
+        high_png=ihdr[16]==std::byte{16};
+    }
     if(is_png){
         std::uint64_t at=8;
         bool ended=false;
@@ -77,7 +87,7 @@ std::uint32_t decode(HANDLE handle,std::uint64_t length,Read&& read,Sink&& sink,
     UINT w=0,h=0;check(frame->GetSize(&w,&h),"Read image geometry");
     if(!media::valid_analysis_geometry(w,h))
         throw std::runtime_error("Streaming RGB pixel budget");
-    if(native_jxr){
+    if(native_jxr||high_png){
         WICPixelFormatGUID format{};
         check(frame->GetPixelFormat(&format),"JPEG XR decoded pixel type");
         struct Layout{const GUID* guid;unsigned channels,bits,sample_format,padded,alpha;bool bgr;};
@@ -123,8 +133,9 @@ std::uint32_t decode(HANDLE handle,std::uint64_t length,Read&& read,Sink&& sink,
             {&GUID_WICPixelFormat128bppRGBAFixedPoint,4,32,2,4,2,false}
         };
         const auto* found=std::find_if(std::begin(layouts),std::end(layouts),[&](const Layout& item){return IsEqualGUID(format,*item.guid)!=0;});
-        if(found==std::end(layouts))throw std::runtime_error("JPEG XR packed or non-RGB native layout requires a separate representation");
+        if(found==std::end(layouts))throw std::runtime_error("Packed or non-RGB native layout requires a separate representation");
         const auto& f=*found;
+        if(high_png&&(f.bits!=16||f.sample_format!=1))throw std::runtime_error("PNG16 decoder did not preserve 16-bit codes");
         const auto bytes=f.bits/8;
         const auto source_stride=w*f.padded*bytes,target_stride=w*f.channels*bytes;
         const auto rows=std::min(h,4u*1024u*1024u/std::max(source_stride,target_stride));

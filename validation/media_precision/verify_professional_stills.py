@@ -3,6 +3,8 @@ import argparse
 import hashlib
 import json
 import subprocess
+import struct
+import zlib
 import tempfile
 from pathlib import Path
 from PIL import Image, ImageCms
@@ -20,6 +22,14 @@ def run(*command,good=True):
     else:
         require(p.returncode!=0 and not p.stdout,"Invalid still emitted evidence")
     return p.stdout
+
+
+def png16(path,w,h,value):
+    def chunk(kind,data):
+        return struct.pack(">I",len(data))+kind+data+struct.pack(">I",zlib.crc32(kind+data)&0xffffffff)
+    header=struct.pack(">IIBBBBB",w,h,16,0,0,0,0)
+    scan=(b"\x00"+struct.pack(">H",value)*w)*h
+    path.write_bytes(b"\x89PNG\r\n\x1a\n"+chunk(b"IHDR",header)+chunk(b"IDAT",zlib.compress(scan))+chunk(b"IEND",b""))
 
 
 def main():
@@ -66,6 +76,36 @@ def main():
                 path.write_bytes(source[:len(source)//2])
                 run(*command,good=False)
                 path.write_bytes(source)
+        # Independently encoded 16-bit grayscale: both images have the same
+        # RGB8 preview, but native means and reference MSE must distinguish them.
+        for suffix in ("png","jxl"):
+            paths=[];reports=[];previews=[]
+            for index,value in enumerate((257,258)):
+                high=root/f"native-{index}.png"
+                png16(high,w,h,value)
+                path=high
+                if suffix=="jxl":
+                    path=root/f"native-{index}.jxl"
+                    run(cjxl,high,path,"--distance=0","--effort=3")
+                common=(workspace,worker,worker.stat().st_size,worker_sha,path)
+                report=json.loads(run(cli,"image-quality-appcontainer",*common))
+                native=report["native_precision"]
+                require(report["complete"] and native["complete"] and
+                        report["quality_precision"]=="float64_prequantization_review",
+                        f"{suffix} native quality route")
+                page=native["pages"][0]
+                require(page["bits"]==16 and page["statistics"][0]["mean"]==value,
+                        f"{suffix} native integer oracle")
+                paths.append(path);reports.append(report)
+                previews.append(run(cli,"image-rgb-appcontainer",*common).split(b"\n",1)[1])
+            require(previews[0]==previews[1] and
+                    reports[0]["quality"]["mean_luma"]!=reports[1]["quality"]["mean_luma"],
+                    f"{suffix} sub-RGB8 quality distinction")
+            reference=json.loads(run(cli,"image-reference-quality-appcontainer",workspace,worker,
+                                      worker.stat().st_size,worker_sha,*paths))
+            require(reference["mse"]>0 and not reference["identical_luma"],
+                    f"{suffix} sub-RGB8 reference distinction")
+            cases.append({"format":suffix,"bits":16,"sub_rgb8_precision":True,"mse":reference["mse"]})
     a.output.parent.mkdir(parents=True,exist_ok=True)
     a.output.write_text(json.dumps({"passed":True,"worker_sha256":worker_sha,"cases":cases},indent=2)+"\n",
                         encoding="utf-8")

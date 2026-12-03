@@ -475,7 +475,8 @@ int run(const std::vector<fs::path>& args) {
 #endif
         std::cout<<"{\"schema\":1,\"width\":"<<w<<",\"height\":"<<h<<",\"bytes\":"<<rgb.size()<<",\"source_sha256\":";
         json_string(before.sha256);
-        std::cout<<",\"encoding\":\""<<(managed?"icc_managed_srgb8_white":domain)<<"\",\"review_only\":true}\n";
+        std::cout<<",\"encoding\":\""<<(managed?"icc_managed_srgb8_white":"rgb8")<<"\",\"sample_domain\":";
+        json_string(domain);std::cout<<",\"review_only\":true}\n";
         std::cout.write(reinterpret_cast<const char*>(rgb.data()),static_cast<std::streamsize>(rgb.size()));
         std::cout.flush();
         if(!std::cout)throw std::runtime_error("RGB output incomplete");
@@ -630,7 +631,7 @@ int run(const std::vector<fs::path>& args) {
                 for(std::size_t i=0;i<projections.size();++i){
                     if(i)std::cout<<',';
                     const auto& p=projections[i];
-                    std::cout<<"{\"part\":"<<p.part<<",\"width\":"<<p.w<<",\"height\":"<<p.h<<",\"quality\":";
+                    std::cout<<"{\"part\":"<<p.part<<",\"width\":"<<p.w<<",\"height\":"<<p.h<<",\"quality_precision\":\"float64_prequantization_review\",\"quality\":";
                     print_quality(p.quality);std::cout<<'}';
                 }
                 std::cout<<"]}\n";return 0;
@@ -663,7 +664,7 @@ int run(const std::vector<fs::path>& args) {
                     }else{
                         const auto codec=jxr?13u:route.typed_codec;
                         native_domain=codec==13?"wic_jxr_decoded_native_codes":codec==6?"psd_merged_native":
-                            codec==4?"rgbe_stored_linear_midpoint":codec==3?"pfm_scaled_float64":codec==14?"sdk_decoded_rgba16_sample_space":"native_tiff";
+                            codec==4?"rgbe_stored_linear_midpoint":codec==3?"pfm_scaled_float64":codec==14?"sdk_decoded_rgba_sample_space":codec==16?"wic_png_decoded_codes":"native_tiff";
                         const auto count=tiff::visit_in_worker(args[2],expected,layout.temporary,args[5],
                             [&](const tiff::BlockView& block){
                                 if(!current||block.page.index!=native_pages.size()){
@@ -686,6 +687,7 @@ int run(const std::vector<fs::path>& args) {
             }else native_failure="No native typed quality route selected";
             const auto print_native=[&]{
                 std::cout<<",\"native_precision\":{\"complete\":"<<(!native_pages.empty()?"true":"false")
+                    <<",\"status\":\""<<(!native_pages.empty()?"complete":typed||raw?"unavailable":"not_applicable")<<"\""
                     <<",\"sample_domain\":";
                 if(native_pages.empty())std::cout<<"null";else json_string(native_domain);
                 std::cout<<",\"reason\":";
@@ -761,7 +763,7 @@ int run(const std::vector<fs::path>& args) {
                 }
                 std::cout<<"]";print_native();std::cout<<"}\n";return 0;
             }
-            std::cout<<"{\"review_only\":true,\"complete\":true,\"quality_scope\":\"single_full_image\",\"width\":"<<w
+            std::cout<<"{\"review_only\":true,\"complete\":"<<((typed||raw)&&native_pages.empty()?"false":"true")<<",\"quality_scope\":\"single_full_image\",\"width\":"<<w
                 <<",\"height\":"<<h<<",\"source_sha256\":\""<<source_sha<<"\",\"sample_domain\":";
             json_string(domain);std::cout<<",\"quality\":";
             print_quality(quality);std::cout<<",\"natural_statistics\":";print_nss(nss);

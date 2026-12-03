@@ -56,6 +56,7 @@ int main(){
         require(media::describe_image(va).regions[0].values!=media::describe_image(vb).regions[0].values,"Native spatial distinction");
         require(media::describe_detail(va).luma!=media::describe_detail(vb).luma,"Native detail distinction");
         require(media::analyze_pixels(va).mean_luma!=media::analyze_pixels(vb).mean_luma,"Native quality distinction");
+        require(media::local_detail::plane(va,{}).pixels!=media::local_detail::plane(vb,{}).pixels,"Native geometry plane distinction");
         require(media::preprocess_embedding(va)!=media::preprocess_embedding(vb),"Native tensor distinction");
         std::stop_source stop;stop.request_stop();
         bool cancelled=false;try{static_cast<void>(media::preprocess_embedding({1,1,pixel},stop.get_token()));}
