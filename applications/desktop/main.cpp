@@ -160,6 +160,68 @@ class Window final : public QMainWindow {
     MatchChart* dashboard_chart_=nullptr;
     QLabel* dashboard_source_=nullptr;
     QVariantAnimation* dashboard_animation_=nullptr;
+    QListWidget* overview_queue_=new QListWidget;
+    QLineEdit* overview_search_=new QLineEdit;
+    QComboBox* overview_filter_=new QComboBox;
+    QLabel* selected_title_=new QLabel("No review open");
+    QLabel* selected_candidate_=new QLabel;
+    QLabel* selected_keeper_=new QLabel;
+    QLabel* selected_hash_=new QLabel;
+    QPushButton* overview_compare_=new QPushButton("Compare");
+    QPushButton* overview_archive_=new QPushButton("Review archive");
+    QPushButton* overview_previous_=new QPushButton("Previous");
+    QPushButton* overview_next_=new QPushButton("Next");
+
+    void update_overview_detail(){
+        const auto* item=groups_->currentItem();
+        const bool valid=item&&dashboard_source_&&dashboard_source_->text()=="Completed review";
+        selected_title_->setText(valid?QFileInfo(item->text(2)).fileName():"No review open");
+        selected_candidate_->setText(valid?QFileInfo(item->text(2)).fileName():QString());
+        selected_keeper_->setText(valid?QFileInfo(item->text(3)).fileName():QString());
+        const auto source_sha=valid?item->data(2,Qt::UserRole).toString():QString();
+        const auto keeper_sha=valid?item->data(3,Qt::UserRole).toString():QString();
+        selected_hash_->setText(valid?(QRegularExpression("^[0-9a-f]{64}$").match(source_sha).hasMatch()&&
+            QRegularExpression("^[0-9a-f]{64}$").match(keeper_sha).hasMatch()?
+            (source_sha==keeper_sha?"Matching":"Different"):"Unavailable"):QString());
+        selected_candidate_->setToolTip(valid?item->data(0,Qt::UserRole).toString():QString());
+        selected_keeper_->setToolTip(valid?item->data(1,Qt::UserRole).toString():QString());
+        overview_compare_->setEnabled(valid);
+        overview_archive_->setEnabled(valid);
+        for(const auto* key:{"commandCompare","commandQuality","commandArchive"})
+            if(auto* button=findChild<QToolButton*>(key))button->setEnabled(valid);
+    }
+    void refresh_overview_rows(){
+        const QSignalBlocker blocked(overview_queue_);
+        const auto old=groups_->currentItem();
+        const int old_index=old?groups_->indexOfTopLevelItem(old):-1;
+        overview_queue_->clear();
+        const bool valid=dashboard_source_&&dashboard_source_->text()=="Completed review";
+        if(valid){
+            const auto needle=overview_search_->text().trimmed();
+            const int category=overview_filter_->currentIndex();
+            for(int i=0;i<groups_->topLevelItemCount();++i){
+                auto* row=groups_->topLevelItem(i);
+                if((category==1&&row->text(0)!="exact")||(category==2&&row->text(0)!="near"))continue;
+                if(!needle.isEmpty()&&!row->text(2).contains(needle,Qt::CaseInsensitive)&&
+                   !row->text(3).contains(needle,Qt::CaseInsensitive))continue;
+                auto* entry=new QListWidgetItem(desktop_icon(DesktopGlyph::Duplicate,QColor("#771719")),
+                    QString("%1\n%2  ·  %3").arg(QFileInfo(row->text(2)).fileName(),
+                        row->text(0)=="near"?"Similar":row->text(0),QFileInfo(row->text(3)).fileName()),overview_queue_);
+                entry->setData(Qt::UserRole,i);
+                entry->setSizeHint(QSize(0,61));
+                entry->setToolTip(row->text(2)+"\n"+row->text(3));
+                if(i==old_index)overview_queue_->setCurrentItem(entry);
+            }
+            if(overview_queue_->currentRow()<0&&overview_queue_->count()>0)overview_queue_->setCurrentRow(0);
+        }
+        if(auto* entry=overview_queue_->currentItem())groups_->setCurrentItem(groups_->topLevelItem(entry->data(Qt::UserRole).toInt()));
+        else groups_->setCurrentItem(nullptr);
+        overview_previous_->setEnabled(valid&&previous_->isEnabled());
+        overview_next_->setEnabled(valid&&next_->isEnabled());
+        if(auto* button=findChild<QPushButton*>("startDashboardReview"))button->setVisible(!valid);
+        if(auto* button=findChild<QPushButton*>("openDashboardReview"))button->setVisible(!valid);
+        update_overview_detail();
+    }
 
     void clear_dashboard(){
         if(dashboard_animation_)dashboard_animation_->stop();
@@ -288,6 +350,7 @@ class Window final : public QMainWindow {
         }
         QSqlDatabase::removeDatabase(name);
         refresh_dashboard();
+        refresh_overview_rows();
     }
     static bool audio_page(const QString& database,const QString& library,qint64 offset,
         QList<QStringList>& rows,bool& more,QString& error){
@@ -420,6 +483,7 @@ class Window final : public QMainWindow {
     }
     void invalidate_review(){
         groups_->clear();database_.clear();previous_->setEnabled(false);next_->setEnabled(false);page_label_->clear();clear_dashboard();
+        refresh_overview_rows();
     }
     QStringList worker_args(const QString& source)const{
         const auto suffix=QFileInfo(source).suffix().toLower();
@@ -479,121 +543,148 @@ class Window final : public QMainWindow {
 public:
     Window(){
         setWindowTitle("MediaIntelligence");
-        resize(1280,850);
-        setMinimumSize(1000,690);
+        resize(1280,760);
+        setMinimumSize(1000,650);
+        setFont(QFont("Segoe UI",9));
         panel_->setObjectName("desktopShell");
-        setFont(QFont("Segoe UI",10));
         setStyleSheet(R"qss(
-            QWidget#desktopShell, QStackedWidget#desktopPages, QWidget#settingsContent { background: #ffffff; color: #242124; }
-            QWidget#sidebar { background: #f8f6f5; border-right: 1px solid #e8e2df; }
-            QLabel#brand { color: #30292a; font-size: 15px; font-weight: 600; border: 0; }
-            QLabel#navCaption { color: #727984; font-size: 11px; font-weight: 600; }
-            QListWidget#desktopNavigation { background: transparent; color: #394150; border: 0; outline: 0; font-size: 13px; }
-            QListWidget#desktopNavigation::item { padding: 8px 11px; border-radius: 6px; margin: 2px 0; }
-            QListWidget#desktopNavigation::item:hover { background: #ede7e5; }
-            QListWidget#desktopNavigation::item:selected { background: #f1e2e1; color: #7a1113; }
-            QListWidget#desktopNavigation::item:focus { border: 1px solid #aa7170; }
-            QLabel#pageTitle { color: #292426; font-size: 28px; font-weight: 600; }
-            QLabel#mutedLabel { color: #68707c; }
-            QLabel#sectionTitle { color: #272e38; font-size: 15px; font-weight: 600; }
-            QLabel#librarySummary { color: #272e38; font-size: 17px; font-weight: 500; }
-            QLabel#setupSummary { color: #727984; font-size: 12px; }
-            QFrame#surface { background: white; border: 1px solid #e0e3e8; border-radius: 9px; }
-            QFrame#surface QLabel { background: transparent; }
-            QFrame#librarySurface { background: #f9f5f3; border: 1px solid #e6ddda; border-radius: 10px; }
-            QFrame#librarySurface QLabel { background: transparent; }
-            QScrollArea#settingsScroll { background: transparent; border: 0; }
-            QGroupBox { background: white; border: 1px solid #e0e3e8; border-radius: 7px; margin-top: 16px; padding: 13px 12px 12px; font-weight: 600; }
-            QGroupBox::title { subcontrol-origin: margin; left: 12px; padding: 0 5px; color: #334150; }
-            QPushButton { background: white; color: #303846; border: 1px solid #d9dde4; border-radius: 6px; padding: 8px 15px; font-weight: 500; }
-            QPushButton:hover { background: #f0f3f7; border-color: #bb9996; }
-            QPushButton:pressed { background: #f1e5e4; }
-            QPushButton:focus { border: 2px solid #aa7170; }
-            QPushButton:disabled { color: #8b939e; background: #f2f3f5; border-color: #e1e5e9; }
-            QPushButton[role="primary"] { background: #7a1113; color: white; border-color: #7a1113; font-weight: 600; }
-            QPushButton[role="primary"]:hover { background: #601013; }
-            QPushButton[role="primary"]:focus { border: 2px solid #c39492; }
-            QPushButton[role="primary"]:disabled { background: #eadcda; color: #866c6b; border-color: #eadcda; }
-            QPushButton[role="tile"] { background: #ffffff; text-align: left; padding: 20px; border: 1px solid #e0e3e8; border-radius: 9px; font-size: 15px; font-weight: 600; }
-            QPushButton[role="tile"]:hover { background: #faf5f4; border-color: #bb9996; }
-            QPushButton[role="tile"]:pressed { background: #f1e5e4; }
-            QPushButton[role="tile"]:focus { border: 2px solid #aa7170; }
-            QLineEdit { background: white; color: #20252d; border: 1px solid #d9dde4; border-radius: 5px; padding: 7px; selection-background-color: #7a1113; }
-            QLineEdit:focus { border: 2px solid #aa7170; }
-            QTreeWidget { background: white; alternate-background-color: #f7f8fa; border: 1px solid #e0e3e8; border-radius: 6px; }
-            QTreeWidget::item { padding: 5px; }
-            QTreeWidget::item:selected { background: #f1e2e1; color: #7a1113; }
-            QHeaderView::section { background: #f5f6f8; color: #394150; padding: 8px; border: 0; border-right: 1px solid #e0e3e8; }
-            QLabel#taskState { color: #7a1113; font-size: 12px; border: 0; }
-            QFrame#dashboardHero { background: #faf7f6; border: 1px solid #ece3e0; border-radius: 8px; }
-            QFrame#dashboardHero QLabel { color: #392e30; background: transparent; }
-            QLabel#heroTitle { font-size: 25px; font-weight: 600; }
-            QLabel#heroPath { font-size: 13px; }
-            QLabel#heroHint { color: #77696a; font-size: 12px; }
-            QPushButton[role="hero"] { background: #ffffff; color: #7a1113; border: 1px solid #ffffff; border-radius: 5px; font-weight: 600; padding: 9px 17px; }
-            QPushButton[role="hero"]:hover { background: #f7e9e8; }
-            QPushButton[role="heroSecondary"] { background: transparent; color: white; border: 1px solid #bd7776; border-radius: 5px; padding: 9px 17px; }
-            QPushButton[role="heroSecondary"]:hover { background: #8b292b; }
-            QFrame#metricsStrip { background: #ffffff; border: 0; border-bottom: 1px solid #e8e2df; }
-            QLabel#metricLabel { color: #68636a; font-size: 12px; }
-            QLabel#metricValue { color: #2b2325; font-size: 32px; font-weight: 600; }
-            QLabel#dashboardSource { color: #777075; font-size: 12px; }
-            QLabel#libraryPath { color: #625a5c; font-size: 13px; }
-            QLabel#brandMark { background: #7a1113; color: white; border-radius: 7px; font-size: 16px; font-weight: 600; }
-            QFrame#dashboardPanel { background: white; border: 1px solid #e8e2df; border-radius: 7px; }
-            QFrame#reviewPanel { background: #faf7f6; border: 1px solid #ece3e0; border-radius: 7px; }
-            QPushButton[role="textAction"] { border: 0; background: transparent; color: #7a1113; padding: 6px 8px; }
-            QPushButton[role="textAction"]:hover { background: #f2e5e3; }
-            QPushButton[role="textAction"]:focus { border: 1px solid #aa7170; }
-            QFrame#metricDivider { background: #e9e3e0; border: 0; }
-            QProgressBar#exactBar, QProgressBar#nearBar { border: 0; background: #f0ebe8; border-radius: 5px; }
-            QProgressBar#exactBar::chunk { background: #7a1113; border-radius: 5px; }
-            QProgressBar#nearBar::chunk { background: #c0908d; border-radius: 5px; }
-            QPushButton[role="shortcut"] { background: white; border: 0; border-bottom: 1px solid #eee8e5; border-radius: 0; text-align: left; padding: 10px 4px; }
-            QPushButton[role="shortcut"]:hover { background: #faf3f2; color: #7a1113; }
-            QPushButton[role="shortcut"]:focus { border: 1px solid #aa7170; }
+            QWidget#desktopShell, QStackedWidget#desktopPages, QWidget#settingsContent { background: white; color: #292929; }
+            QFrame#appHeader { background: #771719; border: 0; }
+            QFrame#appHeader QLabel { background: transparent; color: white; font-weight: 600; }
+            QLineEdit#overviewSearch { background: #934346; color: white; border: 0; border-radius: 3px; padding: 5px 10px; selection-background-color: #b87474; }
+            QLineEdit#overviewSearch:focus { border: 1px solid white; }
+            QFrame#menuRow, QFrame#commandRibbon { background: white; border: 0; border-bottom: 1px solid #dedede; }
+            QToolButton[role="menu"] { background: transparent; border: 0; padding: 7px 12px; color: #383838; }
+            QToolButton[role="menu"]:hover { background: #f4eded; }
+            QToolButton[role="menuActive"] { background: transparent; border: 0; border-bottom: 2px solid #771719; padding: 7px 12px; color: #771719; font-weight: 600; }
+            QToolButton[role="command"] { background: transparent; border: 0; border-radius: 3px; color: #383838; padding: 5px; font-size: 11px; }
+            QToolButton[role="command"]:hover { background: #f4eded; }
+            QToolButton[role="command"]:disabled { color: #aaa; }
+            QFrame#ribbonDivider { background: #e5e5e5; border: 0; }
+            QWidget#rail { background: #fafafa; border-right: 1px solid #e5e5e5; }
+            QListWidget#desktopNavigation { background: transparent; border: 0; outline: 0; }
+            QListWidget#desktopNavigation::item { border-left: 3px solid transparent; padding: 5px; }
+            QListWidget#desktopNavigation::item:selected { background: #f0eaea; border-left: 3px solid #771719; }
+            QListWidget#desktopNavigation::item:hover { background: #f6f0f0; }
+            QWidget#folderPane { background: #fbfbfb; border-right: 1px solid #dedede; }
+            QLabel#folderTitle { font-size: 16px; font-weight: 600; }
+            QListWidget#folderNavigation { background: transparent; border: 0; outline: 0; }
+            QListWidget#folderNavigation::item { padding: 5px 7px; }
+            QListWidget#folderNavigation::item:selected { background: #e9e9e9; color: #292929; }
+            QListWidget#folderNavigation::item:hover { background: #f1f1f1; }
+            QLabel#pageTitle { font-size: 18px; font-weight: 600; }
+            QLabel#sectionTitle { font-size: 15px; font-weight: 600; }
+            QLabel#queueTitle, QLabel#workspaceTitle { font-size: 17px; font-weight: 600; }
+            QLabel#selectedTitle { font-size: 17px; font-weight: 600; }
+            QLabel[role="metricValue"] { font-size: 21px; font-weight: 600; }
+            QLabel[role="metricLabel"] { font-size: 11px; color: #666; }
+            QFrame#metricsStrip { background: white; border: 0; border-bottom: 1px solid #e5e5e5; }
+            QFrame#metricDivider { background: #ececec; border: 0; }
+            QListWidget#overviewQueue { background: white; border: 0; border-right: 1px solid #dedede; outline: 0; }
+            QListWidget#overviewQueue::item { border-bottom: 1px solid #eaeaea; padding: 6px 9px; }
+            QListWidget#overviewQueue::item:selected { background: #ececec; color: #292929; border-left: 3px solid #771719; }
+            QListWidget#overviewQueue::item:hover { background: #f6f6f6; }
+            QComboBox#overviewFilter { border: 0; border-bottom: 1px solid #dedede; padding: 6px; background: white; }
+            QScrollArea#detailScroll, QScrollArea#settingsScroll { background: white; border: 0; }
+            QFrame#detailFile { background: #fafafa; border: 1px solid #e2e2e2; }
+            QFrame#detailFile QLabel { background: transparent; }
+            QGroupBox { background: white; border: 1px solid #dedede; border-radius: 3px; margin-top: 15px; padding: 10px; font-weight: 600; }
+            QGroupBox::title { subcontrol-origin: margin; left: 9px; padding: 0 4px; }
+            QFrame#surface { background: white; border: 1px solid #e2e2e2; }
+            QPushButton { background: white; color: #333; border: 1px solid #d7d7d7; border-radius: 3px; padding: 6px 10px; }
+            QPushButton:hover { background: #f5f1f1; }
+            QPushButton:disabled { background: #f7f7f7; color: #aaa; border-color: #e9e9e9; }
+            QPushButton[role="primary"] { background: #771719; color: white; border-color: #771719; }
+            QPushButton[role="primary"]:hover { background: #651315; }
+            QLineEdit { background: white; color: #292929; border: 1px solid #d7d7d7; border-radius: 3px; padding: 6px; }
+            QLineEdit:focus { border: 1px solid #9b3032; }
+            QTreeWidget { background: white; alternate-background-color: #fafafa; border: 1px solid #dedede; }
+            QTreeWidget::item { padding: 4px; }
+            QTreeWidget::item:selected { background: #ececec; color: #292929; }
+            QHeaderView::section { background: #f7f7f7; color: #444; padding: 7px; border: 0; border-right: 1px solid #e5e5e5; }
+            QLabel#taskState { color: #771719; font-size: 10px; }
         )qss");
-        auto* root=new QHBoxLayout(panel_);
-        root->setContentsMargins(0,0,0,0);
-        root->setSpacing(0);
-        auto* sidebar=new QWidget;
-        sidebar->setObjectName("sidebar");
-        sidebar->setFixedWidth(218);
-        auto* side_layout=new QVBoxLayout(sidebar);
-        side_layout->setContentsMargins(14,24,14,20);
-        side_layout->setSpacing(12);
-        auto* identity=new QHBoxLayout;
-        identity->setSpacing(8);
-        auto* mark=new QLabel("M");
-        mark->setObjectName("brandMark");
-        mark->setFixedSize(28,28);
-        mark->setAlignment(Qt::AlignCenter);
-        identity->addWidget(mark);
-        auto* heading=new QLabel("MediaIntelligence");
-        heading->setObjectName("brand");
-        identity->addWidget(heading,1);
-        side_layout->addLayout(identity);
-        side_layout->addSpacing(24);
-        root->addWidget(sidebar);
-        auto* work=new QWidget;
-        auto* work_layout=new QVBoxLayout(work);
-        work_layout->setContentsMargins(32,25,32,25);
-        work_layout->setSpacing(0);
-        root->addWidget(work,1);
+        auto* shell=new QVBoxLayout(panel_);
+        shell->setContentsMargins(0,0,0,0);
+        shell->setSpacing(0);
+        auto* header=new QFrame;
+        header->setObjectName("appHeader");
+        header->setFixedHeight(40);
+        auto* header_layout=new QHBoxLayout(header);
+        header_layout->setContentsMargins(14,0,14,0);
+        header_layout->setSpacing(12);
+        auto* brand=new QLabel("▣   MediaIntelligence");
+        brand->setObjectName("brand");
+        header_layout->addWidget(brand);
+        overview_search_->setObjectName("overviewSearch");
+        overview_search_->setPlaceholderText("Search groups");
+        overview_search_->setFixedWidth(270);
+        header_layout->addSpacing(65);
+        header_layout->addWidget(overview_search_);
+        header_layout->addStretch();
+        shell->addWidget(header);
+        auto* menu_row=new QFrame;
+        menu_row->setObjectName("menuRow");
+        menu_row->setFixedHeight(32);
+        auto* menu_layout=new QHBoxLayout(menu_row);
+        menu_layout->setContentsMargins(14,0,0,0);
+        menu_layout->setSpacing(0);
+        shell->addWidget(menu_row);
+        auto* ribbon=new QFrame;
+        ribbon->setObjectName("commandRibbon");
+        ribbon->setFixedHeight(78);
+        auto* ribbon_layout=new QHBoxLayout(ribbon);
+        ribbon_layout->setContentsMargins(58,4,12,4);
+        ribbon_layout->setSpacing(3);
+        shell->addWidget(ribbon);
+
+        auto* body=new QWidget;
+        auto* body_layout=new QHBoxLayout(body);
+        body_layout->setContentsMargins(0,0,0,0);
+        body_layout->setSpacing(0);
+        shell->addWidget(body,1);
+        auto* rail=new QWidget;
+        rail->setObjectName("rail");
+        rail->setFixedWidth(44);
+        auto* rail_layout=new QVBoxLayout(rail);
+        rail_layout->setContentsMargins(0,8,0,7);
+        rail_layout->setSpacing(0);
+        body_layout->addWidget(rail);
         auto* navigation=new QListWidget;
         navigation->setObjectName("desktopNavigation");
         navigation->setAccessibleName("Desktop navigation");
-        navigation->setSelectionMode(QAbstractItemView::SingleSelection);
-        navigation->setIconSize(QSize(20,20));
+        navigation->setIconSize(QSize(21,21));
         navigation->setUniformItemSizes(true);
-        navigation->setSpacing(2);
-        side_layout->addWidget(navigation,1);
+        navigation->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        rail_layout->addWidget(navigation,1);
+        task_state_->setObjectName("taskState");
+        rail_layout->addWidget(task_state_);
+        task_state_->hide();
+        auto* folder_pane=new QWidget;
+        folder_pane->setObjectName("folderPane");
+        folder_pane->setFixedWidth(208);
+        auto* folder_layout=new QVBoxLayout(folder_pane);
+        folder_layout->setContentsMargins(10,15,7,10);
+        folder_layout->setSpacing(7);
+        auto* folder_title=new QLabel("Library");
+        folder_title->setObjectName("folderTitle");
+        folder_layout->addWidget(folder_title);
+        auto* folders=new QListWidget;
+        folders->setObjectName("folderNavigation");
+        folders->setAccessibleName("Library navigation");
+        folder_layout->addWidget(folders,1);
+        body_layout->addWidget(folder_pane);
+        auto* work=new QWidget;
+        auto* work_layout=new QVBoxLayout(work);
+        work_layout->setContentsMargins(0,0,0,0);
+        work_layout->setSpacing(0);
+        body_layout->addWidget(work,1);
         auto* pages=new QStackedWidget;
         pages->setObjectName("desktopPages");
         work_layout->addWidget(pages,1);
         auto* slide=new QPropertyAnimation(pages);
         slide->setPropertyName("pos");
-        slide->setDuration(185);
+        slide->setDuration(160);
         slide->setEasingCurve(QEasingCurve::OutCubic);
         connect(slide,&QPropertyAnimation::finished,pages,[pages,slide]{
             if(auto* previous=qobject_cast<QWidget*>(slide->targetObject()))previous->move(pages->contentsRect().topLeft());
@@ -608,24 +699,26 @@ public:
             const auto base=pages->contentsRect().topLeft();
             if(!pages->isVisible()||QApplication::arguments().contains("--self-test"))return;
             slide->setTargetObject(current);
-            slide->setStartValue(base+QPoint(24*direction,0));
+            slide->setStartValue(base+QPoint(18*direction,0));
             slide->setEndValue(base);
             slide->start();
         });
-
         const auto page=[&](const QString& name,const QString& key,DesktopGlyph glyph){
             auto* widget=new QWidget;
             widget->setObjectName(key);
             auto* column=new QVBoxLayout(widget);
-            column->setContentsMargins(0,0,0,0);
-            column->setSpacing(14);
-            auto* title=new QLabel(name);
-            title->setObjectName("pageTitle");
-            column->addWidget(title);
+            column->setContentsMargins(key=="overviewPage"?0:18,key=="overviewPage"?0:16,key=="overviewPage"?0:18,key=="overviewPage"?0:16);
+            column->setSpacing(10);
+            if(key!="overviewPage"){
+                auto* title=new QLabel(name);
+                title->setObjectName("pageTitle");
+                column->addWidget(title);
+            }
             pages->addWidget(widget);
-            auto* nav_item=new QListWidgetItem(desktop_icon(glyph),name);
-            nav_item->setSizeHint(QSize(0,42));
-            navigation->addItem(nav_item);
+            auto* nav_item=new QListWidgetItem(desktop_icon(glyph,QColor("#771719")),QString(),navigation);
+            nav_item->setToolTip(name);
+            nav_item->setData(Qt::AccessibleTextRole,name);
+            nav_item->setSizeHint(QSize(42,42));
             return column;
         };
         const auto section=[](QVBoxLayout* column,const QString& name){
@@ -640,17 +733,16 @@ public:
             auto* button=new QPushButton(label);
             button->setObjectName(key);
             button->setSizePolicy(QSizePolicy::Preferred,QSizePolicy::Fixed);
-            button->setMinimumHeight(36);
+            button->setMinimumHeight(31);
             grid->addWidget(button,row,col);
             return button;
         };
-
         const auto surface=[](QVBoxLayout* parent_layout,const QString& name){
             auto* frame=new QFrame;
             frame->setObjectName("surface");
             auto* column=new QVBoxLayout(frame);
-            column->setContentsMargins(18,16,18,16);
-            column->setSpacing(12);
+            column->setContentsMargins(13,11,13,11);
+            column->setSpacing(8);
             auto* label=new QLabel(name);
             label->setObjectName("sectionTitle");
             column->addWidget(label);
@@ -658,132 +750,124 @@ public:
             return column;
         };
         const auto primary=[](QPushButton* button){button->setProperty("role","primary");};
-        auto* home=page("Overview","overviewPage",DesktopGlyph::Home);
-        auto* library_toolbar=new QHBoxLayout;
-        library_toolbar->setSpacing(10);
-        auto* library_icon=new QLabel;
-        library_icon->setPixmap(desktop_icon(DesktopGlyph::Folder,QColor("#7a1113")).pixmap(20,20));
-        library_toolbar->addWidget(library_icon);
-        auto* library_summary=new QLabel("No library selected");
-        library_summary->setObjectName("libraryPath");
-        library_summary->setTextFormat(Qt::PlainText);
-        library_summary->setWordWrap(true);
-        library_toolbar->addWidget(library_summary,1);
-        auto* choose_library=new QPushButton("Select library");
-        choose_library->setObjectName("chooseLibrary");
-        library_toolbar->addWidget(choose_library);
-        auto* open_settings=new QPushButton;
-        open_settings->setObjectName("openSettings");
-        open_settings->setIcon(desktop_icon(DesktopGlyph::Settings));
-        open_settings->setIconSize(QSize(18,18));
-        open_settings->setAccessibleName("Configure workspace");
-        open_settings->setToolTip("Configure workspace");
-        library_toolbar->addWidget(open_settings);
-        home->addLayout(library_toolbar);
 
+        auto* home=page("Overview","overviewPage",DesktopGlyph::Home);
+        auto* main_split=new QSplitter(Qt::Horizontal);
+        main_split->setChildrenCollapsible(false);
+        home->addWidget(main_split,1);
+        auto* queue_pane=new QWidget;
+        queue_pane->setObjectName("queuePane");
+        auto* queue_layout=new QVBoxLayout(queue_pane);
+        queue_layout->setContentsMargins(0,0,0,0);
+        queue_layout->setSpacing(0);
+        auto* queue_heading=new QLabel("Match groups");
+        queue_heading->setObjectName("queueTitle");
+        queue_heading->setContentsMargins(15,16,0,9);
+        queue_layout->addWidget(queue_heading);
+        overview_filter_->setObjectName("overviewFilter");
+        overview_filter_->addItems({"All","Exact","Similar"});
+        queue_layout->addWidget(overview_filter_);
+        overview_queue_->setObjectName("overviewQueue");
+        overview_queue_->setAccessibleName("Match candidates");
+        overview_queue_->setWordWrap(false);
+        queue_layout->addWidget(overview_queue_,1);
+        auto* queue_pagination=new QHBoxLayout;
+        queue_pagination->setContentsMargins(8,7,8,7);
+        queue_pagination->addWidget(overview_previous_);
+        queue_pagination->addWidget(overview_next_);
+        queue_layout->addLayout(queue_pagination);
+        main_split->addWidget(queue_pane);
+
+        auto* detail_scroll=new QScrollArea;
+        detail_scroll->setObjectName("detailScroll");
+        detail_scroll->setWidgetResizable(true);
+        auto* detail=new QWidget;
+        auto* detail_layout=new QVBoxLayout(detail);
+        detail_layout->setContentsMargins(18,14,18,18);
+        detail_layout->setSpacing(11);
+        auto* library_bar=new QHBoxLayout;
+        auto* library_summary=new QLabel("Media library");
+        library_summary->setObjectName("workspaceTitle");
+        library_summary->setTextFormat(Qt::PlainText);
+        library_summary->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);
+        library_bar->addWidget(library_summary,1);
+        auto* choose_library=new QPushButton("Change library");
+        choose_library->setObjectName("chooseLibrary");
+        library_bar->addWidget(choose_library);
+        auto* open_settings=new QPushButton("Settings");
+        open_settings->setObjectName("openSettings");
+        library_bar->addWidget(open_settings);
+        detail_layout->addLayout(library_bar);
         auto* metrics=new QFrame;
         metrics->setObjectName("metricsStrip");
         auto* metrics_layout=new QHBoxLayout(metrics);
-        metrics_layout->setContentsMargins(0,16,0,20);
-        metrics_layout->setSpacing(18);
-        const QStringList metric_names{"Analyzed files","Exact groups","Similar groups","Match relations"};
+        metrics_layout->setContentsMargins(0,10,0,12);
+        metrics_layout->setSpacing(8);
+        const QStringList metric_names{"Files","Exact groups","Similar groups","Relations"};
         for(int index=0;index<metric_names.size();++index){
-            if(index>0){
-                auto* separator=new QFrame;
-                separator->setObjectName("metricDivider");
-                separator->setFixedWidth(1);
-                metrics_layout->addWidget(separator);
-            }
+            if(index){auto* divider=new QFrame;divider->setObjectName("metricDivider");divider->setFixedWidth(1);metrics_layout->addWidget(divider);}
             auto* metric=new QVBoxLayout;
-            metric->setSpacing(6);
-            auto* label=new QLabel(metric_names[index]);
-            label->setObjectName("metricLabel");
-            label->setWordWrap(true);
+            metric->setSpacing(2);
             auto* value=new QLabel;
             value->setObjectName(QString("dashboardValue%1").arg(index));
-            value->setStyleSheet("font-size:34px;font-weight:600;color:#32282a;");
+            value->setProperty("role","metricValue");
             value->setTextInteractionFlags(Qt::TextSelectableByMouse);
-            metric->addWidget(label);
+            auto* label=new QLabel(metric_names[index]);
+            label->setProperty("role","metricLabel");
             metric->addWidget(value);
+            metric->addWidget(label);
             dashboard_values_.push_back(value);
             metrics_layout->addLayout(metric,1);
         }
-        home->addWidget(metrics);
-        auto* main_row=new QHBoxLayout;
-        main_row->setSpacing(18);
-        auto* analysis_frame=new QFrame;
-        analysis_frame->setObjectName("dashboardPanel");
-        auto* analysis=new QVBoxLayout(analysis_frame);
-        analysis->setContentsMargins(20,17,20,14);
-        auto* analysis_header=new QHBoxLayout;
-        auto* analysis_title=new QLabel("Match analysis");
+        detail_layout->addWidget(metrics);
+        auto* selected_bar=new QHBoxLayout;
+        selected_title_->setObjectName("selectedTitle");
+        selected_title_->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);
+        selected_bar->addWidget(selected_title_,1);
+        selected_bar->addWidget(overview_compare_);
+        overview_archive_->setObjectName("overviewArchive");
+        primary(overview_archive_);
+        selected_bar->addWidget(overview_archive_);
+        detail_layout->addLayout(selected_bar);
+        auto* selected_files=new QFrame;
+        selected_files->setObjectName("detailFile");
+        auto* selected_layout=new QFormLayout(selected_files);
+        selected_layout->setContentsMargins(13,12,13,12);
+        selected_layout->setVerticalSpacing(12);
+        selected_candidate_->setTextInteractionFlags(Qt::TextSelectableByMouse);
+        selected_keeper_->setTextInteractionFlags(Qt::TextSelectableByMouse);
+        selected_layout->addRow("Candidate",selected_candidate_);
+        selected_layout->addRow("Keeper",selected_keeper_);
+        selected_layout->addRow("SHA-256",selected_hash_);
+        detail_layout->addWidget(selected_files);
+        dashboard_source_=new QLabel("No completed review",detail);
+        dashboard_source_->hide();
+        auto* analysis_title=new QLabel("Group counts");
         analysis_title->setObjectName("sectionTitle");
-        analysis_header->addWidget(analysis_title);
-        analysis_header->addStretch();
-        dashboard_source_=new QLabel("No completed review");
-        dashboard_source_->setObjectName("dashboardSource");
-        analysis_header->addWidget(dashboard_source_);
-        analysis->addLayout(analysis_header);
+        detail_layout->addWidget(analysis_title);
         dashboard_chart_=new MatchChart;
         dashboard_chart_->setObjectName("matchChart");
-        analysis->addWidget(dashboard_chart_,1);
-        auto* chart_note=new QLabel("Group counts may overlap.");
-        chart_note->setObjectName("mutedLabel");
-        analysis->addWidget(chart_note);
-        main_row->addWidget(analysis_frame,3);
-
-        auto* review_frame=new QFrame;
-        review_frame->setObjectName("reviewPanel");
-        auto* review_panel=new QVBoxLayout(review_frame);
-        review_panel->setContentsMargins(21,20,21,20);
-        review_panel->setSpacing(12);
-        auto* review_icon=new QLabel;
-        review_icon->setPixmap(desktop_icon(DesktopGlyph::Duplicate,QColor("#7a1113")).pixmap(38,38));
-        review_panel->addWidget(review_icon);
-        auto* review_title=new QLabel("Library review");
-        review_title->setObjectName("heroTitle");
-        review_panel->addWidget(review_title);
-        auto* setup_summary=new QLabel;
-        setup_summary->setObjectName("heroHint");
-        setup_summary->setWordWrap(true);
-        review_panel->addWidget(setup_summary);
-        review_panel->addStretch();
-        auto* start_review=new QPushButton("Start review");
+        detail_layout->addWidget(dashboard_chart_);
+        detail_layout->addStretch(1);
+        auto* review_actions=new QHBoxLayout;
+        auto* start_review=new QPushButton("Scan library");
         start_review->setObjectName("startDashboardReview");
         primary(start_review);
-        review_panel->addWidget(start_review);
-        auto* open_report=new QPushButton("Open existing review");
+        auto* open_report=new QPushButton("Open review");
         open_report->setObjectName("openDashboardReview");
-        review_panel->addWidget(open_report);
-        main_row->addWidget(review_frame,2);
-        home->addLayout(main_row,1);
-
+        review_actions->addWidget(start_review);
+        review_actions->addWidget(open_report);
+        review_actions->addStretch();
+        detail_layout->addLayout(review_actions);
+        detail_scroll->setWidget(detail);
+        main_split->addWidget(detail_scroll);
+        main_split->setSizes({330,690});
         dashboard_animation_=new QVariantAnimation(this);
-        dashboard_animation_->setDuration(360);
+        dashboard_animation_->setDuration(300);
         dashboard_animation_->setEasingCurve(QEasingCurve::OutCubic);
         connect(dashboard_animation_,&QVariantAnimation::valueChanged,this,[this](const QVariant& fraction){
             if(dashboard_chart_)dashboard_chart_->set_fraction(fraction.toReal());
         });
-        auto* tools_title=new QLabel("Tools");
-        tools_title->setObjectName("sectionTitle");
-        home->addWidget(tools_title);
-        auto* tools=new QGridLayout;
-        tools->setSpacing(8);
-        const auto shortcut=[&](const QString& label,const QString& key,int index,DesktopGlyph glyph){
-            auto* button=new QPushButton(label);
-            button->setObjectName(key);
-            button->setProperty("role","textAction");
-            button->setIcon(desktop_icon(glyph,QColor("#7a1113")));
-            button->setIconSize(QSize(18,18));
-            button->setMinimumHeight(38);
-            tools->addWidget(button,(index-1)/2,(index-1)%2);
-            connect(button,&QPushButton::clicked,this,[navigation,index]{navigation->setCurrentRow(index);});
-        };
-        shortcut("Duplicate Review","openDuplicateReview",1,DesktopGlyph::Duplicate);
-        shortcut("Image Analysis","openImageAnalysis",2,DesktopGlyph::Image);
-        shortcut("Audio Analysis","openAudioAnalysis",3,DesktopGlyph::Audio);
-        shortcut("File Operations","openFileOperations",4,DesktopGlyph::Files);
-        home->addLayout(tools);
         clear_dashboard();
 
         auto* review=page("Duplicate Review","duplicateReviewPage",DesktopGlyph::Duplicate);
@@ -906,14 +990,126 @@ public:
         setup_scroll->setWidget(setup_content);
         setup->addWidget(setup_scroll,1);
 
-        const auto refresh_summary=[this,library_summary,setup_summary]{
-            library_summary->setText(library_->text().trimmed().isEmpty()?QString("No library selected"):QDir::toNativeSeparators(path(library_)));
-            setup_summary->setText(config()?"Exact and similar media":"Configure workspace first");
+        const auto folder_entry=[folders](const QString& title,DesktopGlyph glyph){
+            auto* item=new QListWidgetItem(desktop_icon(glyph,QColor("#771719")),title,folders);
+            item->setSizeHint(QSize(0,31));
+            return item;
+        };
+        const auto folder_caption=[folders](const QString& title){
+            auto* item=new QListWidgetItem(title,folders);
+            item->setFlags(Qt::NoItemFlags);
+            item->setSizeHint(QSize(0,28));
+        };
+        folder_caption("LIBRARY");
+        folder_entry("All media",DesktopGlyph::Folder);
+        folder_entry("Exact matches",DesktopGlyph::Duplicate);
+        folder_entry("Similar matches",DesktopGlyph::Duplicate);
+        folder_caption("ANALYSIS");
+        folder_entry("Images",DesktopGlyph::Image);
+        folder_entry("Audio",DesktopGlyph::Audio);
+        folder_caption("MANAGE");
+        folder_entry("File operations",DesktopGlyph::Files);
+        folder_entry("Settings",DesktopGlyph::Settings);
+        connect(folders,&QListWidget::currentRowChanged,this,[this,navigation](int row){
+            if(row>=1&&row<=3){navigation->setCurrentRow(0);overview_filter_->setCurrentIndex(row-1);}
+            else if(row==5)navigation->setCurrentRow(2);
+            else if(row==6)navigation->setCurrentRow(3);
+            else if(row==8)navigation->setCurrentRow(4);
+            else if(row==9)navigation->setCurrentRow(5);
+        });
+        connect(navigation,&QListWidget::currentRowChanged,this,[this,folders,folder_title](int row){
+            if(row==0)refresh_overview_rows();
+            const int folder_row=row==0?1:row==1?2:row==2?5:row==3?6:row==4?8:9;
+            if(row!=0&&folders->currentRow()!=folder_row){const QSignalBlocker blocked(folders);folders->setCurrentRow(folder_row);}
+            folder_title->setText(row==2?"Images":row==3?"Audio":row==4?"Files":row==5?"Settings":"Library");
+        });
+        connect(overview_search_,&QLineEdit::textChanged,this,[this]{refresh_overview_rows();});
+        connect(overview_filter_,qOverload<int>(&QComboBox::currentIndexChanged),this,[this](int){refresh_overview_rows();});
+        connect(overview_queue_,&QListWidget::currentItemChanged,this,[this](QListWidgetItem* current,QListWidgetItem*){
+            groups_->setCurrentItem(current?groups_->topLevelItem(current->data(Qt::UserRole).toInt()):nullptr);
+            update_overview_detail();
+        });
+        connect(groups_,&QTreeWidget::currentItemChanged,this,[this](QTreeWidgetItem*,QTreeWidgetItem*){
+            update_overview_detail();
+        });
+        connect(overview_previous_,&QPushButton::clicked,previous_,&QPushButton::click);
+        connect(overview_next_,&QPushButton::clicked,next_,&QPushButton::click);
+        connect(overview_compare_,&QPushButton::clicked,this,[this,navigation]{
+            navigation->setCurrentRow(1);
+            if(auto* button=findChild<QPushButton*>("comparePreviews"))button->click();
+        });
+        connect(overview_archive_,&QPushButton::clicked,this,[this,navigation]{
+            navigation->setCurrentRow(1);
+            if(auto* button=findChild<QPushButton*>("archiveSelected"))button->click();
+        });
+        const auto menu_button=[menu_layout](const QString& label,const char* role){
+            auto* button=new QToolButton;
+            button->setText(label);
+            button->setProperty("role",role);
+            menu_layout->addWidget(button);
+            return button;
+        };
+        auto* file_menu=menu_button("File","menu");
+        auto* file_actions=new QMenu(file_menu);
+        file_actions->addAction("Change library",choose_library,&QPushButton::click);
+        file_actions->addAction("Settings",open_settings,&QPushButton::click);
+        file_menu->setMenu(file_actions);
+        file_menu->setPopupMode(QToolButton::InstantPopup);
+        auto* home_menu=menu_button("Home","menuActive");
+        connect(home_menu,&QToolButton::clicked,this,[navigation]{navigation->setCurrentRow(0);});
+        auto* review_menu=menu_button("Review","menu");
+        connect(review_menu,&QToolButton::clicked,this,[navigation]{navigation->setCurrentRow(1);});
+        auto* view_menu=menu_button("View","menu");
+        auto* view_actions=new QMenu(view_menu);
+        view_actions->addAction("Images",this,[navigation]{navigation->setCurrentRow(2);});
+        view_actions->addAction("Audio",this,[navigation]{navigation->setCurrentRow(3);});
+        view_actions->addAction("File operations",this,[navigation]{navigation->setCurrentRow(4);});
+        view_menu->setMenu(view_actions);
+        view_menu->setPopupMode(QToolButton::InstantPopup);
+        auto* help_menu=menu_button("Help","menu");
+        connect(help_menu,&QToolButton::clicked,this,[this]{if(diagnostics_)diagnostics_->show();});
+        menu_layout->addStretch();
+        const auto command=[this,ribbon_layout,navigation](const QString& label,const QString& key,int page_index,DesktopGlyph glyph,const QString& object={}){
+            auto* button=new QToolButton;
+            button->setText(label);
+            button->setIcon(desktop_icon(glyph,QColor("#771719")));
+            button->setIconSize(QSize(21,21));
+            button->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
+            button->setProperty("role","command");
+            button->setFixedSize(68,67);
+            if(!object.isEmpty())button->setObjectName(object);
+            ribbon_layout->addWidget(button);
+            connect(button,&QToolButton::clicked,this,[this,navigation,page_index,key]{
+                navigation->setCurrentRow(page_index);
+                if(auto* target=findChild<QPushButton*>(key))target->click();
+            });
+            return button;
+        };
+        const auto divider=[ribbon_layout]{auto* line=new QFrame;line->setObjectName("ribbonDivider");line->setFixedSize(1,58);ribbon_layout->addWidget(line);};
+        command("Library","chooseLibrary",0,DesktopGlyph::Folder);
+        command("Scan","scanLibrary",1,DesktopGlyph::Home);
+        command("Open review","openReview",1,DesktopGlyph::Duplicate);
+        divider();
+        command("Compare","comparePreviews",1,DesktopGlyph::Duplicate,"commandCompare")->setEnabled(false);
+        command("Quality","selectedQuality",1,DesktopGlyph::Image,"commandQuality")->setEnabled(false);
+        command("Evidence","imageHeatmaps",2,DesktopGlyph::Image);
+        divider();
+        command("Archive","archiveSelected",1,DesktopGlyph::Folder,"commandArchive")->setEnabled(false);
+        command("Rename","batchRename",4,DesktopGlyph::Files);
+        command("Undo","undoArchive",4,DesktopGlyph::Arrow);
+        divider();
+        command("Settings","openSettings",5,DesktopGlyph::Settings);
+        ribbon_layout->addStretch();
+
+        const auto refresh_summary=[this,library_summary]{
+            const auto location=library_->text().trimmed().isEmpty()?QString("Media library"):QDir::toNativeSeparators(path(library_));
+            library_summary->setText(library_->text().trimmed().isEmpty()?location:QFileInfo(location).fileName());
+            library_summary->setToolTip(location);
         };
         for(auto* edit:{python_,repo_,bin_,workspace_,library_,model_,sha_})
             connect(edit,&QLineEdit::textChanged,this,refresh_summary);
         refresh_summary();
-        connect(library_,&QLineEdit::textChanged,this,[this]{refresh_dashboard();});
+        connect(library_,&QLineEdit::textChanged,this,[this]{refresh_dashboard();refresh_overview_rows();});
         connect(choose_library,&QPushButton::clicked,this,[this]{
             const auto selected=QFileDialog::getExistingDirectory(this,"Choose media library",library_->text());
             if(!selected.isEmpty())library_->setText(selected);
@@ -938,9 +1134,6 @@ public:
         connect(details,&QPushButton::clicked,this,[diagnostics]{diagnostics->show();diagnostics->raise();diagnostics->activateWindow();});
         auto* diagnostics_section=surface(setup_layout,"Support");
         diagnostics_section->addWidget(details,0,Qt::AlignLeft);
-        task_state_->setObjectName("taskState");
-        side_layout->addWidget(task_state_);
-        task_state_->hide();
         navigation->setCurrentRow(0);
         connect(&task_timer_,&QTimer::timeout,this,[this]{task_state_->setText(QString("Running: %1 s").arg(task_clock_.elapsed()/1000));});
         setCentralWidget(panel_);
@@ -980,7 +1173,7 @@ public:
             if(!config()){QMessageBox::warning(this,"Configuration","Set paths and trusted model digest.");return;}
             const auto out=QFileDialog::getSaveFileName(this,"New review database",{},"SQLite (*.sqlite)");
             if(out.isEmpty()||QFileInfo::exists(out))return;
-            groups_->clear();clear_dashboard();database_=out;review_root_=path(library_);page_offset_=0;previous_->setEnabled(false);next_->setEnabled(false);
+            groups_->clear();clear_dashboard();database_=out;review_root_=path(library_);page_offset_=0;previous_->setEnabled(false);next_->setEnabled(false);refresh_overview_rows();
             const auto script=QDir(path(repo_)).filePath("intelligence/library_intelligence/scale_library_review.py");
             start(path(python_),{script,"--cli",exe("media_cli"),"--review",exe("media_library_review"),
                 "--image-worker",exe("media_bmp_worker"),"--video-worker",exe("media_video_worker"),
@@ -1328,7 +1521,7 @@ public:
         if(!navigation||!pages||navigation->count()!=6||pages->count()!=6||pages->currentIndex()!=0)return false;
         const QStringList page_names{"overviewPage","duplicateReviewPage","imageAnalysisPage","audioAnalysisPage","fileOperationsPage","workspacePage"};
         const QList<QStringList> action_names{
-            {"chooseLibrary","openSettings","openDuplicateReview","openImageAnalysis","openAudioAnalysis","openFileOperations"},
+            {"chooseLibrary","openSettings","startDashboardReview","openDashboardReview","overviewArchive"},
             {"scanLibrary","openReview","comparePreviews","selectedQuality","keeperRecommendations","archiveSelected","archiveExactGroup"},
             {"imageHeatmaps"},
             {"scanAudioLibrary","openAudioEvidence","audioQuality"},
@@ -1346,9 +1539,12 @@ public:
         if(!pages->widget(3)->findChild<QPushButton*>("audioAudition"))return false;
 #endif
         auto* diagnostics=findChild<QDialog*>("diagnosticsDialog");
+        auto* queue=findChild<QListWidget*>("overviewQueue");
+        auto* folders=findChild<QListWidget*>("folderNavigation");
         if(!pages->widget(1)->isAncestorOf(groups_)||!log_->isReadOnly()||panel_->isAncestorOf(log_)||
             !diagnostics||!diagnostics->isAncestorOf(log_)||diagnostics->isVisible()||
-            !task_state_->isHidden()||findChild<QStatusBar*>())return false;
+            !task_state_->isHidden()||findChild<QStatusBar*>()||!queue||!folders||folders->count()!=10||
+            !findChild<QLineEdit*>("overviewSearch")||!findChild<QToolButton*>("commandCompare"))return false;
         navigation->setCurrentRow(0);
         if(!pages->widget(0)->findChild<QPushButton*>("startDashboardReview")||
             !pages->widget(0)->findChild<QPushButton*>("openDashboardReview")||!dashboard_chart_)return false;
@@ -1356,8 +1552,7 @@ public:
         if(pages->currentIndex()!=5)return false;
         for(int index=1;index<=4;++index){
             navigation->setCurrentRow(0);
-            const auto& key=action_names[0][index+1];
-            pages->widget(0)->findChild<QPushButton*>(key)->click();
+            navigation->setCurrentRow(index);
             if(pages->currentIndex()!=index)return false;
         }
         navigation->setCurrentRow(1);
@@ -1390,17 +1585,26 @@ public:
         if(!built)return false;
         load_groups();
         if(groups_->topLevelItemCount()!=200||!next_->isEnabled()||previous_->isEnabled()||
+            queue->count()!=200||!overview_next_->isEnabled()||overview_previous_->isEnabled()||
+            !overview_compare_->isEnabled()||!overview_archive_->isEnabled()||
             dashboard_values_.size()!=4||dashboard_values_[0]->text()!=QLocale().toString(202)||
             dashboard_values_[1]->text()!=QLocale().toString(1)||!dashboard_chart_->available()||
             dashboard_chart_->exact()!=1||dashboard_chart_->similar()!=0)return false;
+        overview_filter_->setCurrentIndex(2);
+        if(queue->count()!=0||overview_compare_->isEnabled())return false;
+        overview_filter_->setCurrentIndex(0);
+        if(queue->count()!=200||!overview_compare_->isEnabled())return false;
+        queue->setCurrentRow(1);
+        if(groups_->currentItem()!=groups_->topLevelItem(1))return false;
         next_->click();
-        if(groups_->topLevelItemCount()!=1||next_->isEnabled()||!previous_->isEnabled())return false;
+        if(groups_->topLevelItemCount()!=1||queue->count()!=1||next_->isEnabled()||!previous_->isEnabled())return false;
         previous_->click();
         if(groups_->topLevelItemCount()!=200)return false;
         const auto original=review_root_;review_root_=temp.filePath("missing");load_groups();
         if(groups_->topLevelItemCount()!=0)return false;
         review_root_=original;load_groups();invalidate_review();
-        if(groups_->topLevelItemCount()!=0||next_->isEnabled()||previous_->isEnabled()||
+        if(groups_->topLevelItemCount()!=0||queue->count()!=0||overview_compare_->isEnabled()||
+            next_->isEnabled()||previous_->isEnabled()||
             dashboard_source_->text()!="No completed review"||dashboard_chart_->available())return false;
         const auto audio_db=temp.filePath("audio.sqlite");
         const auto audio_connection=QUuid::createUuid().toString(QUuid::Id128);
@@ -1441,3 +1645,4 @@ int main(int argc,char** argv){
     else if(app.arguments().contains("--smoke"))QTimer::singleShot(0,&app,[&app]{app.quit();});
     return app.exec();
 }
+
