@@ -16,6 +16,7 @@
 #include "perceptual_quality/quality_analysis.hpp"
 #include "perceptual_quality/perceptual_reference.hpp"
 #include "system_security/path_policy.hpp"
+#include "storage_engine/file_reader.hpp"
 #include <iomanip>
 #include <charconv>
 #include <iostream>
@@ -72,6 +73,21 @@ void json_string(std::string_view value){
     std::cout<<'"';
 }
 int run(const std::vector<fs::path>& args) {
+#ifdef _WIN32
+    // Explicit single-source read-only commands only. Never stage mutations,
+    // persistent scans, reference comparisons or recovery.
+    if(args.size()==6&&(args[0]=="image-preview-appcontainer"||args[0]=="video-preview-appcontainer"||
+        args[0]=="image-rgb-appcontainer"||args[0]=="image-quality-appcontainer"||
+        args[0]=="video-quality-appcontainer"||args[0]=="video-quality-dense-appcontainer"||
+        args[0]=="video-quality-with-audio-appcontainer"||args[0]=="audio-quality-appcontainer"||
+        args[0]=="video-quality-all-frames-appcontainer"||args[0]=="video-quality-all-frames-stream-appcontainer")&&
+        media::ReadOnlyMediaSnapshot::is_exfat(args[5])){
+        media::ReadOnlyMediaSnapshot snapshot(args[5],args[1]);
+        auto staged=args;
+        staged[5]=snapshot.path();
+        return run(staged);
+    }
+#endif
     if(args.size()==2&&(args[0]=="inventory-jsonl"||args[0]=="audio-inventory-jsonl")){
         const bool audio_inventory=args[0]=="audio-inventory-jsonl";
         const auto root=fs::absolute(args[1]).lexically_normal();
