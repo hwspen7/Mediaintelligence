@@ -1,5 +1,5 @@
 #pragma once
-#include "image_processing/image_sequence_analysis.hpp"
+#include "image_processing/image_review_frames.hpp"
 #include "model_inference/onnx_inference.hpp"
 
 namespace media::sequence {
@@ -22,23 +22,8 @@ inline SemanticObservation observe_semantics(CpuEmbeddingModel& model,const std:
         [&](const PageView& page){
             if(page.index!=result.features.size()||result.features.size()>=limit)
                 throw std::runtime_error("Sequence semantic frame or feature budget");
-            const auto n=pixels(page.width,page.height,Limits{});
-            if(n>bmp_ipc_limit/8||page.rgba16le.size()!=n*8)
-                throw std::runtime_error("Invalid semantic frame extent");
-            std::vector<std::byte> rgb(n*3);
-            // Quantize the explicitly labeled sample-space white projection
-            // only for the existing trusted RGB8 model input contract.
-            for(std::size_t i=0;i<n;++i){
-                if((i%page.width)==0&&stop.stop_requested())throw Cancelled{};
-                const auto p=pixel_at(page.rgba16le,i);
-                const std::array<std::uint16_t,3> color{p.r,p.g,p.b};
-                for(unsigned c=0;c<3;++c){
-                    const auto value=(static_cast<std::uint64_t>(color[c])*p.a+
-                        65535ull*(65535u-p.a)+32767u)/65535u;
-                    rgb[i*3+c]=static_cast<std::byte>((value+128u)/257u);
-                }
-            }
-            auto embedding=normalize_feature(model.infer_rgb({page.width,page.height,rgb},stop));
+            const auto rgb=project_sequence_frame(page,stop);
+            auto embedding=normalize_feature(model.infer_rgb({page.width,page.height,rgb,"rgba16_white_review_rgb8"},stop));
             if(embedding.size()!=result.key.dimensions)throw std::runtime_error("Semantic model dimension mismatch");
             result.features.push_back(std::move(embedding));
         });

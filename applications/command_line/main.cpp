@@ -5,6 +5,7 @@
 #include "similarity_search/workspace_index.hpp"
 #include "image_processing/image_intelligence.hpp"
 #include "image_processing/image_route.hpp"
+#include "image_processing/image_review_frames.hpp"
 #include "video_processing/video_intelligence.hpp"
 #include "video_processing/video_review.hpp"
 #include "video_processing/long_video_review.hpp"
@@ -591,14 +592,39 @@ int run(const std::vector<fs::path>& args) {
                 <<",\"pcm_peak\":"<<q.peak<<",\"pcm_clipped_fraction\":"<<q.clipped_fraction<<'}';
         };
         if(args[0]=="image-quality-appcontainer"){
-            media::PixelQuality quality;media::NaturalStatistics nss;media::QualityPyramid pyramid{};unsigned w{},h{};std::string domain;
-            media::visit_image_pixels(layout.root,args[5],args[2],expected,
-                [&](media::RgbView image,const std::string&,const std::string&){
-                    w=image.width;h=image.height;domain=image.sample_domain;quality=media::analyze_pixels(image);
+            media::PixelQuality quality;media::NaturalStatistics nss;media::QualityPyramid pyramid{};
+            unsigned w{},h{};std::string domain,source_sha;
+            const auto sequence=media::visit_review_frames(layout.root,args[5],args[2],expected,
+                [&](media::RgbView image,std::size_t index,const std::string& sha){
+                    source_sha=sha;
+                    // The sequence branch already computes full-resolution
+                    // native RGBA16 diagnostics for each displayed page.
+                    if(image.sample_domain=="rgba16_white_review_rgb8")return;
+                    if(index)throw std::runtime_error("Unexpected still frame index");
+                    w=image.width;h=image.height;domain=image.sample_domain;
+                    quality=media::analyze_pixels(image);
                     pyramid=media::analyze_image_pyramid(image);
                     nss=media::natural_statistics(media::describe_detail(image));
                 },{},limits);
-            std::cout<<"{\"review_only\":true,\"width\":"<<w<<",\"height\":"<<h<<",\"sample_domain\":";json_string(domain);std::cout<<",\"quality\":";
+            if(sequence){
+                std::cout<<"{\"schema\":1,\"review_only\":true,\"complete\":true,\"mutation_authorized\":false"
+                    <<",\"quality_scope\":\"all_sequence_frames\",\"sample_domain\":\"rgba16_sample_space\""
+                    <<",\"source_sha256\":\""<<sequence->source_sha256<<"\",\"color_managed\":false,\"frames\":[";
+                for(std::size_t i=0;i<sequence->frames.size();++i){
+                    const auto& f=sequence->frames[i];if(i)std::cout<<',';
+                    std::cout<<"{\"index\":"<<i<<",\"width\":"<<f.width<<",\"height\":"<<f.height
+                        <<",\"rgba16le_sha256\":\""<<f.rgba_sha256<<"\",\"mean_alpha\":"<<f.mean_alpha
+                        <<",\"transparent_fraction\":"<<f.transparent_fraction<<",\"duration\":";
+                    if(sequence->summary.kind==media::sequence::Kind::pages)std::cout<<"null";
+                    else std::cout<<"{\"numerator\":"<<f.duration.numerator<<",\"denominator\":"<<f.duration.denominator<<"}";
+                    std::cout<<",\"black_background\":";print_quality(f.black_background);
+                    std::cout<<",\"white_background\":";print_quality(f.white_background);std::cout<<'}';
+                }
+                std::cout<<"]}\n";return 0;
+            }
+            std::cout<<"{\"review_only\":true,\"complete\":true,\"quality_scope\":\"single_full_image\",\"width\":"<<w
+                <<",\"height\":"<<h<<",\"source_sha256\":\""<<source_sha<<"\",\"sample_domain\":";
+            json_string(domain);std::cout<<",\"quality\":";
             print_quality(quality);std::cout<<",\"natural_statistics\":";print_nss(nss);
             std::cout<<",\"quality_pyramid\":";print_pyramid(pyramid,w,h,1.);std::cout<<"}\n";return 0;
         }

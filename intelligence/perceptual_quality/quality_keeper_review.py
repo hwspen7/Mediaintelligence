@@ -25,8 +25,11 @@ from intelligence.perceptual_quality.quality_joint_recommendation import load_me
 
 def assess(report, media):
     require(report["review_only"] is True,"Invalid quality report")
+    if media=="image":
+        require(report.get("quality_scope","single_full_image")=="single_full_image", "Sequence quality needs a sequence-specific preference model")
+        require(report.get("sample_domain","native_rgb8")=="native_rgb8", "Projected quality is not calibrated for keeper selection")
     w,h=report["width"],report["height"]
-    require(type(w) is int and type(h) is int and 0<w<=8192 and 0<h<=8192,"Invalid geometry")
+    require(type(w) is int and type(h) is int and 0<w<=32768 and 0<h<=32768 and w*h<=64*1024*1024,"Invalid geometry")
     q=report["quality"] if media=="image" else report
     values={k:q[k] for k in ("clipped_fraction","laplacian_energy","edge_energy","flat_noise_proxy","block_excess_normalized")}
     values["luma_stddev"]=q["luma_stddev"] if media=="image" else q["mean_luma_stddev"]

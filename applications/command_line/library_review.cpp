@@ -9,6 +9,7 @@
 #include "model_inference/sequence_semantics.hpp"
 #include "storage_engine/image_format_registry.hpp"
 #include "image_processing/image_route.hpp"
+#include "image_processing/image_review_frames.hpp"
 #include "system_security/path_policy.hpp"
 #include "system_security/private_workspace.hpp"
 #include "similarity_search/review_grouping.hpp"
@@ -133,7 +134,8 @@ void ids(std::span<const std::size_t> members){
 int stream_images(const media::WorkspaceLayout& layout,const fs::path& library,
     media::CpuEmbeddingModel& model,const fs::path& worker,const media::ArtifactExpectation& artifact,
     const media::RuntimeSettings& settings){
-    const auto key=model.rgb_feature_key();
+    auto key=model.rgb_feature_key();
+    key.preprocessing+="-all-frame-centroid-candidate-v1";
     const auto scope=stable_digest(path_text(library)+":"+key.model_sha256+":"+key.preprocessing);
     media::PersistentGraphIndex graph(layout.cache/("stream-ann-"+scope+".sqlite"),key,settings.database_pages);
     const media::WorkerLimits limits{256u*1024u*1024u,30000,media::WorkerIsolation::app_container};
@@ -146,12 +148,21 @@ int stream_images(const media::WorkspaceLayout& layout,const fs::path& library,
             if(source.identity.size!=file.size)throw std::runtime_error("Image changed after discovery");
             const auto id=stable_id(file.path,source.sha256);
             emit(id,[&]{
-                std::vector<float> result;
-                media::visit_image_pixels(layout.root,file.path,worker,artifact,[&](media::RgbView view,const std::string& sha,const std::string&){
-                    if(sha!=source.sha256)throw std::runtime_error("Image changed before feature extraction");
-                    result=media::normalize_feature(model.infer_rgb(view));
-                },{},limits);
-                return result;
+                std::vector<double> sum(key.dimensions);std::size_t count=0;
+                static_cast<void>(media::visit_review_frames(layout.root,file.path,worker,artifact,
+                    [&](media::RgbView view,std::size_t index,const std::string& sha){
+                        if(sha!=source.sha256||index!=count)throw std::runtime_error("Image frame identity");
+                        const auto v=media::normalize_feature(model.infer_rgb(view));
+                        if(v.size()!=sum.size())throw std::runtime_error("Frame feature dimension");
+                        for(std::size_t i=0;i<v.size();++i)sum[i]+=v[i];
+                        ++count;
+                    },{},limits));
+                if(!count)throw std::runtime_error("Missing image frames");
+                std::vector<float> result(sum.size());
+                for(std::size_t i=0;i<sum.size();++i)result[i]=static_cast<float>(sum[i]/static_cast<double>(count));
+                // A centroid is solely a retrieval hint; exact ordered
+                // sequence verification remains mandatory for candidates.
+                return media::normalize_feature(result);
             });
             if(media::FileReader(file.path).identity()!=source.identity)throw std::runtime_error("Image changed during graph update");
             ++indexed;return true;
@@ -191,7 +202,7 @@ int stream_images(const media::WorkspaceLayout& layout,const fs::path& library,
 int stream_image_visual(const media::WorkspaceLayout& layout,const fs::path& library,
     const fs::path& worker,const media::ArtifactExpectation& artifact,
     const media::RuntimeSettings& settings,bool hashes){
-    const media::FeatureKey key{std::string(64,'0'),hashes?"stream-image-hash-v1":"stream-image-grid-v1",
+    const media::FeatureKey key{std::string(64,'0'),hashes?"stream-image-hash-v2-frames":"stream-image-grid-v2-frames",
         hashes?127u:static_cast<unsigned>(1+media::visual_dimensions)};
     const auto scope=stable_digest(path_text(library)+":"+key.preprocessing);
     media::PersistentGraphIndex graph(layout.cache/("stream-visual-"+scope+".sqlite"),key,settings.database_pages);
@@ -204,17 +215,37 @@ int stream_image_visual(const media::WorkspaceLayout& layout,const fs::path& lib
             if(source.identity.size!=file.size)throw std::runtime_error("Visual image changed after discovery");
             const auto id=stable_digest(path_text(file.path)+":"+source.sha256);
             std::vector<std::vector<float>> queries;
-            if(hashes){
-                media::visit_image_pixels(layout.root,file.path,worker,artifact,[&](media::RgbView view,const std::string& sha,const std::string&){
-                    if(sha!=source.sha256)throw std::runtime_error("Image digest changed before hash extraction");
-                    const auto h=media::perceptual_image(media::describe_detail(view));
-                    if(h.informative)for(unsigned turn=0;turn<4;++turn)queries.push_back(media::hash_vector(h,turn));
+            std::vector<double> mean(key.dimensions);std::size_t count=0;
+            const auto sequence=media::visit_review_frames(layout.root,file.path,worker,artifact,
+                [&](media::RgbView view,std::size_t,const std::string& sha){
+                    if(sha!=source.sha256)throw std::runtime_error("Visual frame identity changed");
+                    std::vector<std::vector<float>> frame_queries;
+                    if(hashes){
+                        const auto h=media::perceptual_image(media::describe_detail(view));
+                        if(h.informative)for(unsigned turn=0;turn<4;++turn)frame_queries.push_back(media::hash_vector(h,turn));
+                    }else{
+                        const auto signature=media::describe_image(view);
+                        for(const auto& region:signature.regions)
+                            for(unsigned turn=0;turn<4;++turn)frame_queries.push_back(frame_vector(region,turn));
+                    }
+                    if(!frame_queries.empty()){
+                        for(std::size_t i=0;i<mean.size();++i)mean[i]+=frame_queries.front()[i];
+                        ++count;
+                    }
+                    if(queries.empty())queries=std::move(frame_queries);
                 },{},limits);
-            }else{
-                const auto observation=media::observe_image(layout.root,file.path,worker,artifact,{},limits);
-                if(observation.source_sha256!=source.sha256)throw std::runtime_error("Image digest changed before grid extraction");
-                for(const auto& region:observation.signature.regions)
-                    for(unsigned turn=0;turn<4;++turn)queries.push_back(frame_vector(region,turn));
+            if(sequence){
+                // Do not index a sequence's first frame as a still image.
+                queries.clear();
+                if(count){
+                    std::vector<float> centroid(mean.size());
+                    double norm=0;
+                    for(std::size_t i=0;i<mean.size();++i){
+                        centroid[i]=static_cast<float>(mean[i]/static_cast<double>(count));
+                        norm+=static_cast<double>(centroid[i])*centroid[i];
+                    }
+                    if(norm>0)queries.push_back(std::move(centroid));
+                }
             }
             consumer(file,source,id,queries);
             if(media::FileReader(file.path).identity()!=source.identity)throw std::runtime_error("Visual image identity changed");
