@@ -242,9 +242,20 @@ void Window::inspect_video_contact(const QString& selected,int first){
         auto* previous_page=new QPushButton("Previous 12"),*next_page=new QPushButton("Next 12");
         previous_page->setEnabled(first>0);next_page->setEnabled(page.more&&first+12<=65524);
         controls->addWidget(previous_page);controls->addWidget(next_page);
+        auto* seek=new QSpinBox;seek->setRange(0,65524);seek->setValue(first);seek->setSuffix(" s");
+        seek->setToolTip("Jump to a one-second sample");
+        auto* go=new QPushButton("Go to time");
+        controls->addWidget(seek);controls->addWidget(go);
         int requested=first;
         connect(previous_page,&QPushButton::clicked,&dialog,[&]{requested=first-12;dialog.accept();});
         connect(next_page,&QPushButton::clicked,&dialog,[&]{requested=first+12;dialog.accept();});
+        connect(go,&QPushButton::clicked,&dialog,[&]{
+            const int sample=seek->value(),target=(sample/12)*12;
+            if(target==first){
+                if(sample-first<page.frames.size())slider->setValue(sample-first);
+                else QMessageBox::information(&dialog,"Video contact sheet","No sampled frame at that time.");
+            }else{requested=target;dialog.accept();}
+        });
         display(0);dialog.exec();
         if(requested!=first)QTimer::singleShot(0,this,[this,source,requested]{inspect_video_contact(source,requested);});
     });
