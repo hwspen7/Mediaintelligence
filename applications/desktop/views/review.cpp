@@ -8,15 +8,15 @@ void Window::build_review(){
         auto* reopen=create_action_button(review_actions,"Open review database","openReview",0,1);
         auto* start_review=required_control("startDashboardReview");
         auto* open_report=required_control("openDashboardReview");
-        auto* navigation=navigation_;
-        connect(start_review,&QPushButton::clicked,this,[navigation,scan]{navigation->setCurrentRow(1);scan->click();});
-        connect(open_report,&QPushButton::clicked,this,[navigation,reopen]{navigation->setCurrentRow(1);reopen->click();});
+        connect(start_review,&QPushButton::clicked,this,[this,scan]{pages_->setCurrentIndex(1);scan->click();});
+        connect(open_report,&QPushButton::clicked,this,[this,reopen]{pages_->setCurrentIndex(1);reopen->click();});
         create_action_button(review_actions,"Compare previews","comparePreviews",1,0);
         create_action_button(review_actions,"Selected file quality","selectedQuality",1,1);
         create_action_button(review_actions,"Keeper recommendations","keeperRecommendations",2,0);
         groups_->setObjectName("reviewGroups");
         groups_->setHeaderLabels({"Category","Group","Archive candidate","Keeper"});
         groups_->setSelectionMode(QAbstractItemView::SingleSelection);
+        groups_->setMouseTracking(true);
         groups_->setEditTriggers(QAbstractItemView::NoEditTriggers);
         groups_->setAlternatingRowColors(true);
         groups_->setUniformRowHeights(true);

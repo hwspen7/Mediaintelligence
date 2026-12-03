@@ -21,6 +21,10 @@ void Window::build_settings(){
             section_layout->addLayout(form);
             return form;
         };
+        library_->setObjectName("settingsLibrary");
+        workspace_->setObjectName("settingsStorage");
+        python_->setObjectName("settingsRuntime");
+        count_->setObjectName("settingsHistory");
         auto* assets=make_form("Library and analysis");
         field(assets,"Media library",library_,true);
         field(assets,"Primary ONNX model",model_,false);

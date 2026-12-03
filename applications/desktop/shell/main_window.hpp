@@ -63,7 +63,6 @@ class Window final : public QMainWindow {
     QPushButton* overview_previous_=new QPushButton("Previous");
     QPushButton* overview_next_=new QPushButton("Next");
 
-    QListWidget* navigation_=nullptr;
     QStackedWidget* pages_=nullptr;
     QPushButton* required_control(const QString& key) const;
     QVBoxLayout* create_page(const QString& name,const QString& key,DesktopGlyph glyph);
@@ -77,8 +76,8 @@ class Window final : public QMainWindow {
     void build_audio();
     void build_file_operations();
     void build_settings();
-    void connect_navigation(QListWidget* navigation,QListWidget* folders,QLabel* folder_title);
-    void build_ribbon(QHBoxLayout* ribbon_layout,QListWidget* navigation);
+    void connect_navigation(QListWidget* folders,QLabel* folder_title);
+    void build_ribbon(QHBoxLayout* ribbon_layout);
     void bind_tasks();
     void bind_library_actions();
     void bind_media_actions();

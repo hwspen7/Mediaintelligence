@@ -6,7 +6,7 @@ QPushButton* Window::required_control(const QString& key)const{
     return control;
 }
 
-QVBoxLayout* Window::create_page(const QString& name,const QString& key,DesktopGlyph glyph){
+QVBoxLayout* Window::create_page(const QString& name,const QString& key,DesktopGlyph){
             auto* widget=new QWidget;
             widget->setObjectName(key);
             auto* column=new QVBoxLayout(widget);
@@ -18,10 +18,6 @@ QVBoxLayout* Window::create_page(const QString& name,const QString& key,DesktopG
                 column->addWidget(title);
             }
             pages_->addWidget(widget);
-            auto* nav_item=new QListWidgetItem(desktop_icon(glyph,QColor("#771719")),QString(),navigation_);
-            nav_item->setToolTip(name);
-            nav_item->setData(Qt::AccessibleTextRole,name);
-            nav_item->setSizeHint(QSize(42,42));
             return column;
 }
 

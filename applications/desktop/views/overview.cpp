@@ -20,6 +20,7 @@ void Window::build_overview(){
         overview_queue_->setObjectName("overviewQueue");
         overview_queue_->setAccessibleName("Match candidates");
         overview_queue_->setWordWrap(false);
+        overview_queue_->setMouseTracking(true);
         queue_layout->addWidget(overview_queue_,1);
         auto* queue_pagination=new QHBoxLayout;
         queue_pagination->setContentsMargins(8,7,8,7);
@@ -132,7 +133,7 @@ void Window::build_overview(){
             const auto selected=QFileDialog::getExistingDirectory(this,"Choose media library",library_->text());
             if(!selected.isEmpty())library_->setText(selected);
         });
-        connect(open_settings,&QPushButton::clicked,this,[this]{navigation_->setCurrentRow(5);});
+        connect(open_settings,&QPushButton::clicked,this,[this]{pages_->setCurrentIndex(5);});
 }
 
 void Window::update_overview_detail(){

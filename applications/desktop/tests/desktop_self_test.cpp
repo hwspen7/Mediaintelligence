@@ -33,9 +33,8 @@ bool Window::self_test(){
                 !shape.contains(QPoint(dimensions.width()/2,dimensions.height()/2)))
                 return fail(__LINE__,"rounded window fallback geometry");
         }
-        auto* navigation=findChild<QListWidget*>("desktopNavigation");
         auto* pages=findChild<QStackedWidget*>("desktopPages");
-        if(!navigation||!pages||navigation->count()!=6||pages->count()!=6||pages->currentIndex()!=0)return fail(__LINE__, "startup navigation");
+        if(!pages||pages->count()!=6||pages->currentIndex()!=0||findChild<QListWidget*>("desktopNavigation")||findChild<QWidget*>("rail"))return fail(__LINE__, "single sidebar startup");
         const QStringList page_names{"overviewPage","duplicateReviewPage","imageAnalysisPage","audioAnalysisPage","fileOperationsPage","workspacePage"};
         const QList<QStringList> action_names{
             {"chooseLibrary","openSettings","startDashboardReview","openDashboardReview","overviewArchive"},
@@ -46,7 +45,7 @@ bool Window::self_test(){
             {"initializeWorkspace","initializeQuarantine","openDiagnostics"}
         };
         for(int i=0;i<page_names.size();++i){
-            navigation->setCurrentRow(i);
+            pages->setCurrentIndex(i);
             auto* current=pages->currentWidget();
             if(!current||pages->currentIndex()!=i||current->objectName()!=page_names[i])return fail(__LINE__, "page identity");
             for(const auto& name:action_names[i])
@@ -60,7 +59,8 @@ bool Window::self_test(){
         auto* folders=findChild<QListWidget*>("folderNavigation");
         if(!pages->widget(1)->isAncestorOf(groups_)||!log_->isReadOnly()||panel_->isAncestorOf(log_)||
             !diagnostics||!diagnostics->isAncestorOf(log_)||diagnostics->isVisible()||
-            !task_state_->isHidden()||findChild<QStatusBar*>()||!queue||!folders||folders->count()!=10||
+            !task_state_->isHidden()||findChild<QStatusBar*>()||!queue||!folders||!folders->isVisible()||
+            folders->count()!=5||findChildren<QListWidget*>("folderNavigation").size()!=1||
             !(windowFlags()&Qt::FramelessWindowHint)||!findChild<QFrame*>("appHeader")||
             !findChild<QToolButton*>("windowMinimize")||!findChild<QToolButton*>("windowMaximize")||
             !findChild<QToolButton*>("windowClose")||findChild<QLineEdit*>("overviewSearch")||
@@ -115,21 +115,29 @@ bool Window::self_test(){
         if(pages->currentIndex()!=2)return fail(__LINE__, "image navigation");
         findChild<QToolButton*>("commandSettings")->menu()->actions().first()->trigger();
         if(pages->currentIndex()!=5)return fail(__LINE__, "settings navigation");
-        navigation->setCurrentRow(0);
+        pages->setCurrentIndex(0);
         if(!pages->widget(0)->findChild<QPushButton*>("startDashboardReview")||
             !pages->widget(0)->findChild<QPushButton*>("openDashboardReview")||!dashboard_chart_)return fail(__LINE__, "dashboard controls");
         pages->widget(0)->findChild<QPushButton*>("openSettings")->click();
         if(pages->currentIndex()!=5)return fail(__LINE__, "dashboard settings navigation");
-        folders->setCurrentRow(5);
-        if(pages->currentIndex()!=2)return fail(__LINE__, "folder image navigation");
+        const auto* sidebar_title=findChild<QLabel*>("folderTitle");
+        if(!sidebar_title||sidebar_title->text()!="Settings"||folders->count()!=5)return fail(__LINE__,"settings sidebar");
+        pages->setCurrentIndex(2);
+        if(sidebar_title->text()!="Image"||folders->count()!=1||folders->item(0)->text()!="Evidence heatmaps")return fail(__LINE__,"image sidebar");
+        pages->setCurrentIndex(0);
+        if(sidebar_title->text()!="Library"||folders->count()!=3)return fail(__LINE__,"library sidebar");
         folders->setCurrentRow(1);
-        if(pages->currentIndex()!=0||overview_filter_->currentIndex()!=0)return fail(__LINE__, "folder overview navigation");
+        if(pages->currentIndex()!=0||overview_filter_->currentIndex()!=1)return fail(__LINE__,"exact sidebar filter");
+        overview_filter_->setCurrentIndex(2);
+        if(folders->currentRow()!=2)return fail(__LINE__,"reverse sidebar filter synchronization");
+        folders->setCurrentRow(0);
+        if(overview_filter_->currentIndex()!=0)return fail(__LINE__,"reset sidebar filter");
         for(int index=1;index<=4;++index){
-            navigation->setCurrentRow(0);
-            navigation->setCurrentRow(index);
+            pages->setCurrentIndex(0);
+            pages->setCurrentIndex(index);
             if(pages->currentIndex()!=index)return fail(__LINE__, "page switch");
         }
-        navigation->setCurrentRow(1);
+        pages->setCurrentIndex(1);
         QTemporaryDir temp;
         if(!temp.isValid()||!QSqlDatabase::isDriverAvailable("QSQLITE"))return fail(__LINE__, "temporary database and SQLite");
         const auto fixture_path=temp.filePath("fixture.sqlite");
@@ -185,10 +193,10 @@ bool Window::self_test(){
             dashboard_chart_->exact()!=1||dashboard_chart_->similar()!=0)return fail(__LINE__, "review counts and selected actions");
         const auto snapshot=qEnvironmentVariable("MEDIA_DESKTOP_SNAPSHOT");
         if(!snapshot.isEmpty()){
-            navigation->setCurrentRow(0);
+            pages->setCurrentIndex(0);
             QApplication::processEvents();
             if(!grab().save(snapshot))return fail(__LINE__, "workspace screenshot");
-            navigation->setCurrentRow(1);
+            pages->setCurrentIndex(1);
         }
         overview_filter_->setCurrentIndex(2);
         if(queue->count()!=0||overview_compare_->isEnabled()||compare_button->isEnabled()||

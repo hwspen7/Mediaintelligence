@@ -1,9 +1,9 @@
 #include "main_window.hpp"
 #include "../components/ribbon_button.hpp"
 
-void Window::build_ribbon(QHBoxLayout* ribbon_layout,QListWidget* navigation){
-        const auto invoke=[this,navigation](int page_index,const QString& key){
-            navigation->setCurrentRow(page_index);
+void Window::build_ribbon(QHBoxLayout* ribbon_layout){
+        const auto invoke=[this](int page_index,const QString& key){
+            pages_->setCurrentIndex(page_index);
             if(!key.isEmpty()){
                 if(auto* target=findChild<QPushButton*>(key);target&&target->isEnabled())target->click();
             }
