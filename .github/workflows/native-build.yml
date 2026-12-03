@@ -164,6 +164,24 @@ jobs:
             --generator build/professional/Release/media_exr_fixture.exe `
             --output "$env:RUNNER_TEMP/professional-exr.json"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify encoded compressed TIFF strips tiles and planar samples
+        shell: pwsh
+        run: |
+          python validation/media_precision/verify_compressed_tiff.py `
+            --cli build/professional/Release/media_cli.exe `
+            --worker build/professional/Release/media_bmp_worker.exe `
+            --output "$env:RUNNER_TEMP/professional-tiff.json"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify professional ICC worker projection
+        shell: pwsh
+        run: |
+          python -m pip install --disable-pip-version-check Pillow==11.2.1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python validation/media_precision/verify_native_icc.py `
+            --cli build/professional/Release/media_cli.exe `
+            --worker build/professional/Release/media_bmp_worker.exe `
+            --output "$env:RUNNER_TEMP/professional-icc.json"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Retain professional codec evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -171,6 +189,8 @@ jobs:
           name: professional-codecs
           path: |
             ${{ runner.temp }}/professional-exr.json
+            ${{ runner.temp }}/professional-tiff.json
+            ${{ runner.temp }}/professional-icc.json
             build/professional/licenses
             ${{ runner.temp }}/media-professional-sdk/installed/vcpkg/status
           if-no-files-found: warn
