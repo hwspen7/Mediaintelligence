@@ -3,7 +3,7 @@ on:
   push:
     branches: [develop]
     paths:
-      - .github/workflows/archive-validation.yml
+      - .github/workflows/archive-qualification.yml
       - validation/library_integrity/verify_archived_database.py
       - applications/command_line/main.cpp
       - datasets/database_schemas/**

@@ -85,7 +85,7 @@ def native_fixture(a,base,model,cli,review,iw,vw,archive):
               "e-copy.png":"photo0.png","f-exact.png":"photo0-copy.png",
               "g-remux.mkv":"video.mkv","h-short.mp4":"short.mp4"}
     for dest,src in selected.items():
-        shutil.copyfile(datasets/src,library/dest)
+        shutil.copyfile(fixtures/src,library/dest)
     before={x.name:digest(x) for x in library.iterdir()}
     results={}
     for mode in ("reference","sparse"):
