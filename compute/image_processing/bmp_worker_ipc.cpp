@@ -493,9 +493,11 @@ std::uint32_t native_tiff::visit_in_worker(const std::filesystem::path& worker,
 }
 DecodedImage decode_bmp_in_worker(const std::filesystem::path& executable,
     const ArtifactExpectation& expected,const std::filesystem::path& workspace,
-    std::span<const std::byte> input,std::size_t output_limit,WorkerLimits limits,std::stop_token stop){
+    std::span<const std::byte> input,std::size_t output_limit,WorkerLimits limits,std::stop_token stop,bool color_managed){
+    if(color_managed&&limits.isolation!=WorkerIsolation::app_container)
+        throw std::invalid_argument("Color-managed image decode requires AppContainer");
     auto frame=exchange_worker(executable,expected,workspace,input,output_limit,limits,stop,
-        bmp_request_kind,rgb_frame_kind);
+        color_managed?color_managed_request_kind:bmp_request_kind,rgb_frame_kind);
     if(frame.size()<8)throw std::runtime_error("Missing image response geometry");
     const auto w=wire_read(frame,0),h=wire_read(frame,4);
     const auto bytes=frame.size()-8;
