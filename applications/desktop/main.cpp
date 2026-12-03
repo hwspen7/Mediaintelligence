@@ -1169,10 +1169,10 @@ public:
             return menu;
         };
         const auto entry=[this,invoke](QMenu* menu,const QString& title,int page_index,const QString& key,const QString& object=QString()){
-            auto* action=menu->addAction(title);
-            if(!object.isEmpty())action->setObjectName(object);
-            connect(action,&QAction::triggered,this,[invoke,page_index,key]{invoke(page_index,key);});
-            return action;
+            auto* menu_action=menu->addAction(title);
+            if(!object.isEmpty())menu_action->setObjectName(object);
+            connect(menu_action,&QAction::triggered,this,[invoke,page_index,key]{invoke(page_index,key);});
+            return menu_action;
         };
         const auto divider=[ribbon_layout]{
             auto* line=new QFrame;
@@ -1692,10 +1692,14 @@ public:
             if(button->text()!=command_names[i]||button->icon().isNull()||button->iconSize()!=QSize(26,26))return false;
             if(i!=3&&i!=8&&(!button->menu()||button->menu()->actions().isEmpty()))return false;
         }
-        if(findChild<QToolButton*>("commandCompare")->isEnabled()||
-            findChild<QAction*>("commandArchiveSelected")->isEnabled()||
-            findChild<QAction*>("commandArchiveExact")->isEnabled()||
-            findChild<QAction*>("commandVideoCompare")->isEnabled())return false;
+        auto* archive_selected_action=findChild<QAction*>("commandArchiveSelected");
+        auto* archive_exact_action=findChild<QAction*>("commandArchiveExact");
+        auto* video_compare_action=findChild<QAction*>("commandVideoCompare");
+        auto* keeper_advice_action=findChild<QAction*>("commandKeeperAdvice");
+        auto* compare_button=findChild<QToolButton*>("commandCompare");
+        if(!archive_selected_action||!archive_exact_action||!video_compare_action||!keeper_advice_action||
+            compare_button->isEnabled()||archive_selected_action->isEnabled()||
+            archive_exact_action->isEnabled()||video_compare_action->isEnabled()||keeper_advice_action->isEnabled())return false;
         findChild<QToolButton*>("commandReview")->menu()->actions().first()->trigger();
         if(pages->currentIndex()!=1)return false;
         findChild<QToolButton*>("commandImage")->menu()->actions().first()->trigger();
@@ -1748,6 +1752,8 @@ public:
         if(groups_->topLevelItemCount()!=200||!next_->isEnabled()||previous_->isEnabled()||
             queue->count()!=200||!overview_next_->isEnabled()||overview_previous_->isEnabled()||
             !overview_compare_->isEnabled()||!overview_archive_->isEnabled()||
+            !compare_button->isEnabled()||!archive_selected_action->isEnabled()||!archive_exact_action->isEnabled()||
+            video_compare_action->isEnabled()||!keeper_advice_action->isEnabled()||
             dashboard_values_.size()!=4||dashboard_values_[0]->text()!=QLocale().toString(202)||
             dashboard_values_[1]->text()!=QLocale().toString(1)||!dashboard_chart_->available()||
             dashboard_chart_->exact()!=1||dashboard_chart_->similar()!=0)return false;
@@ -1759,7 +1765,8 @@ public:
             navigation->setCurrentRow(1);
         }
         overview_filter_->setCurrentIndex(2);
-        if(queue->count()!=0||overview_compare_->isEnabled())return false;
+        if(queue->count()!=0||overview_compare_->isEnabled()||compare_button->isEnabled()||
+            archive_selected_action->isEnabled()||archive_exact_action->isEnabled()||video_compare_action->isEnabled())return false;
         overview_filter_->setCurrentIndex(0);
         if(queue->count()!=200||!overview_compare_->isEnabled())return false;
         queue->setCurrentRow(1);
@@ -1773,7 +1780,9 @@ public:
         review_root_=original;load_groups();invalidate_review();
         if(groups_->topLevelItemCount()!=0||queue->count()!=0||overview_compare_->isEnabled()||
             next_->isEnabled()||previous_->isEnabled()||
-            dashboard_source_->text()!="No completed review"||dashboard_chart_->available())return false;
+            dashboard_source_->text()!="No completed review"||dashboard_chart_->available()||
+            compare_button->isEnabled()||archive_selected_action->isEnabled()||
+            archive_exact_action->isEnabled()||video_compare_action->isEnabled()||keeper_advice_action->isEnabled())return false;
         const auto audio_db=temp.filePath("audio.sqlite");
         const auto audio_connection=QUuid::createUuid().toString(QUuid::Id128);
         bool audio_built=false;
