@@ -148,11 +148,21 @@ int main(int argc,char** argv){
             return 3;
         }
 #else
+        try{
         const auto decoded=decode_image_rgb(request.subspan(media::request_nonce_bytes),
             target.subspan(media::bmp_response_header));
         std::copy_n(request.begin(),media::request_nonce_bytes,target.begin()+media::frame_header_bytes);
         media::wire_write(target,32,decoded.width);media::wire_write(target,36,decoded.height);
         media::seal_frame(target,media::rgb_frame_kind,decoded.bytes+media::request_nonce_bytes+8);
+        }catch(const std::exception& error){
+            const std::string_view message(error.what());
+            const auto count=std::min<std::size_t>({message.size(),256,target.size()-media::frame_header_bytes-media::request_nonce_bytes});
+            std::copy_n(request.begin(),media::request_nonce_bytes,target.begin()+media::frame_header_bytes);
+            for(std::size_t i=0;i<count;++i)target[media::frame_header_bytes+media::request_nonce_bytes+i]=
+                static_cast<std::byte>(static_cast<unsigned char>(message[i]));
+            media::seal_frame(target,media::worker_error_kind,media::request_nonce_bytes+count);
+            return 3;
+        }
 #endif
         return 0;
     }catch(const std::exception&){return 3;}

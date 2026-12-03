@@ -1,0 +1,20 @@
+{
+  "schema": 1,
+  "source": "syoyo/raw-images",
+  "source_commit": "ad2713b4fd65142b688ad9179f753185e20334bf",
+  "attribution": "syoyo/raw-images contributors, iPhone 7 Plus color chart photograph",
+  "license": "CC-BY-4.0",
+  "license_evidence": "https://github.com/syoyo/raw-images/blob/ad2713b4fd65142b688ad9179f753185e20334bf/README.md",
+  "samples": [
+    {
+      "name": "colorchart-iphone7plus-cloudy.dng",
+      "url": "https://raw.githubusercontent.com/syoyo/raw-images/ad2713b4fd65142b688ad9179f753185e20334bf/images/colorchart-iphone7plus-cloudy.dng",
+      "size": 12090334,
+      "sha256": "5a4db5cbda08620494aa299e27a771e19b439a00f6143f65edb43139b9ba7392",
+      "preview": [852, 640],
+      "raw_sensor": [4032, 3024],
+      "orientation": 6,
+      "dng_version": [1, 4, 0, 0]
+    }
+  ]
+}

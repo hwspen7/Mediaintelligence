@@ -2,6 +2,7 @@
 #include "system_security/private_workspace.hpp"
 #include "similarity_search/workspace_index.hpp"
 #include "execution_runtime/resource_budget.hpp"
+#include "storage_engine/image_format_registry.hpp"
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
@@ -43,6 +44,13 @@ void visit_image_pixels(const std::filesystem::path& workspace,
     const ArtifactExpectation& artifact,const ImagePixelVisitor& visitor,std::stop_token stop,WorkerLimits limits){
     if(!visitor)throw std::invalid_argument("Image pixel visitor required");
     if(stop.stop_requested())throw Cancelled{};
+    const auto* format=image_format_for_path(source);
+#ifdef _WIN32
+    if(!format||!format->native_rgb8_single_frame)
+#else
+    if(!format||format->extension!=u8".bmp")
+#endif
+        throw std::invalid_argument("Image extension has no native RGB8 decoder; discovery does not imply decoding");
     const auto layout=open_workspace_layout(workspace);
     FileReader reader(source);
     const auto before=reader.identity();

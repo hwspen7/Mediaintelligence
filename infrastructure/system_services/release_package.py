@@ -31,6 +31,7 @@ def digest(p):
 
 VERSION=re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}\Z")
 REQUIRED={"media_cli.exe","media_bmp_worker.exe","media_video_worker.exe","media_library_review.exe","media_archive_review.exe"}
+REQUIRED_LICENSES={"licenses/libwebp-COPYING": "5aec868f669e384a22372a4e8a1a6cd7d44c64cd451f960ca69cc170d1e13acf"}
 DEVICES={"CON","PRN","AUX","NUL",*(f"COM{i}" for i in range(1,10)),*(f"LPT{i}" for i in range(1,10))}
 
 def safe_name(name):
@@ -64,7 +65,12 @@ def load_manifest(path,expected):
         require(pathkey not in seen and type(row["bytes"]) is int and 0<=row["bytes"]<=8*1024**3 and
             re.fullmatch("[0-9a-f]{64}",row["sha256"]),"Invalid package entry")
         seen.add(pathkey);total+=row["bytes"]
-    require(REQUIRED<=seen and total<=32*1024**3,"Missing runtime files or package budget")
+    require({name.lower() for name in REQUIRED|REQUIRED_LICENSES.keys()}<=seen and total<=32*1024**3,
+        "Missing runtime files or codec license")
+    for row in m["files"]:
+        expected=REQUIRED_LICENSES.get(row["path"])
+        if expected:
+            require(row["sha256"]==expected,"Codec license digest mismatch")
     require(all(not any("/".join(k.split("/")[:i]) in seen for i in range(1,len(k.split("/")))) for k in seen),
         "File/directory collision")
     return m

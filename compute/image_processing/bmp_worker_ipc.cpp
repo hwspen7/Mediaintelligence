@@ -380,7 +380,7 @@ std::vector<std::byte> exchange_worker(const std::filesystem::path& executable,
     if(!GetExitCodeProcess(process.value,&code))fail("Read decoder exit code");
     if(code!=0){
         std::string detail;
-        if(response_kind==video_response_kind&&code==3){
+        if((response_kind==video_response_kind||response_kind==rgb_frame_kind)&&code==3){
             try{
                 const std::span<const std::byte> raw(static_cast<const std::byte*>(out.value),response_size);
                 const auto error=open_frame(raw,worker_error_kind);

@@ -1,4 +1,5 @@
 #include "storage_engine/inventory.hpp"
+#include "storage_engine/image_format_registry.hpp"
 #include "system_security/path_policy.hpp"
 #include <algorithm>
 #include <array>
@@ -42,19 +43,14 @@ void issue(ScanSummary& summary, const fs::path& path, std::string message,
 }
 
 MediaKind classify(const fs::path& path) {
+    if (image_format_for_path(path)) return MediaKind::image;
     auto extension = path.extension().u8string();
-    for (auto& ch : extension) {
+    for (auto& ch : extension)
         if (ch >= u8'A' && ch <= u8'Z')
             ch = static_cast<char8_t>(ch - u8'A' + u8'a');
-    }
-    constexpr std::array<std::u8string_view, 15> images{
-        u8".jpg", u8".jpeg", u8".png", u8".webp", u8".bmp", u8".gif",
-        u8".tif", u8".tiff", u8".heic", u8".heif", u8".avif", u8".dng",
-        u8".cr2", u8".nef", u8".arw"};
     constexpr std::array<std::u8string_view, 12> videos{
         u8".mp4", u8".mov", u8".mkv", u8".avi", u8".webm", u8".wmv",
         u8".m4v", u8".mpg", u8".mpeg", u8".mts", u8".m2ts", u8".3gp"};
-    if (std::ranges::find(images, extension) != images.end()) return MediaKind::image;
     if (std::ranges::find(videos, extension) != videos.end()) return MediaKind::video;
     return MediaKind::other;
 }

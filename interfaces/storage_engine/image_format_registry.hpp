@@ -1,0 +1,42 @@
+#pragma once
+#include <array>
+#include <filesystem>
+#include <string>
+#include <string_view>
+
+namespace media {
+// Discovery is independent from decoding. A listed extension is never a
+// promise that the native worker can decode it or preserve its color data.
+struct ImageFormatEntry {
+    std::u8string_view extension;
+    std::string_view format;
+    bool native_rgb8_single_frame;
+};
+
+inline constexpr std::array<ImageFormatEntry,27> image_format_registry{{
+    ImageFormatEntry{u8".jpg","JPEG",true}, {u8".jpeg","JPEG",true},
+    {u8".png","PNG",true}, {u8".bmp","BMP",true},
+    {u8".gif","GIF",true}, {u8".tif","TIFF",true}, {u8".tiff","TIFF",true},
+    {u8".webp","WebP",true}, {u8".heic","HEIF",false},
+    {u8".heif","HEIF",false}, {u8".avif","AVIF",false},
+    {u8".jxl","JPEG XL",false}, {u8".dng","DNG",false},
+    {u8".cr2","Canon RAW",false}, {u8".cr3","Canon RAW",false},
+    {u8".nef","Nikon RAW",false}, {u8".arw","Sony RAW",false},
+    {u8".raf","Fujifilm RAW",false}, {u8".orf","Olympus RAW",false},
+    {u8".rw2","Panasonic RAW",false}, {u8".pef","Pentax RAW",false},
+    {u8".exr","OpenEXR",false}, {u8".hdr","Radiance HDR",false},
+    {u8".pfm","PFM",false}, {u8".psd","PSD",false},
+    {u8".svg","SVG",false}, {u8".jxr","JPEG XR",false}
+}};
+
+[[nodiscard]] inline constexpr const ImageFormatEntry* find_image_format(std::u8string_view extension){
+    for(const auto& item:image_format_registry)
+        if(item.extension==extension)return &item;
+    return nullptr;
+}
+[[nodiscard]] inline const ImageFormatEntry* image_format_for_path(const std::filesystem::path& path){
+    auto extension=path.extension().u8string();
+    for(auto& ch:extension)if(ch>=u8'A'&&ch<=u8'Z')ch=static_cast<char8_t>(ch-u8'A'+u8'a');
+    return find_image_format(extension);
+}
+}

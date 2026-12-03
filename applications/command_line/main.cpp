@@ -16,6 +16,7 @@
 #include "perceptual_quality/quality_analysis.hpp"
 #include "perceptual_quality/perceptual_reference.hpp"
 #include "system_security/path_policy.hpp"
+#include "storage_engine/image_format_registry.hpp"
 #include <iomanip>
 #include <charconv>
 #include <iostream>
@@ -72,6 +73,21 @@ void json_string(std::string_view value){
     std::cout<<'"';
 }
 int run(const std::vector<fs::path>& args) {
+    if(args.size()==1&&args[0]=="image-capabilities-json"){
+        for(const auto& item:media::image_format_registry){
+            std::cout<<"{\"extension\":\"";
+            const auto value=item.extension;
+            std::cout.write(reinterpret_cast<const char*>(value.data()),static_cast<std::streamsize>(value.size()));
+            std::cout<<"\",\"format\":\""<<item.format<<"\",\"capability\":\"";
+#ifdef _WIN32
+            std::cout<<(item.native_rgb8_single_frame?"native_rgb8_single_frame":"inventory_only");
+#else
+            std::cout<<(item.extension==u8".bmp"?"native_rgb8_single_frame":"inventory_only");
+#endif
+            std::cout<<"\",\"hdr_color_preserved\":false,\"metadata_preserved\":false}\n";
+        }
+        return 0;
+    }
     if(args.size()==2&&(args[0]=="inventory-jsonl"||args[0]=="audio-inventory-jsonl")){
         const bool audio_inventory=args[0]=="audio-inventory-jsonl";
         const auto root=fs::absolute(args[1]).lexically_normal();
@@ -80,7 +96,7 @@ int run(const std::vector<fs::path>& args) {
             if(audio_inventory){
                 auto ext=file.path.extension().u8string();
                 for(auto& ch:ext)if(ch>=u8'A'&&ch<=u8'Z')ch=static_cast<char8_t>(ch-u8'A'+u8'a');
-                if(ext!=u8".wav"&&ext!=u8".mp3"&&ext!=u8".m4a")return true;
+                if(ext!=u8".wav"&&ext!=u8".mp3"&&ext!=u8".m4a"&&ext!=u8".flac")return true;
             }else if(file.kind==media::MediaKind::other)return true;
             const auto fp=media::fingerprint(file.path);
             if(fp.identity.size!=file.size)throw std::runtime_error("Discovery identity changed");
@@ -447,7 +463,7 @@ int run(const std::vector<fs::path>& args) {
         const auto scan=media::scan_stream(root,[&](const media::MediaFile& file){
             auto extension=file.path.extension().u8string();
             for(auto& ch:extension)if(ch>=u8'A'&&ch<=u8'Z')ch=static_cast<char8_t>(ch-u8'A'+u8'a');
-            const bool audio=extension==u8".wav"||extension==u8".mp3"||extension==u8".m4a";
+            const bool audio=extension==u8".wav"||extension==u8".mp3"||extension==u8".m4a"||extension==u8".flac";
             const bool video=args[0]=="audio-library-with-video-appcontainer"&&
                 (extension==u8".mp4"||extension==u8".mov"||extension==u8".m4v");
             if(!audio&&!video)return true;

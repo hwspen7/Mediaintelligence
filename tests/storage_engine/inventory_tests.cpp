@@ -1,4 +1,5 @@
 #include "storage_engine/inventory.hpp"
+#include "storage_engine/image_format_registry.hpp"
 #include <algorithm>
 #include <chrono>
 #include <fstream>
@@ -81,6 +82,14 @@ int main() {
         require(fs::exists(outside / "outside.jpg"), "External file was changed");
         require(media::classify("example.unknown") == media::MediaKind::other,
                 "Unknown extension must remain unclassified");
+        for(const auto& entry:media::image_format_registry){
+            fs::path candidate="sample";
+            candidate+=fs::path(entry.extension);
+            require(media::classify(candidate)==media::MediaKind::image,
+                    "Registered image extension missing from inventory");
+        }
+        require(media::find_image_format(u8".heic")&&!media::find_image_format(u8".heic")->native_rgb8_single_frame,
+                "Discovery must not imply HEIF decoding");
         std::cout << "Inventory tests passed.\n";
         return 0;
     } catch (const std::exception& e) {
