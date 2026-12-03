@@ -8,6 +8,9 @@
 #include <webp/decode.h>
 #include "svg_decode.hpp"
 #include "color_managed_decode.hpp"
+#ifdef MEDIA_PROFESSIONAL_CODECS
+#include "professional_still_decode.hpp"
+#endif
 #include <algorithm>
 #include <array>
 #include <stdexcept>
@@ -25,6 +28,21 @@ struct Com {
 media::DecodedDimensions decode_image_rgb(std::span<const std::byte> input,std::span<std::byte> output,bool color_managed){
     if(input.empty()||input.size()>media::bmp_ipc_limit||output.empty()||output.size()>media::bmp_ipc_limit)
         throw std::invalid_argument("Image buffer exceeds policy");
+#ifdef MEDIA_PROFESSIONAL_CODECS
+    const bool heif=media_worker::professional_still::is_heif(input);
+    const bool jxl=media_worker::professional_still::is_jxl(input);
+    if(heif||jxl){
+        HANDLE token{};
+        if(!OpenProcessToken(GetCurrentProcess(),TOKEN_QUERY,&token))
+            throw std::runtime_error("Professional image requires AppContainer");
+        DWORD container{},size{};
+        const auto ok=GetTokenInformation(token,TokenIsAppContainer,&container,sizeof(container),&size);
+        CloseHandle(token);
+        if(!ok||!container)throw std::runtime_error("Professional image requires AppContainer");
+        return heif?media_worker::professional_still::heif(input,output,color_managed):
+            media_worker::professional_still::jxl(input,output,color_managed);
+    }
+#endif
     // XML is accepted only through the sanitizer and only in an AppContainer.
     std::size_t xml_offset=0;
     if(input.size()>=3&&input[0]==std::byte{0xef}&&input[1]==std::byte{0xbb}&&input[2]==std::byte{0xbf})
