@@ -8,7 +8,8 @@ const QList<Workflow> image_workflows{
     {"Forensic assessment", "forensics"}, {"Restoration preview", "restoration"},
     {"Precision comparison", "precisionreview"}, {"Image quality precision", "qualityprecision"},
     {"Learned image matching", "learned"}, {"Model localization", "localization"},
-    {"Model precision review", "modelprecision"}
+    {"Model precision review", "modelprecision"}, {"Registered RGB16 color", "colorprecision"},
+    {"Binary model score", "binarymodel"}
 };
 const QList<Workflow> video_workflows{
     {"All decoded frames: quality", "allframes"}, {"Streamed all-frame quality", "stream"},
@@ -74,6 +75,18 @@ void Window::open_advanced_analysis(int medium){
     for(auto* p:{period_a,period_b})for(const auto& value:{"250","1000","5000"})p->addItem(value);
     period_a->setCurrentText("1000");period_b->setCurrentText("1000");
     form->addRow("Source period (ms)",period_a);form->addRow("Target period (ms)",period_b);
+    auto* source_space=new QComboBox;auto* reference_space=new QComboBox;
+    for(auto* p:{source_space,reference_space})p->addItems({"srgb","display_p3","rec2020"});
+    form->addRow("Source color space",source_space);form->addRow("Reference color space",reference_space);
+    auto* source_transfer=new QComboBox;auto* reference_transfer=new QComboBox;
+    for(auto* p:{source_transfer,reference_transfer})p->addItems({"srgb","linear","pq","hlg"});
+    form->addRow("Source transfer",source_transfer);form->addRow("Reference transfer",reference_transfer);
+    auto* source_peak=new QDoubleSpinBox;auto* reference_peak=new QDoubleSpinBox;
+    auto* source_gamma=new QDoubleSpinBox;auto* reference_gamma=new QDoubleSpinBox;
+    for(auto* p:{source_peak,reference_peak}){p->setRange(100,10000);p->setValue(1000);p->setSuffix(" nits");}
+    for(auto* p:{source_gamma,reference_gamma}){p->setRange(1.0,2.5);p->setSingleStep(.05);p->setValue(1.2);}
+    form->addRow("Source HLG peak",source_peak);form->addRow("Reference HLG peak",reference_peak);
+    form->addRow("Source HLG gamma",source_gamma);form->addRow("Reference HLG gamma",reference_gamma);
     auto* note=new QLabel;note->setWordWrap(true);layout->addWidget(note);
     auto* trusted=new QCheckBox("I selected trusted local inputs and any required model assets.");
     layout->addWidget(trusted);
@@ -82,7 +95,7 @@ void Window::open_advanced_analysis(int medium){
     connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
     const auto update=[=]{
         const auto key=type->currentData().toString();
-        const bool pair=QStringList{"upscale","precisionreview","qualityprecision","learned","edits","variable",
+        const bool pair=QStringList{"upscale","precisionreview","qualityprecision","learned","colorprecision","edits","variable",
             "crossrate","audiovideo","videoref","hdrcolor","polyphonic","audioedit","audioquality","channel","fusion"}.contains(key);
         primary.first->setVisible(key!="semanticindex");
         if(auto* label=qobject_cast<QLabel*>(form->labelForField(primary.first))){
@@ -91,7 +104,7 @@ void Window::open_advanced_analysis(int medium){
         }
         secondary.first->setVisible(pair);
         if(auto* label=form->labelForField(secondary.first))label->setVisible(pair);
-        model.first->setVisible(QStringList{"provenance","learned","localization","modelprecision",
+        model.first->setVisible(QStringList{"provenance","learned","localization","modelprecision","binarymodel",
             "hdrcolor","semantic","neural","separation"}.contains(key));
         manifest.first->setVisible(QStringList{"learned","localization","modelprecision","semantic",
             "semanticindex","neural","separation"}.contains(key));
@@ -121,12 +134,23 @@ void Window::open_advanced_analysis(int medium){
             else for(const auto& value:{"250","1000","5000"})p->addItem(value);
             if(key!="channel")p->setCurrentText("1000");
         }
+        const bool color=key=="colorprecision";
+        for(QWidget* p:QList<QWidget*>{source_space,reference_space,source_transfer,reference_transfer,
+            source_peak,reference_peak,source_gamma,reference_gamma}){
+            const bool visible=color&&
+                (p!=source_peak&&p!=source_gamma||source_transfer->currentText()=="hlg")&&
+                (p!=reference_peak&&p!=reference_gamma||reference_transfer->currentText()=="hlg");
+            p->setVisible(visible);if(auto* label=form->labelForField(p))label->setVisible(visible);
+        }
         note->setText(key=="semanticsearch"?"Searches a completed local SQLite evidence index.":
             key=="semanticindex"?"Select the JSON catalog manifest. Reports must already exist and be bound to the library.":
+            color?"Only registered RGB16 PNG inputs. Declare each color encoding explicitly; HLG also needs peak luminance and system gamma.":
             medium==1?"Isolated native decoding. Reports are evidence for review, not deletion authority.":
             "Only select media and external assets you trust. Analysis creates new evidence in the private workspace; model results are not certified accuracy.");
     };
     connect(type,qOverload<int>(&QComboBox::currentIndexChanged),&dialog,[update](int){update();});update();
+    for(auto* p:{source_transfer,reference_transfer})
+        connect(p,qOverload<int>(&QComboBox::currentIndexChanged),&dialog,[update](int){update();});
     connect(buttons,&QDialogButtonBox::accepted,&dialog,[&]{
         const auto key=type->currentData().toString();
         const auto source=primary.second->text(),reference=secondary.second->text();
@@ -257,13 +281,29 @@ void Window::open_advanced_analysis(int medium){
             key=="compression"?"image_compression_forensics.py":key=="upscale"?"image_upscale_forensics.py":
             key=="forensics"?"image_forensics.py":key=="restoration"?"image_restoration.py":
             key=="precisionreview"?"image_precision_review.py":key=="qualityprecision"?"image_quality_precision.py":
-            key=="learned"?"image_learned_matching.py":key=="localization"?"image_localization.py":"image_model_precision.py";
+            key=="learned"?"image_learned_matching.py":key=="localization"?"image_localization.py":
+            key=="modelprecision"?"image_model_precision.py":key=="colorprecision"?"image_color_precision.py":"image_binary_forensics.py";
         if(key=="version"){
             args<<"--images";args<<version_files;add("output",out+".json");args<<"--trusted-images";
         }else if(key=="precisionreview"){
             add("source",source);add("target",reference);add("output",out+".json");args<<"--trusted-images";
         }else if(key=="qualityprecision"){
             add("candidate",source);add("reference",reference);add("output",out+".json");args<<"--trusted-images";
+        }else if(key=="colorprecision"){
+            add("source",source);add("reference",reference);add("output",out+".json");
+            add("source-sha256",digest(source));add("reference-sha256",digest(reference));
+            add("source-space",source_space->currentText());add("reference-space",reference_space->currentText());
+            add("source-transfer",source_transfer->currentText());add("reference-transfer",reference_transfer->currentText());
+            if(source_transfer->currentText()=="hlg"){
+                add("source-peak",QString::number(source_peak->value()));add("source-system-gamma",QString::number(source_gamma->value()));
+            }
+            if(reference_transfer->currentText()=="hlg"){
+                add("reference-peak",QString::number(reference_peak->value()));add("reference-system-gamma",QString::number(reference_gamma->value()));
+            }
+            args<<"--trusted-registered-rgb16";
+        }else if(key=="binarymodel"){
+            add("source",source);add("source-sha256",digest(source));add("model",selected_model);
+            add("output",out+".json");args<<"--trusted-images-and-model";
         }else if(key=="learned"||key=="localization"||key=="modelprecision"){
             add("source",source);add("model",selected_model);add("manifest",selected_manifest);
             add("model-sha256",digest(selected_model));add("manifest-sha256",digest(selected_manifest));
