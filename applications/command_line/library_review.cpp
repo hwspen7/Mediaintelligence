@@ -194,6 +194,13 @@ int stream_images(const media::WorkspaceLayout& layout,const fs::path& library,
     const auto version=graph.data_version();
     std::cout<<std::setprecision(17)<<"{\"kind\":\"header\",\"review_only\":true,\"mutation_authorized\":false,\"scope\":\"image_candidates\",\"exhaustive\":false,\"frame_index_schema\":3}\n";
     std::size_t queried{},queried_frames{};
+    // Feature equality is a retrieval hint, never decoded raster equality.
+    // Bind the digest to the exact model and preprocessing namespace.
+    const auto feature_digest=[&](const std::string& id){
+        auto values=graph.load(id);
+        if(!values)throw std::runtime_error("Missing semantic frame feature");
+        return stable_digest(key.model_sha256+":"+key.preprocessing+":"+media::sha256_bytes(std::as_writable_bytes(std::span(*values))));
+    };
     const auto hits_for=[&](const std::string& id){
         const auto values=graph.load(id);
         if(!values)throw std::runtime_error("Image frame membership changed during query");
@@ -220,6 +227,7 @@ int stream_images(const media::WorkspaceLayout& layout,const fs::path& library,
             for(std::size_t i=0;i<nodes.size();++i){
                 std::cout<<"{\"kind\":\"image_frame\",\"owner\":";write_json_string(id);
                 std::cout<<",\"index\":"<<i<<",\"source_index\":"<<nodes[i].first<<",\"id\":";write_json_string(nodes[i].second);
+                std::cout<<",\"feature_sha256\":";write_json_string(feature_digest(nodes[i].second));
                 std::cout<<",\"candidates\":";hits_for(nodes[i].second);std::cout<<"}\n";
             }
             ++queried;queried_frames+=nodes.size();return;
@@ -237,12 +245,14 @@ int stream_images(const media::WorkspaceLayout& layout,const fs::path& library,
         std::cout<<",\"source_sha256\":";write_json_string(source.sha256);
         std::cout<<",\"owner_type\":";write_json_string(seq?"sequence":"still");
         if(seq){std::cout<<",\"sequence_review_sha256\":";write_json_string(media::sequence::sequence_review_digest(*seq));}
+        if(!seq){std::cout<<",\"feature_sha256\":";write_json_string(feature_digest(id));}
         std::cout<<",\"sequence_frames\":"<<(seq?nodes.size():0)<<",\"candidates\":";
         if(seq)std::cout<<"[]";else hits_for(id);
         std::cout<<"}\n";
         if(seq)for(std::size_t i=0;i<nodes.size();++i){
             std::cout<<"{\"kind\":\"image_frame\",\"owner\":";write_json_string(id);
             std::cout<<",\"index\":"<<i<<",\"id\":";write_json_string(nodes[i]);
+            std::cout<<",\"feature_sha256\":";write_json_string(feature_digest(nodes[i]));
             std::cout<<",\"candidates\":";hits_for(nodes[i]);std::cout<<"}\n";
         }
         ++queried;queried_frames+=nodes.size();

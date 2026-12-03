@@ -143,7 +143,12 @@ def sparse_candidates(db, review, common, root, log, budget,edit_postings=200000
       CREATE TABLE hit(source TEXT NOT NULL,target TEXT NOT NULL,PRIMARY KEY(source,target));
       CREATE TABLE exr_native(file_id INTEGER PRIMARY KEY,layout_sha TEXT NOT NULL);
       CREATE TABLE sequence_native(file_id INTEGER PRIMARY KEY,timeline_sha TEXT NOT NULL);
+      CREATE TABLE frame_feature(feature_sha TEXT NOT NULL,file_id INTEGER NOT NULL,PRIMARY KEY(feature_sha,file_id));
     """)
+    def feature(row,file_id):
+        value=row.get("feature_sha256")
+        require(isinstance(value,str) and len(value)==64 and all(c in "0123456789abcdef" for c in value),"Missing semantic feature identity")
+        db.execute("INSERT OR IGNORE INTO frame_feature VALUES(?,?)",(value,file_id))
     def node(nid,file_id,hits):
         require(isinstance(nid,str) and len(nid)==64,"Invalid graph node")
         db.execute("INSERT OR IGNORE INTO node VALUES(?,?)",(nid,file_id))
@@ -193,6 +198,7 @@ def sparse_candidates(db, review, common, root, log, budget,edit_postings=200000
                         require(row["id"]!=owner,"Frame aliases its file owner")
                         db.execute("INSERT INTO seen_frame VALUES(?)",(row["id"],))
                         node(row["id"],owner_record,row["candidates"])
+                        if flag=="--stream-images":feature(row,owner_record)
                         pending-=1
                         frame_index+=1
                         frame_nodes+=1
@@ -212,6 +218,11 @@ def sparse_candidates(db, review, common, root, log, budget,edit_postings=200000
                                 last_source_index=-1
                                 require(row["owner_type"] in ("still","sequence","exr"),"Unknown image owner type")
                                 timeline=row.get("sequence_review_sha256")
+                                if flag=="--stream-images":
+                                    require(row["owner_type"]!="sequence" or timeline is not None,"Missing sequence timeline")
+                                    if row["owner_type"]=="still":
+                                        require(not pending,"Still semantic owner has frames")
+                                        feature(row,record[0])
                                 if timeline is not None:
                                     require(row["owner_type"]=="sequence" and pending>0 and isinstance(timeline,str) and len(timeline)==64 and all(c in "0123456789abcdef" for c in timeline),"Invalid timeline digest")
                                     db.execute("INSERT OR IGNORE INTO sequence_native VALUES(?,?)",(record[0],timeline))
@@ -264,6 +275,17 @@ def sparse_candidates(db, review, common, root, log, budget,edit_postings=200000
                "ON a.timeline_sha=b.timeline_sha AND a.file_id<b.file_id WHERE NOT EXISTS "
                "(SELECT 1 FROM candidate c WHERE c.a=a.file_id AND c.b=b.file_id) LIMIT ?",(remaining+1,))
     require(db.execute("SELECT count(*) FROM candidate").fetchone()[0]<=budget,"Sequence timeline candidate budget exceeded")
+    # Exact semantic-vector collisions are retrieval hints. Deduplicate at
+    # owner level before joining, avoiding repeated identical frame postings.
+    # Restrict this additional deterministic join to pairs involving sequences.
+    db.execute("CREATE INDEX frame_feature_owner ON frame_feature(file_id)")
+    remaining=budget-db.execute("SELECT count(*) FROM candidate").fetchone()[0]
+    db.execute("INSERT INTO candidate SELECT DISTINCT min(a.file_id,b.file_id),max(a.file_id,b.file_id) "
+               "FROM sequence_native s JOIN frame_feature a ON a.file_id=s.file_id "
+               "JOIN frame_feature b ON a.feature_sha=b.feature_sha AND a.file_id<>b.file_id "
+               "WHERE NOT EXISTS (SELECT 1 FROM candidate c WHERE c.a=min(a.file_id,b.file_id) AND c.b=max(a.file_id,b.file_id)) "
+               "LIMIT ?",(remaining+1,))
+    require(db.execute("SELECT count(*) FROM candidate").fetchone()[0]<=budget,"Shared frame feature candidate budget exceeded")
     stream_index(db,review,common[:13],root,log,budget,edit_postings,edit_join_work)
     db.execute("CREATE INDEX file_sha ON file(sha)")
     remaining=budget-db.execute("SELECT count(*) FROM candidate").fetchone()[0]

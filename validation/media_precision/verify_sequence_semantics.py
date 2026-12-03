@@ -108,6 +108,15 @@ def main():
                 node_ids={row["id"] for row in frames}
                 require(all(h["id"] in node_ids for row in frames for h in row["candidates"]),
                         "Frame candidate lacks graph owner")
+        # A still matching only the second frame must not enter a whole-file
+        # duplicate group. Use a lossless BMP independent of GIF encoding.
+        Image.new("RGB",(32,32),(0,255,0)).save(library/"green.bmp")
+        mixed=json.loads(run(*scan))
+        partial=[p for p in mixed["pairs"] if p["kind"]=="still_sequence_frame_candidate"]
+        require(len(partial)==2 and all(p["still_sequence"]["best_frame_index"]==1 and
+            p["still_sequence"]["matched_frames"]==1 and not p["still_sequence"]["full_file_match"]
+            for p in partial),"Missing or unsafe still/sequence frame evidence")
+        require(len(mixed["sequence_review_groups"])==1 and not mixed["review_groups"],"Partial frame entered file group")
         # Real sparse catalog, owner-level candidate join and native tile
         # re-verification; a sequence review group must remain non-destructive.
         script=Path(__file__).resolve().parents[2]/"intelligence/library_intelligence/scale_library_review.py"
@@ -123,6 +132,9 @@ def main():
                     "Only complete matching sequences may group")
             require(db.execute("SELECT count(*) FROM edge WHERE kind='sequence_full_review'").fetchone()[0]==1,
                     "Native full sequence evidence missing")
+            require(db.execute("SELECT count(*) FROM edge WHERE kind='still_sequence_frame_candidate'").fetchone()[0]==2,
+                    "Scalable partial frame match missing")
+        (library/"green.bmp").unlink()
         # Deletion, replacement and empty-sequence refresh must invalidate membership.
         (library/"b.gif").unlink()
         third=json.loads(run(*scan))
