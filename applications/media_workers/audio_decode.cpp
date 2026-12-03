@@ -2,6 +2,9 @@
 #include "video_stream.hpp"
 #include "audio_processing/audio_intelligence.hpp"
 #include "audio_processing/native_wave.hpp"
+#ifdef MEDIA_PROFESSIONAL_CODECS
+#include "professional_media/native_flac.hpp"
+#endif
 #include "video_processing/video_intelligence.hpp"
 #include <mfapi.h>
 #include <mfidl.h>
@@ -97,6 +100,21 @@ std::size_t decode_audio_samples(std::span<const std::byte> request,std::span<st
     const bool mp3=h.substr(0,3)=="ID3"||(static_cast<unsigned char>(header[0])==255&&
         (static_cast<unsigned char>(header[1])&224u)==224u);
     const bool flac=h.substr(0,4)=="fLaC";
+#ifdef MEDIA_PROFESSIONAL_CODECS
+    if(flac){
+        const auto read=[&](std::uint64_t offset,std::span<std::byte> bytes){
+            if(offset>length||bytes.size()>length-offset||bytes.size()>std::numeric_limits<ULONG>::max())
+                throw std::runtime_error("FLAC read outside inherited source");
+            LARGE_INTEGER position{};position.QuadPart=static_cast<LONGLONG>(offset);
+            check(stream->Seek(position,STREAM_SEEK_SET,nullptr),"Seek native FLAC");
+            ULONG actual{};
+            check(stream->Read(bytes.data(),static_cast<ULONG>(bytes.size()),&actual),"Read native FLAC");
+            if(actual!=bytes.size())throw std::runtime_error("Incomplete FLAC read");
+        };
+        const auto decoded=media::native_flac::decode(length,read,media::wire_read(request,28),limit);
+        return encode_observation(decoded.observation,response);
+    }
+#endif
     if(!iso&&!wav&&!mp3&&!flac)throw std::runtime_error("Unsupported audio container");
     stream.Reset();stream.Attach(new media_worker::VideoStream(source));
     ComPtr<IMFByteStream> bytes;check(MFCreateMFByteStreamOnStream(stream.Get(),bytes.GetAddressOf()),"Audio byte stream");
