@@ -27,10 +27,10 @@ def require(ok, reason):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    for k in ("cli", "review", "worker", "output"):
+    for k in ("cli", "review", "worker", "video-worker", "output"):
         p.add_argument("--" + k, type=Path, required=True)
     a = p.parse_args()
-    cli, review, worker = [x.resolve(strict=True) for x in (a.cli, a.review, a.worker)]
+    cli, review, worker, video_worker = [x.resolve(strict=True) for x in (a.cli, a.review, a.worker, a.video_worker)]
     require(not a.output.exists(), "Existing semantic report")
     with tempfile.TemporaryDirectory(prefix="media-semantics-") as d:
         root = Path(d)
@@ -65,9 +65,35 @@ def main():
                 other[-1]["comparison"]["semantic_similarity"]<.99 and
                 other[-1]["comparison"]["coverage"]==1,"Full-timeline semantic comparison")
         require(same[:-1]==other[:-1],"Source frame inference changed across comparisons")
+        library=root/"library"
+        library.mkdir()
+        animation(library/"a.gif",[(255,0,0),(0,255,0)])
+        animation(library/"b.gif",[(255,0,0),(0,255,0)])
+        # Keep the same decoded animation but change source bytes, so exact
+        # byte grouping cannot stand in for semantic sequence comparison.
+        path=library/"b.gif"
+        data=path.read_bytes()
+        require(data.endswith(b"\x3b"),"GIF trailer fixture")
+        path.write_bytes(data[:-1]+b"\x21\xfe\x03xyz\x00"+data[-1:])
+        animation(library/"c.gif",[(255,0,0),(0,0,255)])
+        video_sha=hashlib.sha256(video_worker.read_bytes()).hexdigest()
+        scan=(review,workspace,library,model,model.stat().st_size,model_sha,768,1,
+              worker,worker.stat().st_size,worker_sha,video_worker,video_worker.stat().st_size,video_sha)
+        first=json.loads(run(*scan))
+        require(first["complete"] and first["sequences"]==3 and first["sequence_frames"]==6 and
+                first["sequence_graph_nodes"]==6 and not first["exact_groups"] and
+                not first["review_groups"],"Integrated sequence review or persistent index")
+        matches=[p for p in first["pairs"] if p["kind"]=="sequence_candidate" and
+                 p["sequence"]["exact_decoded_frames"]]
+        require(len(matches)==1 and matches[0]["sequence"]["coverage"]==1 and
+                matches[0]["sequence"]["review_only"],"Complete decoded sequence candidate missing")
+        second=json.loads(run(*scan))
+        require(second["sequence_retained"]==6 and second["sequence_inserted"]==0,
+                "Persistent sequence index not reused")
         left.write_bytes(left.read_bytes()[:-1]);run(*common,right,good=False)
         report={"passed":True,"scope":"synthetic_onnx_execution_not_semantic_model_accuracy",
-                "model_sha256":model_sha,"worker_sha256":worker_sha,"identical":same[-1],"changed":other[-1]}
+                "model_sha256":model_sha,"worker_sha256":worker_sha,"identical":same[-1],"changed":other[-1],"library_sequences":first["sequences"],
+                "persistent_frames":second["sequence_retained"]}
     a.output.parent.mkdir(parents=True,exist_ok=True)
     a.output.write_text(json.dumps(report,indent=2)+"\n",encoding="utf-8")
     print("Every frame inferred and compared on complete timeline")

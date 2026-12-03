@@ -10,12 +10,12 @@ struct SemanticObservation {
 };
 inline SemanticObservation observe_semantics(CpuEmbeddingModel& model,const std::filesystem::path& workspace,
     const std::filesystem::path& source,const std::filesystem::path& worker,
-    const ArtifactExpectation& artifact,std::stop_token stop={}){
+    const ArtifactExpectation& artifact,std::stop_token stop={},std::size_t max_frames=4096){
     SemanticObservation result;
     result.key=model.rgb_feature_key();
     result.key.preprocessing+="-rgba16-white-sample-space-v1";
     validate_feature_key(result.key);
-    const auto limit=64ull*1024*1024/(result.key.dimensions*sizeof(float));
+    const auto limit=std::min<std::uint64_t>(max_frames,64ull*1024*1024/(result.key.dimensions*sizeof(float)));
     if(!limit)throw std::runtime_error("Sequence semantic feature budget");
     result.sequence=observe_sequence(workspace,source,worker,artifact,stop,
         WorkerLimits{256*1024*1024,600000,WorkerIsolation::app_container},

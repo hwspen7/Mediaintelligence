@@ -7,6 +7,7 @@
 #include "image_processing/projective_geometry.hpp"
 #include "model_inference/onnx_inference.hpp"
 #include "model_inference/sequence_semantics.hpp"
+#include "storage_engine/image_format_registry.hpp"
 #include "system_security/path_policy.hpp"
 #include "system_security/private_workspace.hpp"
 #include "similarity_search/review_grouping.hpp"
@@ -78,6 +79,7 @@ struct Item {
     std::optional<media::EmbeddingObservation> embedding;
     std::optional<media::VideoObservation> video;
     std::string issue;
+    std::optional<media::sequence::SemanticObservation> sequence{};
 };
 struct Evidence {
     Pair pair;
@@ -92,6 +94,7 @@ struct Evidence {
     std::optional<media::VideoDetailEvidence> fine_video;
     std::optional<media::ProjectiveEvidence> projective;
     std::optional<media::EditReview> edit_forward{},edit_backward{};
+    std::optional<media::sequence::SemanticMatch> sequence{};
 };
 std::vector<float> frame_vector(const media::VisualGrid& g,unsigned turn=0){
     std::vector<float> result;result.reserve(1+media::visual_dimensions);
@@ -560,15 +563,45 @@ int wmain(int argc,wchar_t** argv){
         media::WorkerLimits image_limits{256u*1024u*1024u,30000,media::WorkerIsolation::app_container};
         media::WorkerLimits video_limits{256u*1024u*1024u,120000,media::WorkerIsolation::app_container};
         std::size_t images{},frames{},videos{},issues{},cache_hits{},secondary_hits{};
+        std::size_t sequences{},sequence_frames{};
+        const auto sequence_limit=std::min<std::size_t>(8192,64u*1024u*1024u/(model_key.dimensions*sizeof(float)));
+        const auto can_sequence=[](const fs::path& path){
+            const auto* f=media::image_format_for_path(path);
+            if(!f)return false;
+            const auto ext=f->extension;
+            return ext==u8".gif"||ext==u8".png"||ext==u8".apng"||ext==u8".webp"||
+                ext==u8".tif"||ext==u8".tiff"||ext==u8".jxl"||ext==u8".heic"||
+                ext==u8".heif"||ext==u8".avif"||ext==u8".heics"||ext==u8".heifs"||ext==u8".avifs";
+        };
         for(auto& item:items){
             require_identity(item);
             try{
                 if(item.file.kind==media::MediaKind::image){
-                    item.embedding=media::observe_embedding(model,layout.root,item.file.path,iw,ie,{},image_limits,secondary.get());
-                    if(item.embedding->key!=model_key)
-                        throw std::runtime_error("Image/embedding evidence mismatch");
-                    ++images;if(item.embedding->cache_hit)++cache_hits;
-                    if(item.embedding->secondary_cache_hit)++secondary_hits;
+                    try{
+                        item.embedding=media::observe_embedding(model,layout.root,item.file.path,iw,ie,{},image_limits,secondary.get());
+                        if(item.embedding->key!=model_key)
+                            throw std::runtime_error("Image/embedding evidence mismatch");
+                        ++images;if(item.embedding->cache_hit)++cache_hits;
+                        if(item.embedding->secondary_cache_hit)++secondary_hits;
+                    }catch(const std::bad_alloc&){throw;}
+                    catch(const media::Cancelled&){throw;}
+                    catch(const std::exception& still_error){
+                        item.embedding.reset();
+                        if(!can_sequence(item.file.path)||sequence_frames>=sequence_limit)throw;
+                        try{
+                            auto full=media::sequence::observe_semantics(model,layout.root,item.file.path,iw,ie,{},
+                                sequence_limit-sequence_frames);
+                            if(full.features.empty()||full.features.size()>sequence_limit-sequence_frames||
+                                media::FileReader(item.file.path).identity()!=item.identity)
+                                throw std::runtime_error("Sequence source or feature budget mismatch");
+                            sequence_frames+=full.features.size();++sequences;
+                            item.sequence=std::move(full);
+                        }catch(const std::bad_alloc&){throw;}
+                        catch(const media::Cancelled&){throw;}
+                        catch(const std::exception& sequence_error){
+                            throw std::runtime_error(std::string("Still: ")+still_error.what()+"; sequence: "+sequence_error.what());
+                        }
+                    }
                 }else{
                     item.video=media::observe_video_paged(vw,ve,layout.temporary,item.file.path,1000,
                         static_cast<unsigned>(max_frames-frames),video_limits);
@@ -577,7 +610,7 @@ int wmain(int argc,wchar_t** argv){
                     frames+=item.video->samples.size();++videos;
                 }
             }catch(const std::bad_alloc&){throw;}
-            catch(const std::exception& e){item.embedding.reset();item.video.reset();item.issue=e.what();++issues;}
+            catch(const std::exception& e){item.embedding.reset();item.video.reset();item.sequence.reset();item.issue=e.what();++issues;}
             require_identity(item);
         }
         std::set<Pair> pairs;
@@ -785,6 +818,67 @@ int wmain(int argc,wchar_t** argv){
             }
         }
         const auto image_pairs=pairs.size();pairs.clear();
+        std::size_t sequence_pairs{},sequence_nodes{};
+        media::PersistentGraphUpdate sequence_update;
+        if(sequences){
+            std::vector<media::FeatureRecord> records;
+            std::vector<std::size_t> owners;
+            std::map<std::string,std::size_t> lookup;
+            std::optional<media::FeatureKey> key;
+            for(std::size_t i=0;i<items.size();++i)if(items[i].sequence){
+                const auto& obs=*items[i].sequence;
+                if(!key)key=obs.key;
+                if(*key!=obs.key)throw std::runtime_error("Sequence feature namespace mismatch");
+                for(std::size_t frame=0;frame<obs.features.size();++frame){
+                    const auto id=stable_digest(path_text(items[i].file.path)+":"+obs.sequence.source_sha256+
+                        ":frame:"+std::to_string(frame));
+                    if(!lookup.emplace(id,i).second)throw std::runtime_error("Duplicate sequence frame identity");
+                    records.push_back({id,obs.features[frame]});owners.push_back(i);
+                }
+            }
+            if(!key||records.size()!=sequence_frames)throw std::runtime_error("Sequence index coverage mismatch");
+            std::set<Pair> candidates;
+            const auto collect=[&](std::size_t k,const auto& hits){
+                const auto i=owners[k];
+                for(const auto& hit:hits){
+                    const auto j=lookup.at(hit.content_sha256);
+                    if(hit.similarity>=cnn_candidate&&eligible(i,j)&&
+                        items[i].sequence->sequence.summary.kind==items[j].sequence->sequence.summary.kind)
+                        add_pair(candidates,i,j);
+                }
+            };
+            if(!subset&&!issues){
+                const auto scope=stable_digest(path_text(library)+":"+key->model_sha256+":"+key->preprocessing);
+                media::PersistentGraphIndex graph(layout.cache/("sequence-ann-"+scope+".sqlite"),*key,settings.database_pages);
+                sequence_update=graph.synchronize(records);
+                sequence_nodes=static_cast<std::size_t>(graph.size());
+                if(sequence_nodes!=records.size())throw std::runtime_error("Incomplete persistent sequence membership");
+                for(std::size_t k=0;k<records.size();++k)
+                    collect(k,graph.search(records[k].values,33,64));
+            }else{
+                const auto result=media::search_sharded(*key,records);
+                for(std::size_t k=0;k<records.size();++k)collect(k,result.matches[k]);
+            }
+            if(force_subset)for(std::size_t i=0;i<items.size();++i)if(items[i].sequence)
+                for(std::size_t j=i+1;j<items.size();++j)if(items[j].sequence&&eligible(i,j))add_pair(candidates,i,j);
+            sequence_pairs=candidates.size();
+            std::uint64_t remaining=1000000000;
+            for(const auto& pair:candidates){
+                const auto& left=*items[pair.first].sequence;const auto& right=*items[pair.second].sequence;
+                const auto work=static_cast<std::uint64_t>(left.features.size()+right.features.size())*
+                    (key->dimensions+media::sequence::grid_dimensions);
+                if(work>remaining)throw std::runtime_error("Sequence timeline comparison work budget");
+                remaining-=work;
+                const auto match=media::sequence::compare_semantics(left,right);
+                if(!match.visual.comparable||
+                    (!match.visual.exact_decoded_frames&&match.semantic_similarity<cnn_candidate&&
+                        match.visual.visual_similarity<visual_review))continue;
+                Evidence row{};
+                row.pair=pair;row.kind="sequence_candidate";
+                row.cnn=match.semantic_similarity;row.visual=match.visual.visual_similarity;row.sequence=match;
+                evidence.push_back(std::move(row));
+            }
+        }
         std::size_t video_anchor_count{},video_anchor_added_pairs{},video_cnn_count{},video_cnn_added_pairs{},video_cnn_cache_hits{},video_cnn_deferred{},variable_deferred{},variable_cells{},variable_alignment_work{},fixed_deferred{},fixed_work{},dense_frames{},adaptive_cross_rate_count{},adaptive_cadence_unavailable{};
         std::size_t edit_pair_work{},edit_transition_work{},edit_geometry_work{},edit_deferred{},edit_added_pairs{},edit_suppressed_keys{};
         if(frames){
@@ -1118,7 +1212,11 @@ int wmain(int argc,wchar_t** argv){
         std::cout<<",\"subset_only\":"<<(subset?"true":"false")<<",\"verification_only\":"<<(force_subset?"true":"false");
         std::cout<<",\"secondary_model_sha256\":";
         if(secondary)write_json_string(secondary->rgb_feature_key().model_sha256);else std::cout<<"null";
-        std::cout<<",\"images\":"<<images<<",\"videos\":"<<videos<<",\"embedding_cache_hits\":"<<cache_hits
+        std::cout<<",\"images\":"<<(images+sequences)<<",\"still_images\":"<<images<<",\"sequences\":"<<sequences
+            <<",\"sequence_frames\":"<<sequence_frames<<",\"sequence_pairs\":"<<sequence_pairs
+            <<",\"sequence_graph_nodes\":"<<sequence_nodes<<",\"sequence_inserted\":"<<sequence_update.inserted
+            <<",\"sequence_retained\":"<<sequence_update.retained<<",\"sequence_removed\":"<<sequence_update.removed
+            <<",\"videos\":"<<videos<<",\"embedding_cache_hits\":"<<cache_hits
             <<",\"secondary_cache_hits\":"<<secondary_hits<<",\"secondary_added_pairs\":"<<secondary_added_pairs
             <<",\"local_added_pairs\":"<<local_added_pairs<<",\"local_index_points\":"<<local_index_points
             <<",\"local_attempts\":"<<local_attempts<<",\"local_deferred\":"<<local_deferred
@@ -1174,7 +1272,16 @@ int wmain(int argc,wchar_t** argv){
             std::cout<<"{\"left\":"<<e.pair.first<<",\"right\":"<<e.pair.second<<",\"kind\":";write_json_string(e.kind);
             std::cout<<",\"cnn\":"<<e.cnn<<",\"visual\":"<<e.visual<<",\"detail_luma\":"<<e.detail_luma<<",\"detail_gradient\":"<<e.detail_gradient<<",\"left_region\":"<<e.left_region
                 <<",\"right_region\":"<<e.right_region<<",\"quarter_turns\":"<<e.rotation;
-            if(!e.video){
+            if(e.sequence){
+                const auto& match=*e.sequence;
+                std::cout<<",\"sequence\":{\"coverage\":"<<match.visual.coverage
+                    <<",\"duration_similarity\":"<<match.visual.duration_similarity
+                    <<",\"same_repeat_model\":"<<(match.visual.same_repeat_model?"true":"false")
+                    <<",\"exact_decoded_frames\":"<<(match.visual.exact_decoded_frames?"true":"false")
+                    <<",\"mean_aligned_cosine\":"<<match.mean_aligned_cosine
+                    <<",\"color_managed\":false,\"review_only\":true}";
+            }
+            if(!e.video&&!e.sequence){
                 std::cout<<",\"secondary_cnn\":"<<e.secondary_cnn<<",\"phash_distance\":"<<e.hash.p_distance
                     <<",\"dhash_distance\":"<<e.hash.d_distance<<",\"hash_turn\":"<<e.hash.turn
                     <<",\"hash_informative\":"<<(e.hash.informative?"true":"false");
