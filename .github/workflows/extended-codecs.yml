@@ -1,0 +1,42 @@
+name: Extended codec qualification
+on:
+  push:
+    branches: [feature/qt-desktop, main]
+    paths:
+      - 'applications/media_workers/**'
+      - 'interfaces/image_processing/**'
+      - 'interfaces/audio_processing/**'
+      - 'tests/image_processing/**'
+      - 'tests/audio_processing/**'
+      - 'CMakeLists.txt'
+      - '.github/workflows/extended-codecs.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  extended-windows:
+    runs-on: windows-2022
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+      - name: Provision static codec SDK
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = $env:VCPKG_INSTALLATION_ROOT
+          if (!$root -or !(Test-Path "$root/vcpkg.exe")) { throw 'vcpkg unavailable' }
+          git -C $root rev-parse HEAD
+          & "$root/vcpkg.exe" install 'ffmpeg[core,avcodec,avformat,swscale,swresample,zlib,bzip2,lzma,openjpeg,aom,webp,opus,vorbis]:x64-windows-static' --classic
+          if ($LASTEXITCODE -ne 0) { throw 'Static codec dependency provisioning failed' }
+      - name: Configure extended workers
+        shell: pwsh
+        run: |
+          cmake -S . -B build/extended-codecs -G "Visual Studio 17 2022" -A x64 "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" -DVCPKG_TARGET_TRIPLET=x64-windows-static -DMEDIA_ENABLE_EXTENDED_CODECS=ON -DBUILD_TESTING=ON
+          if ($LASTEXITCODE -ne 0) { throw 'Extended codec configuration failed' }
+      - name: Build and test authenticated worker protocols
+        shell: pwsh
+        run: |
+          cmake --build build/extended-codecs --config Release --target media_bmp_decode_tests media_audio_format_tests media_decoder_isolation_tests --parallel 4
+          if ($LASTEXITCODE -ne 0) { throw 'Extended codec build failed' }
+          ctest --test-dir build/extended-codecs -C Release -R '^(bmp_decode|audio_format_native|decoder_isolation)$' --output-on-failure --no-tests=error
+          if ($LASTEXITCODE -ne 0) { throw 'Extended codec qualification failed' }

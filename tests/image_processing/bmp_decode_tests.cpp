@@ -109,10 +109,17 @@ int main(){
         const std::array unsupported{std::byte{0x52},std::byte{0x49},std::byte{0x46},std::byte{0x46}};
         bool image_diagnostic=false;
         try{static_cast<void>(media::decode_bmp_in_worker(exe,artifact,workspace.path,unsupported,768));}
-        catch(const std::runtime_error& e){image_diagnostic=std::string_view(e.what()).find("Unsupported image format")!=std::string_view::npos;}
+        catch(const std::runtime_error& e){
+            const std::string_view message(e.what());
+#ifdef MEDIA_EXTENDED_CODECS
+            image_diagnostic=message.find("Open bounded media stream")!=std::string_view::npos;
+#else
+            image_diagnostic=message.find("Unsupported image format")!=std::string_view::npos;
+#endif
+        }
         require(image_diagnostic,"Image worker must return authenticated decoder diagnostic");
         const auto gif=from_hex("474946383761040004008100002878c80000000000000000002c00000000040004000008090001081c48b0208080003b");
-        const auto tiff=from_hex("49492a00080000000a0000010400010000000400000001010400010000000400000002010300030000008600000003010300010000000100000006010300010000000200000011010400010000008c0000001501030001000000030000001601040001000000040000001701040001000000300000001c0103000100000001000000000000000800080008002878c82878c82878c82878c82878c82878c82878c82878c82878c82878c82878c82878c82878c82878c82878c82878c8");
+        const auto tiff=from_hex("49492a00080000000a0000010400010000000400000001010400010000000400000002010300030000008600000003010300010000000100000006010300010000000200000011010400010000008c0000001501030001000000030000001601040001000000040000001701040001000000300000001c0103000100000001000000000000000800080008002878c82878c82878c82878c82878c82878c82878c82878c82878c82878c82878c82878c82878c82878c82878c82878c82878c8");
         const auto indexed_bmp=from_hex("424d4a000000000000003a000000280000000400000004000000010008000000000010000000c40e0000c40e00000100000001000000c878280000000000000000000000000000000000");
         for(const auto* encoded:{&gif,&tiff,&indexed_bmp}){
             const auto decoded=media::decode_bmp_in_worker(exe,artifact,workspace.path,*encoded,48);
@@ -122,6 +129,23 @@ int main(){
                 require(std::to_integer<unsigned>(decoded.rgb[k])==expected_rgb[k%3],"Extended image pixel oracle");
             rejects([&]{static_cast<void>(media::decode_bmp_in_worker(exe,artifact,workspace.path,*encoded,47));});
         }
+#ifdef MEDIA_EXTENDED_CODECS
+        auto ppm=from_hex("50360a3420340a3235350a");
+        for(unsigned pixel=0;pixel<16;++pixel){
+            ppm.push_back(std::byte{40});ppm.push_back(std::byte{120});ppm.push_back(std::byte{200});
+        }
+        const auto webp=from_hex("524946461e000000574542505650384c110000002f03c000000750bca214b9ff8188e87f0000");
+        const auto jp2=from_hex("0000000c6a5020200d0a870a00000014667479706a703220000000006a7032200000002d6a703268000000166968647200000004000000040003070700000000000f636f6c7201000000000010000000a06a703263ff4fff51002f000000000004000000040000000000000000000000040000000400000000000000000003070101070101070101ff52000c00000001000204040001ff5c000a4040484850484850ff640025000143726561746564206279204f70656e4a5045472076657273696f6e20322e352e34ff90000a0000000000220001ff93cfb40805c9c1f20107cfb408044f808080808080ffd9");
+        const auto tga=from_hex("000002000000000000000000040004001800c87828c87828c87828c87828c87828c87828c87828c87828c87828c87828c87828c87828c87828c87828c87828c87828000000000000000054525545564953494f4e2d5846494c452e00");
+        for(const auto* bytes:{static_cast<const std::vector<std::byte>*>(&ppm),&webp,&jp2,&tga}){
+            const auto extended=media::decode_bmp_in_worker(exe,artifact,workspace.path,*bytes,48,
+                {256*1024*1024,30000,media::WorkerIsolation::app_container});
+            require(extended.dimensions.width==4&&extended.dimensions.height==4&&extended.rgb.size()==48,"Extended format geometry");
+            const std::array<unsigned,3> oracle{40,120,200};
+            for(std::size_t k=0;k<extended.rgb.size();++k)
+                require(std::to_integer<unsigned>(extended.rgb[k])==oracle[k%3],"Extended lossless pixel oracle");
+        }
+#endif
         const auto abnormal=std::filesystem::path(argv[2]);
         const auto abnormal_fp=media::fingerprint(abnormal);
         const media::ArtifactExpectation abnormal_artifact{abnormal_fp.identity.size,abnormal_fp.sha256};

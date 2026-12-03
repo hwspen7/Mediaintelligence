@@ -1,5 +1,8 @@
 #include "audio_decode.hpp"
 #include "video_stream.hpp"
+#ifdef MEDIA_EXTENDED_CODECS
+#include "extended/audio.hpp"
+#endif
 #include "audio_processing/audio_intelligence.hpp"
 #include "video_processing/video_intelligence.hpp"
 #include <mfapi.h>
@@ -13,9 +16,11 @@
 #include <utility>
 namespace {
 using Microsoft::WRL::ComPtr;
+#ifndef MEDIA_EXTENDED_CODECS
 void check(HRESULT hr,const char* msg){if(FAILED(hr))throw std::runtime_error(std::string(msg)+" (HRESULT "+std::to_string(static_cast<unsigned long>(hr))+")");}
 struct Com{Com(){check(CoInitializeEx(nullptr,COINIT_MULTITHREADED),"Audio COM");}~Com(){CoUninitialize();}};
 struct Foundation{Foundation(){check(MFStartup(MF_VERSION,MFSTARTUP_LITE),"Audio MF");}~Foundation(){MFShutdown();}};
+ #endif
 std::uint64_t read64(std::span<const std::byte> r,std::size_t offset){
     return media::wire_read(r,offset)|(static_cast<std::uint64_t>(media::wire_read(r,offset+4))<<32);
 }
@@ -35,6 +40,13 @@ std::size_t decode_audio_samples(std::span<const std::byte> request,std::span<st
     if(GetFileType(handle)!=FILE_TYPE_DISK||!GetFileSizeEx(handle,&size)||size.QuadPart<0||
        static_cast<std::uint64_t>(size.QuadPart)!=length)throw std::runtime_error("Invalid inherited audio handle");
     auto source=std::make_shared<media_worker::FileSource>(handle,length);
+    const auto selection=media::wire_read(request,28);
+#ifdef MEDIA_EXTENDED_CODECS
+    // Extended builds use a single deterministic software backend for audio;
+    // no external executable or filesystem path is passed to the decoder.
+    const auto observation=media_worker::decode_extended_audio(source,limit,selection);
+    const auto rate=observation.source_rate,output_channels=observation.channels;
+#else
     Com com;Foundation foundation;
     ComPtr<IStream> stream;stream.Attach(new media_worker::VideoStream(source));
     std::array<char,64> header{};ULONG got{};
@@ -86,7 +98,6 @@ std::size_t decode_audio_samples(std::span<const std::byte> request,std::span<st
     UINT32 rate{},channels{};
     check(native->GetUINT32(MF_MT_AUDIO_SAMPLES_PER_SECOND,&rate),"Audio sample rate");
     check(native->GetUINT32(MF_MT_AUDIO_NUM_CHANNELS,&channels),"Audio channels");
-    const auto selection=media::wire_read(request,28);
     if(selection>channels||!channels||channels>media::audio_channel_limit)throw std::invalid_argument("Audio channel unavailable");
     const auto output_channels=selection?1u:channels;
     media::AudioFingerprintBuilder builder(rate,output_channels,limit);
@@ -140,6 +151,7 @@ std::size_t decode_audio_samples(std::span<const std::byte> request,std::span<st
     }
     if(!ended)throw std::runtime_error("Audio decode did not complete");
     const auto observation=builder.finish();
+#endif
     media::wire_write(response,0,static_cast<std::uint32_t>(observation.frames.size()));
     media::wire_write(response,4,rate);media::wire_write(response,8,output_channels);
     media::wire_write(response,12,static_cast<std::uint32_t>(observation.input_frames));

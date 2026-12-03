@@ -1,4 +1,7 @@
 #include "image_decode.hpp"
+#ifdef MEDIA_EXTENDED_CODECS
+#include "extended/image.hpp"
+#endif
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
@@ -63,7 +66,27 @@ media::DecodedDimensions decode_image_rgb(std::span<const std::byte> input,std::
             if(match){codec=&heif_codec;format="HEIF/AVIF";}
         }
     }
-    if(!codec)throw std::invalid_argument("Unsupported image format: no trusted native decoder route");
+    // PNG native readers may expose only the default frame of APNG. Reject
+    // animation rather than report still-image metrics as complete evidence.
+    if(codec==&CLSID_WICPngDecoder){
+        for(std::size_t at=8;at+12<=input.size();){
+            const auto chunk=(byte(at)<<24)|(byte(at+1)<<16)|(byte(at+2)<<8)|byte(at+3);
+            if(chunk>input.size()-at-12)throw std::runtime_error("Invalid PNG chunk extent");
+            if(has(at+4,"acTL"))throw std::runtime_error("Animated PNG requires frame-aware analysis");
+            if(has(at+4,"IEND"))break;
+            at+=static_cast<std::size_t>(chunk)+12;
+        }
+    }
+#ifdef MEDIA_EXTENDED_CODECS
+    if(codec==&webp_codec)return media_worker::decode_extended_image(input,output);
+#endif
+    if(!codec){
+#ifdef MEDIA_EXTENDED_CODECS
+        return media_worker::decode_extended_image(input,output);
+#else
+        throw std::invalid_argument("Unsupported image format: no trusted native decoder route");
+#endif
+    }
     // Keep the input writable for the WIC stream API, but never expose paths.
     std::vector<std::byte> copy(input.begin(),input.end());
     Com com;
@@ -76,7 +99,12 @@ media::DecodedDimensions decode_image_rgb(std::span<const std::byte> input,std::
         "Initialize image stream");
     ComPtr<IWICBitmapDecoder> decoder;
     const auto created=CoCreateInstance(*codec,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(decoder.GetAddressOf()));
-    if(FAILED(created))throw std::runtime_error(std::string(format)+" decoder unavailable (HRESULT "+std::to_string(static_cast<unsigned long>(created))+")");
+    if(FAILED(created)){
+#ifdef MEDIA_EXTENDED_CODECS
+        if(codec==&webp_codec||codec==&heif_codec)return media_worker::decode_extended_image(input,output);
+#endif
+        throw std::runtime_error(std::string(format)+" decoder unavailable (HRESULT "+std::to_string(static_cast<unsigned long>(created))+")");
+    }
     check(decoder->Initialize(stream.Get(),WICDecodeMetadataCacheOnDemand),"Initialize image codec");
     UINT count{};
     check(decoder->GetFrameCount(&count),"Read frame count");

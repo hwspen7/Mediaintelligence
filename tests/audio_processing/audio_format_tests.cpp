@@ -47,7 +47,7 @@ int wmain(int argc,wchar_t** argv){
         const media::ArtifactExpectation artifact{fp.identity.size,fp.sha256};
         const media::WorkerLimits limits{256*1024*1024,30000,media::WorkerIsolation::app_container};
         // Independent encoded FLAC fixture: 8000 mono PCM samples, each 4096.
-        const auto flac=hex("664c6143000000220240024000000b00000b01f400f000001f40af7cf9d8d3fc48e7d736453d45f78e188400002c0c0000004c61766636312e372e3130330100000014000000656e636f6465723d4c61766636312e372e313033fff8240800ca0100114e07fff8240801cd010011227ffff8240802c401001196f7fff8240803c3010011fa8ffff8240804d60100117fe2fff8240805d1010011139afff8240806d8010011a712fff8240807df010011cb6afff8240808f20100112dcdfff8240809f501001141b5fff824080afc010011f53dfff824080bfb0100119945fff824080cee0100111c28fff894080d03010011437d");
+        const auto flac=hex("664c6143800000220240024000000b00000b01f400f000001f40af7cf9d8d3fc48e7d736453d45f78e18fff8240800ca0100114e07fff8240801cd010011227ffff8240802c401001196f7fff8240803c3010011fa8ffff8240804d60100117fe2fff8240805d1010011139afff8240806d8010011a712fff8240807df010011cb6afff8240808f20100112dcdfff8240809f501001141b5fff824080afc010011f53dfff824080bfb0100119945fff824080cee0100111c28fff894080d03010011437d");
         for(const auto& fixture:{std::pair{std::filesystem::path("reference.wav"),wav()},
                                  std::pair{std::filesystem::path("reference.flac"),flac}}){
             const auto path=workspace.path/fixture.first;
@@ -60,6 +60,15 @@ int wmain(int argc,wchar_t** argv){
             require(result.clipped_samples==0,"Unexpected PCM clipping");
             require(media::fingerprint(path).sha256==before.sha256,"Audio source modified");
         }
+#ifdef MEDIA_EXTENDED_CODECS
+        // AIFF: 8000 Hz mono signed big-endian PCM, independent amplitude oracle.
+        auto aiff=hex("464f524d00003eae41494646434f4d4d00000012000100001f400010400bfa0000000000000053534e4400003e880000000000000000");
+        for(unsigned i=0;i<8000;++i){aiff.push_back(16);aiff.push_back(0);}
+        const auto aiff_path=workspace.path/"reference.aiff";write(aiff_path,aiff);
+        const auto decoded=media::observe_audio(worker,artifact,workspace.path,aiff_path,limits);
+        require(decoded.source_rate==8000&&decoded.channels==1&&decoded.input_frames==8000,"AIFF PCM geometry");
+        require(std::abs(decoded.rms-.125)<2e-6&&std::abs(decoded.peak_amplitude-.125)<2e-6,"AIFF amplitude oracle");
+#endif
         const auto malformed=workspace.path/"malformed.flac";
         write(malformed,hex("664c6143000000220000000000000000"));
         bool rejected=false;
