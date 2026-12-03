@@ -34,7 +34,8 @@ Bytes encode(std::span<const std::uint16_t> values,unsigned w,unsigned h,unsigne
     unsigned precision,unsigned point,unsigned pred,unsigned restart_rows){
     Bytes b;mark(b,0xd8);
     Bytes table;put(table,0);for(unsigned i=1;i<=16;++i)put(table,i==5?17:0);
-    for(unsigned i=0;i<=16;++i)put(table,i);segment(b,0xc4,table);
+    for(unsigned i=0;i<=16;++i)put(table,i);
+    segment(b,0xc4,table);
     Bytes frame;put(frame,precision);word(frame,h);word(frame,w);put(frame,c);
     for(unsigned i=0;i<c;++i){put(frame,i+1);put(frame,0x11);put(frame,0);}
     segment(b,0xc3,frame);
