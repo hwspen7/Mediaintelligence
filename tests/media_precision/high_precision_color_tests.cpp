@@ -51,6 +51,12 @@ int main(){
         const auto pq_video=media::p010_proxy({.508078421517399,.508078421517399,.508078421517399},
             media::VideoYuvMatrix::bt2020,media::VideoTransfer::pq);
         require(std::abs(static_cast<double>(pq_video[0])-pq_review[0]*255.)<1.,"Image/video HDR review policy agreement");
+        const auto custom=chromaticities_to_bt709({.708f,.292f,.170f,.797f,.131f,.046f,.3127f,.3290f});
+        const auto custom_red=multiply(custom,{1.,0.,0.});
+        const auto ref_red=convert_to_bt709({1.,0.,0.},9);
+        for(unsigned k=0;k<3;++k)near(custom_red[k],ref_red[k],2e-6,"EXR declared BT2020 oracle");
+        const auto aces=chromaticities_to_bt709({.7347f,.2653f,0.f,1.f,.0001f,-.077f,.32168f,.33767f});
+        for(auto v:multiply(aces,{1.,1.,1.}))near(v,1.,1e-6,"ACES white adaptation");
         const auto alpha=unpremultiply({.1,.2,.3,.5});
         near(alpha[0],.2,1e-14,"Unassociated alpha");
         require(unpremultiply({.1,.2,.3,0.})==RGBA{},"Zero alpha policy");

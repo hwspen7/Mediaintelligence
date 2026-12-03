@@ -35,6 +35,8 @@ struct ExrPartReview {
     unsigned part{},storage{};
     bool projected{};
     std::string projection_reason;
+    bool has_chromaticities{};
+    std::array<float,8> chromaticities{};
 };
 struct ExrStructuredReview {
     native_exr::Summary summary{};
@@ -148,7 +150,7 @@ class ExrStructuredBuilder {
         auto& p=result_.parts.back();p.projected=true;
         p.projection_reason=p.storage>=2?"deep_point_rgba_white_review":"flat_linear_rgb_white_review";
         // Consumer errors must propagate, not be mistaken for unsupported display.
-        visitor(p.part,{image->dimensions.width,image->dimensions.height,image->rgb,"exr_part_prequantization_review",{},precise});
+        visitor(p.part,{image->dimensions.width,image->dimensions.height,image->rgb,p.has_chromaticities?"exr_chromaticities_bt709_review":"exr_assumed_bt709_review",{},precise});
         projection_.reset();
     }
 public:
@@ -159,7 +161,7 @@ public:
         if(result_.parts.empty()||result_.parts.back().part!=c.part){
             finish_part(visitor);
             if(c.part!=result_.parts.size())throw std::runtime_error("EXR part order");
-            result_.parts.push_back({c.part,c.storage,false,"not_requested"});
+            result_.parts.push_back({c.part,c.storage,false,"not_requested",c.has_chromaticities,c.chromaticities});
             if(display_requested_)projection_=std::make_unique<ExrRgbProjection>(true);
             deep_=DeepPointProjection{};
         }

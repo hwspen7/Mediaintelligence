@@ -1,5 +1,6 @@
 #pragma once
 #include "execution_runtime/binary_protocol.hpp"
+#include "image_processing/high_precision_color.hpp"
 #include "system_security/worker_containment.hpp"
 #include <algorithm>
 #include <bit>
@@ -9,8 +10,8 @@
 #include <vector>
 
 namespace media::native_exr {
-inline constexpr std::uint32_t version=1,request_kind=12,response_kind=13;
-inline constexpr std::size_t request_bytes=20,header_bytes=88,footer_bytes=20;
+inline constexpr std::uint32_t version=2,request_kind=12,response_kind=13;
+inline constexpr std::size_t request_bytes=20,header_bytes=124,footer_bytes=20;
 inline constexpr std::uint32_t chunk_limit=1048576,part_limit=256,record_limit=4194304;
 inline constexpr std::uint32_t count_channel=0xffffffffu,counts_type=3;
 inline constexpr std::size_t sample_bytes_limit=16u*1024u*1024u;
@@ -18,6 +19,8 @@ struct Chunk {
     std::uint32_t part{},index{},part_chunks{},storage{},level_x{},level_y{};
     std::int32_t x{},y{};
     std::uint32_t width{},height{},channels{};
+    bool has_chromaticities{};
+    std::array<float,8> chromaticities{};
     bool operator==(const Chunk&)const=default;
     bool deep()const noexcept{return storage==2||storage==3;}
 };
@@ -38,6 +41,13 @@ inline Block read_block(std::span<const std::byte> b){
     Chunk c{wire_read(b,8),wire_read(b,12),wire_read(b,16),wire_read(b,20),wire_read(b,24),wire_read(b,28),
         std::bit_cast<std::int32_t>(wire_read(b,32)),std::bit_cast<std::int32_t>(wire_read(b,36)),
         wire_read(b,40),wire_read(b,44),wire_read(b,48)};
+    const auto tagged=wire_read(b,88);
+    if(tagged>1)throw std::runtime_error("Invalid EXR chromaticities flag");
+    c.has_chromaticities=tagged==1;
+    for(unsigned i=0;i<8;++i){
+        c.chromaticities[i]=std::bit_cast<float>(wire_read(b,92+i*4));
+        if(!std::isfinite(c.chromaticities[i])||(!tagged&&c.chromaticities[i]!=0.f))throw std::runtime_error("Invalid EXR chromaticities transport");
+    }
     Block out{c,wire_read(b,52),wire_read(b,56),wire_read(b,60),wire_read(b,64),
         wire_read(b,68),wire_read(b,72),wire_read(b,76),{},{}};
     const auto name_size=wire_read(b,80),size=wire_read(b,84);
@@ -76,6 +86,8 @@ inline std::size_t write_block(std::span<std::byte> b,const Block& v){
         v.channel,v.type,v.x_sampling,v.y_sampling,v.sample_width,v.sample_height,v.samples,
         static_cast<std::uint32_t>(v.name.size()),static_cast<std::uint32_t>(v.data.size())};
     for(std::size_t i=0;i<fields.size();++i)wire_write(b,i*4,fields[i]);
+    wire_write(b,88,c.has_chromaticities?1u:0u);
+    for(unsigned i=0;i<8;++i)wire_write(b,92+i*4,std::bit_cast<std::uint32_t>(c.chromaticities[i]));
     for(std::size_t i=0;i<v.name.size();++i)b[header_bytes+i]=static_cast<std::byte>(v.name[i]);
     std::copy(v.data.begin(),v.data.end(),b.begin()+static_cast<std::ptrdiff_t>(header_bytes+v.name.size()));
     const auto size=header_bytes+v.name.size()+v.data.size();
@@ -115,7 +127,7 @@ public:
                 ++summary_.parts;
                 seen_.assign(c.part_chunks,false);seen_count_=0;
                 names_.assign(c.channels,{});types_.assign(c.channels,0);
-            }else if(current_.part_chunks!=c.part_chunks||current_.storage!=c.storage||current_.channels!=c.channels)
+            }else if(current_.part_chunks!=c.part_chunks||current_.storage!=c.storage||current_.channels!=c.channels||current_.has_chromaticities!=c.has_chromaticities||current_.chromaticities!=c.chromaticities)
                 throw std::runtime_error("EXR part metadata changed");
             if(seen_[c.index]||summary_.chunks>=chunk_limit)
                 throw std::runtime_error("Duplicate or excessive EXR chunks");

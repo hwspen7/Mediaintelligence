@@ -92,6 +92,24 @@ inline Matrix rgb_to_xyz(std::uint16_t primaries){
         default:throw std::invalid_argument("Unsupported NCLX primaries; no implicit fallback");
     }
 }
+inline Matrix inverse_matrix(Matrix a){
+    Matrix b{{{1,0,0},{0,1,0},{0,0,1}}};
+    for(unsigned i=0;i<3;++i){
+        unsigned pivot=i;
+        for(unsigned j=i+1;j<3;++j)if(std::abs(a[j][i])>std::abs(a[pivot][i]))pivot=j;
+        if(!std::isfinite(a[pivot][i])||std::abs(a[pivot][i])<1e-10)
+            throw std::runtime_error("Singular color primary matrix");
+        std::swap(a[i],a[pivot]);std::swap(b[i],b[pivot]);
+        const auto d=a[i][i];
+        for(unsigned k=0;k<3;++k){a[i][k]/=d;b[i][k]/=d;}
+        for(unsigned j=0;j<3;++j)if(j!=i){
+            const auto factor=a[j][i];
+            for(unsigned k=0;k<3;++k){a[j][k]-=factor*a[i][k];b[j][k]-=factor*b[i][k];}
+        }
+    }
+    for(const auto& row:b)finite(row);
+    return b;
+}
 inline RGB xyz_to_bt709(RGB xyz){
     finite(xyz);
     constexpr Matrix inverse{{{3.2409699419045226,-1.537383177570094,-.4986107602930034},
@@ -104,6 +122,39 @@ inline RGB convert_to_bt709(RGB linear,std::uint16_t primaries){
     return xyz_to_bt709(multiply(rgb_to_xyz(primaries),linear));
 }
 
+// CIE xy primary coordinates may be imaginary (e.g. ACES AP0).
+// Only the white point is required to lie inside the physical xy triangle.
+inline Matrix chromaticities_to_bt709(const std::array<float,8>& xy){
+    for(auto v:xy)if(!std::isfinite(v)||std::abs(v)>4)
+        throw std::runtime_error("Invalid EXR chromaticity coordinate");
+    const double wx=xy[6],wy=xy[7];
+    if(wx<=0||wy<=1e-6||wx+wy>=1)throw std::runtime_error("Invalid EXR white point");
+    Matrix primaries{};
+    for(unsigned c=0;c<3;++c){
+        const double x=xy[2*c],y=xy[2*c+1];
+        primaries[0][c]=x;primaries[1][c]=y;primaries[2][c]=1-x-y;
+    }
+    const RGB white{wx/wy,1.,(1-wx-wy)/wy};
+    const auto scale=multiply(inverse_matrix(primaries),white);
+    for(unsigned r=0;r<3;++r)for(unsigned c=0;c<3;++c)primaries[r][c]*=scale[c];
+    // Bradford chromatic adaptation from declared white to D65.
+    constexpr Matrix bradford{{{.8951,.2664,-.1614},{-.7502,1.7135,.0367},{.0389,-.0685,1.0296}}};
+    const auto inverse=inverse_matrix(bradford);
+    const auto src=multiply(bradford,white);
+    const auto dst=multiply(bradford,{.3127/.3290,1.,(1.-.3127-.3290)/.3290});
+    for(double v:src)if(v<=1e-8)throw std::runtime_error("Unsupported adaptation white");
+    Matrix result{};
+    for(unsigned c=0;c<3;++c){
+        RGB xyz{primaries[0][c],primaries[1][c],primaries[2][c]};
+        auto cone=multiply(bradford,xyz);
+        for(unsigned k=0;k<3;++k)cone[k]*=dst[k]/src[k];
+        const auto rgb=xyz_to_bt709(multiply(inverse,cone));
+        for(unsigned k=0;k<3;++k)result[k][c]=rgb[k];
+    }
+    for(const auto& row:result)for(auto v:row)
+        if(!std::isfinite(v)||std::abs(v)>1000.)throw std::runtime_error("Unstable color primary transform");
+    return result;
+}
 // Code-value normalization and non-constant-luminance matrix transform.
 // Input order is Y,Cb,Cr for matrix !=0, R,G,B for matrix 0.
 // Preserve out-of-gamut and legal-headroom values; callers must choose

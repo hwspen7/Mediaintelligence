@@ -203,11 +203,17 @@ protocol::Summary decode(HANDLE handle,std::uint64_t length,Sink&& sink){
         check(exr_get_chunk_count(context.handle,part,&declared),"Read EXR chunk count");
         if(declared<=0||static_cast<std::uint32_t>(declared)>protocol::chunk_limit-count.chunks)
             throw std::runtime_error("EXR chunk count exceeds policy");
+        exr_attr_chromaticities_t chroma{};
+        const auto color_status=exr_attr_get_chromaticities(context.handle,part,"chromaticities",&chroma);
+        if(color_status!=EXR_ERR_SUCCESS&&color_status!=EXR_ERR_NO_ATTR_BY_NAME)check(color_status,"Read EXR chromaticities");
+        const bool tagged=color_status==EXR_ERR_SUCCESS;
+        const std::array<float,8> xy=tagged?std::array<float,8>{chroma.red_x,chroma.red_y,chroma.green_x,chroma.green_y,chroma.blue_x,chroma.blue_y,chroma.white_x,chroma.white_y}:std::array<float,8>{};
         unsigned actual=0;
         const auto consume=[&](const exr_chunk_info_t& c){
             if(actual>=static_cast<unsigned>(declared))throw std::runtime_error("EXR chunk enumeration overflow");
             decode_chunk(context.handle,part,declared,storage,c,[&](const protocol::Block& b){
-                coverage.accept(b);sink(b);++count.records;
+                auto tagged_block=b;tagged_block.chunk.has_chromaticities=tagged;tagged_block.chunk.chromaticities=xy;
+                coverage.accept(tagged_block);sink(tagged_block);++count.records;
             });
             ++actual;++count.chunks;
         };

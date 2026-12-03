@@ -54,6 +54,7 @@ class ExrRgbProjection {
             throw std::runtime_error("EXR review raster budget");
         Tile tile{x,y,c.width,c.height,std::vector<std::byte>(n*3),{}};
         if(retain_precision_)tile.precise.resize(n*3);
+        const auto matrix=c.has_chromaticities?color::chromaticities_to_bt709(c.chromaticities):color::Matrix{{{1,0,0},{0,1,0},{0,0,1}}};
         for(std::size_t i=0;i<n;++i){
             const auto a=values_[4].empty()?1.:values_[4][i];
             if(!std::isfinite(a)||a<0||a>1)throw std::runtime_error("EXR alpha outside review range");
@@ -64,9 +65,10 @@ class ExrRgbProjection {
                 // OpenEXR's conventional RGBA is associated alpha.
                 color[k]=a>0?v/a:0.;
             }
+            if(rgb&&c.has_chromaticities)color=media::color::multiply(matrix,color);
             color=project_linear_review(color);
             for(unsigned k=0;k<3;++k){
-                const auto v=std::clamp(color[k]*a+1.-a,0.,1.);
+                const auto v=media::color::composite_srgb(std::clamp(color[k],0.,1.),a);
                 tile.rgb[i*3+k]=review_quantize(v);
                 if(retain_precision_)tile.precise[i*3+k]=v;
             }
