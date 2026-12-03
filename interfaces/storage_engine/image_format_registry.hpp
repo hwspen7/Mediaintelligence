@@ -13,9 +13,9 @@ struct ImageFormatEntry {
     bool native_rgb8_single_frame;
 };
 
-inline constexpr std::array<ImageFormatEntry,27> image_format_registry{{
+inline constexpr std::array<ImageFormatEntry,28> image_format_registry{{
     ImageFormatEntry{u8".jpg","JPEG",true}, {u8".jpeg","JPEG",true},
-    {u8".png","PNG",true}, {u8".bmp","BMP",true},
+    {u8".png","PNG",true}, {u8".apng","APNG",false}, {u8".bmp","BMP",true},
     {u8".gif","GIF",true}, {u8".tif","TIFF",true}, {u8".tiff","TIFF",true},
     {u8".webp","WebP",true}, {u8".heic","HEIF",false},
     {u8".heif","HEIF",false}, {u8".avif","AVIF",false},
