@@ -32,7 +32,7 @@ media::AudioObservation decode_extended_audio(const std::shared_ptr<FileSource>&
             rate=frame.sample_rate;channels=frame.ch_layout.nb_channels;format_id=frame.format;
             if(selection>static_cast<unsigned>(channels))throw std::runtime_error("Audio channel unavailable");
             avcheck(av_channel_layout_copy(&layout.value,&frame.ch_layout),"Copy audio layout");
-            builder=std::make_unique<media::AudioFingerprintBuilder>(static_cast<unsigned>(rate),selection?1u:static_cast<unsigned>(channels),limit);
+            builder=std::make_unique<media::AudioFingerprintBuilder>(static_cast<unsigned>(rate),selection?1u:static_cast<unsigned>(channels),limit,media::AudioSampleDomain::normalized_float64);
             avcheck(swr_alloc_set_opts2(&resampler.value,&layout.value,AV_SAMPLE_FMT_DBL,rate,
                 &layout.value,static_cast<AVSampleFormat>(format_id),rate,0,nullptr),"Configure PCM conversion");
             avcheck(swr_init(resampler.value),"Initialize PCM conversion");
@@ -56,13 +56,11 @@ media::AudioObservation decode_extended_audio(const std::shared_ptr<FileSource>&
             throw std::runtime_error("Unexpected audio conversion delay");
         sample_count+=static_cast<std::uint64_t>(converted);
         if(sample_count>static_cast<std::uint64_t>(rate)*7200)throw std::runtime_error("Audio duration exceeds policy");
-        // The established evidence wire range is [-1,1]. Preserve sub-PCM16
-        // precision, but explicitly apply full-scale limiting to decoder
-        // overshoot until an unbounded floating-point evidence version exists.
-        for(auto& sample:pcm){
-            if(!std::isfinite(sample))throw std::runtime_error("Non-finite decoded audio sample");
-            sample=std::clamp(sample,-1.,1.);
-        }
+        // Preserve overshoot instead of clipping it. The bounded builder
+        // rejects non-finite samples or values outside the declared domain.
+        for(const auto sample:pcm)
+            if(!std::isfinite(sample)||std::abs(sample)>media::audio_float_amplitude_limit)
+                throw std::runtime_error("Decoded audio exceeds finite amplitude budget");
         if(!selection){
             builder->append_normalized(pcm);
         }else{

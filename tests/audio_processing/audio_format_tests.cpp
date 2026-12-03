@@ -70,16 +70,22 @@ int wmain(int argc,wchar_t** argv){
         require(std::abs(decoded.rms-.125)<2e-6&&std::abs(decoded.peak_amplitude-.125)<2e-6,"AIFF amplitude oracle");
 #endif
 #ifdef MEDIA_EXTENDED_CODECS
-        // 24-bit PCM signal at 64 LSBs. The old PCM16 conversion rounds this
-        // to zero; the existing micro-unit wire resolution still preserves it.
+        // One signed PCM24 LSB must survive the decoder and binary64 wire.
         auto pcm24=hex("52494646e45d000057415645666d74201000000001000100401f0000c05d00000300180064617461c05d0000");
-        for(unsigned i=0;i<8000;++i){pcm24.push_back(64);pcm24.push_back(0);pcm24.push_back(0);}
+        for(unsigned i=0;i<8000;++i){pcm24.push_back(1);pcm24.push_back(0);pcm24.push_back(0);}
         const auto pcm24_path=workspace.path/"quiet24.wav";write(pcm24_path,pcm24);
         const auto precise=media::observe_audio(worker,artifact,workspace.path,pcm24_path,limits);
-        constexpr double amplitude=64./8388608.;
+        constexpr double amplitude=1./8388608.;
         require(precise.source_rate==8000&&precise.channels==1&&precise.input_frames==8000,"PCM24 geometry");
-        require(precise.rms>0&&std::abs(precise.rms-amplitude)<=.5e-6&&
-            std::abs(precise.peak_amplitude-amplitude)<=.5e-6,"PCM24 below PCM16 resolution");
+        require(precise.sample_domain==media::AudioSampleDomain::normalized_float64&&
+            std::abs(precise.rms-amplitude)<1e-15&&std::abs(precise.peak_amplitude-amplitude)<1e-15,"PCM24 single-LSB worker precision");
+        // IEEE float32 WAV, samples at 1.25. No saturation or fake normalization.
+        auto floating=hex("52494646247d000057415645666d74201000000003000100401f0000007d00000400200064617461007d0000");
+        for(unsigned i=0;i<8000;++i){floating.push_back(0);floating.push_back(0);floating.push_back(160);floating.push_back(63);}
+        const auto float_path=workspace.path/"float32.wav";write(float_path,floating);
+        const auto loud=media::observe_audio(worker,artifact,workspace.path,float_path,limits);
+        require(loud.sample_domain==media::AudioSampleDomain::normalized_float64&&loud.input_frames==8000&&
+            loud.rms==1.25&&loud.peak_amplitude==1.25&&loud.clipped_samples==8000,"Float32 full-scale overshoot preserved");
 #endif
         const auto malformed=workspace.path/"malformed.flac";
         write(malformed,hex("664c6143000000220000000000000000"));

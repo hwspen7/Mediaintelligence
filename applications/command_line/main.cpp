@@ -310,11 +310,8 @@ int run(const std::vector<fs::path>& args) {
             const auto audio=media::observe_audio(args[2],expected,layout.temporary,args[5],limits);
             std::cout<<"{\"review_only\":true,\"audio\":";print_audio(media::analyze_audio(audio));
             const auto& cq=audio.channel_quality;
-#ifdef MEDIA_EXTENDED_CODECS
-            constexpr auto audio_scope="decoded_float64_full_scale_limited_diagnostics_not_subjective_mos";
-#else
-            constexpr auto audio_scope="decoded_pcm16_diagnostics_not_subjective_mos";
-#endif
+            const auto audio_scope=audio.sample_domain==media::AudioSampleDomain::normalized_float64?
+                "decoded_float64_bounded_diagnostics_not_subjective_mos":"decoded_pcm16_diagnostics_not_subjective_mos";
             std::cout<<",\"channel_quality\":{\"scope\":\""<<audio_scope<<"\",\"frames\":"<<cq.frames
                 <<",\"downmix_rms\":"<<cq.downmix_rms<<",\"cancellation_ratio\":"<<cq.cancellation_ratio<<",\"channels\":[";
             for(unsigned j=0;j<cq.channels;++j){

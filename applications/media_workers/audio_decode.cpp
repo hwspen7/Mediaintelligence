@@ -45,7 +45,6 @@ std::size_t decode_audio_samples(std::span<const std::byte> request,std::span<st
     // Extended builds use a single deterministic software backend for audio;
     // no external executable or filesystem path is passed to the decoder.
     const auto observation=media_worker::decode_extended_audio(source,limit,selection);
-    const auto rate=observation.source_rate,output_channels=observation.channels;
 #else
     Com com;Foundation foundation;
     ComPtr<IStream> stream;stream.Attach(new media_worker::VideoStream(source));
@@ -152,33 +151,5 @@ std::size_t decode_audio_samples(std::span<const std::byte> request,std::span<st
     if(!ended)throw std::runtime_error("Audio decode did not complete");
     const auto observation=builder.finish();
 #endif
-    media::wire_write(response,0,static_cast<std::uint32_t>(observation.frames.size()));
-    media::wire_write(response,4,rate);media::wire_write(response,8,output_channels);
-    media::wire_write(response,12,static_cast<std::uint32_t>(observation.input_frames));
-    media::wire_write(response,16,static_cast<std::uint32_t>(observation.input_frames>>32));
-    media::wire_write(response,20,static_cast<std::uint32_t>(observation.clipped_samples));
-    media::wire_write(response,24,static_cast<std::uint32_t>(observation.clipped_samples>>32));
-    media::wire_write(response,28,static_cast<std::uint32_t>(std::lround(observation.rms*1000000)));
-    media::wire_write(response,32,static_cast<std::uint32_t>(std::lround(observation.peak_amplitude*1000000)));
-    for(std::size_t i=0;i<observation.frames.size();++i){
-        const auto& frame=observation.frames[i];
-        auto out=response.subspan(media::audio_wire_header+i*media::audio_wire_frame,media::audio_wire_frame);
-        out[0]=static_cast<std::byte>(frame.informative?1:0);
-        out[1]=static_cast<std::byte>(frame.peak&255u);out[2]=static_cast<std::byte>(frame.peak>>8);
-        for(unsigned j=0;j<media::audio_bands;++j)out[j+3]=static_cast<std::byte>(frame.bands[j]);
-    }
-    const auto offset=media::audio_wire_header+observation.frames.size()*media::audio_wire_frame;
-    auto quality=response.subspan(offset,media::audio_quality_bytes);
-    const auto put=[&](std::size_t index,double value,bool signed_value=false){
-        media::wire_write(quality,index*4,static_cast<std::uint32_t>(std::llround((value+(signed_value?1.:0.))*1000000)));
-    };
-    const auto& cq=observation.channel_quality;
-    put(0,cq.downmix_rms);put(1,cq.cancellation_ratio);
-    for(unsigned j=0;j<media::audio_channel_limit;++j){
-        const auto& c=cq.channel[j];const auto k=2+8*j;
-        put(k,c.rms);put(k+1,c.peak);put(k+2,c.dc,true);put(k+3,c.difference_rms);
-        put(k+4,c.quiet_fraction);put(k+5,c.clipped_fraction);put(k+6,c.block_rms_min);put(k+7,c.block_rms_max);
-    }
-    for(std::size_t j=0;j<cq.correlation.size();++j)put(2+8*media::audio_channel_limit+j,cq.correlation[j],true);
-    return offset+media::audio_quality_bytes;
+    return media::write_audio_samples(response,observation);
 }
