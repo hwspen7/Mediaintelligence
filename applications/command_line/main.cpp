@@ -226,7 +226,8 @@ int run(const std::vector<fs::path>& args) {
             <<before.sha256<<"\",\"sample_domain\":\"native_openexr\",\"color_managed\":false}\n";
         return 0;
     }
-    if(args.size()==6&&args[0]=="image-native-tiff-jsonl-appcontainer"){
+    if(args.size()==6&&(args[0]=="image-native-tiff-jsonl-appcontainer"||args[0]=="image-native-compressed-tiff-jsonl-appcontainer")){
+        const bool compressed=args[0]=="image-native-compressed-tiff-jsonl-appcontainer";
         namespace tiff=media::native_tiff;
         const auto layout=media::open_workspace_layout(args[1]);
         const media::ArtifactExpectation expected{unsigned_value(args[3]),args[4].string()};
@@ -241,7 +242,7 @@ int run(const std::vector<fs::path>& args) {
                     current=std::make_unique<tiff::StatisticsBuilder>(block.page);
                 }
                 current->append(block);
-            });
+            },media::WorkerLimits{256*1024*1024,600000,media::WorkerIsolation::app_container},{},compressed);
         if(current)pages.push_back(current->finish());
         if(pages.size()!=count||!media::audit_unchanged(args[5],before))
             throw std::runtime_error("Native TIFF evidence incomplete or source changed");

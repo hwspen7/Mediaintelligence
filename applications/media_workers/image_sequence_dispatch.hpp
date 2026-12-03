@@ -1,6 +1,9 @@
 #pragma once
 #include "image_processing/image_sequence_ipc.hpp"
 #include "image_processing/native_tiff_ipc.hpp"
+#ifdef MEDIA_PROFESSIONAL_CODECS
+#include "professional_media/compressed_tiff.hpp"
+#endif
 #include "image_processing/gif_sequence.hpp"
 #include "image_processing/webp_sequence.hpp"
 #include "image_sequence_wic.hpp"
@@ -100,7 +103,7 @@ std::size_t decode_native_tiff_request(std::span<const std::byte> request,
     std::span<std::byte> output,Publish&& publish){
     namespace tiff=media::native_tiff;
     if(request.size()!=tiff::request_bytes||media::wire_read(request,0)!=tiff::version||
-        output.size()<tiff::block_header+tiff::max_chunk_bytes)
+        output.size()<tiff::block_header+tiff::max_chunk_bytes||media::wire_read(request,20)>1)
         throw std::runtime_error("Invalid typed TIFF worker request");
     const auto u64=[&](std::size_t at){
         return media::wire_read(request,at)|(static_cast<std::uint64_t>(media::wire_read(request,at+4))<<32);
@@ -125,11 +128,19 @@ std::size_t decode_native_tiff_request(std::span<const std::byte> request,
             throw std::runtime_error("Incomplete TIFF handle read");
     };
     std::uint32_t chunks=0;
-    const auto pages=tiff::decode(length,read,[&](const auto& page,const auto& region,auto bytes){
+    const auto sink=[&](const auto& page,const auto& region,auto bytes){
         if(chunks>=tiff::max_chunks)throw std::runtime_error("Typed TIFF output chunk budget");
         publish(tiff::write_block(output,page,region,bytes));
         ++chunks;
-    });
+    };
+    std::uint32_t pages{};
+    if(media::wire_read(request,20)){
+#ifdef MEDIA_PROFESSIONAL_CODECS
+        pages=tiff::decode_compressed(length,read,sink);
+#else
+        throw std::runtime_error("Professional compressed TIFF backend not built");
+#endif
+    }else pages=tiff::decode(length,read,sink);
     media::wire_write(output,0,tiff::version);media::wire_write(output,4,2);
     media::wire_write(output,8,pages);media::wire_write(output,12,chunks);
     return tiff::footer_bytes;
