@@ -93,9 +93,8 @@ struct Table {
         throw std::runtime_error("Invalid lossless JPEG Huffman code");
     }
 };
-inline int difference(Bits& bits,const Table& table,unsigned reduced_precision){
+inline int difference(Bits& bits,const Table& table){
     const auto n=table.symbol(bits);
-    if(n>reduced_precision)throw std::runtime_error("JPEG difference exceeds precision");
     if(!n)return 0;
     if(n==16)return -32768;
     const auto v=bits.take(n);
@@ -194,7 +193,7 @@ inline Image decode(std::span<const std::byte> source,std::size_t expected_sampl
                     else predicted=predictor(selection,out.samples[at-out.components],out.samples[above],
                         out.samples[above-out.components]);
                 }
-                const auto delta=difference(bits,tables[table_ids[i]],reduced);
+                const auto delta=difference(bits,tables[table_ids[i]]);
                 out.samples[at]=static_cast<std::uint16_t>(static_cast<unsigned>(predicted+delta)&mask);
             }
         }

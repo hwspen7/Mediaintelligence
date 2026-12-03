@@ -90,7 +90,7 @@ std::uint32_t decode(std::uint64_t length,Read&& input,Sink&& sink,Limits limits
         bits<8||bits>16||(compression!=1&&compression!=7)||(compression==1&&bits!=8&&bits!=16)||
         scalar(raw,277,1)!=1||scalar(raw,284,1)!=1||scalar(raw,339,1)!=1||
         scalar(raw,317,1)!=1||scalar(raw,266,1)!=1||orientation<1||orientation>8||
-        scalar(raw,50975,1)!=1||raw.contains(347))
+        scalar(raw,50975,1)!=1||scalar(raw,52547,1)!=1||raw.contains(347))
         throw std::runtime_error("Unsupported DNG CFA sample layout or compression");
     const auto subtile=values(raw,50974,2);
     if(!subtile.empty()&&(subtile.size()!=2||subtile[0]!=1||subtile[1]!=1))
@@ -131,7 +131,7 @@ std::uint32_t decode(std::uint64_t length,Read&& input,Sink&& sink,Limits limits
         std::vector<std::uint16_t> samples;
         if(compression==7){
             auto image=lossless_jpeg::decode(encoded,static_cast<std::size_t>(n));
-            if(image.precision!=bits)throw std::runtime_error("DNG JPEG precision differs from TIFF");
+            if(image.precision>bits)throw std::runtime_error("DNG JPEG precision differs from TIFF");
             samples=std::move(image.samples);
         }else{
             if(encoded.size()!=n*(bits/8))throw std::runtime_error("DNG uncompressed extent mismatch");
