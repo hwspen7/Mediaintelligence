@@ -667,11 +667,12 @@ int wmain(int argc,wchar_t** argv){
                     ExrReview observation;
                     observation.native=media::observe_exr_structure(layout.root,item.file.path,iw,ie,
                         [&](unsigned part,media::RgbView view){
-                            if(exr_visual_parts+observation.embeddings.size()>=8192)
+                            if(exr_visual_parts+observation.embeddings.size()>=std::min<std::size_t>(8192,64u*1024u*1024u/(model_key.dimensions*sizeof(float))))
                                 throw std::runtime_error("EXR visual feature budget");
                             observation.embeddings.emplace(part,media::normalize_feature(model.infer_rgb(view)));
                         },{},image_limits);
                     exr_visual_parts+=observation.embeddings.size();exr_parts+=observation.native.parts.size();++exr_files;
+                    observation.native.channels.clear(); // Per-file quality retains full statistics; candidate review retains part identity and digest.
                     item.exr=std::move(observation);
                 }else if(item.file.kind==media::MediaKind::image){
                     try{

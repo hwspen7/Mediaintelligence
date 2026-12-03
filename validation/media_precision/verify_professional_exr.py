@@ -89,8 +89,8 @@ def main():
         expected={}
         for row in blocks:
             key=(row["part"],row["level_x"],row["level_y"],row["channel"])
-            a=expected.setdefault(key,[0,0,0])
-            a[0]+=row["samples"];a[1]+=row["native_bytes"];a[2]+=1
+            counts=expected.setdefault(key,[0,0,0])
+            counts[0]+=row["samples"];counts[1]+=row["native_bytes"];counts[2]+=1
         actual={(r["part"],r["level_x"],r["level_y"],r["channel"]):
                 [r["samples"],r["native_bytes"],r["blocks"]] for r in ordinary["channels"]}
         require(actual==expected,"Structured native sample coverage")
