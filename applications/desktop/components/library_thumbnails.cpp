@@ -1,5 +1,8 @@
 #include "library_thumbnails.hpp"
 #include <QListView>
+#include <QAbstractItemView>
+#include <QDir>
+#include "../views/library.hpp"
 #include <QFileSystemModel>
 #include <QFileInfo>
 #include <QDateTime>
@@ -18,7 +21,7 @@
 #include <utility>
 
 LibraryThumbnails::LibraryThumbnails(QListView* view,QFileSystemModel* model)
-    :QStyledItemDelegate(view),view_(view),model_(model){
+    :QStyledItemDelegate(view),view_(view),visible_view_(view),model_(model){
     view_->viewport()->installEventFilter(this);
     hover_animation_.setDuration(130);
     hover_animation_.setEasingCurve(QEasingCurve::OutCubic);
@@ -86,21 +89,31 @@ void LibraryThumbnails::configure(Command command,Allow allow){
 void LibraryThumbnails::reset(){
     dispatch_.stop();queue_.clear();pending_.clear();cache_.clear();
     if(!running_.key.isEmpty()){discard_=true;pending_.insert(running_.key);}
-    view_->viewport()->update();
+    if(visible_view_)visible_view_->viewport()->update();
 }
 
 void LibraryThumbnails::set_active(bool active){
     active_=active;
     if(!active){queue_.clear();pending_.clear();dispatch_.stop();if(!running_.key.isEmpty())pending_.insert(running_.key);}
-    else view_->viewport()->update();
+    else if(visible_view_)visible_view_->viewport()->update();
+}
+
+void LibraryThumbnails::set_visible_view(QAbstractItemView* view){
+    if(!view||view==visible_view_)return;
+    visible_view_=view;queue_.clear();pending_.clear();dispatch_.stop();
+    if(!running_.key.isEmpty())pending_.insert(running_.key);
+    visible_view_->viewport()->update();
 }
 
 QString LibraryThumbnails::identity(const QString& path){
-    const QFileInfo info(path);
+    return cached_identity(QFileInfo(path));
+}
+
+QString LibraryThumbnails::cached_identity(const QFileInfo& info){
     if(!info.isFile()||info.isSymLink())return {};
-    const auto resolved=info.canonicalFilePath();
-    if(resolved.isEmpty())return {};
-    return resolved+'\n'+QString::number(info.size())+'\n'+QString::number(info.lastModified().toMSecsSinceEpoch());
+    const auto absolute=QDir::cleanPath(info.absoluteFilePath());
+    if(absolute.isEmpty())return {};
+    return absolute+'\n'+QString::number(info.size())+'\n'+QString::number(info.lastModified().toMSecsSinceEpoch());
 }
 
 QPixmap LibraryThumbnails::thumbnail(const QString& source)const{
@@ -110,7 +123,27 @@ void LibraryThumbnails::remember(const QString& source,const QPixmap& pixmap){
     const auto key=identity(source);
     if(key.isEmpty()||pixmap.isNull())return;
     cache_.insert(key,new QPixmap(pixmap),qMax(1,pixmap.width()*pixmap.height()*4+512));
-    view_->viewport()->update();
+    repaint_file(source);
+}
+
+void LibraryThumbnails::repaint_file(const QString& source){
+    if(!visible_view_||!visible_view_->isVisible())return;
+    const auto index=model_->index(source);
+    if(index.isValid()&&index.parent()==visible_view_->rootIndex())visible_view_->viewport()->update(visible_view_->visualRect(index));
+}
+
+QPixmap LibraryThumbnails::visible_thumbnail(const QModelIndex& index)const{
+    if(!active_||!command_||!allow_||index.column()!=0||!index.isValid())return {};
+    // QFileSystemModel already owns this metadata. Do not resolve filesystem
+    // paths or query external drives for every paint / mouse-wheel event.
+    const auto info=model_->fileInfo(index);
+    static const auto patterns=LibraryView::patterns(LibraryView::Mode::Images)+LibraryView::patterns(LibraryView::Mode::Videos);
+    if(!patterns.contains("*."+info.suffix().toLower()))return {};
+    const auto key=cached_identity(info);
+    if(key.isEmpty())return {};
+    if(const auto* cached=cache_.object(key))return *cached;
+    const_cast<LibraryThumbnails*>(this)->enqueue(info.absoluteFilePath(),key);
+    return {};
 }
 
 bool LibraryThumbnails::has_thumbnail(const QString& source)const{
@@ -146,11 +179,7 @@ void LibraryThumbnails::paint(QPainter* painter,const QStyleOptionViewItem& opti
     if(view_->viewMode()!=QListView::IconMode){QStyledItemDelegate::paint(painter,option,index);return;}
     QStyleOptionViewItem item(option);
     initStyleOption(&item,index);
-    const auto source=model_->filePath(index);
-    const auto key=active_&&command_&&allow_&&allow_(source)?identity(source):QString();
-    if(!key.isEmpty()){
-        if(!cache_.contains(key))const_cast<LibraryThumbnails*>(this)->enqueue(source,key);
-    }
+    const auto cached=visible_thumbnail(index);
     painter->save();
     painter->setRenderHint(QPainter::Antialiasing);
     const bool selected=item.state.testFlag(QStyle::State_Selected);
@@ -169,9 +198,8 @@ void LibraryThumbnails::paint(QPainter* painter,const QStyleOptionViewItem& opti
     const auto extent=view_->iconSize();
     const QRect picture(qRound(face.center().x()-extent.width()/2.0),qRound(face.top()+6),extent.width(),extent.height());
     // Draw real pixels at the actual target size (QIcon can refuse to upscale).
-    const auto* cached=key.isEmpty()?nullptr:cache_.object(key);
-    if(cached&&!cached->isNull()){
-        const auto scaled=cached->scaled(picture.size(),Qt::KeepAspectRatio,Qt::SmoothTransformation);
+    if(!cached.isNull()){
+        const auto scaled=cached.scaled(picture.size(),Qt::KeepAspectRatio,Qt::SmoothTransformation);
         painter->drawPixmap(QRect(QPoint(picture.center().x()-scaled.width()/2,picture.center().y()-scaled.height()/2),scaled.size()),scaled);
     }else{
         const auto fallback=item.icon.pixmap(QSize(48,48));
@@ -215,13 +243,13 @@ void LibraryThumbnails::enqueue(const QString& path,const QString& key){
 
 void LibraryThumbnails::pump(){
     if(process_.state()!=QProcess::NotRunning)return;
-    if(!active_||!view_->isVisible()){queue_.clear();pending_.clear();return;}
+    if(!active_||!visible_view_||!visible_view_->isVisible()){queue_.clear();pending_.clear();return;}
     while(!queue_.isEmpty()){
         const auto request=queue_.dequeue();
         if(request.path==priority_source_||cache_.contains(request.key)||!allow_||!allow_(request.path)||identity(request.path)!=request.key){pending_.remove(request.key);continue;}
         const auto index=model_->index(request.path);
-        if(!index.isValid()||index.parent()!=view_->rootIndex()||
-            !view_->visualRect(index).intersects(view_->viewport()->rect())){pending_.remove(request.key);continue;}
+        if(!index.isValid()||index.parent()!=visible_view_->rootIndex()||
+            !visible_view_->visualRect(index).intersects(visible_view_->viewport()->rect())){pending_.remove(request.key);continue;}
         const auto args=command_(request.path);
         if(args.size()<2){pending_.remove(request.key);queue_.clear();pending_.clear();return;}
         running_=request;overflow_=false;discard_=false;output_.clear();
@@ -235,11 +263,39 @@ void LibraryThumbnails::finish(int code,QProcess::ExitStatus status){
     deadline_.stop();
     const auto tail=process_.readAllStandardOutput();
     if(output_.size()+tail.size()>1024*1024)overflow_=true;else output_+=tail;
-    if(!discard_&&identity(running_.path)==running_.key&&!has_thumbnail(running_.path)){
+    if(!discard_&&allow_&&allow_(running_.path)&&identity(running_.path)==running_.key&&!has_thumbnail(running_.path)){
         const auto image=!overflow_&&code==0&&status==QProcess::NormalExit?parse_preview(output_):QImage();
         if(!image.isNull())remember(running_.path,QPixmap::fromImage(image));
         else if(!cache_.contains(running_.key))cache_.insert(running_.key,new QPixmap(),512);
     }
+    const auto completed=running_.path;
     pending_.remove(running_.key);running_={};output_.clear();
-    if(active_){view_->viewport()->update();dispatch_.start();}
+    if(active_){
+        repaint_file(completed);
+        if(queue_.isEmpty()&&visible_view_&&visible_view_->isVisible())visible_view_->viewport()->update();
+        dispatch_.start();
+    }
+}
+
+LibraryDetailsRows::LibraryDetailsRows(QAbstractItemView* view,LibraryThumbnails* thumbnails)
+    :QStyledItemDelegate(view),thumbnails_(thumbnails){}
+
+QSize LibraryDetailsRows::sizeHint(const QStyleOptionViewItem& option,const QModelIndex& index)const{
+    auto size=QStyledItemDelegate::sizeHint(option,index);
+    size.setHeight(qMax(size.height(),38));return size;
+}
+
+void LibraryDetailsRows::paint(QPainter* painter,const QStyleOptionViewItem& option,const QModelIndex& index)const{
+    if(index.column()!=0){QStyledItemDelegate::paint(painter,option,index);return;}
+    QStyleOptionViewItem item(option);initStyleOption(&item,index);
+    const auto preview=thumbnails_->visible_thumbnail(index);
+    if(!preview.isNull())item.icon=QIcon(preview.scaled(32,32,Qt::KeepAspectRatio,Qt::SmoothTransformation));
+    else if(!item.icon.isNull()){
+        const auto icon=item.icon.pixmap(QSize(32,32));
+        if(!icon.isNull())item.icon=QIcon(icon.scaled(32,32,Qt::KeepAspectRatio,Qt::SmoothTransformation));
+    }
+    item.decorationSize=QSize(32,32);
+    item.decorationPosition=QStyleOptionViewItem::Left;
+    const auto* style=item.widget?item.widget->style():QApplication::style();
+    style->drawControl(QStyle::CE_ItemViewItem,&item,painter,item.widget);
 }

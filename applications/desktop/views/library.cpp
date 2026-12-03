@@ -78,6 +78,7 @@ LibraryView::LibraryView(QWidget* parent):QWidget(parent){
     tree_->setAcceptDrops(false);
     tree_->setMouseTracking(true);
     tree_->setUniformRowHeights(true);
+    tree_->setIconSize(QSize(32,32));
     tree_->header()->setSectionResizeMode(0,QHeaderView::Stretch);
     tree_->header()->setSectionResizeMode(1,QHeaderView::ResizeToContents);
     tree_->header()->setSectionResizeMode(2,QHeaderView::ResizeToContents);
@@ -107,6 +108,7 @@ LibraryView::LibraryView(QWidget* parent):QWidget(parent){
     items_->setUniformItemSizes(true);
     thumbnails_=new LibraryThumbnails(items_,model_);
     items_->setItemDelegate(thumbnails_);
+    tree_->setItemDelegate(new LibraryDetailsRows(tree_,thumbnails_));
     views->addWidget(items_);
     selection_=tree_->selectionModel();
     items_->setSelectionModel(selection_);
@@ -141,6 +143,7 @@ LibraryView::LibraryView(QWidget* parent):QWidget(parent){
     };
     sort_=control("Sort","librarySort",DesktopGlyph::Sort);
     arrangement_=control("View","libraryArrangement",DesktopGlyph::View);
+    arrangement_->setPopupMode(QToolButton::DelayedPopup);
     controls->addWidget(sort_);
     controls->addWidget(arrangement_);
     footer_layout->addLayout(controls);
@@ -155,34 +158,23 @@ LibraryView::LibraryView(QWidget* parent):QWidget(parent){
     location_->setTextInteractionFlags(Qt::TextSelectableByMouse);
     location_->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);
     footer_layout->addWidget(location_);
-    auto* view_menu=new QMenu(arrangement_);
-    auto* view_group=new QActionGroup(view_menu);
-    view_group->setExclusive(true);
-    arrangement_->setMenu(view_menu);
-    const auto apply_view=[this,views](int index){
-        arrangement_index_=index;
-        if(index==0)views->setCurrentIndex(0);
-        else{
-            items_->setViewMode(index==1?QListView::ListMode:QListView::IconMode);
-            items_->setFlow(index==1?QListView::TopToBottom:QListView::LeftToRight);
-            items_->setWrapping(index!=1);
-            items_->setMovement(QListView::Static);
-            const int extent=index==1?20:index==2?48:index==3?96:160;
-            items_->setIconSize(QSize(extent,extent));
-            items_->setGridSize(index==1?QSize():QSize(extent+34,extent+54));
-            views->setCurrentIndex(1);
-            update_grid();
+    items_->setViewMode(QListView::IconMode);
+    items_->setFlow(QListView::LeftToRight);
+    items_->setWrapping(true);
+    items_->setMovement(QListView::Static);
+    const auto apply_view=[this,views]{
+        views->setCurrentIndex(thumbnail_view_?1:0);
+        arrangement_->setToolTip(thumbnail_view_?"Switch to Details":"Switch to thumbnails");
+        arrangement_->setAccessibleDescription(arrangement_->toolTip());
+        thumbnails_->set_visible_view(thumbnail_view_?static_cast<QAbstractItemView*>(items_):static_cast<QAbstractItemView*>(tree_));
+        thumbnails_->set_active(mode_!=Mode::Indexed&&!root_.isEmpty());
+        if(thumbnail_view_)update_grid();
+        if(selection_->currentIndex().isValid()){
+            if(thumbnail_view_)items_->scrollTo(selection_->currentIndex().siblingAtColumn(0));
+            else tree_->scrollTo(selection_->currentIndex().siblingAtColumn(0));
         }
-        thumbnails_->set_active(index>=2&&mode_!=Mode::Indexed&&!root_.isEmpty());
-        items_->viewport()->update();
     };
-    const QStringList view_names{"Details","List","Small icons","Medium icons","Large icons"};
-    for(int index=0;index<view_names.size();++index){
-        auto* entry=view_menu->addAction(view_names[index]);
-        entry->setCheckable(true);view_group->addAction(entry);
-        entry->setChecked(index==arrangement_index_);
-        connect(entry,&QAction::triggered,this,[apply_view,index]{apply_view(index);});
-    }
+    connect(arrangement_,&QToolButton::clicked,this,[this,apply_view]{thumbnail_view_=!thumbnail_view_;apply_view();});
     auto* sort_menu=new QMenu(sort_);
     sort_->setMenu(sort_menu);
     auto* columns=new QActionGroup(sort_menu);
@@ -207,7 +199,7 @@ LibraryView::LibraryView(QWidget* parent):QWidget(parent){
         entry->setChecked(index==0);
         connect(entry,&QAction::triggered,this,apply_sort);
     }
-    apply_view(arrangement_index_);
+    apply_view();
     connect(selection_,&QItemSelectionModel::selectionChanged,this,[this]{update_selection();});
     connect(model_,&QFileSystemModel::directoryLoaded,this,[this](const QString&){focus_pending_file();});
     connect(model_,&QAbstractItemModel::rowsInserted,this,[this]{focus_pending_file();});
@@ -282,7 +274,7 @@ void LibraryView::apply_filters(){
     model_->setFilter(mode_==Mode::Folders?flags:flags|QDir::Files);
     const auto extension=types_->currentData().toString();
     clear_selection();
-    thumbnails_->set_active(arrangement_index_>=2&&mode_!=Mode::Indexed&&!root_.isEmpty());
+    thumbnails_->set_active(mode_!=Mode::Indexed&&!root_.isEmpty());
     model_->setNameFilters(mode_==Mode::All||mode_==Mode::Indexed||mode_==Mode::Folders?QStringList():
         mode_==Mode::FileTypes&&!extension.isEmpty()?QStringList{extension}:patterns(mode_));
 }
@@ -328,7 +320,7 @@ void LibraryView::set_preview_command(LibraryDetails::PreviewCommand command){
 }
 
 void LibraryView::update_grid(){
-    if(arrangement_index_!=3||!items_||!details_)return;
+    if(!thumbnail_view_||!items_||!details_)return;
     const int columns=details_->isHidden()?8:6;
     // Leave a small trailing gutter for Qt icon-mode inclusive wrap bounds.
     const int available=qMin(items_->viewport()->width(),items_->maximumViewportSize().width());

@@ -45,7 +45,7 @@ private:
     QWidget* footer_=nullptr;
     RibbonButton *arrangement_=nullptr,*sort_=nullptr;
     LibraryThumbnails* thumbnails_=nullptr;
-    int arrangement_index_=3;
+    bool thumbnail_view_=true;
     LibraryDetails* details_=nullptr;
     QLabel* location_=nullptr;
     QLabel* index_location_=nullptr;

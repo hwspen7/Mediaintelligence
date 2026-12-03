@@ -255,12 +255,11 @@ bool Window::self_test(){
         auto* sort_control=findChild<QToolButton*>("librarySort");
         auto* listing=library_view_->findChild<QStackedWidget*>("libraryArrangements");
         auto* current_path=findChild<QLabel*>("libraryCurrentPath");
-        if(!details||!details->isHidden()||!arrangement||!arrangement->menu()||!sort_control||!sort_control->menu()||!listing||listing->currentIndex()!=1||!current_path||
+        if(!details||!details->isHidden()||!arrangement||arrangement->menu()||!sort_control||!sort_control->menu()||!listing||listing->currentIndex()!=1||!current_path||
             current_path->text()!=QDir::toNativeSeparators(QFileInfo(temp.path()).canonicalFilePath()))return fail(__LINE__,"library footer and hidden details");
         if(!dynamic_cast<RibbonButton*>(arrangement)||!dynamic_cast<RibbonButton*>(sort_control)||
             arrangement->size()!=QSize(90,38)||sort_control->size()!=QSize(90,38)||
-            arrangement->menu()->actions().size()!=5||sort_control->menu()->actions().size()!=7||
-            !arrangement->menu()->actions().at(3)->isChecked())return fail(__LINE__,"compact library controls");
+            sort_control->menu()->actions().size()!=7||arrangement->toolTip()!="Switch to Details")return fail(__LINE__,"compact library controls");
         sort_control->menu()->actions().at(2)->trigger();
         if(!sort_control->menu()->actions().at(2)->isChecked())return fail(__LINE__,"library sort field");
         sort_control->menu()->actions().at(0)->trigger();
@@ -281,8 +280,10 @@ bool Window::self_test(){
         sort_control->menu()->actions().at(5)->trigger();
         library_view_->select_file(temp.filePath("sample.png"));
         if(details->isHidden()||library_view_->findChild<QTextEdit*>("libraryDetailName")->toPlainText()!="sample.png")return fail(__LINE__,"selected file details");
-        arrangement->menu()->actions().at(4)->trigger();
-        if(listing->currentIndex()!=1||details->isHidden())return fail(__LINE__,"icon arrangement selection");
+        arrangement->click();
+        if(listing->currentIndex()!=0||details->isHidden()||arrangement->toolTip()!="Switch to thumbnails")return fail(__LINE__,"direct details toggle");
+        arrangement->click();
+        if(listing->currentIndex()!=1||details->isHidden())return fail(__LINE__,"direct thumbnail toggle");
         auto* items=library_view_->findChild<QListView*>("libraryItems");
         if(!items||items->selectionModel()!=browser->selectionModel())return fail(__LINE__,"shared library selection");
         QModelIndex audio_entry;
@@ -293,17 +294,16 @@ bool Window::self_test(){
         if(!audio_entry.isValid())return fail(__LINE__,"audio listing index");
         items->selectionModel()->setCurrentIndex(audio_entry,QItemSelectionModel::ClearAndSelect);
         if(details->isHidden()||library_view_->findChild<QTextEdit*>("libraryDetailName")->toPlainText()!="sample.wav")return fail(__LINE__,"icon view selection details");
-        arrangement->menu()->actions().at(1)->trigger();
-        if(items->viewMode()!=QListView::ListMode)return fail(__LINE__,"list arrangement");
-        arrangement->menu()->actions().at(0)->trigger();
-        if(listing->currentIndex()!=0)return fail(__LINE__,"details arrangement");
+        arrangement->click();
+        if(listing->currentIndex()!=0||items->viewMode()!=QListView::IconMode||browser->iconSize()!=QSize(32,32)||
+            !dynamic_cast<LibraryDetailsRows*>(browser->itemDelegate()))return fail(__LINE__,"details arrangement and thumbnail delegate");
         const auto sample=QByteArray("{\"width\":1,\"height\":1,\"rgb_hex\":\"ff0000\",\"source_sha256\":\"")+QByteArray(64,'a')+"\"}";
         const auto decoded=LibraryThumbnails::parse_preview(sample);
         if(decoded.size()!=QSize(1,1)||decoded.pixelColor(0,0)!=QColor(255,0,0)||!LibraryThumbnails::parse_preview("{\"width\":193}").isNull())return fail(__LINE__,"bounded thumbnail evidence");
         browser->selectionModel()->clearSelection();
         if(!details->isHidden())return fail(__LINE__,"clear selection hides details");
         pages->setCurrentIndex(6);
-        arrangement->menu()->actions().at(3)->trigger();
+        arrangement->click();
         for(int row=0;row<12;++row){
             QFile tile_fixture(temp.filePath(QString("tile-%1.txt").arg(row,2,10,QChar('0'))));
             if(!tile_fixture.open(QIODevice::WriteOnly))return fail(__LINE__,"grid geometry fixture");
@@ -389,6 +389,12 @@ bool Window::self_test(){
             QEventLoop loop;QTimer::singleShot(40,&loop,&QEventLoop::quit);loop.exec();
         }
         if(!real_preview_loaded())return fail(__LINE__,"native PNG grid thumbnail and details preview");
+        arrangement->click();
+        const auto selected_index=browser->selectionModel()->currentIndex().siblingAtColumn(0);
+        const auto row_preview=thumbnail_delegate->visible_thumbnail(selected_index);
+        if(listing->currentIndex()!=0||row_preview.isNull()||row_preview.toImage().pixelColor(row_preview.width()/2,row_preview.height()/2).red()<190)return fail(__LINE__,"details row reuses real thumbnail");
+        arrangement->click();
+        if(listing->currentIndex()!=1||!wait_grid(6))return fail(__LINE__,"thumbnail view restores grid");
         QProcess analysis_probe;
         analysis_probe.start(QCoreApplication::applicationFilePath(),{"--library-analysis",temp.filePath("sample.png"),"image",QString()});
         if(!analysis_probe.waitForStarted(1500)||!analysis_probe.waitForFinished(12000)){
