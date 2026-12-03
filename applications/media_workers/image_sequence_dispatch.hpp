@@ -9,6 +9,7 @@
 #include "image_processing/gif_sequence.hpp"
 #include "image_processing/webp_sequence.hpp"
 #include "image_sequence_wic.hpp"
+#include "wic_streaming_decode.hpp"
 #include <webp/decode.h>
 #ifdef MEDIA_SEQUENCE_EXTENDED_SDK
 #include "image_sequence_jxl.hpp"
@@ -105,7 +106,7 @@ std::size_t decode_native_tiff_request(std::span<const std::byte> request,
     std::span<std::byte> output,Publish&& publish){
     namespace tiff=media::native_tiff;
     if(request.size()!=tiff::request_bytes||media::wire_read(request,0)!=tiff::version||
-        output.size()<tiff::block_header+tiff::max_chunk_bytes||media::wire_read(request,20)>4)
+        output.size()<tiff::block_header+tiff::max_chunk_bytes||media::wire_read(request,20)>5)
         throw std::runtime_error("Invalid typed TIFF worker request");
     const auto u64=[&](std::size_t at){
         return media::wire_read(request,at)|(static_cast<std::uint64_t>(media::wire_read(request,at+4))<<32);
@@ -137,7 +138,8 @@ std::size_t decode_native_tiff_request(std::span<const std::byte> request,
     };
     std::uint32_t pages{};
     const auto codec=media::wire_read(request,20);
-    if(codec==4)pages=media::float_raster::rgbe(length,read,sink);
+    if(codec==5)pages=wic_streaming::decode(handle,length,read,sink);
+    else if(codec==4)pages=media::float_raster::rgbe(length,read,sink);
     else if(codec==3)pages=media::float_raster::pfm(length,read,sink);
     else if(codec==2)pages=media::dng::decode(length,read,sink);
     else if(codec==1){

@@ -1,0 +1,85 @@
+#pragma once
+#include "video_stream.hpp"
+#include "image_processing/native_tiff.hpp"
+#include <wincodec.h>
+#include <wrl/client.h>
+#include <string_view>
+
+namespace media_worker::wic_streaming {
+using Microsoft::WRL::ComPtr;
+inline void check(HRESULT result,const char* message){
+    if(FAILED(result))throw std::runtime_error(message);
+}
+struct Com {
+    Com(){check(CoInitializeEx(nullptr,COINIT_MULTITHREADED),"Initialize streaming image COM");}
+    ~Com(){CoUninitialize();}
+};
+// The host sees full-resolution RGB8 rows, not an implicit thumbnail.
+// Original high-depth samples use the separate typed sample domain.
+template<class Read,class Sink>
+std::uint32_t decode(HANDLE handle,std::uint64_t length,Read&& read,Sink&& sink){
+    namespace typed=media::native_tiff;
+    if(length<12||length>1024ull*1024*1024)throw std::runtime_error("Streaming image source extent");
+    std::array<std::byte,12> header{};read(0,header);
+    const std::array png{std::byte{0x89},std::byte{0x50},std::byte{0x4e},std::byte{0x47},
+        std::byte{0x0d},std::byte{0x0a},std::byte{0x1a},std::byte{0x0a}};
+    const bool is_png=std::equal(png.begin(),png.end(),header.begin());
+    const bool is_jpeg=header[0]==std::byte{0xff}&&header[1]==std::byte{0xd8}&&header[2]==std::byte{0xff};
+    if(!is_png&&!is_jpeg)throw std::runtime_error("Streaming RGB supports JPEG and static PNG only");
+    if(is_png){
+        std::uint64_t at=8;
+        bool ended=false;
+        for(unsigned chunks=0;at<length&&chunks<1048576;++chunks){
+            std::array<std::byte,8> chunk{};
+            if(length-at<12)throw std::runtime_error("Truncated PNG chunk");
+            read(at,chunk);
+            const auto n=typed::integer(chunk,0,4,false);
+            if(n>0x7fffffffu||n>length-at-12)throw std::runtime_error("Invalid PNG chunk size");
+            const std::string_view type(reinterpret_cast<const char*>(chunk.data()+4),4);
+            if(type=="acTL"||type=="fcTL"||type=="fdAT")throw std::runtime_error("APNG requires sequence analysis");
+            at+=n+12;
+            if(type=="IEND"){if(n||at!=length)throw std::runtime_error("Invalid PNG end");ended=true;break;}
+        }
+        if(!ended)throw std::runtime_error("Missing PNG end");
+    }
+    HANDLE duplicate{};
+    if(!DuplicateHandle(GetCurrentProcess(),handle,GetCurrentProcess(),&duplicate,0,FALSE,DUPLICATE_SAME_ACCESS))
+        throw std::runtime_error("Duplicate read-only image handle");
+    struct Guard{HANDLE h;~Guard(){if(h)CloseHandle(h);}} guard{duplicate};
+    auto source=std::make_shared<FileSource>(duplicate,length);guard.h=nullptr;
+    Com com;
+    ComPtr<IStream> stream;stream.Attach(new VideoStream(source));
+    ComPtr<IWICImagingFactory> factory;
+    check(CoCreateInstance(CLSID_WICImagingFactory,nullptr,CLSCTX_INPROC_SERVER,
+        IID_PPV_ARGS(factory.GetAddressOf())),"Create streaming image factory");
+    ComPtr<IWICBitmapDecoder> decoder;
+    const auto& clsid=is_png?CLSID_WICPngDecoder:CLSID_WICJpegDecoder;
+    check(CoCreateInstance(clsid,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(decoder.GetAddressOf())),
+        "Create allowlisted streaming codec");
+    check(decoder->Initialize(stream.Get(),WICDecodeMetadataCacheOnDemand),"Initialize streaming codec");
+    UINT count=0;check(decoder->GetFrameCount(&count),"Read image frame count");
+    if(count!=1)throw std::runtime_error("Streaming RGB requires one frame");
+    ComPtr<IWICBitmapFrameDecode> frame;
+    check(decoder->GetFrame(0,frame.GetAddressOf()),"Read image frame");
+    UINT w=0,h=0;check(frame->GetSize(&w,&h),"Read image geometry");
+    if(!w||!h||w>32768||h>32768||static_cast<std::uint64_t>(w)*h>64ull*1024*1024)
+        throw std::runtime_error("Streaming RGB pixel budget");
+    ComPtr<IWICFormatConverter> converter;
+    check(factory->CreateFormatConverter(converter.GetAddressOf()),"Create streaming RGB converter");
+    check(converter->Initialize(frame.Get(),GUID_WICPixelFormat24bppRGB,WICBitmapDitherTypeNone,
+        nullptr,0,WICBitmapPaletteTypeCustom),"Initialize streaming RGB converter");
+    const auto stride=w*3;
+    const auto rows=std::min(h,4u*1024u*1024u/stride);
+    std::vector<std::byte> pixels(static_cast<std::size_t>(rows)*stride);
+    const typed::Page page{0,w,h,3,8,1,2,1,true,{},0};
+    for(UINT y=0;y<h;){
+        const auto take=std::min(rows,h-y);
+        const WICRect rect{0,static_cast<INT>(y),static_cast<INT>(w),static_cast<INT>(take)};
+        check(converter->CopyPixels(&rect,stride,take*stride,reinterpret_cast<BYTE*>(pixels.data())),
+            "Read complete RGB scanline block");
+        sink(page,typed::Region{0,y,w,take},std::span<const std::byte>(pixels).first(take*stride));
+        y+=take;
+    }
+    return 1;
+}
+}

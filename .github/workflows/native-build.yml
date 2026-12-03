@@ -119,6 +119,24 @@ jobs:
           name: native-dng-blocks
           path: ${{ runner.temp }}/native-dng-blocks.json
           if-no-files-found: warn
+      - name: Qualify full-resolution normal JPEG and PNG above IPC limit
+        if: ${{ !cancelled() && runner.os == 'Windows' && steps.native_build.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          python -m pip install --timeout 90 --retries 6 Pillow==11.2.1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python validation/media_precision/verify_large_common_images.py `
+            --cli build/native/Release/media_cli.exe `
+            --worker build/native/Release/media_bmp_worker.exe `
+            --output "$env:RUNNER_TEMP/large-common-images.json"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Retain large common image evidence
+        if: runner.os == 'Windows' && always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: large-common-images
+          path: ${{ runner.temp }}/large-common-images.json
+          if-no-files-found: warn
       - name: Retain floating raster evidence
         if: runner.os == 'Windows' && always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

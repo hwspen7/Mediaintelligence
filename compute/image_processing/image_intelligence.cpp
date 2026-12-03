@@ -3,13 +3,15 @@
 #include "similarity_search/workspace_index.hpp"
 #include "execution_runtime/resource_budget.hpp"
 #include "storage_engine/image_format_registry.hpp"
+#include "image_processing/native_tiff_ipc.hpp"
+#include <cstring>
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
 namespace media {
 namespace {
 constexpr std::size_t signature_dimensions=1+6*visual_dimensions;
-ResourceBudget& image_buffers(){static ResourceBudget budget(160ull*1024*1024);return budget;}
+ResourceBudget& image_buffers(){static ResourceBudget budget(256ull*1024*1024);return budget;}
 FeatureKey key_for(unsigned w,unsigned h){
     std::string profile="media-intelligence-rgb8-area-grid-8-six-regions";
     return {sha256_bytes(std::as_writable_bytes(std::span(profile))),
@@ -55,6 +57,46 @@ void visit_image_pixels(const std::filesystem::path& workspace,
     const auto layout=open_workspace_layout(workspace);
     FileReader reader(source);
     const auto before=reader.identity();
+#ifdef _WIN32
+    // Full-resolution, handle-based common still decoding. Keep the legacy
+    // restricted-token API and explicit ICC mode unchanged.
+    if(!color_managed&&limits.isolation==WorkerIsolation::app_container&&
+        (format->extension==u8".jpg"||format->extension==u8".jpeg"||format->extension==u8".png")){
+        if(worker.empty()||artifact.sha256.empty())throw std::invalid_argument("Trusted decoder worker required");
+        const auto source_evidence=fingerprint(source,stop);
+        if(source_evidence.identity!=before)throw std::runtime_error("Image changed before streaming");
+        ResourceBudget::Lease lease;
+        DecodedImage streamed;
+        std::uint32_t rows=0;
+        const auto pages=native_tiff::visit_in_worker(worker,artifact,layout.temporary,source,
+            [&](const native_tiff::BlockView& block){
+                const auto& p=block.page;const auto& r=block.region;
+                const auto bytes=static_cast<std::uint64_t>(p.width)*p.height*3;
+                if(p.index||p.channels!=3||p.bits!=8||p.sample_format!=1||p.photometric!=2||
+                    p.orientation!=1||p.extra_count||r.x||r.y!=rows||r.width!=p.width||
+                    bytes>192ull*1024*1024)
+                    throw std::runtime_error("Invalid streamed RGB geometry");
+                if(!rows){
+                    lease=image_buffers().acquire_now(static_cast<std::size_t>(bytes)+16u*1024u*1024u);
+                    streamed.dimensions={p.width,p.height,static_cast<std::size_t>(bytes)};
+                    streamed.rgb.resize(static_cast<std::size_t>(bytes));
+                }
+                if(streamed.dimensions.width!=p.width||streamed.dimensions.height!=p.height)
+                    throw std::runtime_error("Streamed RGB geometry changed");
+                std::memcpy(streamed.rgb.data()+static_cast<std::size_t>(rows)*p.width*3,
+                    block.samples.data(),block.samples.size());
+                rows+=r.height;
+            },limits,stop,5);
+        if(pages!=1||!rows||rows!=streamed.dimensions.height||
+            reader.identity()!=before||!audit_unchanged(source,source_evidence,stop))
+            throw std::runtime_error("Incomplete or changed streamed RGB source");
+        const auto pixel_digest=sha256_bytes(streamed.rgb);
+        visitor({streamed.dimensions.width,streamed.dimensions.height,streamed.rgb},source_evidence.sha256,pixel_digest);
+        if(stop.stop_requested())throw Cancelled{};
+        if(reader.identity()!=before)throw std::runtime_error("Image changed during feature extraction");
+        return;
+    }
+#endif
     if(!before.size||before.size>bmp_ipc_limit)
         throw std::invalid_argument("Image source exceeds bounded decode policy");
     // Cooperative charge for source, mappings and result copy. Decoder
