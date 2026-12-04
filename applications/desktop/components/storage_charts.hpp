@@ -47,51 +47,34 @@ protected:
         if(!caption_.isEmpty())painter.drawText(QRectF(0,height()/2.0+3,width(),18),Qt::AlignCenter,caption_);
     }
 };
-class Activity final:public QWidget{
-    QJsonArray history_;
+class CapacityRing final:public QWidget{
+    qint64 capacity_{},free_{};
+    QString label_;
 public:
-    explicit Activity(const QJsonArray& history,QWidget* owner=nullptr):QWidget(owner),history_(history){
-        setObjectName("storageActivityChart");setMinimumHeight(150);
+    CapacityRing(qint64 capacity,qint64 free,const QString& label,QWidget* owner=nullptr):
+        QWidget(owner),capacity_(capacity),free_(free),label_(label){
+        setObjectName("storageCapacityChart");setMinimumSize(112,104);
         setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Expanding);
-        setAccessibleName("Completed Quick Scan history for this session");
+        setAccessibleName(capacity_>0?label+" used":"Capacity unavailable");
     }
 protected:
     void paintEvent(QPaintEvent*)override{
         QPainter painter(this);painter.setRenderHint(QPainter::Antialiasing);
-        if(history_.isEmpty()){
-            painter.setPen(QColor("#655b5c"));painter.drawText(rect(),Qt::AlignCenter,"No completed scans");return;
+        const auto side=qMax(1.0,static_cast<double>(qMin(width(),height()))-24.0);
+        const QRectF ring((width()-side)/2.0,(height()-side)/2.0,side,side);
+        QPen pen(QColor("#eae5e5"),qMax(12.0,side*0.16),Qt::SolidLine,Qt::FlatCap);
+        painter.setPen(pen);painter.drawEllipse(ring);
+        if(capacity_>0){
+            pen.setColor(QColor("#771719"));painter.setPen(pen);
+            const auto angle=qBound(0,qRound(5760.0*static_cast<double>(capacity_-free_)/static_cast<double>(capacity_)),5760);
+            if(angle>0)painter.drawArc(ring,1440,-angle);
         }
-        const QRectF plot(50,13,qMax(10,width()-65),qMax(10,height()-44));
-        double maximum=1;
-        for(const auto& record:history_)maximum=std::max(maximum,static_cast<double>(record.toObject().value("files").toInteger()));
-        maximum=std::ceil(maximum/4.0)*4.0;
-        auto label_font=font();label_font.setPixelSize(10);painter.setFont(label_font);
-        for(int i=0;i<=4;++i){
-            const auto y=plot.bottom()-plot.height()*static_cast<double>(i)/4.0;
-            painter.setPen(QPen(QColor("#eae5e5"),1,Qt::DashLine));painter.drawLine(QPointF(plot.left(),y),QPointF(plot.right(),y));
-            painter.setPen(QColor("#655b5c"));
-            const auto tick=qRound64(maximum*i/4.0);
-            const auto label=tick>=1000?QString::number(static_cast<double>(tick)/1000.0,'f',1)+"k":QString::number(tick);
-            painter.drawText(QRectF(0,y-9,43,18),Qt::AlignRight|Qt::AlignVCenter,label);
-        }
-        QPolygonF points;
-        for(qsizetype i=0;i<history_.size();++i){
-            const auto sample=history_[i].toObject();
-            const auto x=history_.size()==1?plot.center().x():plot.left()+plot.width()*static_cast<double>(i)/static_cast<double>(history_.size()-1);
-            const auto y=plot.bottom()-plot.height()*static_cast<double>(sample.value("files").toInteger())/maximum;
-            points<<QPointF(x,y);
-            if(i==0||i==history_.size()-1||history_.size()<=4){
-                painter.setPen(QColor("#655b5c"));
-                painter.drawText(QRectF(x-35,plot.bottom()+7,70,18),Qt::AlignCenter,sample.value("time").toString().right(5));
-            }
-        }
-        if(points.size()>1){
-            auto area=points;area<<QPointF(points.last().x(),plot.bottom())<<QPointF(points.first().x(),plot.bottom());
-            painter.setPen(Qt::NoPen);painter.setBrush(QColor("#f4e6e6"));painter.drawPolygon(area);
-            painter.setPen(QPen(QColor("#771719"),2));painter.setBrush(Qt::NoBrush);painter.drawPolyline(points);
-        }
-        painter.setPen(QPen(QColor("#771719"),2));painter.setBrush(Qt::white);
-        for(const auto& point:points)painter.drawEllipse(point,3.5,3.5);
+        auto number_font=font();number_font.setBold(true);number_font.setPixelSize(side>=155?20:side>=110?16:13);
+        painter.setFont(number_font);painter.setPen(QColor("#30292a"));
+        painter.drawText(QRectF(0,height()/2.0-22,width(),28),Qt::AlignCenter,label_);
+        auto detail_font=font();detail_font.setPixelSize(11);painter.setFont(detail_font);painter.setPen(QColor("#655b5c"));
+        if(capacity_>0)painter.drawText(QRectF(0,height()/2.0+3,width(),18),Qt::AlignCenter,
+            QString::number(100.0*static_cast<double>(capacity_-free_)/static_cast<double>(capacity_),'f',1)+"% used");
     }
 };
 }
