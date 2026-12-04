@@ -193,8 +193,10 @@ void Window::open_advanced_analysis(int medium){
     const auto key=type->currentData().toString();
     const auto source=primary.second->text();
     const auto reference=secondary.first->isHidden()?QString{}:secondary.second->text();
-    const auto selected_model=model.second->text(),selected_manifest=manifest.second->text();
-    const auto ffmpeg=decoder.second->text(),ffprobe=probe.second->text();
+    const auto selected_model=model.first->isHidden()?QString{}:model.second->text();
+    const auto selected_manifest=manifest.first->isHidden()?QString{}:manifest.second->text();
+    const auto ffmpeg=decoder.first->isHidden()?QString{}:decoder.second->text();
+    const auto ffprobe=probe.first->isHidden()?QString{}:probe.second->text();
     const auto algorithm=method->currentText();
     const auto out=QDir(path(workspace_)).filePath("analysis-"+QUuid::createUuid().toString(QUuid::WithoutBraces));
     const auto digest=[this](const QString& file){return evidence_hash(file,4ll*1024*1024*1024);};
