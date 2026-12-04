@@ -89,11 +89,15 @@ void Window::field(QFormLayout* form,const QString& title,QLineEdit* edit,bool d
         form->addRow(title,row);
     }
 
+bool Window::review_runtime()const{
+        for(auto* e:{python_,repo_,bin_,workspace_,library_})if(e->text().trimmed().isEmpty())return false;
+        return QFileInfo(path(python_)).isFile()&&QFileInfo(path(repo_)).isDir()&&
+            QFileInfo(path(bin_)).isDir()&&QFileInfo(path(workspace_)).isDir()&&QFileInfo(path(library_)).isDir();
+    }
+
 bool Window::config()const{
-        for(auto* e:{python_,repo_,bin_,workspace_,library_,model_})if(e->text().trimmed().isEmpty())return false;
-        return QFileInfo(path(python_)).isFile()&&QFileInfo(path(model_)).isFile()&&
-            QFileInfo(path(repo_)).isDir()&&QFileInfo(path(bin_)).isDir()&&QFileInfo(path(library_)).isDir()&&
-            QRegularExpression("^[0-9a-f]{64}$").match(sha_->text()).hasMatch();
+        return review_runtime()&&!model_->text().trimmed().isEmpty()&&QFileInfo(path(model_)).isFile()&&
+            analysis_review::digest(sha_->text());
     }
 
 
