@@ -20,7 +20,12 @@
 namespace quick_scan_authority {
 // This protects persisted preferences against other users and accidental
 // modification, not against arbitrary code executing as the same user.
-inline QSettings preferences(){return QSettings("MediaIntelligence","MediaIntelligence");}
+struct Preferences final:QSettings{
+    Preferences():QSettings(QSettings::NativeFormat,QSettings::UserScope,"MediaIntelligence","MediaIntelligence"){
+        setFallbacksEnabled(false);
+    }
+};
+inline Preferences preferences(){return Preferences();}
 inline constexpr qsizetype max_request=32768;
 inline const QString grant_key="quickScan/protectedGrant";
 inline const QString lease_key="quickScan/activeLease";
