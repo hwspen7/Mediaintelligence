@@ -124,6 +124,31 @@ bool Window::self_test(){
         }
 #ifdef Q_OS_WIN
         {
+            const QJsonObject grant{{"schema",1},{"generation",QUuid::createUuid().toString(QUuid::WithoutBraces)},
+                {"roots",QJsonObject{{"C:/Fixture/Images","volume-a|serial|directory"}}}};
+            const auto request=quick_scan_authority::request(grant,{"C:/Fixture/Images"});
+            if(!quick_scan_authority::authorized(request,grant)||
+                !quick_scan_authority::request(grant,{"C:/Fixture/Other"}).isEmpty()||
+                quick_scan_authority::authorized(request,QJsonObject{}))
+                return fail(__LINE__,"Quick Scan authorization boundary");
+            auto stale=request;stale["issued"]=QDateTime::currentMSecsSinceEpoch()-31000;
+            auto replaced=request;replaced["roots"]=QJsonObject{{"C:/Fixture/Images","volume-b|serial|directory"}};
+            auto rotated=grant;rotated["generation"]=QUuid::createUuid().toString(QUuid::WithoutBraces);
+            if(quick_scan_authority::authorized(stale,grant)||quick_scan_authority::authorized(replaced,grant)||
+                quick_scan_authority::authorized(request,rotated))
+                return fail(__LINE__,"Quick Scan expiry, volume replacement and revocation");
+            const auto plaintext=QJsonDocument(grant).toJson(QJsonDocument::Compact);
+            const auto sealed=quick_scan_authority::protect(plaintext,true);
+            if(sealed.isEmpty()||sealed.contains("C:/Fixture/Images")||quick_scan_authority::protect(sealed,false)!=plaintext)
+                return fail(__LINE__,"Quick Scan DPAPI grant protection");
+            auto corrupt=sealed;corrupt[corrupt.size()/2]=static_cast<char>(corrupt.at(corrupt.size()/2)^1);
+            if(!quick_scan_authority::protect(corrupt,false).isEmpty())
+                return fail(__LINE__,"Quick Scan rejects altered grant");
+            QProcess isolated;
+            isolated.start(QCoreApplication::applicationFilePath(),{"--quick-scan-isolation-probe"});
+            if(!isolated.waitForStarted(3000)||!isolated.waitForFinished(15000)||isolated.exitStatus()!=QProcess::NormalExit||
+                isolated.exitCode()!=0||QJsonDocument::fromJson(isolated.readAllStandardOutput()).object().value("probe")!="restricted-job-and-dpapi")
+                return fail(__LINE__,"Quick Scan restricted worker and job qualification",QString::number(isolated.exitCode()));
             QTemporaryDir scan_fixture;
             if(!scan_fixture.isValid())return fail(__LINE__,"quick scan fixture");
             const auto root=QDir::cleanPath(QDir::fromNativeSeparators(scan_fixture.path()));
@@ -137,18 +162,39 @@ bool Window::self_test(){
             const auto hidden=QDir::toNativeSeparators(scan_fixture.filePath("hidden.png")).toStdWString();
             if(!SetFileAttributesW(hidden.c_str(),FILE_ATTRIBUTE_HIDDEN))
                 return fail(__LINE__,"quick scan hidden fixture");
+            QTemporaryDir outside;
+            if(!outside.isValid())return fail(__LINE__,"quick scan outside fixture");
+            QFile secret(outside.filePath("outside.png"));
+            if(!secret.open(QIODevice::WriteOnly)||!secret.resize(4096))return fail(__LINE__,"outside metadata fixture");
+            secret.close();
+            const auto junction=QDir::toNativeSeparators(scan_fixture.filePath("junction"));
+            QProcess link;
+            link.start("cmd.exe",{"/d","/c","mklink","/J",junction,QDir::toNativeSeparators(outside.path())});
+            if(!link.waitForStarted(3000)||!link.waitForFinished(5000)||link.exitCode()!=0)
+                return fail(__LINE__,"create directory junction fixture",QString::fromLocal8Bit(link.readAllStandardError()));
             const auto preserved=evidence_hash(scan_fixture.filePath("first.PNG"));
             const bool correct=quick_scan::self_test(root);
+            const bool removed=RemoveDirectoryW(junction.toStdWString().c_str())!=FALSE;
             SetFileAttributesW(hidden.c_str(),FILE_ATTRIBUTE_NORMAL);
+            if(!removed||!QFileInfo::exists(outside.filePath("outside.png")))return fail(__LINE__,"junction target preserved");
             if(!correct||preserved!=evidence_hash(scan_fixture.filePath("first.PNG"))||
                 !quick_scan::scan({root}).isEmpty()||quick_scan::allowed(root,{root})||
                 quick_scan::fixed_path("C:/")||quick_scan::fixed_path("//server/share/folder"))
                 return fail(__LINE__,"quick scan counts, exclusions, source preservation and scope denial");
+            quick_scan::Totals bounded;bounded.clock.start();bounded.remaining=2;
+            if(!bounded.budget()||!bounded.budget()||bounded.budget()||!bounded.bounded||
+                !(quick_scan::excluded&FILE_ATTRIBUTE_OFFLINE)||!(quick_scan::excluded&0x00400000u))
+                return fail(__LINE__,"Quick Scan budget and cloud exclusions");
             QProcess denied;
             denied.start(QCoreApplication::applicationFilePath(),{"--quick-scan",root});
             if(!denied.waitForStarted(3000)||!denied.waitForFinished(5000)||denied.exitStatus()!=QProcess::NormalExit||
                 denied.exitCode()==0||!denied.readAllStandardOutput().isEmpty())
                 return fail(__LINE__,"quick scan helper rejects unauthorized scope");
+            QProcess direct;
+            direct.start(QCoreApplication::applicationFilePath(),{"--quick-scan-worker"});
+            direct.closeWriteChannel();
+            if(!direct.waitForStarted(3000)||!direct.waitForFinished(5000)||direct.exitCode()==0||!direct.readAllStandardOutput().isEmpty())
+                return fail(__LINE__,"Quick Scan refuses ordinary-token direct worker launch");
         }
 #endif
         pages->setCurrentIndex(6);
