@@ -19,6 +19,15 @@
 #include <QJsonObject>
 #include <QRegularExpression>
 #include <utility>
+#include <QThread>
+#include <QScrollBar>
+#include <algorithm>
+#ifdef Q_OS_WIN
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 
 LibraryThumbnails::LibraryThumbnails(QListView* view,QFileSystemModel* model)
     :QStyledItemDelegate(view),view_(view),visible_view_(view),model_(model){
@@ -32,29 +41,96 @@ LibraryThumbnails::LibraryThumbnails(QListView* view,QFileSystemModel* model)
     });
     dispatch_.setSingleShot(true);
     dispatch_.setInterval(5);
-    deadline_.setSingleShot(true);
-    deadline_.setInterval(26000);
+    clock_.start();
     connect(&dispatch_,&QTimer::timeout,this,[this]{pump();});
-    connect(&deadline_,&QTimer::timeout,this,[this]{overflow_=true;process_.kill();});
-    connect(&process_,&QProcess::readyReadStandardOutput,this,[this]{
-        const auto bytes=process_.readAllStandardOutput();
-        if(output_.size()+bytes.size()>1024*1024){overflow_=true;process_.kill();return;}
-        output_+=bytes;
+    prefetch_.setSingleShot(true);prefetch_.setInterval(80);
+    connect(&prefetch_,&QTimer::timeout,this,[this]{
+        if(!active_||!visible_view_||!visible_view_->isVisible())return;
+        const auto rect=visible_view_->viewport()->rect();
+        // Only a bounded band adjacent to the viewport, never the whole folder.
+        int first=-1,last=-1;
+        for(int y=4;y<rect.height();y+=32)for(int x=4;x<rect.width();x+=64){
+            const auto index=visible_view_->indexAt(QPoint(x,y));
+            if(index.isValid()){if(first<0||index.row()<first)first=index.row();last=qMax(last,index.row());}
+        }
+        if(first<0)return;
+        const auto count=model_->rowCount(visible_view_->rootIndex());
+        const auto begin=qMax(0,first-16),end=qMin(count,last+17);
+        for(int row=begin;row<end;++row){
+            if(row>=first&&row<=last)continue;
+            const auto index=model_->index(row,0,visible_view_->rootIndex());
+            if(index.isValid())static_cast<void>(visible_thumbnail(index));
+        }
     });
-    connect(&process_,&QProcess::readyReadStandardError,this,[this]{
-        const auto diagnostic=process_.readAllStandardError().left(512);
-        if(!diagnostic.isEmpty())qWarning().noquote()<<"Library thumbnail:"<<QString::fromUtf8(diagnostic);
-    });
-    connect(&process_,&QProcess::errorOccurred,this,[this](QProcess::ProcessError error){
-        if(error==QProcess::FailedToStart)finish(-1,QProcess::CrashExit);
-    });
-    connect(&process_,qOverload<int,QProcess::ExitStatus>(&QProcess::finished),this,[this](int code,QProcess::ExitStatus status){finish(code,status);});
+    view_->setProperty("thumbnailScrollConnected",true);
+    connect(view_->verticalScrollBar(),&QScrollBar::valueChanged,this,[this]{prefetch_.start();dispatch_.start();});
 }
 
 LibraryThumbnails::~LibraryThumbnails(){
-    dispatch_.stop();deadline_.stop();
-    QObject::disconnect(&process_,nullptr,this,nullptr);
-    if(process_.state()!=QProcess::NotRunning){process_.kill();process_.waitForFinished(1000);}
+    active_=false;dispatch_.stop();prefetch_.stop();
+    for(auto& lane:lanes_){
+        lane->deadline.stop();QObject::disconnect(&lane->process,nullptr,this,nullptr);
+        if(lane->process.state()!=QProcess::NotRunning)lane->process.kill();
+    }
+    for(auto& lane:lanes_)if(lane->process.state()!=QProcess::NotRunning)lane->process.waitForFinished(1000);
+}
+
+int LibraryThumbnails::parallelism()const{
+    int count=std::clamp(QThread::idealThreadCount()/2,2,6);
+#ifdef Q_OS_WIN
+    MEMORYSTATUSEX memory{};memory.dwLength=sizeof(memory);
+    if(GlobalMemoryStatusEx(&memory)){
+        // Native fallback can require substantial private working memory.
+        count=std::min(count,static_cast<int>(std::min<ULONGLONG>(6,memory.ullAvailPhys/(1024ull*1024*1024))));
+    }
+    if(visible_view_){
+        const auto root=QFileInfo(model_->filePath(visible_view_->rootIndex())).absoluteDir().absolutePath();
+        const auto drive=QDir::toNativeSeparators(root.left(3)).toStdWString();
+        const auto type=GetDriveTypeW(drive.c_str());
+        if(type==DRIVE_REMOTE||type==DRIVE_REMOVABLE||type==DRIVE_CDROM)count=std::min(count,2);
+    }
+#endif
+    return std::clamp(count,1,6);
+}
+
+void LibraryThumbnails::create_lane(){
+    auto lane=std::make_unique<Lane>();
+    auto* slot=lane.get();
+    slot->deadline.setSingleShot(true);slot->deadline.setInterval(26000);
+    connect(&slot->deadline,&QTimer::timeout,this,[slot]{slot->failed=true;slot->process.kill();});
+    connect(&slot->process,&QProcess::started,this,[slot]{
+        if(!slot->request.isEmpty()&&slot->process.write(slot->request)!=slot->request.size()){
+            slot->failed=true;slot->process.kill();
+        }
+        slot->request.clear();
+    });
+    connect(&slot->process,&QProcess::readyReadStandardOutput,this,[this,slot]{drain(*slot);});
+    connect(&slot->process,&QProcess::readyReadStandardError,this,[slot]{
+        const auto diagnostic=slot->process.readAllStandardError().left(512);
+        if(!diagnostic.isEmpty())qWarning().noquote()<<"Library thumbnail:"<<QString::fromUtf8(diagnostic);
+    });
+    connect(&slot->process,&QProcess::errorOccurred,this,[this,slot](QProcess::ProcessError error){
+        if(error==QProcess::FailedToStart)finish(*slot,{},false);
+    });
+    connect(&slot->process,qOverload<int,QProcess::ExitStatus>(&QProcess::finished),this,[this,slot](int,QProcess::ExitStatus){
+        if(!slot->running.key.isEmpty())finish(*slot,{},false);
+        slot->output.clear();slot->request.clear();slot->completed=0;
+        if(active_)dispatch_.start();
+    });
+    lanes_.push_back(std::move(lane));
+}
+
+bool LibraryThumbnails::in_flight(const QString& source)const{
+    for(const auto& lane:lanes_)if(lane->running.path==source&&!lane->running.key.isEmpty()&&!lane->discard)return true;
+    return false;
+}
+
+void LibraryThumbnails::clear_requests(bool discard){
+    dispatch_.stop();prefetch_.stop();queue_.clear();pending_.clear();
+    for(auto& lane:lanes_)if(!lane->running.key.isEmpty()){
+        if(discard)lane->discard=true;
+        pending_.insert(lane->running.key);
+    }
 }
 
 void LibraryThumbnails::set_hover(const QModelIndex& index){
@@ -83,26 +159,25 @@ bool LibraryThumbnails::eventFilter(QObject* watched,QEvent* event){
 }
 
 void LibraryThumbnails::configure(Command command,Allow allow){
-    command_=std::move(command);allow_=std::move(allow);reset();
+    command_=std::move(command);allow_=std::move(allow);cache_.clear();retry_after_.clear();reset();
 }
-
 void LibraryThumbnails::reset(){
-    dispatch_.stop();queue_.clear();pending_.clear();cache_.clear();
-    if(!running_.key.isEmpty()){discard_=true;pending_.insert(running_.key);}
+    clear_requests(true);
     if(visible_view_)visible_view_->viewport()->update();
 }
-
 void LibraryThumbnails::set_active(bool active){
     active_=active;
-    if(!active){queue_.clear();pending_.clear();dispatch_.stop();if(!running_.key.isEmpty())pending_.insert(running_.key);}
-    else if(visible_view_)visible_view_->viewport()->update();
+    if(!active)clear_requests(true);
+    else if(visible_view_){visible_view_->viewport()->update();prefetch_.start();}
 }
-
 void LibraryThumbnails::set_visible_view(QAbstractItemView* view){
     if(!view||view==visible_view_)return;
-    visible_view_=view;queue_.clear();pending_.clear();dispatch_.stop();
-    if(!running_.key.isEmpty())pending_.insert(running_.key);
-    visible_view_->viewport()->update();
+    visible_view_=view;clear_requests(false);
+    if(!view->property("thumbnailScrollConnected").toBool()){
+        view->setProperty("thumbnailScrollConnected",true);
+        connect(view->verticalScrollBar(),&QScrollBar::valueChanged,this,[this]{prefetch_.start();dispatch_.start();});
+    }
+    visible_view_->viewport()->update();prefetch_.start();
 }
 
 QString LibraryThumbnails::identity(const QString& path){
@@ -236,43 +311,93 @@ void LibraryThumbnails::paint(QPainter* painter,const QStyleOptionViewItem& opti
     painter->restore();
 }
 
+bool LibraryThumbnails::visible(const Request& request,bool margin)const{
+    if(!visible_view_||!visible_view_->isVisible())return false;
+    const auto index=model_->index(request.path);
+    if(!index.isValid()||index.parent()!=visible_view_->rootIndex())return false;
+    auto rect=visible_view_->viewport()->rect();
+    if(margin)rect.adjust(0,-rect.height(),0,rect.height());
+    return visible_view_->visualRect(index).intersects(rect);
+}
 void LibraryThumbnails::enqueue(const QString& path,const QString& key){
-    if(!active_||path==priority_source_||pending_.contains(key)||queue_.size()>=48)return;
+    if(!active_||path==priority_source_||pending_.contains(key)||retry_after_.value(key,0)>clock_.elapsed())return;
+    if(queue_.size()>=192){
+        // Drop offscreen requests before declining a new visible item.
+        for(auto it=queue_.begin();it!=queue_.end();){
+            if(!visible(*it,true)){pending_.remove(it->key);it=queue_.erase(it);}else ++it;
+        }
+        if(queue_.size()>=192)return;
+    }
     pending_.insert(key);queue_.enqueue({path,key});
-    if(!dispatch_.isActive()&&process_.state()==QProcess::NotRunning)dispatch_.start();
+    if(!dispatch_.isActive())dispatch_.start();
 }
-
 void LibraryThumbnails::pump(){
-    if(process_.state()!=QProcess::NotRunning)return;
-    if(!active_||!visible_view_||!visible_view_->isVisible()){queue_.clear();pending_.clear();return;}
-    while(!queue_.isEmpty()){
-        const auto request=queue_.dequeue();
-        if(request.path==priority_source_||cache_.contains(request.key)||!allow_||!allow_(request.path)||identity(request.path)!=request.key){pending_.remove(request.key);continue;}
-        const auto index=model_->index(request.path);
-        if(!index.isValid()||index.parent()!=visible_view_->rootIndex()||
-            !visible_view_->visualRect(index).intersects(visible_view_->viewport()->rect())){pending_.remove(request.key);continue;}
-        const auto args=command_(request.path);
-        if(args.size()<2){pending_.remove(request.key);queue_.clear();pending_.clear();return;}
-        running_=request;overflow_=false;discard_=false;output_.clear();
-        process_.setProgram(args.first());process_.setArguments(args.mid(1));deadline_.start();process_.start();
-        return;
+    if(!active_||!visible_view_||!visible_view_->isVisible()){clear_requests(true);return;}
+    const auto limit=parallelism();
+    if(queue_.isEmpty())return;
+    while(static_cast<int>(lanes_.size())<limit)create_lane();
+    for(auto& slot:lanes_)if(!slot->running.key.isEmpty()&&!visible(slot->running,true))slot->discard=true;
+    int busy=0;
+    for(const auto& slot:lanes_)if(!slot->running.key.isEmpty())++busy;
+    for(auto& slot:lanes_){
+        if(busy>=limit||queue_.isEmpty())break;
+        if(!slot->running.key.isEmpty()||slot->process.state()==QProcess::Starting||slot->completed>=64)continue;
+        // Prioritize visible files over speculative prefetch.
+        auto next=std::find_if(queue_.begin(),queue_.end(),[this](const Request& r){return visible(r);});
+        if(next==queue_.end())next=queue_.begin();
+        while(next!=queue_.end()){
+            const auto request=*next;queue_.erase(next);
+            if(request.path!=priority_source_&&!cache_.contains(request.key)&&allow_&&allow_(request.path)&&
+                identity(request.path)==request.key&&visible(request,true)){
+                const auto args=command_(request.path);
+                if(args.size()==5&&args[1]=="--library-thumbnail"){
+                    slot->running=request;slot->failed=false;slot->discard=false;slot->output.clear();
+                    slot->request=QJsonDocument(QJsonObject{{"source",args[2]},{"kind",args[3]},{"bin",args[4]}}).toJson(QJsonDocument::Compact)+'\n';
+                    slot->deadline.start();++busy;
+                    if(slot->process.state()==QProcess::NotRunning){
+                        slot->process.setProgram(args.first());slot->process.setArguments({"--library-thumbnail-server"});slot->process.start();
+                    }else{
+                        if(slot->process.write(slot->request)!=slot->request.size()){slot->failed=true;slot->process.kill();}
+                        slot->request.clear();
+                    }
+                    break;
+                }
+            }
+            pending_.remove(request.key);
+            next=std::find_if(queue_.begin(),queue_.end(),[this](const Request& r){return visible(r);});
+            if(next==queue_.end())next=queue_.begin();
+        }
     }
 }
-
-void LibraryThumbnails::finish(int code,QProcess::ExitStatus status){
-    if(running_.key.isEmpty())return;
-    deadline_.stop();
-    const auto tail=process_.readAllStandardOutput();
-    if(output_.size()+tail.size()>1024*1024)overflow_=true;else output_+=tail;
-    if(!discard_&&allow_&&allow_(running_.path)&&identity(running_.path)==running_.key&&!has_thumbnail(running_.path)){
-        const auto image=!overflow_&&code==0&&status==QProcess::NormalExit?parse_preview(output_):QImage();
-        if(!image.isNull())remember(running_.path,QPixmap::fromImage(image));
-        else if(!cache_.contains(running_.key))cache_.insert(running_.key,new QPixmap(),512);
+void LibraryThumbnails::drain(Lane& lane){
+    const auto bytes=lane.process.readAllStandardOutput();
+    if(lane.running.key.isEmpty()||lane.output.size()+bytes.size()>1024*1024){
+        lane.failed=true;lane.process.kill();return;
     }
-    const auto completed=running_.path;
-    pending_.remove(running_.key);running_={};output_.clear();
+    lane.output+=bytes;
+    const auto newline=lane.output.indexOf('\n');
+    if(newline<0)return;
+    if(newline!=lane.output.size()-1){lane.failed=true;lane.process.kill();return;}
+    const auto response=lane.output.left(newline);
+    finish(lane,response,!lane.failed);
+}
+void LibraryThumbnails::finish(Lane& lane,const QByteArray& response,bool success){
+    if(lane.running.key.isEmpty())return;
+    lane.deadline.stop();
+    const auto completed=lane.running;
+    if(!lane.discard&&allow_&&allow_(completed.path)&&identity(completed.path)==completed.key&&!has_thumbnail(completed.path)){
+        const auto image=success?parse_preview(response):QImage();
+        if(!image.isNull())remember(completed.path,QPixmap::fromImage(image));
+        else{
+            if(retry_after_.size()>=4096)retry_after_.clear();
+            retry_after_.insert(completed.key,clock_.elapsed()+30000);
+        }
+    }
+    pending_.remove(completed.key);lane.running={};lane.output.clear();lane.request.clear();
+    // Recycle helpers periodically. The decoder sandbox is still per file.
+    if(++lane.completed>=64&&lane.process.state()==QProcess::Running)lane.process.kill();
     if(active_){
-        repaint_file(completed);
+        repaint_file(completed.path);
         if(queue_.isEmpty()&&visible_view_&&visible_view_->isVisible())visible_view_->viewport()->update();
         dispatch_.start();
     }
