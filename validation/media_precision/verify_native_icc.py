@@ -92,13 +92,25 @@ def main():
         path = root / "multipage.tiff"
         a_page=Image.new("RGB",(32,24),(64,64,64))
         b_page=Image.new("RGB",(32,24),(160,160,160))
+        a_page.info["icc_profile"]=profile
+        b_page.info["icc_profile"]=profile
         a_page.save(path,save_all=True,append_images=[b_page],icc_profile=profile,compression="raw")
+        with Image.open(path) as fixture:
+            if fixture.n_frames!=2:
+                raise RuntimeError("TIFF fixture page count")
+            for index in range(fixture.n_frames):
+                fixture.seek(index)
+                if fixture.tag_v2.get(34675)!=profile:
+                    raise RuntimeError(f"TIFF fixture page {index} missing exact ICC tag")
+        print("Multipage TIFF: independently verified both embedded ICC tags",flush=True)
         quality=json.loads(run(cli,"image-quality-appcontainer",workspace,worker,worker.stat().st_size,worker_hash,path))
         if not quality["complete"] or quality["quality_scope"]!="all_sequence_frames" or len(quality["frames"])!=2:
             raise RuntimeError("Multipage TIFF managed coverage")
-        for f,value in zip(quality["frames"],(64,160)):
-            if f["color_domain"]!=2 or abs(f["white_background"]["mean_luma"]-value/255)>.005:
-                raise RuntimeError("Multipage TIFF ICC numeric oracle")
+        for index,(f,value) in enumerate(zip(quality["frames"],(64,160))):
+            actual=f["white_background"]["mean_luma"]
+            print(f"TIFF page {index}: domain={f['color_domain']} mean={actual:.9f} expected={value/255:.9f}",flush=True)
+            if f["color_domain"]!=2 or abs(actual-value/255)>.005:
+                raise RuntimeError(f"Multipage TIFF ICC numeric oracle: page={index}, domain={f['color_domain']}, actual={actual}, expected={value/255}")
         cases.append({"file":path.name,"managed_pages":2})
         # Untagged APNG preserves an explicit assumption rather than claiming ICC.
         path=root/"alpha-animation.png"
