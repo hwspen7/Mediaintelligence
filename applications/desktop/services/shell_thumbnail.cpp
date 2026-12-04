@@ -269,10 +269,20 @@ QByteArray native_payload(LibraryPreviewRuntime& runtime,const QString& source,b
 QByteArray thumbnail_payload(const QString& path,const QString& kind,const QString& bin,LibraryPreviewRuntime& runtime,bool grid,NativePreviewBroker* broker=nullptr){
     const QFileInfo source(path);
     const auto canonical=source.canonicalFilePath();
-    if(!source.isFile()||source.isSymLink()||canonical.isEmpty()||(kind!="image"&&kind!="video"))return {};
+    if(!source.isFile()||source.isSymLink()||canonical.isEmpty()||(kind!="image"&&kind!="video"&&kind!="audio"))return {};
     const bool video=kind=="video";
     static_cast<void>(source.size());static_cast<void>(source.lastModified());static_cast<void>(source.birthTime());
     QByteArray bytes;
+    if(kind=="audio"){
+#ifdef Q_OS_WIN
+        // Ask only for a real shell thumbnail, not an icon. The Windows
+        // surrogate may expose album art for supported audio containers.
+        // Never start audio playback or full decoding for the cover.
+        bytes=shell_payload(shell_thumbnail(canonical,true));
+        if(bytes.isEmpty())bytes=shell_payload(shell_thumbnail(canonical,false));
+#endif
+        return unchanged(source,canonical)&&valid_preview(bytes)?bytes:QByteArray{};
+    }
 #ifdef Q_OS_WIN
     // Browser thumbnails are display previews only. Prefer the existing OS
     // thumbnail cache, and request the bounded OS surrogate for grid misses.
@@ -374,7 +384,7 @@ int run_library_thumbnail_server(){
         const QFileInfo source(path);
         const auto canonical=source.canonicalFilePath();
         QByteArray bytes;
-        if(!canonical.isEmpty()&&source.isFile()&&!source.isSymLink()&&(kind=="image"||kind=="video")){
+        if(!canonical.isEmpty()&&source.isFile()&&!source.isSymLink()&&(kind=="image"||kind=="video"||kind=="audio")){
             const auto key=cache.key(source,kind,bin);
             bytes=cache.load(key);
             if(bytes.isEmpty()){
