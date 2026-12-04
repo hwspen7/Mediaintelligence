@@ -1,4 +1,6 @@
 #include "../shell/main_window.hpp"
+#include "../analysis_review.hpp"
+#include <cmath>
 
 namespace {
 struct Workflow { const char* title; const char* key; };
@@ -9,13 +11,18 @@ const QList<Workflow> image_workflows{
     {"Precision comparison", "precisionreview"}, {"Image quality precision", "qualityprecision"},
     {"Learned image matching", "learned"}, {"Model localization", "localization"},
     {"Model precision review", "modelprecision"}, {"Registered RGB16 color", "colorprecision"},
-    {"Binary model score", "binarymodel"}
+    {"Binary model score", "binarymodel"},
+    {"Native full-resolution reference quality", "native-reference"},
+    {"Native sequence comparison", "native-sequence"},
+    {"Native image similarity", "native-image-match"}
 };
 const QList<Workflow> video_workflows{
     {"All decoded frames: quality", "allframes"}, {"Streamed all-frame quality", "stream"},
     {"Edit and timeline review", "edits"}, {"Variable speed review", "variable"},
     {"Cross-rate review", "crossrate"}, {"Video and audio review", "audiovideo"},
-    {"Reference quality", "videoref"}, {"HDR display color", "hdrcolor"}
+    {"Reference quality", "videoref"}, {"HDR display color", "hdrcolor"},
+    {"Native video similarity", "native-video-match"}, {"Video and audio quality", "native-av-quality"},
+    {"Native timeline summary", "native-video-summary"}
 };
 const QList<Workflow> audio_workflows{
     {"Semantic inference", "semantic"}, {"Index semantic reports", "semanticindex"},
@@ -23,12 +30,16 @@ const QList<Workflow> audio_workflows{
     {"Neural processing", "neural"}, {"Polyphonic comparison", "polyphonic"},
     {"Edit comparison", "audioedit"}, {"Reference quality", "audioquality"},
     {"Channel comparison", "channel"}, {"Audio/video fusion", "fusion"},
-    {"PCM enhancement", "enhance"}, {"Streaming restoration", "streamrestore"}
+    {"PCM enhancement", "enhance"}, {"Streaming restoration", "streamrestore"},
+    {"Native audio similarity", "native-audio-match"}
 };
 QStringList pair_filter(int medium){
-    if(medium==0)return {"Images (*.png *.jpg *.jpeg *.bmp *.tif *.tiff *.webp)"};
-    if(medium==1)return {"Videos (*.mp4 *.mkv *.mov *.m4v *.webm *.avi *.wmv *.mpeg *.mpg *.mts *.m2ts *.3gp)"};
-    return {"Audio (*.wav *.flac *.mp3 *.m4a *.ogg *.opus *.aiff *.aif *.wma);;Video (*.mp4 *.mkv *.mov *.webm)"};
+    const auto images=LibraryView::patterns(LibraryView::Mode::Images);
+    const auto videos=LibraryView::patterns(LibraryView::Mode::Videos);
+    const auto audio=LibraryView::patterns(LibraryView::Mode::Audio);
+    if(medium==0)return {"Images ("+images.join(' ')+")"};
+    if(medium==1)return {"Videos ("+videos.join(' ')+")"};
+    return {"Audio and video ("+(audio+videos).join(' ')+")"};
 }
 }
 
@@ -96,7 +107,8 @@ void Window::open_advanced_analysis(int medium){
     const auto update=[=]{
         const auto key=type->currentData().toString();
         const bool pair=QStringList{"upscale","precisionreview","qualityprecision","learned","colorprecision","edits","variable",
-            "crossrate","audiovideo","videoref","hdrcolor","polyphonic","audioedit","audioquality","channel","fusion"}.contains(key);
+            "crossrate","audiovideo","videoref","hdrcolor","polyphonic","audioedit","audioquality","channel","fusion",
+            "native-reference","native-sequence","native-image-match","native-video-match","native-audio-match"}.contains(key);
         primary.first->setVisible(key!="semanticindex");
         if(auto* label=qobject_cast<QLabel*>(form->labelForField(primary.first))){
             label->setVisible(primary.first->isVisible());
@@ -179,7 +191,8 @@ void Window::open_advanced_analysis(int medium){
     });
     if(dialog.exec()!=QDialog::Accepted)return;
     const auto key=type->currentData().toString();
-    const auto source=primary.second->text(),reference=secondary.second->text();
+    const auto source=primary.second->text();
+    const auto reference=secondary.first->isHidden()?QString{}:secondary.second->text();
     const auto selected_model=model.second->text(),selected_manifest=manifest.second->text();
     const auto ffmpeg=decoder.second->text(),ffprobe=probe.second->text();
     const auto algorithm=method->currentText();
@@ -240,6 +253,88 @@ void Window::open_advanced_analysis(int medium){
         box->addWidget(view);auto* close=new QDialogButtonBox(QDialogButtonBox::Close);box->addWidget(close);
         connect(close,&QDialogButtonBox::rejected,&result,&QDialog::reject);result.exec();
     };
+    if(key.startsWith("native-")){
+        const bool audio=key=="native-audio-match";
+        const bool pair=key!="native-av-quality"&&key!="native-video-summary";
+        const auto family_ok=[&](const QString& value){
+            const auto pattern="*."+QFileInfo(value).suffix().toLower();
+            const auto mode=medium==0?LibraryView::Mode::Images:medium==1?LibraryView::Mode::Videos:LibraryView::Mode::Audio;
+            return LibraryView::patterns(mode).contains(pattern)||(audio&&LibraryView::patterns(LibraryView::Mode::Videos).contains(pattern));
+        };
+        if(!family_ok(source)||(pair&&!family_ok(reference))){
+            QMessageBox::warning(this,"Native analysis","Select supported media for both inputs.");return;
+        }
+        auto args=worker_args(audio?QString("audio.mp4"):source);
+        if(args.size()!=6){append("Native review worker unavailable");return;}
+        args[5]=source;
+        args[0]=key=="native-reference"?"image-reference-quality-appcontainer":
+            key=="native-sequence"?"image-sequence-compare-appcontainer":
+            key=="native-image-match"?"image-compare-appcontainer":
+            key=="native-video-match"?"video-compare-appcontainer":
+            key=="native-audio-match"?"audio-compare-appcontainer":
+            key=="native-av-quality"?"video-quality-with-audio-appcontainer":"video-paged-summary-appcontainer";
+        if(pair)args<<reference;
+        const auto left=digest(source),right=pair?digest(reference):QString{};
+        if(!analysis_review::digest(left)||(pair&&!analysis_review::digest(right))){
+            QMessageBox::warning(this,"Native analysis","Input identity could not be verified.");return;
+        }
+        start(exe("media_cli"),args,[this,key,source,reference,left,right,pair,out](const QByteArray& bytes){
+            if(evidence_hash(source,4ll*1024*1024*1024)!=left||
+                (pair&&evidence_hash(reference,4ll*1024*1024*1024)!=right)){
+                append("Native review inputs changed");return;
+            }
+            auto report=json(bytes);
+            if(key=="native-image-match"){
+                const auto fields=QString::fromUtf8(bytes).simplified().split(' ');
+                bool score_ok=false,l_ok=false,r_ok=false,turn_ok=false,a_ok=false,b_ok=false;
+                if(fields.size()!=6){append("Invalid native image match evidence");return;}
+                const auto score=fields[0].toDouble(&score_ok);
+                const auto l=fields[1].toInt(&l_ok),r=fields[2].toInt(&r_ok),turn=fields[3].toInt(&turn_ok);
+                const auto a=fields[4].toInt(&a_ok),b=fields[5].toInt(&b_ok);
+                if(!score_ok||!std::isfinite(score)||score<0||score>1||!l_ok||!r_ok||l<0||r<0||
+                    !turn_ok||turn<0||turn>3||!a_ok||!b_ok||(a!=0&&a!=1)||(b!=0&&b!=1)){
+                    append("Invalid native image match values");return;
+                }
+                report=QJsonObject{{"similarity",score},{"left_region",l},{"right_region",r},
+                    {"quarter_turns",turn},{"left_cache_hit",a==1},{"right_cache_hit",b==1}};
+            }
+            if(report.isEmpty()||report.value("mutation_authorized").toBool(false)||
+                (report.contains("complete")&&!report.value("complete").toBool())||
+                (report.contains("source_sha256")&&report.value("source_sha256").toString()!=left)||
+                (report.contains("left_sha256")&&report.value("left_sha256").toString()!=left)||
+                (report.contains("right_sha256")&&report.value("right_sha256").toString()!=right)){
+                append("Invalid or incomplete native review evidence");return;
+            }
+            if(key=="native-reference"&&(!analysis_review::accepted(report,left)||!report.value("mse").isDouble()||!report.value("ssim").isDouble())){
+                append("Invalid reference quality evidence");return;
+            }
+            if(key=="native-sequence"&&(!report.value("complete").toBool()||!report.value("comparable").isBool()||
+                report.value("left_sha256").toString()!=left||report.value("right_sha256").toString()!=right)){
+                append("Invalid sequence comparison evidence");return;
+            }
+            if((key=="native-audio-match"||key=="native-video-match")&&
+                (!report.value("mean_similarity").isDouble()||!report.value("left_coverage").isDouble()||!report.value("right_coverage").isDouble())){
+                append("Invalid temporal match evidence");return;
+            }
+            if(key=="native-av-quality"&&(!analysis_review::accepted(report,left)||!report.value("complete").toBool()||!report.value("audio").isObject())){
+                append("Invalid combined video and audio evidence");return;
+            }
+            if(key=="native-video-summary"&&(!report.value("samples").isDouble()||report.value("samples").toDouble()<=0||report.value("pages").toArray().isEmpty())){
+                append("Invalid timeline summary");return;
+            }
+            // The older comparison protocols do not carry all identity fields.
+            // Record the independently checked desktop input bindings explicitly.
+            report.insert("qt_verified_source_sha256",left);
+            if(pair)report.insert("qt_verified_reference_sha256",right);
+            report.insert("review_only",true);report.insert("mutation_authorized",false);
+            QFile file(out+".json");const auto raw=QJsonDocument(report).toJson(QJsonDocument::Indented);
+            if(!file.open(QIODevice::WriteOnly|QIODevice::NewOnly)||file.write(raw)!=raw.size()||!file.flush()){
+                append("Unable to retain native review evidence");return;
+            }
+            file.close();
+            analysis_review::show(this,QFileInfo(source).fileName(),report);
+        });return;
+    }
     if(medium==1&&key!="videoref"&&key!="hdrcolor"){
         auto args=worker_args(source);
         if(args.size()!=6||args[0]!="video"||!QFileInfo(exe("media_cli")).isFile()){
@@ -255,9 +350,37 @@ void Window::open_advanced_analysis(int medium){
         }
         const auto left=digest(source),right=reference.isEmpty()?QString{}:digest(reference);
         if(left.isEmpty()||(!reference.isEmpty()&&right.isEmpty()))return;
-        start(exe("media_cli"),args,[this,finish,source,reference,left,right,out](const QByteArray& bytes){
+        start(exe("media_cli"),args,[this,finish,source,reference,left,right,out,key](const QByteArray& bytes){
             if(evidence_hash(source,4ll*1024*1024*1024)!=left||(!reference.isEmpty()&&evidence_hash(reference,4ll*1024*1024*1024)!=right)){
                 QMessageBox::warning(this,"Video analysis","Input changed during review.");return;
+            }
+            if(key=="stream"){
+                QJsonObject footer;
+                qint64 frames=0;bool header=false,ended=false;
+                for(const auto& line:bytes.split('\n')){
+                    if(line.trimmed().isEmpty())continue;
+                    const auto row=json(line);
+                    const auto kind=row.value("kind").toString();
+                    if(!header){
+                        if(kind!="header"||row.value("source_sha256").toString()!=left||
+                            !row.value("review_only").toBool()||row.value("mutation_authorized").toBool(true)){
+                            append("Invalid video stream header");return;
+                        }
+                        header=true;continue;
+                    }
+                    if(ended){append("Data after video stream footer");return;}
+                    if(kind=="frame"&&row.value("index").toInteger(-1)==frames&&row.value("quality").isObject()){++frames;continue;}
+                    if(kind=="footer"&&analysis_review::accepted(row,left)&&row.value("complete").toBool()&&
+                        row.value("sample_count").toInteger(-1)==frames&&frames>0){footer=row;ended=true;continue;}
+                    append("Invalid or discontinuous video quality stream");return;
+                }
+                if(!header||!ended){append("Incomplete video quality stream");return;}
+                QFile stream(out+".jsonl");
+                if(!stream.open(QIODevice::WriteOnly|QIODevice::NewOnly)||stream.write(bytes)!=bytes.size()||!stream.flush()){
+                    append("Unable to retain complete video quality stream");return;
+                }
+                stream.close();footer.insert("frame_evidence_path",out+".jsonl");
+                analysis_review::show(this,QFileInfo(source).fileName(),footer);return;
             }
             QJsonParseError error{};
             const auto document=QJsonDocument::fromJson(bytes,&error);
