@@ -163,7 +163,7 @@ void Window::inspect_sequence(bool semantic){
             });
 }
 
-void Window::export_native_evidence(int medium){
+void Window::export_native_evidence(int medium,const QString& requested,const QString& supplied_source,int supplied_channel){
     if(process_.state()!=QProcess::NotRunning||workspace_->text().trimmed().isEmpty())return;
     const auto workspace=QFileInfo(path(workspace_)).canonicalFilePath();
     if(workspace.isEmpty()||!QFileInfo(workspace).isDir()){append("Private evidence workspace required");return;}
@@ -187,13 +187,21 @@ void Window::export_native_evidence(int medium){
     if(medium<0||medium>2)return;
     const auto& choices=medium==0?images:medium==1?videos:audio;
     QStringList names;for(const auto& choice:choices)names<<choice.title;
-    bool selected=false;
-    const auto name=QInputDialog::getItem(this,"Native evidence export","Evidence type",names,0,false,&selected);
-    if(!selected||!names.contains(name))return;
-    const auto spec=choices[names.indexOf(name)];
+    qsizetype index=-1;
+    if(requested.isEmpty()){
+        bool selected=false;
+        const auto name=QInputDialog::getItem(this,"Native evidence export","Evidence type",names,0,false,&selected);
+        if(!selected)return;
+        index=names.indexOf(name);
+    }else{
+        for(qsizetype i=0;i<choices.size();++i)if(choices[i].command==requested){index=i;break;}
+    }
+    if(index<0)return;
+    const auto spec=choices[index];
     auto patterns=LibraryView::patterns(medium==0?LibraryView::Mode::Images:medium==1?LibraryView::Mode::Videos:LibraryView::Mode::Audio);
     if(medium==2)patterns+=LibraryView::patterns(LibraryView::Mode::Videos);
-    const auto source=QFileDialog::getOpenFileName(this,name,path(library_),"Supported media ("+patterns.join(' ')+")");
+    const auto source=supplied_source.isEmpty()?QFileDialog::getOpenFileName(this,spec.title,path(library_),
+        "Supported media ("+patterns.join(' ')+")"):supplied_source;
     if(source.isEmpty()||!patterns.contains("*."+QFileInfo(source).suffix().toLower()))return;
     if(LibraryView::within_root(QFileInfo(source).absolutePath(),workspace)){
         QMessageBox::warning(this,"Evidence export","Use an evidence workspace outside the source folder.");return;
@@ -204,9 +212,14 @@ void Window::export_native_evidence(int medium){
     args[0]=spec.command;args[5]=source;
     int channel=0;
     if(spec.command=="audio-channel-fingerprint-appcontainer"){
-        bool channel_selected=false;
-        channel=QInputDialog::getInt(this,"Audio channel","Channel",1,1,8,1,&channel_selected);
-        if(!channel_selected)return;
+        if(supplied_channel){
+            if(supplied_channel<1||supplied_channel>8)return;
+            channel=supplied_channel;
+        }else{
+            bool channel_selected=false;
+            channel=QInputDialog::getInt(this,"Audio channel","Channel",1,1,8,1,&channel_selected);
+            if(!channel_selected)return;
+        }
         args<<QString::number(channel);
     }
     const auto out=QDir(workspace).filePath("native-"+QUuid::createUuid().toString(QUuid::WithoutBraces)+"."+spec.extension);
