@@ -32,7 +32,7 @@ void Window::bind_transaction_actions(){
             start(exe("media_archive_review"),{"operation-status",path(workspace_),id,count_->text(),tip_->text()},{});
         });
         connect(required_control("crossVolumePlan"),&QPushButton::clicked,this,[this]{
-            if(!config()||quarantine_->text().trimmed().isEmpty())return;
+            if(!review_runtime()||quarantine_->text().trimmed().isEmpty())return;
             const auto src=QFileDialog::getOpenFileName(this,"Original source file",path(library_));
             if(src.isEmpty())return;
             const auto dest=QFileDialog::getSaveFileName(this,"Destination file in initialized private target directory");
@@ -44,7 +44,7 @@ void Window::bind_transaction_actions(){
                 "--output",proposal},[this,proposal](const QByteArray& b){append("Cross-volume plan: "+proposal+" "+QString::fromUtf8(b));});
         });
         connect(required_control("crossVolumeOperation"),&QPushButton::clicked,this,[this]{
-            if(!config()||!anchor())return;
+            if(!review_runtime()||!anchor())return;
             const auto proposal=QFileDialog::getOpenFileName(this,"Open cross-volume plan",{},"JSON (*.json)");
             if(proposal.isEmpty())return;
             QFile plan_file(proposal);
@@ -87,7 +87,7 @@ void Window::bind_transaction_actions(){
         });
         connect(required_control("archiveExactGroup"),&QPushButton::clicked,this,[this]{
             const auto* item=groups_->currentItem();
-            if(!item||item->text(0)!="exact"||database_.isEmpty()||!config()||!anchor()||
+            if(!item||item->text(0)!="exact"||database_.isEmpty()||!review_runtime()||!anchor()||
                 quarantine_->text().trimmed().isEmpty()||
                 QFileInfo(path(library_)).canonicalFilePath()!=QFileInfo(review_root_).canonicalFilePath())return;
             const auto plan_path=QFileDialog::getSaveFileName(this,"New exact archive proposal",{},"JSON (*.json)");
