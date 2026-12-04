@@ -95,11 +95,12 @@ int thumbnail_broker(const std::vector<fs::path>& args){
     const bool video=args[5]=="video";
     for(unsigned request=0;request<64;++request){
         std::string line;
-        for(int c; (c=std::cin.get())!=EOF&&c!='\n';){
+        for(int c; (c=std::cin.get())!=std::char_traits<char>::eof()&&c!='\n';){
             if(line.size()>=256*1024)return 2;
             line.push_back(static_cast<char>(c));
         }
         if(line.empty())return std::cin.eof()?0:2;
+        if(std::cin.eof())return 2;
         if(line.back()=='\r')line.pop_back();
         const auto split=line.find(' ');
         if(split==std::string::npos||split+1>=line.size())return 2;
