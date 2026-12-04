@@ -1,5 +1,8 @@
 #pragma once
+#include "quick_scan_authority.hpp"
+#include "quick_scan_process.hpp"
 #include <QCoreApplication>
+#include <QThread>
 #include <QStandardPaths>
 #include <QDir>
 #include <QJsonArray>
@@ -42,12 +45,36 @@ inline bool allowed(const QString& root,const QStringList& approved){
 }
 struct Totals{
     std::array<quint64,3> files{},bytes{};
-    quint64 skipped{},errors{},visited{};
+    quint64 skipped{},errors{},visited{},queries{};
+    quint64 remaining{2000000};
+    qint64 milliseconds{60000},last_check{};
+    QString generation;
+    bool revoked{};
     bool bounded{};
     QElapsedTimer clock;
+    bool checkpoint(){
+        if(clock.elapsed()>=milliseconds){bounded=true;return false;}
+        if(!generation.isEmpty()&&(last_check==0||clock.elapsed()-last_check>=250)){
+            last_check=clock.elapsed()+1;
+            if(!quick_scan_authority::active(generation)){revoked=true;bounded=true;return false;}
+        }
+        return !bounded;
+    }
     bool budget(){
-        if(visited>=2000000||clock.elapsed()>=60000){bounded=true;return false;}
-        ++visited;return true;
+        if(visited>=remaining||!checkpoint()){bounded=true;return false;}
+        ++visited;
+        // Bound metadata traversal rate without changing system-wide I/O policy.
+        if(visited%128==0){
+            const auto target=static_cast<qint64>(visited/128)*5;
+            if(target>clock.elapsed())QThread::msleep(static_cast<unsigned long>(qMin<qint64>(target-clock.elapsed(),5)));
+        }
+        return true;
+    }
+    bool query(){
+        if(!checkpoint())return false;
+        ++queries;
+        if(queries%16==0)QThread::msleep(5);
+        return checkpoint();
     }
     void add(const QString& name,quint64 size){
         const auto dot=name.lastIndexOf('.');
@@ -109,7 +136,7 @@ inline bool excluded_name(const QString& name){
 }
 inline void enumerate(const QString& path,Totals& totals,unsigned depth){
     if(depth>128){++totals.errors;return;}
-    if(totals.bounded)return;
+    if(!totals.query())return;
     const auto native=extended(path).toStdWString();
     const Handle directory(CreateFileW(native.c_str(),FILE_LIST_DIRECTORY|FILE_READ_ATTRIBUTES,FILE_SHARE_READ,
         nullptr,OPEN_EXISTING,FILE_FLAG_BACKUP_SEMANTICS|FILE_FLAG_OPEN_REPARSE_POINT,nullptr));
@@ -119,6 +146,7 @@ inline void enumerate(const QString& path,Totals& totals,unsigned depth){
     std::vector<std::uint64_t> buffer(8192);
     const auto extent=buffer.size()*sizeof(std::uint64_t);
     for(;;){
+        if(!totals.query())return;
         if(!GetFileInformationByHandleEx(directory.value,FileIdBothDirectoryInfo,buffer.data(),static_cast<DWORD>(extent))){
             if(GetLastError()!=ERROR_NO_MORE_FILES)++totals.errors;
             return;
@@ -151,6 +179,7 @@ inline void enumerate(const QString& path,Totals& totals,unsigned depth){
     }
 }
 inline void lock_ancestors(const QString& path,const QStringList& parts,qsizetype index,Totals& totals){
+    if(!totals.checkpoint())return;
     if(index==parts.size()){enumerate(path,totals,0);return;}
     const auto native=extended(path).toStdWString();
     const Handle ancestor(CreateFileW(native.c_str(),FILE_READ_ATTRIBUTES,FILE_SHARE_READ,nullptr,
@@ -190,11 +219,14 @@ inline QJsonArray devices(){
     }
     return result;
 }
-inline QJsonObject scan(const QStringList& roots){
+inline QJsonObject scan(const QStringList& roots,const QJsonObject& request={}){
+    const auto generation=request.value("generation").toString();
+    const auto grants=request.value("roots").toObject();
+    if(!quick_scan_authority::authorized(request,quick_scan_authority::load()))return {};
     if(roots.isEmpty()||roots.size()>4)return {};
     QStringList unique;
     for(const auto& root:roots){
-        if(!allowed(root,roots)||!fixed_path(root))return {};
+        if(!allowed(root,grants.keys())||!fixed_path(root)||grants.value(root).toString()!=volume_key(root.left(3).toUpper()))return {};
         for(const auto& prior:unique)
             if(root.compare(prior,Qt::CaseInsensitive)==0||root.startsWith(prior+"/",Qt::CaseInsensitive)||
                 prior.startsWith(root+"/",Qt::CaseInsensitive))return {};
@@ -202,18 +234,20 @@ inline QJsonObject scan(const QStringList& roots){
     }
     QJsonObject volumes;
     QHash<QString,QString> volume_roots;
-    Totals overall;overall.clock.start();
+    Totals overall;overall.clock.start();overall.generation=generation;
     for(const auto& root:unique){
-        Totals local;local.clock.start();
+        Totals local;local.clock.start();local.generation=generation;
+        local.remaining=overall.remaining-overall.visited;
+        local.milliseconds=qMax<qint64>(0,overall.milliseconds-overall.clock.elapsed());
         // Bound the whole request as well as each root.
-        if(overall.clock.elapsed()>=60000){overall.bounded=true;break;}
+        if(overall.visited>=overall.remaining||!overall.checkpoint()){overall.bounded=true;break;}
         const auto drive=root.left(3).toUpper();
         const auto identity=volume_key(drive);
-        if(identity.isEmpty()){++overall.errors;continue;}
+        if(identity.isEmpty()||identity!=grants.value(root).toString())return {};
         if(volume_roots.contains(identity)&&volume_roots.value(identity)!=drive)return {};
         volume_roots.insert(identity,drive);
         lock_ancestors(drive,root.split('/',Qt::SkipEmptyParts),1,local);
-        if(volume_key(drive)!=identity){++overall.errors;continue;}
+        if(local.revoked||volume_key(drive)!=identity||!quick_scan_authority::active(generation))return {};
         const auto previous=volumes.value(drive).toObject().value("volume_id").toString();
         if(!previous.isEmpty()&&previous!=identity)return {};
         overall.skipped+=local.skipped;overall.errors+=local.errors;overall.visited+=local.visited;
@@ -231,7 +265,8 @@ inline QJsonObject scan(const QStringList& roots){
         volumes.insert(drive,QJsonObject{{"types",types},{"volume_id",identity}});
         if(overall.bounded)break;
     }
-    auto result=overall.json();result.insert("volumes",volumes);return result;
+    if(overall.revoked||!quick_scan_authority::active(generation))return {};
+    auto result=overall.json();result.insert("volumes",volumes);result.insert("generation",generation);return result;
 }
 inline bool self_test(const QString& root){
     if(!fixed_path(root))return false;
@@ -245,7 +280,20 @@ inline int run(const QStringList& args){
 #ifdef Q_OS_WIN
     QJsonObject report;
     if(args.size()==2&&args[1]=="--storage-overview")report={{"devices",devices()}};
-    else if(args.size()>2&&args[1]=="--quick-scan")report=scan(args.mid(2));
+    else if(args.size()==2&&args[1]=="--quick-scan"){
+        const auto request=quick_scan_process::read_request();
+        // One scan per interactive session; no shared mutation or decoder job.
+        quick_scan_process::Handle mutex(CreateMutexW(nullptr,TRUE,L"Local\\MediaIntelligence.QuickScan"));
+        if(!mutex.h||GetLastError()==ERROR_ALREADY_EXISTS)return 4;
+        return quick_scan_process::launch(request);
+    }else if(args.size()==2&&args[1]=="--quick-scan-worker"){
+        if(!quick_scan_process::restricted_worker())return 4;
+        const auto request=QJsonDocument::fromJson(quick_scan_process::read_request()).object();
+        if(!quick_scan_authority::authorized(request,quick_scan_authority::load()))return 2;
+        SetThreadPriority(GetCurrentThread(),THREAD_MODE_BACKGROUND_BEGIN);
+        report=scan(request.value("roots").toObject().keys(),request);
+        SetThreadPriority(GetCurrentThread(),THREAD_MODE_BACKGROUND_END);
+    }
     if(report.isEmpty())return 2;
     const auto bytes=QJsonDocument(report).toJson(QJsonDocument::Compact);
     return std::fwrite(bytes.constData(),1,static_cast<std::size_t>(bytes.size()),stdout)==static_cast<std::size_t>(bytes.size())?0:3;
