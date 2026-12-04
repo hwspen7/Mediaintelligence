@@ -570,7 +570,7 @@ void LibraryDetails::show_analysis(const QString& source,const QString& kind,con
         }
         if(analysis_review::color_available(result))display_section.remove("alpha_evidence");
     }
-    set_result(kind,{std::move(report),QString(),library_report_format::display(display_section),
+    set_result(kind,{std::move(report),QString(),library_report_format::display(display_section,kind),
         QString::fromUtf8(QJsonDocument(result).toJson(QJsonDocument::Indented))});
 }
 void LibraryDetails::show_analysis_error(const QString& source,const QString& error){
