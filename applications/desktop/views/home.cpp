@@ -37,6 +37,12 @@ QString access_folder_name(const QString& folder){
     }
     return matches.isEmpty()?QFileInfo(folder).fileName():matches.join(" / ");
 }
+class AccessFolderChoice final:public QCheckBox{
+public:
+    using QCheckBox::QCheckBox;
+protected:
+    bool hitButton(const QPoint& position)const override{return rect().contains(position);}
+};
 class AccessFolderCard final:public QFrame{
     QCheckBox* choice_{};
 public:
@@ -45,7 +51,7 @@ public:
         auto* content_layout=new QVBoxLayout(this);content_layout->setContentsMargins(12,8,12,8);content_layout->setSpacing(3);
         const auto title=access_folder_name(folder);
         const auto native_path=QDir::toNativeSeparators(folder);
-        choice_=new QCheckBox(title,this);choice_->setObjectName("accessFolderChoice");
+        choice_=new AccessFolderChoice(title,this);choice_->setObjectName("accessFolderChoice");
         choice_->setAccessibleName(title);choice_->setAccessibleDescription(native_path);
         choice_->setChecked(selected);
         content_layout->addWidget(choice_);
@@ -258,9 +264,10 @@ bool HomePage::access_dialog_self_test(){
         if(choice->isChecked()||choice->accessibleDescription()!=QDir::toNativeSeparators(candidates[i]))return false;
         if(choice->isEnabled()){
             choice->click();
-            if(!first.allow_button->isEnabled()||first.selected_folders(candidates)!=QStringList{candidates[i]})return false;
+            if(!first.allow_button->isEnabled()||first.selected_folders(candidates)!=QStringList{candidates[i]}||
+                !choice->parentWidget()->property("selected").toBool())return false;
             choice->click();
-            if(first.allow_button->isEnabled())return false;
+            if(first.allow_button->isEnabled()||choice->parentWidget()->property("selected").toBool())return false;
         }
     }
     first.dismiss_button->click();
