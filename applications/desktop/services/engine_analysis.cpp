@@ -162,3 +162,139 @@ void Window::inspect_sequence(bool semantic){
                 sequence_review::show(this,evidence,true);
             });
 }
+
+void Window::export_native_evidence(int medium){
+    if(process_.state()!=QProcess::NotRunning||workspace_->text().trimmed().isEmpty())return;
+    const auto workspace=QFileInfo(path(workspace_)).canonicalFilePath();
+    if(workspace.isEmpty()||!QFileInfo(workspace).isDir()){append("Private evidence workspace required");return;}
+    struct Export {QString title,command,extension;};
+    const QList<Export> images{
+        {"Native RGB8 raster","image-rgb-appcontainer","rgb8"},
+        {"Explicit color-managed RGB8 raster","image-color-managed-rgb-appcontainer","rgb8"},
+        {"Full sequence frame evidence","image-sequence-jsonl-appcontainer","jsonl"},
+        {"RAW sensor samples","image-native-raw-jsonl-appcontainer","jsonl"},
+        {"OpenEXR channel blocks","image-native-exr-jsonl-appcontainer","jsonl"},
+        {"TIFF native page statistics","image-native-tiff-jsonl-appcontainer","jsonl"},
+        {"Compressed TIFF statistics","image-native-compressed-tiff-jsonl-appcontainer","jsonl"},
+        {"DNG CFA block statistics","image-native-dng-blocks-jsonl-appcontainer","jsonl"},
+        {"PFM floating-point statistics","image-native-pfm-jsonl-appcontainer","jsonl"},
+        {"RGBE radiance statistics","image-native-rgbe-jsonl-appcontainer","jsonl"},
+        {"PSD / PSB composite statistics","image-native-psd-jsonl-appcontainer","jsonl"},
+        {"JPEG XR native statistics","image-native-jxr-jsonl-appcontainer","jsonl"}};
+    const QList<Export> videos{{"Video sampled frame signatures","video-inspect-appcontainer","json"}};
+    const QList<Export> audio{{"Audio fingerprint","audio-fingerprint-appcontainer","json"},
+        {"Selected-channel audio fingerprint","audio-channel-fingerprint-appcontainer","json"}};
+    if(medium<0||medium>2)return;
+    const auto& choices=medium==0?images:medium==1?videos:audio;
+    QStringList names;for(const auto& choice:choices)names<<choice.title;
+    bool selected=false;
+    const auto name=QInputDialog::getItem(this,"Native evidence export","Evidence type",names,0,false,&selected);
+    if(!selected||!names.contains(name))return;
+    const auto spec=choices[names.indexOf(name)];
+    auto patterns=LibraryView::patterns(medium==0?LibraryView::Mode::Images:medium==1?LibraryView::Mode::Videos:LibraryView::Mode::Audio);
+    if(medium==2)patterns+=LibraryView::patterns(LibraryView::Mode::Videos);
+    const auto source=QFileDialog::getOpenFileName(this,name,path(library_),"Supported media ("+patterns.join(' ')+")");
+    if(source.isEmpty()||!patterns.contains("*."+QFileInfo(source).suffix().toLower()))return;
+    if(LibraryView::within_root(QFileInfo(source).absolutePath(),workspace)){
+        QMessageBox::warning(this,"Evidence export","Use an evidence workspace outside the source folder.");return;
+    }
+    auto args=worker_args(medium==2?QString("audio.mp4"):source);
+    const auto sha=evidence_hash(source,8ll*1024*1024*1024);
+    if(args.size()!=6||!analysis_review::digest(sha)){append("Source or native runtime unavailable");return;}
+    args[0]=spec.command;args[5]=source;
+    int channel=0;
+    if(spec.command=="audio-channel-fingerprint-appcontainer"){
+        bool channel_selected=false;
+        channel=QInputDialog::getInt(this,"Audio channel","Channel",1,1,8,1,&channel_selected);
+        if(!channel_selected)return;
+        args<<QString::number(channel);
+    }
+    const auto out=QDir(workspace).filePath("native-"+QUuid::createUuid().toString(QUuid::WithoutBraces)+"."+spec.extension);
+    const auto partial=out+".partial";
+    {
+        QFile reserve(partial);
+        if(!reserve.open(QIODevice::WriteOnly|QIODevice::NewOnly)){append("Evidence reservation failed");return;}
+    }
+    start(exe("media_cli"),args,[this,source,sha,out,partial,spec,medium,channel](const QByteArray&){
+        if(evidence_hash(source,8ll*1024*1024*1024)!=sha){append("Source changed during export");return;}
+        QFile file(partial);
+        if(!file.open(QIODevice::ReadOnly)||file.size()<=0){append("Native evidence unavailable");return;}
+        QJsonObject summary;
+        if(spec.extension=="rgb8"){
+            const auto header=file.readLine(64*1024);
+            summary=json(header);
+            const auto width=summary.value("width").toInteger(-1),height=summary.value("height").toInteger(-1);
+            const auto bytes=summary.value("bytes").toInteger(-1);
+            if(!header.endsWith('\n')||summary.value("source_sha256").toString()!=sha||
+                !summary.value("review_only").toBool()||summary.value("transport").toString()!="rgb8"||
+                summary.value("sample_domain").toString().isEmpty()||width<=0||height<=0||width>100000||height>100000||
+                bytes!=width*height*3||file.size()-file.pos()!=bytes){
+                append("Invalid RGB raster evidence");return;
+            }
+        }else if(spec.extension=="jsonl"){
+            qint64 records=0,rows=0,metadata=0;bool ended=false;
+            while(!file.atEnd()){
+                const auto line=file.readLine(1024*1024+1);
+                if(line.isEmpty()||!line.endsWith('\n')||line.size()>1024*1024){append("Invalid native record extent");return;}
+                const auto row=json(line);const auto kind=row.value("kind").toString();
+                if(ended||row.isEmpty()||row.value("mutation_authorized").toBool(false)){append("Invalid native evidence record");return;}
+                if(kind=="footer"){
+                    if(!row.value("complete").toBool()||!row.value("review_only").toBool()||
+                        row.value("source_sha256").toString()!=sha||records<=0){append("Native evidence footer invalid");return;}
+                    if(spec.command=="image-native-raw-jsonl-appcontainer"){
+                        if(metadata!=1||row.value("rows").toInteger(-1)!=rows){append("Incomplete RAW rows");return;}
+                    }else if(spec.command=="image-native-exr-jsonl-appcontainer"){
+                        if(row.value("records").toInteger(-1)!=records){append("Incomplete EXR blocks");return;}
+                    }else if(spec.command=="image-sequence-jsonl-appcontainer"){
+                        if(row.value("frames").toInteger(-1)!=records){append("Incomplete sequence evidence");return;}
+                    }else if(row.value("pages").toInteger(-1)!=records){append("Incomplete native pages");return;}
+                    summary=row;ended=true;continue;
+                }
+                if(spec.command=="image-native-raw-jsonl-appcontainer"){
+                    if(kind=="raw_metadata"&&metadata==0&&records==0){++metadata;continue;}
+                    const auto n=row.value("rows").toInteger(-1);
+                    if(kind!="raw_block"||metadata!=1||row.value("first_row").toInteger(-1)!=rows||n<=0||
+                        !analysis_review::digest(row.value("sha256").toString())){append("Invalid RAW block");return;}
+                    rows+=n;
+                }else if(spec.command=="image-native-exr-jsonl-appcontainer"){
+                    if(kind!="channel_block"){append("Invalid EXR channel block");return;}
+                }else if(spec.command=="image-sequence-jsonl-appcontainer"){
+                    if((kind!="animation"&&kind!="page")||row.value("index").toInteger(-1)!=records||
+                        !analysis_review::digest(row.value("rgba16le_sha256").toString())){append("Invalid sequence frame");return;}
+                }else if(kind!="page"||row.value("index").toInteger(-1)!=records){
+                    append("Invalid native page index");return;
+                }
+                ++records;
+            }
+            if(!ended){append("Missing native evidence footer");return;}
+            summary.insert("verified_records",records);
+        }else{
+            // Existing bounded fingerprint and signature JSON protocols.
+            if(file.size()>64ll*1024*1024){append("Native JSON evidence exceeds review budget");return;}
+            const auto report=json(file.readAll());
+            const auto samples=report.value(medium==2?"frames":"samples").toArray();
+            if(samples.isEmpty()||(medium==2&&(report.value("source_sha256").toString()!=sha||
+                report.value("selected_channel").toInt(-1)!=channel||report.value("hop_ms").toInt()<=0))){
+                append("Invalid media fingerprint or signature evidence");return;
+            }
+            for(const auto& sample:samples){
+                if(medium==2){
+                    const auto frame=sample.toArray();
+                    if(frame.size()!=2||!frame[0].isDouble()||!frame[1].isString()||frame[1].toString().isEmpty()){
+                        append("Invalid audio fingerprint frame");return;
+                    }
+                }else if(!sample.isObject()||sample.toObject().value("rgb").toArray().isEmpty()){
+                    append("Invalid video signature frame");return;
+                }
+            }
+            summary.insert("records",samples.size());
+            summary.insert("sample_period_ms",report.value(medium==2?"hop_ms":"period_ms"));
+            if(medium==2)summary.insert("selected_channel",channel);
+        }
+        file.close();
+        if(!QFile::rename(partial,out)){append("Unable to publish native evidence");return;}
+        summary.insert("qt_verified_source_sha256",sha);summary.insert("evidence_path",out);
+        summary.insert("review_only",true);summary.insert("mutation_authorized",false);
+        analysis_review::show(this,spec.title,summary);
+    },{},partial);
+}
