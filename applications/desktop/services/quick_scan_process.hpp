@@ -13,7 +13,6 @@
 #include <cstring>
 #include <userenv.h>
 #include <objbase.h>
-#include <netfw.h>
 #include "../../../interfaces/storage_engine/quick_scan_protocol.hpp"
 #ifdef Q_OS_WIN
 namespace quick_scan_process {
@@ -128,7 +127,7 @@ struct ClassifierPipe{
     HANDLE input{},output{};
     bool valid()const{return input&&output&&GetFileType(input)==FILE_TYPE_PIPE&&GetFileType(output)==FILE_TYPE_PIPE;}
     bool exchange(const wire::Request& request,wire::Response& response)const{
-        if(!valid()||!write_all(input,QByteArray(reinterpret_cast<const char*>(&request),sizeof(request))))return false;
+        if(!valid()||!write_all(input,QByteArray(reinterpret_cast<const char*>(&request),static_cast<qsizetype>(sizeof(request)))))return false;
         auto* cursor=reinterpret_cast<char*>(&response);DWORD left=static_cast<DWORD>(sizeof(response));
         const auto started=GetTickCount64();
         while(left){
@@ -202,6 +201,13 @@ inline bool container_token(HANDLE process,PSID sid){
     FreeLibrary(firewall);
     return loaded&&!exempt;
 }
+inline std::wstring job_name(const QString& run_id){
+    if(QUuid(run_id).isNull())return {};
+    return (QStringLiteral("Local\\MediaIntelligence.QuickScan.")+run_id).toStdWString();
+}
+inline std::wstring classifier_job_name(const QString& run_id){
+    const auto name=job_name(run_id);return name.empty()?name:name+L".Classifier";
+}
 struct ClassifierContainer{
     PSID sid{};
     std::wstring name;
@@ -223,7 +229,7 @@ struct ClassifierContainer{
         return true;
     }
     ~ClassifierContainer(){cleanup();if(sid)FreeSid(sid);}
-    bool start(){
+    bool start(const QString& run_id){
         auto prefs=quick_scan_authority::preferences();prefs.sync();
         const auto pending=prefs.value(recovery_key).toString();
         if(!pending.isEmpty()){
@@ -255,8 +261,9 @@ struct ClassifierContainer{
         if(digest.isEmpty()||!CopyFileW(source.c_str(),staged.c_str(),TRUE))return false;
         Handle staged_file(CreateFileW(staged.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT,nullptr));
         if(digest_handle(staged_file.h)!=digest)return false;
-        job.h=CreateJobObjectW(nullptr,nullptr);
-        if(!job.h||!configure_job(job.h,200,64u*1024u*1024u))return false;
+        const auto job_id=classifier_job_name(run_id);
+        job.h=CreateJobObjectW(nullptr,job_id.empty()?nullptr:job_id.c_str());
+        if(!job.h||GetLastError()==ERROR_ALREADY_EXISTS||!configure_job(job.h,200,64u*1024u*1024u))return false;
         SECURITY_ATTRIBUTES inheritable{sizeof(SECURITY_ATTRIBUTES),nullptr,TRUE};
         Handle child_input,child_output;
         if(!CreatePipe(&child_input.h,&request.h,&inheritable,65536)||
@@ -302,10 +309,6 @@ struct ClassifierContainer{
         DWORD code{};return GetExitCodeProcess(process.h,&code)&&code==0&&cleanup();
     }
 };
-inline std::wstring job_name(const QString& run_id){
-    if(QUuid(run_id).isNull())return {};
-    return (QStringLiteral("Local\\MediaIntelligence.QuickScan.")+run_id).toStdWString();
-}
 inline bool drain_job(HANDLE job,DWORD milliseconds){
     if(!job)return true;
     const auto started=GetTickCount64();
@@ -322,8 +325,9 @@ inline int launch(const QByteArray& request,bool probe=false){
     // No unrestricted fallback: the worker is suspended until its job is set.
     if(!probe&&!quick_scan_authority::claim(QJsonDocument::fromJson(request).object()))return 2;
     if(probe&&request.isEmpty())return 2;
+    const auto run_id=probe?QString():QJsonDocument::fromJson(request).object().value("run_id").toString();
     ClassifierContainer classifier;
-    if(!classifier.start())return 4;
+    if(!classifier.start(run_id))return 4;
     Handle restricted;
     if(!restricted_token(restricted))return 4;
     const auto name=probe?std::wstring{}:job_name(QJsonDocument::fromJson(request).object().value("run_id").toString());
