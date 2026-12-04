@@ -11,6 +11,9 @@
 #include <array>
 #include <cstdio>
 #include <limits>
+#include <vector>
+#include <cstddef>
+#include <cstdint>
 #include "../../../interfaces/storage_engine/media_formats.hpp"
 #ifdef Q_OS_WIN
 #ifndef NOMINMAX
@@ -52,7 +55,7 @@ struct Totals{
         const auto* f=media::find_format(std::u8string_view(reinterpret_cast<const char8_t*>(utf8.constData()),static_cast<std::size_t>(utf8.size())));
         if(!f)return;
         const auto i=f->family==media::FormatFamily::image?0u:f->family==media::FormatFamily::video?1u:2u;
-        if(bytes[i]>static_cast<quint64>(std::numeric_limits<qint64>::max())-size){bounded=true;return;}
+        if(size>static_cast<quint64>(std::numeric_limits<qint64>::max())||bytes[i]>static_cast<quint64>(std::numeric_limits<qint64>::max())-size){bounded=true;return;}
         ++files[i];bytes[i]+=size;
     }
     QJsonObject json()const{
@@ -73,10 +76,6 @@ struct Handle{
     Handle(const Handle&)=delete;
     Handle& operator=(const Handle&)=delete;
 };
-struct FindHandle{
-    HANDLE value;
-    ~FindHandle(){if(value!=INVALID_HANDLE_VALUE)FindClose(value);}
-};
 inline constexpr DWORD excluded=FILE_ATTRIBUTE_REPARSE_POINT|FILE_ATTRIBUTE_HIDDEN|
     FILE_ATTRIBUTE_SYSTEM|FILE_ATTRIBUTE_OFFLINE|0x00040000u|0x00400000u;
 inline bool safe_directory(HANDLE h){
@@ -86,6 +85,21 @@ inline bool safe_directory(HANDLE h){
 }
 inline QString extended(const QString& path){
     return QStringLiteral("\\\\?\\")+QDir::toNativeSeparators(path);
+}
+inline bool same_path(HANDLE handle,const QString& path){
+    wchar_t buffer[32768]{};
+    const auto length=GetFinalPathNameByHandleW(handle,buffer,32768,FILE_NAME_NORMALIZED|VOLUME_NAME_DOS);
+    if(!length||length>=32768)return false;
+    auto actual=QDir::fromNativeSeparators(QString::fromWCharArray(buffer,static_cast<int>(length)));
+    const auto expected=QDir::fromNativeSeparators(extended(path));
+    if(actual.endsWith('/')&&actual.size()>7)actual.chop(1);
+    return actual.compare(expected,Qt::CaseInsensitive)==0;
+}
+inline QString volume_key(const QString& root){
+    wchar_t buffer[128]{};
+    const auto native=QDir::toNativeSeparators(root).toStdWString();
+    if(!GetVolumeNameForVolumeMountPointW(native.c_str(),buffer,128))return {};
+    return QString::fromWCharArray(buffer).toCaseFolded();
 }
 inline bool excluded_name(const QString& name){
     static const QStringList names{"Windows","Program Files","Program Files (x86)","ProgramData",
@@ -98,28 +112,42 @@ inline void enumerate(const QString& path,Totals& totals,unsigned depth){
     const auto native=extended(path).toStdWString();
     const Handle directory(CreateFileW(native.c_str(),FILE_LIST_DIRECTORY|FILE_READ_ATTRIBUTES,FILE_SHARE_READ,
         nullptr,OPEN_EXISTING,FILE_FLAG_BACKUP_SEMANTICS|FILE_FLAG_OPEN_REPARSE_POINT,nullptr));
-    if(!safe_directory(directory.value)){++totals.errors;return;}
-    WIN32_FIND_DATAW entry{};
-    const auto pattern=(extended(path)+QStringLiteral("\\*")).toStdWString();
-    const FindHandle search{FindFirstFileW(pattern.c_str(),&entry)};
-    if(search.value==INVALID_HANDLE_VALUE){
-        if(GetLastError()!=ERROR_FILE_NOT_FOUND)++totals.errors;
-        return;
-    }
-    do{
-        const auto name=QString::fromWCharArray(entry.cFileName);
-        if(name=="."||name=="..")continue;
-        if(!totals.budget())return;
-        if(entry.dwFileAttributes&excluded||excluded_name(name)){++totals.skipped;continue;}
-        if(entry.dwFileAttributes&FILE_ATTRIBUTE_DIRECTORY)enumerate(path+"/"+name,totals,depth+1);
-        else{
-            const auto size=(static_cast<quint64>(entry.nFileSizeHigh)<<32)|entry.nFileSizeLow;
-            if(size>static_cast<quint64>(std::numeric_limits<qint64>::max())){totals.bounded=true;return;}
-            totals.add(name,size);
+    if(!safe_directory(directory.value)||!same_path(directory.value,path)){++totals.errors;return;}
+    // Enumerate through the validated directory handle rather than a wildcard
+    // path. This avoids a second path traversal and never opens file contents.
+    std::vector<std::uint64_t> buffer(8192);
+    const auto extent=buffer.size()*sizeof(std::uint64_t);
+    for(;;){
+        if(!GetFileInformationByHandleEx(directory.value,FileIdBothDirectoryInfo,buffer.data(),static_cast<DWORD>(extent))){
+            if(GetLastError()!=ERROR_NO_MORE_FILES)++totals.errors;
+            return;
         }
-        if(totals.bounded)return;
-    }while(FindNextFileW(search.value,&entry));
-    if(GetLastError()!=ERROR_NO_MORE_FILES)++totals.errors;
+        std::size_t offset=0;
+        for(;;){
+            constexpr auto header=offsetof(FILE_ID_BOTH_DIR_INFO,FileName);
+            if(offset>extent-header){++totals.errors;return;}
+            const auto* entry=reinterpret_cast<const FILE_ID_BOTH_DIR_INFO*>(reinterpret_cast<const std::byte*>(buffer.data())+offset);
+            if(entry->FileNameLength%sizeof(wchar_t)||entry->FileNameLength>extent-offset-header){
+                ++totals.errors;return;
+            }
+            const auto name=QString::fromWCharArray(entry->FileName,static_cast<int>(entry->FileNameLength/sizeof(wchar_t)));
+            if(name!="."&&name!=".."){
+                if(!totals.budget())return;
+                if(name.isEmpty()||name.contains('/')||name.contains('\\')||name.contains(':')){
+                    ++totals.errors;return;
+                }
+                if(entry->FileAttributes&excluded||excluded_name(name))++totals.skipped;
+                else if(entry->FileAttributes&FILE_ATTRIBUTE_DIRECTORY)enumerate(path+"/"+name,totals,depth+1);
+                else if(entry->EndOfFile.QuadPart<0){++totals.errors;}
+                else totals.add(name,static_cast<quint64>(entry->EndOfFile.QuadPart));
+                if(totals.bounded)return;
+            }
+            if(!entry->NextEntryOffset)break;
+            if(entry->NextEntryOffset<header||entry->NextEntryOffset%alignof(FILE_ID_BOTH_DIR_INFO)||
+                entry->NextEntryOffset>extent-offset-header){++totals.errors;return;}
+            offset+=entry->NextEntryOffset;
+        }
+    }
 }
 inline void lock_ancestors(const QString& path,const QStringList& parts,qsizetype index,Totals& totals){
     if(index==parts.size()){enumerate(path,totals,0);return;}
@@ -129,7 +157,7 @@ inline void lock_ancestors(const QString& path,const QStringList& parts,qsizetyp
     // The volume root may carry a system/hidden flag; never follow a reparse point.
     BY_HANDLE_FILE_INFORMATION info{};
     if(ancestor.value==INVALID_HANDLE_VALUE||!GetFileInformationByHandle(ancestor.value,&info)||
-        !(info.dwFileAttributes&FILE_ATTRIBUTE_DIRECTORY)||(info.dwFileAttributes&FILE_ATTRIBUTE_REPARSE_POINT)||
+        !(info.dwFileAttributes&FILE_ATTRIBUTE_DIRECTORY)||(info.dwFileAttributes&FILE_ATTRIBUTE_REPARSE_POINT)||!same_path(ancestor.value,path)||
         (index>1&&(info.dwFileAttributes&excluded))){++totals.errors;return;}
     const auto name=parts[index];
     if(excluded_name(name)){++totals.errors;return;}
@@ -155,7 +183,7 @@ inline QJsonArray devices(){
         wchar_t label[261]{},filesystem[261]{};
         GetVolumeInformationW(native.c_str(),label,261,nullptr,nullptr,nullptr,filesystem,261);
         result.append(QJsonObject{{"root",root},{"label",QString::fromWCharArray(label)},
-            {"filesystem",QString::fromWCharArray(filesystem)},{"removable",type==DRIVE_REMOVABLE},
+            {"filesystem",QString::fromWCharArray(filesystem)},{"removable",type==DRIVE_REMOVABLE},{"volume_id",volume_key(root)},
             {"capacity",static_cast<qint64>(capacity.QuadPart)},{"free",static_cast<qint64>(free.QuadPart)},
             {"available",static_cast<qint64>(available.QuadPart)}});
     }
@@ -178,19 +206,25 @@ inline QJsonObject scan(const QStringList& roots){
         // Bound the whole request as well as each root.
         if(overall.clock.elapsed()>=60000){overall.bounded=true;break;}
         const auto drive=root.left(3).toUpper();
+        const auto identity=volume_key(drive);
+        if(identity.isEmpty()){++overall.errors;continue;}
         lock_ancestors(drive,root.split('/',Qt::SkipEmptyParts),1,local);
+        if(volume_key(drive)!=identity){++overall.errors;continue;}
+        const auto previous=volumes.value(drive).toObject().value("volume_id").toString();
+        if(!previous.isEmpty()&&previous!=identity)return {};
         overall.skipped+=local.skipped;overall.errors+=local.errors;overall.visited+=local.visited;
         overall.bounded=overall.bounded||local.bounded;
         auto volume=volumes.value(drive).toObject();
         auto types=volume.value("types").toArray();
         if(types.isEmpty())types=QJsonArray{QJsonObject{},QJsonObject{},QJsonObject{}};
         for(unsigned i=0;i<3;++i){
+            if(overall.bytes[i]>static_cast<quint64>(std::numeric_limits<qint64>::max())-local.bytes[i])return {};
             overall.files[i]+=local.files[i];overall.bytes[i]+=local.bytes[i];
             const auto old=types[static_cast<int>(i)].toObject();
             types[static_cast<int>(i)]=QJsonObject{{"files",old.value("files").toInteger()+static_cast<qint64>(local.files[i])},
                 {"bytes",old.value("bytes").toInteger()+static_cast<qint64>(local.bytes[i])}};
         }
-        volumes.insert(drive,QJsonObject{{"types",types}});
+        volumes.insert(drive,QJsonObject{{"types",types},{"volume_id",identity}});
         if(overall.bounded)break;
     }
     auto result=overall.json();result.insert("volumes",volumes);return result;
@@ -198,7 +232,7 @@ inline QJsonObject scan(const QStringList& roots){
 inline bool self_test(const QString& root){
     if(!fixed_path(root))return false;
     Totals t;t.clock.start();
-    lock_ancestors(root.left(3),root.split('/',Qt::SkipEmptyParts),1,t);
+    enumerate(root,t,0);
     return !t.bounded&&t.errors==0&&t.files[0]==1&&t.bytes[0]==11&&
         t.files[1]==1&&t.bytes[1]==17&&t.files[2]==1&&t.bytes[2]==23&&t.skipped>=1;
 }
