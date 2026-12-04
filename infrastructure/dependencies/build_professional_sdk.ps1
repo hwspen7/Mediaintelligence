@@ -166,7 +166,7 @@ if ($desktop) {
     if ($LASTEXITCODE -ne 0) { throw "Professional desktop build failed" }
     $bin = Join-Path (Resolve-Path $BuildDirectory).Path "Release"
     $env:PATH = (Join-Path $QtRoot "bin") + ";" + $env:PATH
-    ctest --test-dir $BuildDirectory -C Release -R "^(desktop_smoke|desktop_review_self_test|desktop_business_self_test)$" --no-tests=error --output-on-failure
+    ctest --test-dir $BuildDirectory -C Release -R "^(desktop_smoke|desktop_review_self_test|desktop_business_self_test|desktop_thumbnail_self_test)$" --no-tests=error --output-on-failure
     if ($LASTEXITCODE -ne 0) { throw "Desktop self-test failed" }
     Invoke-ProfessionalDesktopStage -BuildDirectory $BuildDirectory -QtRoot $QtRoot -StageDirectory $StageDirectory -Installed $installed
 }
