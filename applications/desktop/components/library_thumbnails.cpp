@@ -1,5 +1,7 @@
 #include "library_thumbnails.hpp"
 #include "icons.hpp"
+#include <QCryptographicHash>
+#include <array>
 #include <QListView>
 #include <QAbstractItemView>
 #include <QDir>
@@ -263,8 +265,24 @@ void LibraryThumbnails::repaint_file(const QString& source){
 QIcon LibraryThumbnails::audio_cover(const QFileInfo& info){
     static const auto patterns=LibraryView::patterns(LibraryView::Mode::Audio);
     if(!info.isFile()||!patterns.contains("*."+info.suffix().toLower()))return {};
-    static const auto icon=desktop_icon(DesktopGlyph::AudioCover,QColor("#771719"));
-    return icon;
+    // Stable pseudo-random pastel per file, not per repaint or extension.
+    // Pre-render the small palette once, keeping paint and scroll work bounded.
+    static const auto palette=[]{
+        constexpr std::array<const char*,12> colors{
+            "#F3E4E5","#E5EBF5","#E4EEE7","#F3EBD9",
+            "#ECE5F4","#F4E6DC","#E0EEEE","#F0E3EC",
+            "#E8EBD9","#E7E9EF","#DDEBEF","#F2E5DA"
+        };
+        std::array<QIcon,colors.size()> result{};
+        for(std::size_t i=0;i<colors.size();++i)
+            result[i]=desktop_icon(DesktopGlyph::AudioCover,QColor("#771719"),QColor(colors[i]));
+        return result;
+    }();
+    const auto identity=QDir::cleanPath(info.absoluteFilePath()).toCaseFolded();
+    const auto digest=QCryptographicHash::hash(identity.toUtf8(),QCryptographicHash::Sha256);
+    const auto value=(static_cast<unsigned>(static_cast<unsigned char>(digest[0]))<<8)|
+        static_cast<unsigned>(static_cast<unsigned char>(digest[1]));
+    return palette[value%palette.size()];
 }
 
 QPixmap LibraryThumbnails::visible_thumbnail(const QModelIndex& index)const{
