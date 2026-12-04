@@ -42,6 +42,13 @@ def main():
         rgb = Image.new("RGB", (32, 32), (120, 120, 120))
         for suffix in ("jp2", "ppm", "tga", "ico"):
             rgb.save(root / ("fixture." + suffix))
+        j2k = root / "fixture.j2k"
+        rgb.save(j2k, format="JPEG2000", no_jp2=True)
+        require(j2k.read_bytes().startswith(b"\xff\x4f\xff\x51"), "Raw JPEG 2000 codestream missing")
+        # Exercise all three ASCII Netpbm magic values independently of Pillow.
+        (root / "fixture-ascii.pbm").write_bytes(b"P1\n32 32\n" + b"0 " * 1024 + b"\n")
+        (root / "fixture-ascii.pgm").write_bytes(b"P2\n32 32\n65535\n" + b"32769 " * 1024 + b"\n")
+        (root / "fixture-ascii.ppm").write_bytes(b"P3\n32 32\n255\n" + b"120 120 120 " * 1024 + b"\n")
         tga = root / "fixture.tga"
         require(tga.read_bytes().endswith(b"TRUEVISION-XFILE.\x00"), "TGA fixture footer absent")
         ico = root / "fixture.ico"
@@ -53,7 +60,8 @@ def main():
                         bytes((120, 120, 120, 128)) * 1024)
         pbm = root / "fixture.pbm"
         pbm.write_bytes(b"P4\n32 32\n" + bytes(128))
-        fixtures = sorted(root.glob("fixture.*"))
+        fixtures = sorted(root.glob("fixture*.*"))
+        require(len(fixtures) == 11, "Extended still fixture coverage mismatch")
         for path in fixtures:
             original = sha(path)
             report = json.loads(run(*prefix, path))
@@ -69,7 +77,7 @@ def main():
             require(page["bits"] == 16 and page["channels"] == 4 and page["pixels"] == 1024,
                     f"{path.suffix}: coverage")
             require(all(c["finite"] == 1024 for c in page["statistics"]), "Incomplete channel statistics")
-            if path == gray:
+            if path == gray or path.name == "fixture-ascii.pgm":
                 require(abs(page["statistics"][0]["mean"] - 32769) <= 2, "16-bit gray precision loss")
             if path == pam:
                 require(abs(report["alpha_evidence"]["mean"] - 128 / 255) <= 1e-4, "PAM alpha loss")
@@ -77,6 +85,15 @@ def main():
         bad = root / "invalid.ppm"
         bad.write_bytes(b"P6\n32 32\n255\n" + b"\x00" * 3)
         run(*prefix, bad, good=False)
+        # Recognized-but-unsupported multi-entry ICO must not publish partial evidence.
+        multi = root / "multi.ico"
+        rgb.save(multi, sizes=[(16, 16), (32, 32)])
+        require(multi.read_bytes()[4:6] == b"\x02\x00", "Multi-entry ICO fixture missing")
+        run(*prefix, multi, good=False)
+        # An unrelated format must not enter an extended decoder through auto-probing.
+        wrong = root / "wrong.jp2"
+        rgb.save(wrong, format="PNG")
+        run(*prefix, wrong, good=False)
     print("Extended still projection: PASS")
 
 
