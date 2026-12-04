@@ -271,7 +271,7 @@ QPixmap LibraryThumbnails::visible_thumbnail(const QModelIndex& index)const{
     // QFileSystemModel already owns this metadata. Do not resolve filesystem
     // paths or query external drives for every paint / mouse-wheel event.
     const auto info=model_->fileInfo(index);
-    static const auto patterns=LibraryView::patterns(LibraryView::Mode::Images)+LibraryView::patterns(LibraryView::Mode::Videos);
+    static const auto patterns=LibraryView::patterns(LibraryView::Mode::Images)+LibraryView::patterns(LibraryView::Mode::Videos)+LibraryView::patterns(LibraryView::Mode::Audio);
     if(!patterns.contains("*."+info.suffix().toLower()))return {};
     const auto key=cached_identity(info);
     if(key.isEmpty())return {};
@@ -314,6 +314,8 @@ void LibraryThumbnails::paint(QPainter* painter,const QStyleOptionViewItem& opti
     QStyleOptionViewItem item(option);
     initStyleOption(&item,index);
     const auto cached=visible_thumbnail(index);
+    const auto cover=audio_cover(model_->fileInfo(index));
+    const bool audio=!cover.isNull();
     painter->save();
     painter->setRenderHint(QPainter::Antialiasing);
     const bool selected=item.state.testFlag(QStyle::State_Selected);
@@ -330,16 +332,21 @@ void LibraryThumbnails::paint(QPainter* painter,const QStyleOptionViewItem& opti
         painter->drawRoundedRect(face,8,8);
     }
     const auto extent=view_->iconSize();
-    const int side=qMax(1,qMin(extent.width(),qRound(face.width())-18));
+    const int side=qMax(1,qMin(audio?qMin(82,extent.width()):extent.width(),qRound(face.width())-18));
     const QRect picture(qRound(face.center().x()-side/2.0),qRound(face.top()+9),side,side);
     // Draw real pixels at the actual target size (QIcon can refuse to upscale).
     if(!cached.isNull()){
         const auto scaled=cached.scaled(picture.size(),Qt::KeepAspectRatio,Qt::SmoothTransformation);
+        if(audio){
+            painter->save();
+            QPainterPath shape;shape.addRoundedRect(QRectF(picture),7,7);
+            painter->setClipPath(shape,Qt::IntersectClip);
+            painter->fillRect(picture,QColor("#f6f1f1"));
+        }
         painter->drawPixmap(QRect(QPoint(picture.center().x()-scaled.width()/2,picture.center().y()-scaled.height()/2),scaled.size()),scaled);
-    }else if(const auto cover=audio_cover(model_->fileInfo(index));!cover.isNull()){
-        const auto size=qMin(64,qMin(picture.width(),picture.height()));
-        const QRect target(picture.center().x()-size/2,picture.center().y()-size/2,size,size);
-        cover.paint(painter,target,Qt::AlignCenter);
+        if(audio)painter->restore();
+    }else if(audio){
+        cover.paint(painter,picture,Qt::AlignCenter);
     }else{
         const auto fallback=item.icon.pixmap(QSize(48,48));
         if(!fallback.isNull()){
@@ -349,7 +356,7 @@ void LibraryThumbnails::paint(QPainter* painter,const QStyleOptionViewItem& opti
     }
     painter->setFont(item.font);
     painter->setPen(QColor("#393333"));
-    const QRectF text_area(face.left()+8,picture.bottom()+7,face.width()-16,face.bottom()-picture.bottom()-9);
+    const QRectF text_area(face.left()+8,picture.bottom()+(audio?4:7),face.width()-16,face.bottom()-picture.bottom()-(audio?6:9));
     const QFontMetrics metrics(item.font);
     QTextOption text_options(Qt::AlignHCenter|Qt::AlignTop);
     text_options.setWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
@@ -454,7 +461,8 @@ void LibraryThumbnails::finish(Lane& lane,const QByteArray& response,bool succes
         if(!image.isNull())remember(completed.path,QPixmap::fromImage(image));
         else{
             if(retry_after_.size()>=4096)retry_after_.clear();
-            retry_after_.insert(completed.key,clock_.elapsed()+30000);
+            const bool audio=!audio_cover(QFileInfo(completed.path)).isNull();
+            retry_after_.insert(completed.key,clock_.elapsed()+(audio?300000:30000));
             if(!retry_timer_.isActive())retry_timer_.start();
         }
     }
