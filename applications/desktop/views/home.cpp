@@ -5,6 +5,8 @@
 #include <QDateTime>
 #include <QJsonDocument>
 #include <QLocale>
+#include <QRegularExpression>
+#include <limits>
 
 namespace {
 QSettings preferences(){return QSettings("MediaIntelligence","MediaIntelligence");}
@@ -79,7 +81,11 @@ void HomePage::launch(const QString& mode,const QStringList& arguments){
     timeout_.start(mode=="scan"?75000:12000);
     task_.start(QCoreApplication::applicationFilePath(),arguments);
 }
-void HomePage::refresh(){if(!busy())launch("storage",{"--storage-overview"});}
+void HomePage::refresh(){
+    if(busy())return;
+    scan_result_={};scan_status_->setText("Media usage not scanned");render();
+    launch("storage",{"--storage-overview"});
+}
 void HomePage::first_launch(){
     if(!preferences().value("quickScan/configured",false).toBool())configure(true);
 }
