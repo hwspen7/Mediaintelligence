@@ -587,7 +587,7 @@ void HomePage::render(){
     const QStringList category_names{"Images","Videos","Audio"};
     for(int i=0;i<3;++i){
         auto* row=new QHBoxLayout;row->setSpacing(6);
-        auto* swatch=new QFrame;swatch->setFixedSize(9,9);swatch->setStyleSheet("background:"+storage_charts::palette[static_cast<std::size_t>(i)].name()+";border-radius:4px;");
+        auto* swatch=new QFrame;swatch->setFixedSize(9,9);swatch->setStyleSheet("background:"+storage_charts::media_category_colors[static_cast<std::size_t>(i)].name()+";border-radius:4px;");
         row->addWidget(swatch);row->addWidget(plain_label(category_names[i]),1);
         const auto value=scanned?bytes_text(types[i].toObject().value("bytes").toInteger())+
             (distribution_total>0?"  "+QString::number(100.0*category_sizes[static_cast<std::size_t>(i)]/distribution_total,'f',1)+"%":QString()):QString("—");
