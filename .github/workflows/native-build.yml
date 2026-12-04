@@ -600,7 +600,7 @@ jobs:
         run: |
           & "$env:MEDIA_DESKTOP_QT_ROOT/bin/windeployqt.exe" --release --no-translations build/desktop/Release/media_desktop.exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          ctest --test-dir build/desktop -C Release --no-tests=error --output-on-failure -R "desktop_smoke|desktop_review_self_test|desktop_business_self_test"
+          ctest --test-dir build/desktop -C Release --no-tests=error --output-on-failure -R "desktop_smoke|desktop_review_self_test|desktop_business_self_test|desktop_thumbnail_self_test"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Retain desktop CTest diagnostics
         if: always()
