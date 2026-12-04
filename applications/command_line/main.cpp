@@ -636,22 +636,23 @@ int run(const std::vector<fs::path>& args) {
         const media::ArtifactExpectation expected{unsigned_value(args[3]),args[4].string()};
         const auto limits=media::large_image_limits();
         const auto left=media::fingerprint(args[5]),right=media::fingerprint(args[6]);
-        unsigned w{},h{};std::vector<double> a,b;
+        unsigned w{},h{};std::vector<double> a,b;std::string left_domain,right_domain;
         media::visit_image_pixels(layout.root,args[5],args[2],expected,
             [&](media::RgbView image,const std::string& sha,const std::string&){
                 if(sha!=left.sha256)throw std::runtime_error("Reference content changed");
-                w=image.width;h=image.height;a=media::reference_luma64(image);
+                w=image.width;h=image.height;left_domain=image.sample_domain;a=media::reference_luma64(image);
             },{},limits,false,true);
         media::visit_image_pixels(layout.root,args[6],args[2],expected,
             [&](media::RgbView image,const std::string& sha,const std::string&){
                 if(sha!=right.sha256||image.width!=w||image.height!=h)
                     throw std::runtime_error("Reference identity or geometry mismatch");
-                b=media::reference_luma64(image);
+                right_domain=image.sample_domain;b=media::reference_luma64(image);
             },{},limits,false,true);
         const auto q=media::compare_luma_quality64(a,b,w,h);
         if(media::FileReader(args[5]).identity()!=left.identity||media::FileReader(args[6]).identity()!=right.identity)
             throw std::runtime_error("Reference identity changed");
         std::cout<<std::setprecision(17)<<"{\"review_only\":true,\"complete\":true,\"mutation_authorized\":false,\"source_sha256\":\""<<left.sha256<<"\",\"right_sha256\":\""<<right.sha256<<"\",\"scope\":\"registered_full_resolution_luma\","
+            <<"\"left_sample_domain\":\""<<left_domain<<"\",\"right_sample_domain\":\""<<right_domain<<"\","
             <<"\"width\":"<<w<<",\"height\":"<<h<<",\"mse\":"<<q.mse<<",\"ssim\":"<<q.ssim
             <<",\"gms_mean\":"<<q.gms_mean<<",\"gmsd_valid_interior\":"<<q.gmsd<<",\"psnr_db\":";
         if(q.psnr_db)std::cout<<*q.psnr_db;else std::cout<<"null";
