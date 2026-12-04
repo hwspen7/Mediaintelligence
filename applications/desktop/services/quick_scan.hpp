@@ -6,6 +6,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QFileInfo>
+#include <QHash>
 #include <QElapsedTimer>
 #include <QStringList>
 #include <array>
@@ -200,6 +201,7 @@ inline QJsonObject scan(const QStringList& roots){
         unique<<root;
     }
     QJsonObject volumes;
+    QHash<QString,QString> volume_roots;
     Totals overall;overall.clock.start();
     for(const auto& root:unique){
         Totals local;local.clock.start();
@@ -208,6 +210,8 @@ inline QJsonObject scan(const QStringList& roots){
         const auto drive=root.left(3).toUpper();
         const auto identity=volume_key(drive);
         if(identity.isEmpty()){++overall.errors;continue;}
+        if(volume_roots.contains(identity)&&volume_roots.value(identity)!=drive)return {};
+        volume_roots.insert(identity,drive);
         lock_ancestors(drive,root.split('/',Qt::SkipEmptyParts),1,local);
         if(volume_key(drive)!=identity){++overall.errors;continue;}
         const auto previous=volumes.value(drive).toObject().value("volume_id").toString();
