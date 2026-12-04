@@ -90,9 +90,9 @@ void Window::field(QFormLayout* form,const QString& title,QLineEdit* edit,bool d
     }
 
 bool Window::review_runtime()const{
-        for(auto* e:{python_,repo_,bin_,workspace_,library_})if(e->text().trimmed().isEmpty())return false;
+        for(auto* e:{python_,repo_,workspace_,library_})if(e->text().trimmed().isEmpty())return false;
         return QFileInfo(path(python_)).isFile()&&QFileInfo(path(repo_)).isDir()&&
-            QFileInfo(path(bin_)).isDir()&&QFileInfo(path(workspace_)).isDir()&&QFileInfo(path(library_)).isDir();
+            QFileInfo(exe("media_cli")).isFile()&&QFileInfo(path(workspace_)).isDir()&&QFileInfo(path(library_)).isDir();
     }
 
 bool Window::config()const{
