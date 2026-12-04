@@ -48,7 +48,7 @@ struct Totals{
     quint64 skipped{},errors{},visited{},queries{};
     quint64 remaining{2000000};
     qint64 milliseconds{60000},last_check{};
-    QString generation;
+    QString generation,run_id;
     bool revoked{};
     bool bounded{};
     QElapsedTimer clock;
@@ -56,7 +56,7 @@ struct Totals{
         if(clock.elapsed()>=milliseconds){bounded=true;return false;}
         if(!generation.isEmpty()&&(last_check==0||clock.elapsed()-last_check>=250)){
             last_check=clock.elapsed()+1;
-            if(!quick_scan_authority::active(generation)){revoked=true;bounded=true;return false;}
+            if(!quick_scan_authority::live(generation,run_id)){revoked=true;bounded=true;return false;}
         }
         return !bounded;
     }
@@ -221,8 +221,9 @@ inline QJsonArray devices(){
 }
 inline QJsonObject scan(const QStringList& roots,const QJsonObject& request={}){
     const auto generation=request.value("generation").toString();
+    const auto run_id=request.value("run_id").toString();
     const auto grants=request.value("roots").toObject();
-    if(!quick_scan_authority::authorized(request,quick_scan_authority::load()))return {};
+    if(!quick_scan_authority::authorized(request,quick_scan_authority::load())||!quick_scan_authority::live(generation,run_id))return {};
     if(roots.isEmpty()||roots.size()>4)return {};
     QStringList unique;
     for(const auto& root:roots){
@@ -234,9 +235,9 @@ inline QJsonObject scan(const QStringList& roots,const QJsonObject& request={}){
     }
     QJsonObject volumes;
     QHash<QString,QString> volume_roots;
-    Totals overall;overall.clock.start();overall.generation=generation;
+    Totals overall;overall.clock.start();overall.generation=generation;overall.run_id=run_id;
     for(const auto& root:unique){
-        Totals local;local.clock.start();local.generation=generation;
+        Totals local;local.clock.start();local.generation=generation;local.run_id=run_id;
         local.remaining=overall.remaining-overall.visited;
         local.milliseconds=qMax<qint64>(0,overall.milliseconds-overall.clock.elapsed());
         // Bound the whole request as well as each root.
@@ -247,7 +248,7 @@ inline QJsonObject scan(const QStringList& roots,const QJsonObject& request={}){
         if(volume_roots.contains(identity)&&volume_roots.value(identity)!=drive)return {};
         volume_roots.insert(identity,drive);
         lock_ancestors(drive,root.split('/',Qt::SkipEmptyParts),1,local);
-        if(local.revoked||volume_key(drive)!=identity||!quick_scan_authority::active(generation))return {};
+        if(local.revoked||volume_key(drive)!=identity||!quick_scan_authority::live(generation,run_id))return {};
         const auto previous=volumes.value(drive).toObject().value("volume_id").toString();
         if(!previous.isEmpty()&&previous!=identity)return {};
         overall.skipped+=local.skipped;overall.errors+=local.errors;overall.visited+=local.visited;
@@ -265,8 +266,8 @@ inline QJsonObject scan(const QStringList& roots,const QJsonObject& request={}){
         volumes.insert(drive,QJsonObject{{"types",types},{"volume_id",identity}});
         if(overall.bounded)break;
     }
-    if(overall.revoked||!quick_scan_authority::active(generation))return {};
-    auto result=overall.json();result.insert("volumes",volumes);result.insert("generation",generation);return result;
+    if(overall.revoked||!quick_scan_authority::live(generation,run_id))return {};
+    auto result=overall.json();result.insert("volumes",volumes);result.insert("generation",generation);result.insert("run_id",run_id);return result;
 }
 inline bool self_test(const QString& root){
     if(!fixed_path(root))return false;
@@ -290,7 +291,7 @@ inline int run(const QStringList& args){
         if(!quick_scan_process::restricted_worker())return 4;
         const auto request=QJsonDocument::fromJson(quick_scan_process::read_request()).object();
         if(!quick_scan_authority::authorized(request,quick_scan_authority::load()))return 2;
-        SetThreadPriority(GetCurrentThread(),THREAD_MODE_BACKGROUND_BEGIN);
+        if(!SetThreadPriority(GetCurrentThread(),THREAD_MODE_BACKGROUND_BEGIN))return 4;
         report=scan(request.value("roots").toObject().keys(),request);
         SetThreadPriority(GetCurrentThread(),THREAD_MODE_BACKGROUND_END);
     }
