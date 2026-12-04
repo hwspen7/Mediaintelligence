@@ -90,7 +90,7 @@ class Window final : public QMainWindow {
     void bind_library_actions();
     void inspect_read_only_inventory();
     void inspect_engine_settings();
-    void export_native_evidence(int medium);
+    void export_native_evidence(int medium,const QString& requested={},const QString& supplied_source={},int supplied_channel=0);
     void inspect_exact_duplicates();
     void inspect_storage();
     void inspect_format_capabilities();
@@ -137,6 +137,7 @@ class Window final : public QMainWindow {
 public:
     Window();
     bool self_test();
+    bool business_self_test();
 protected:
     void showEvent(QShowEvent* event) override;
     void resizeEvent(QResizeEvent* event) override;
