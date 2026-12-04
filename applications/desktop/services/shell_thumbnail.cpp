@@ -213,7 +213,8 @@ QByteArray thumbnail_payload(const QString& path,const QString& kind,const QStri
     // thumbnail cache, and request the bounded OS surrogate for grid misses.
     // The strict one-shot details/analysis path retains native image priority.
     if(grid||video)bytes=shell_payload(shell_thumbnail(canonical,true));
-    if(bytes.isEmpty()&&grid&&!video&&source.suffix().compare("webp",Qt::CaseInsensitive)==0)
+    static const QStringList scaled_formats{"webp","jpg","jpeg","jpe","jfif","png","bmp","tif","tiff","jxr","wdp","hdp"};
+    if(bytes.isEmpty()&&grid&&!video&&scaled_formats.contains(source.suffix().toLower()))
         bytes=native_payload(runtime,canonical,false,bin,true);
     if(bytes.isEmpty()&&grid&&!video)bytes=shell_payload(shell_thumbnail(canonical,false));
 #endif
