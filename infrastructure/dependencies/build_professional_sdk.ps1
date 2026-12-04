@@ -22,7 +22,7 @@ function Invoke-ProfessionalDesktopStage {
     $StageDirectory = [IO.Path]::GetFullPath($StageDirectory)
     if (Test-Path $StageDirectory) { throw "Desktop staging directory must not exist" }
     New-Item -ItemType Directory -Path $StageDirectory | Out-Null
-    foreach ($name in @("media_desktop.exe","media_cli.exe","media_bmp_worker.exe","media_video_worker.exe","media_library_review.exe","media_archive_review.exe","onnxruntime.dll","qt.conf")) {
+    foreach ($name in @("media_desktop.exe","media_quick_scan_worker.exe","media_cli.exe","media_bmp_worker.exe","media_video_worker.exe","media_library_review.exe","media_archive_review.exe","onnxruntime.dll","qt.conf")) {
         Copy-Item -LiteralPath (Join-Path $bin $name) -Destination $StageDirectory
     }
     $provider = Join-Path $bin "onnxruntime_providers_shared.dll"
