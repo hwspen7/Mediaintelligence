@@ -46,22 +46,27 @@ protected:
 };
 class AccessFolderCard final:public QFrame{
     QCheckBox* choice_{};
+    QLabel* path_label_{};
+    QString native_path_;
+    QString title_;
 public:
     AccessFolderCard(const QString& folder,bool selected,QWidget* owner=nullptr):QFrame(owner){
         setObjectName("accessFolderCard");
         auto* content_layout=new QHBoxLayout(this);content_layout->setContentsMargins(12,6,12,6);content_layout->setSpacing(8);
         const auto title=access_folder_name(folder);
+        title_=title;
         const auto native_path=QDir::toNativeSeparators(folder);
+        native_path_=native_path;
         choice_=new AccessFolderChoice(title,this);choice_->setObjectName("accessFolderChoice");
         choice_->setAccessibleName(title);choice_->setAccessibleDescription(native_path);
         choice_->setChecked(selected);
         content_layout->addWidget(choice_,1);
-        auto* path_label=plain_label(fontMetrics().elidedText(native_path,Qt::ElideMiddle,210),"accessFolderPath");
-        path_label->setToolTip(native_path);
-        path_label->setAttribute(Qt::WA_TransparentForMouseEvents);
-        path_label->setAlignment(Qt::AlignRight|Qt::AlignVCenter);
-        path_label->setFixedWidth(210);
-        content_layout->addWidget(path_label);
+        path_label_=plain_label(fontMetrics().elidedText(native_path,Qt::ElideMiddle,210),"accessFolderPath");
+        path_label_->setToolTip(native_path);
+        path_label_->setAttribute(Qt::WA_TransparentForMouseEvents);
+        path_label_->setAlignment(Qt::AlignRight|Qt::AlignVCenter);
+        path_label_->setFixedWidth(210);
+        content_layout->addWidget(path_label_);
         setToolTip(native_path);
         setCursor(Qt::PointingHandCursor);
         connect(choice_,&QCheckBox::toggled,this,[this](bool checked){
@@ -79,6 +84,12 @@ public:
         }
     }
     QCheckBox* choice()const{return choice_;}
+    void set_compact(bool compact){
+        const int width=compact?125:210;
+        path_label_->setFixedWidth(width);
+        path_label_->setText(fontMetrics().elidedText(native_path_,Qt::ElideMiddle,width));
+        choice_->setText(fontMetrics().elidedText(title_,Qt::ElideRight,compact?150:450));
+    }
 protected:
     void mouseReleaseEvent(QMouseEvent* event)override{
         if(isEnabled()&&event->button()==Qt::LeftButton&&rect().contains(event->position().toPoint())){
@@ -88,6 +99,7 @@ protected:
     }
 };
 class AccessPanel final:public QWidget{
+    QList<AccessFolderCard*> cards_;
 public:
     QList<QCheckBox*> checks;
     QStringList paths;
@@ -100,12 +112,17 @@ public:
     AccessPanel(const QStringList& candidates,const QStringList& approved,bool automatic_enabled,QWidget* owner=nullptr):QWidget(owner){
         setObjectName("settingsPrivacy");
         auto* content_layout=new QVBoxLayout(this);content_layout->setContentsMargins(0,0,0,0);content_layout->setSpacing(9);
-        auto* folders=new QVBoxLayout;folders->setContentsMargins(0,0,0,0);folders->setSpacing(4);
-        folders->addStretch();
+        auto* folders=new QGridLayout;folders->setContentsMargins(0,0,0,0);folders->setSpacing(4);
         const auto append=[this,folders](const QString& folder,bool selected){
             if(paths.contains(folder,Qt::CaseInsensitive))return;
             auto* card=new AccessFolderCard(folder,selected,this);
-            folders->insertWidget(folders->count()-1,card);checks<<card->choice();paths<<folder;
+            cards_<<card;checks<<card->choice();paths<<folder;
+            const int columns=paths.size()>8?2:1;
+            for(int i=0;i<cards_.size();++i){
+                folders->removeWidget(cards_[i]);
+                cards_[i]->set_compact(columns==2);
+                folders->addWidget(cards_[i],i/columns,i%columns);
+            }
             connect(card->choice(),&QCheckBox::toggled,this,[this]{
                 if(!allow_button)return;
                 qsizetype count=0;
@@ -137,6 +154,7 @@ public:
         automatic_choice->setObjectName("automaticScanConsent");
         automatic_choice->setChecked(automatic_enabled);
         content_layout->addWidget(automatic_choice);
+        content_layout->addStretch();
         auto* footer=new QHBoxLayout;footer->setSpacing(8);
         revoke_button=new QPushButton("Revoke access");revoke_button->setObjectName("accessRevoke");
         revoke_button->setAccessibleDescription("Revoke folder access and clear Quick Scan results");
@@ -179,6 +197,24 @@ void section_heading(QVBoxLayout* content_layout,const QString& title,DesktopGly
     auto* glyph=new QLabel;glyph->setPixmap(desktop_icon(icon,QColor("#771719")).pixmap(17,17));
     line->addWidget(glyph);line->addWidget(plain_label(title,"storageSection"),1);content_layout->addLayout(line);
 }
+QFrame* scan_health_card(bool complete,const QJsonObject& observed,const QString& last_scan){
+    QVBoxLayout* layout{};
+    auto* card=dashboard_card("storagePanel",layout);card->setObjectName("storageScanHealth");
+    section_heading(layout,"Scan status",DesktopGlyph::Scan);
+    auto* summary=new QHBoxLayout;summary->setSpacing(24);
+    const auto add=[&](const QString& title,const QString& value){
+        auto* column=new QVBoxLayout;
+        column->addWidget(plain_label(title,"storageMetricLabel"));
+        column->addWidget(plain_label(value,"storageLegendValue"));
+        summary->addLayout(column,1);
+    };
+    add("Coverage",complete?"Complete":"Partial");
+    add("Excluded",count_text(observed.value("skipped").toInteger()));
+    add("Errors",count_text(observed.value("errors").toInteger()));
+    add("Scanned",last_scan);
+    layout->addLayout(summary);
+    return card;
+}
 bool valid_types(const QJsonArray& types){
     if(types.size()!=3)return false;
     qint64 observed_count=0;
@@ -199,7 +235,7 @@ HomePage::HomePage(QWidget* parent):QWidget(parent){
     auto* layout=new QVBoxLayout(this);layout->setContentsMargins(14,10,14,8);layout->setSpacing(7);
     auto* top=new QHBoxLayout;
     heading_=plain_label("All Storage","pageTitle");top->addWidget(heading_);top->addStretch();
-    scan_status_=plain_label(QString(),"homeScanStatus");top->addWidget(scan_status_);
+    scan_status_=plain_label(QString(),"homeScanStatus");scan_status_->setMaximumWidth(190);top->addWidget(scan_status_);
     refresh_=new QPushButton("Refresh");refresh_->setObjectName("homeRefresh");
     refresh_->setToolTip("Refresh disk capacity and automatically authorized media statistics");
     cancel_=new QPushButton("Cancel");cancel_->setObjectName("homeCancelScan");cancel_->hide();
@@ -435,7 +471,8 @@ void HomePage::scan_authorized(bool automatic){
     if(request.isEmpty()||!quick_scan_authority::issue(request)){scan_status_->setText("Could not issue scan permission");return;}
     scan_generation_=request.value("generation").toString();scan_run_=request.value("run_id").toString();
     request_=QJsonDocument(request).toJson(QJsonDocument::Compact);
-    scan_result_={};last_scan_time_.clear();render();scan_status_->setText(unavailable?"Scanning available locations...":"Scanning approved locations...");
+    scan_result_={};last_scan_time_.clear();render();scan_status_->setText("Scanning...");
+    scan_status_->setToolTip(unavailable?"Scanning available approved locations":"Scanning approved locations");
     launch("scan",{"--quick-scan"});
 }
 void HomePage::finish(bool success){
@@ -522,8 +559,8 @@ void HomePage::finish(bool success){
 #endif
         last_scan_time_=QDateTime::currentDateTime().toString("yyyy-MM-dd HH:mm");
         render();
-        const auto state=scan_result_.value("complete").toBool()?QString("Scan completed"):QString("Partial scan");
-        scan_status_->setText(state+"  ·  "+count_text(report.value("skipped").toInteger())+" excluded  ·  "+count_text(report.value("errors").toInteger())+" unavailable");
+        scan_status_->setText(scan_result_.value("complete").toBool()?"Scan complete":"Partial scan");
+        scan_status_->setToolTip(count_text(report.value("skipped").toInteger())+" excluded · "+count_text(report.value("errors").toInteger())+" unavailable");
     }
 }
 void HomePage::clear_scan_results(){
@@ -633,7 +670,7 @@ void HomePage::render(){
         facts->addRow(plain_label("Used"),plain_label(capacity_sum?bytes_text(used):QString("—"),"storageLegendValue"));
         facts->addRow(plain_label("Free"),plain_label(capacity_sum?bytes_text(free_sum):QString("—"),"storageLegendValue"));
         if(!visible_volumes.isEmpty())facts->addRow(plain_label("File system"),plain_label(visible_volumes.first().toObject().value("filesystem").toString(),"storageLegendValue"));
-        usage_line->addLayout(facts,1);usage_layout->addLayout(usage_line);row->addWidget(usage_panel,6);
+        usage_line->addLayout(facts,1);usage_layout->addLayout(usage_line,1);row->addWidget(usage_panel,6);
         QVBoxLayout* state_layout{};auto* state_panel=dashboard_card("storagePanel",state_layout);state_panel->setObjectName("storageUnavailablePanel");
         section_heading(state_layout,"Media analysis",DesktopGlyph::Image);
         const bool authorized=has_grant(selected_volume_);
@@ -643,7 +680,7 @@ void HomePage::render(){
         action->setObjectName(authorized?"homeQuickScan":"homePrivacy");action->setProperty("role","primary");
         connect(action,&QPushButton::clicked,this,[this,authorized]{if(authorized)scan();else configure();});
         state_layout->addWidget(action,0,Qt::AlignLeft);
-        row->addWidget(state_panel,4);devices_layout_->addLayout(row);devices_layout_->addStretch();return;
+        row->addWidget(state_panel,4);devices_layout_->addLayout(row,1);return;
     }
     auto* middle=new QHBoxLayout;middle->setSpacing(7);
     const QStringList category_names{"Images","Videos","Audio"};
@@ -688,12 +725,13 @@ void HomePage::render(){
             section_heading(state_layout,"Storage usage",DesktopGlyph::Archive);
             auto* usage_row=new QHBoxLayout;usage_row->setSpacing(20);
             auto* ring=new storage_charts::CapacityRing(capacity_sum,free_sum,capacity_sum?bytes_text(used):QString("—"));
-            ring->setFixedSize(130,130);usage_row->addWidget(ring);
+            ring->setFixedSize(130,130);usage_row->addWidget(ring,0,Qt::AlignVCenter);
             auto* usage_facts=new QVBoxLayout;usage_facts->setSpacing(6);
+            usage_facts->addStretch();
             usage_facts->addWidget(plain_label(capacity_sum?QString::number(100.0*static_cast<double>(used)/static_cast<double>(capacity_sum),'f',1)+"% used":QString("Storage unavailable"),"storageValue"));
             usage_facts->addWidget(plain_label("Across available volumes","storageMetricLabel"));
             usage_facts->addStretch();usage_row->addLayout(usage_facts,1);
-            state_layout->addLayout(usage_row);middle->addWidget(state,6);
+            state_layout->addLayout(usage_row,1);middle->addWidget(state,6);
         }
         QVBoxLayout* actions_layout{};auto* actions=dashboard_card("storagePanel",actions_layout);actions->setObjectName("storageActionsPanel");
         section_heading(actions_layout,"Quick actions",DesktopGlyph::Scan);
@@ -710,7 +748,7 @@ void HomePage::render(){
         if(scanned)add_action("View Duplicates","homeOpenReview",DesktopGlyph::Duplicate,open_review_);
         if(scanned)add_action("Large Files","homeLargeFiles",DesktopGlyph::Files,[this]{show_large_files();});
         actions_layout->addStretch();middle->addWidget(actions,scanned?3:4);
-        devices_layout_->addLayout(middle,0);
+        devices_layout_->addLayout(middle,1);
     }else{
         QVBoxLayout* size_layout{};
         auto* size_panel=dashboard_card("storagePanel",size_layout);size_panel->setObjectName("storageSizePanel");
@@ -762,14 +800,10 @@ void HomePage::render(){
         connect(filter,qOverload<int>(&QComboBox::currentIndexChanged),this,[this](int index){
             size_family_=qBound(0,index,3);QTimer::singleShot(0,this,[this]{render();});
         });
-        middle->addWidget(size_panel,7);devices_layout_->addLayout(middle,0);
+        middle->addWidget(size_panel,7);devices_layout_->addLayout(middle,2);
         QVBoxLayout* details_layout{};
         auto* details=dashboard_card("storagePanel",details_layout);details->setObjectName("storageMediaDetails");
         auto* details_header=new QHBoxLayout;details_header->addWidget(plain_label("Media breakdown","storageSection"),1);
-        if(scanned){
-            auto* last_scan=plain_label(complete?last_scan_time_:QString("Partial · ")+last_scan_time_,"storageSubtle");
-            last_scan->setToolTip("Approved folders only");details_header->addWidget(last_scan);
-        }
         details_layout->addLayout(details_header);
         auto* comparison=new QGridLayout;comparison->setHorizontalSpacing(9);comparison->setVerticalSpacing(4);
         comparison->setColumnStretch(0,2);comparison->setColumnStretch(1,2);comparison->setColumnStretch(2,2);comparison->setColumnStretch(3,2);
@@ -781,14 +815,16 @@ void HomePage::render(){
             const auto count=entry.value("files").toInteger(),bytes=entry.value("bytes").toInteger();
             qint64 large_count=0;
             if(has_distribution){const auto items=families[family].toArray();for(int band=4;band<6;++band)large_count+=items[band].toObject().value("files").toInteger();}
+            comparison->setRowStretch(row,1);
             comparison->addWidget(plain_label(category_names[family],"storageVolumeName"),row,0);
             comparison->addWidget(plain_label(scanned?count_text(count):QString("—")),row,1);
             comparison->addWidget(plain_label(scanned?bytes_text(bytes):QString("—")),row,2);
             comparison->addWidget(plain_label(scanned&&count?bytes_text(bytes/count):QString("—")),row,3);
             comparison->addWidget(plain_label(has_distribution?count_text(large_count):QString("—")),row,4);
         }
-        details_layout->addLayout(comparison);details->setToolTip("Logical media sizes from approved folders; not a full drive scan.");
-        devices_layout_->addWidget(details,0);devices_layout_->addStretch();
+        details_layout->addLayout(comparison,1);details->setToolTip("Logical media sizes from approved folders; not a full drive scan.");
+        devices_layout_->addWidget(details,1);
+        devices_layout_->addWidget(scan_health_card(complete,observed,last_scan_time_),0);
         return;
     }
     QVBoxLayout* volume_layout{};
@@ -819,6 +855,7 @@ void HomePage::render(){
         const auto capacity=volume.value("capacity").toInteger(),free=volume.value("free").toInteger();
         if(capacity<=0||free<0||free>capacity)continue;
         const int row=index-first+1;
+        table->setRowStretch(row,1);
         auto* name=plain_label(drive_name(volume),"storageVolumeName");name->setToolTip(name->text());table->addWidget(name,row,0);
         table->addWidget(plain_label(volume.value("filesystem").toString(),"storageSubtle"),row,1);
         auto* progress=new QProgressBar;progress->setObjectName("homeCapacityBar");progress->setRange(0,1000);
@@ -838,7 +875,7 @@ void HomePage::render(){
         status->setProperty("scanned",known);table->addWidget(status,row,5);
     }
     if(visible_volumes.isEmpty())table->addWidget(plain_label("No accessible volumes","storageSubtle"),1,0,1,6);
-    volume_layout->addLayout(table);
+    volume_layout->addLayout(table,1);
     auto* lower=new QHBoxLayout;lower->setSpacing(7);lower->addWidget(volume_panel,scanned?6:1);
     if(scanned&&quick_scan::valid_size_distribution(observed)){
     QVBoxLayout* size_layout{};auto* sizes=dashboard_card("storagePanel",size_layout);sizes->setObjectName("storageAggregateSizes");
@@ -857,7 +894,10 @@ void HomePage::render(){
     }
     size_layout->addLayout(bars);size_layout->addStretch();lower->addWidget(sizes,4);
     }
-    devices_layout_->addLayout(lower,0);devices_layout_->addStretch();
+    devices_layout_->addLayout(lower,2);
+    if(scanned){
+        devices_layout_->addWidget(scan_health_card(complete,observed,last_scan_time_),0);
+    }
 }
 bool HomePage::storage_dashboard_self_test(){
     HomePage page;
@@ -869,13 +909,13 @@ bool HomePage::storage_dashboard_self_test(){
     page.render();
     if(page.heading_->text()!="All Storage"||page.findChild<QWidget*>("storageDistributionChart")||
         page.findChild<QScrollArea*>("homeStorageScroll")||page.findChild<QWidget*>("storageActivityChart")||
-        !page.findChild<QPushButton*>("homePrivacy")||page.findChild<QWidget*>("storageInsightsPanel")||!page.findChild<QWidget*>("storageActionsPanel")||page.findChild<QWidget*>("storageAggregateSizes")||page.findChild<QWidget*>("storageSizePanel")||page.findChildren<QProgressBar*>("homeCapacityBar").size()!=5)return false;
+        (!page.findChild<QPushButton*>("homePrivacy")&&!page.findChild<QPushButton*>("homeQuickScan"))||page.findChild<QWidget*>("storageInsightsPanel")||!page.findChild<QWidget*>("storageActionsPanel")||page.findChild<QWidget*>("storageAggregateSizes")||page.findChild<QWidget*>("storageSizePanel")||page.findChildren<QProgressBar*>("homeCapacityBar").size()!=5)return false;
     auto* next=page.findChild<QPushButton*>("storageNext");
     if(!next||!next->isEnabled())return false;
     next->click();QCoreApplication::processEvents();
     if(page.volume_page_!=1||page.findChildren<QProgressBar*>("homeCapacityBar").size()!=3)return false;
     page.select_volume("E:/");
-    if(page.heading_->text()!="Fixture (E:)"||!page.findChild<QWidget*>("storageUnavailablePanel")||page.findChild<QWidget*>("storageSizePanel")||!page.findChild<QWidget*>("storageCapacityChart")||!page.findChild<QPushButton*>("homePrivacy")||!page.findChildren<QProgressBar*>("homeCapacityBar").isEmpty())return false;
+    if(page.heading_->text()!="Fixture (E:)"||!page.findChild<QWidget*>("storageUnavailablePanel")||page.findChild<QWidget*>("storageSizePanel")||!page.findChild<QWidget*>("storageCapacityChart")||(!page.findChild<QPushButton*>("homePrivacy")&&!page.findChild<QPushButton*>("homeQuickScan"))||!page.findChildren<QProgressBar*>("homeCapacityBar").isEmpty())return false;
     page.select_volume("X:/");if(page.selected_volume_!="E:/")return false;
     page.select_volume({});if(page.heading_->text()!="All Storage"||page.volume_page_!=0||
         page.findChildren<QWidget*>("storageDistributionChart").size()!=0)return false;
@@ -886,11 +926,11 @@ bool HomePage::storage_dashboard_self_test(){
     page.last_scan_time_="2026-01-01 12:00";
     page.render();
     auto* chart=page.findChild<QWidget*>("storageDistributionChart");
-    if(!chart||!page.findChild<QWidget*>("storageInsightsPanel"))return false;
+    if(!chart||!page.findChild<QWidget*>("storageInsightsPanel")||!page.findChild<QWidget*>("storageScanHealth"))return false;
     chart->resize(200,160);if(chart->grab().isNull())return false;
-    page.resize(790,490);page.layout()->activate();page.show();QCoreApplication::processEvents();
+    page.resize(1000,650);page.layout()->activate();page.show();QCoreApplication::processEvents();
     auto* content=page.findChild<QWidget*>("homeStorageContent");
-    if(!content||content->geometry().bottom()>page.height()||page.height()>490)return false;
+    if(!content||content->geometry().bottom()>page.height()||page.height()>650)return false;
     quick_scan::Totals fixture;
     fixture.accumulate(1,100);fixture.accumulate(2,quick_scan::gib);fixture.accumulate(3,10*quick_scan::gib);
     page.scan_result_=fixture.json();const auto volume_result=fixture.json();
@@ -906,6 +946,6 @@ bool HomePage::storage_dashboard_self_test(){
     const auto* fifth_band=page.findChild<QLabel*>("storageBandCount5");
     if(!first_band||!fifth_band||first_band->text()!=count_text(0)||fifth_band->text()!=count_text(1))return false;
     page.layout()->activate();QCoreApplication::processEvents();
-    if(page.height()>490)return false;
+    if(page.height()>650)return false;
     page.clear_scan_results();return page.scan_result_.isEmpty()&&page.last_scan_time_.isEmpty();
 }

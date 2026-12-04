@@ -99,12 +99,16 @@ void Window::connect_navigation(QListWidget* folders,QLabel* folder_title){
         }
         case 5:
             folder_title->setText("Settings");
-            add("Privacy & Access",DesktopGlyph::Settings,"settingsPrivacy");
-            add("Library and analysis",DesktopGlyph::Folder,"settingsLibrary");
-            add("Private storage",DesktopGlyph::Archive,"settingsStorage");
-            add("Runtime environment",DesktopGlyph::Settings,"settingsRuntime");
-            add("Transaction history",DesktopGlyph::Recovery,"settingsHistory");
-            add("Diagnostics",DesktopGlyph::Settings,"openDiagnostics");
+            add("Privacy & Access",DesktopGlyph::Settings,"settingsPrivacyPage");
+            add("Media library",DesktopGlyph::Folder,"settingsLibraryPage");
+            add("Model inference",DesktopGlyph::Image,"settingsModelsPage");
+            add("Private workspace",DesktopGlyph::Archive,"settingsWorkspacePage");
+            add("Private quarantine",DesktopGlyph::Archive,"settingsQuarantinePage");
+            add("Runtime environment",DesktopGlyph::Settings,"settingsRuntimePage");
+            add("Transaction history",DesktopGlyph::Recovery,"settingsHistoryPage");
+            add("Storage & formats",DesktopGlyph::Files,"settingsStorageToolsPage");
+            add("Diagnostics",DesktopGlyph::Settings,"settingsDiagnosticsPage");
+            settings_pages_->setCurrentIndex(0);
             break;
         default:
             folder_title->clear();
@@ -125,11 +129,12 @@ void Window::connect_navigation(QListWidget* folders,QLabel* folder_title){
             library_view_->select_mode(static_cast<LibraryView::Mode>(filter));return;
         }
         if(pages_->currentIndex()==7){home_->select_volume(folders->item(row)->data(Qt::UserRole).toString());return;}
+        if(pages_->currentIndex()==5){settings_pages_->setCurrentIndex(row);return;}
         if(pages_->currentIndex()!=0)return;
         if(filter>=0&&filter<overview_filter_->count())overview_filter_->setCurrentIndex(filter);
     });
     const auto focus_section=[this](QListWidgetItem* item){
-        if(!item||pages_->currentIndex()==0||pages_->currentIndex()==6||pages_->currentIndex()==7)return;
+        if(!item||pages_->currentIndex()==0||pages_->currentIndex()==5||pages_->currentIndex()==6||pages_->currentIndex()==7)return;
         const auto key=item->data(Qt::UserRole).toString();
         auto* target=pages_->currentWidget()->findChild<QWidget*>(key);
         if(!target)return;

@@ -126,6 +126,9 @@ bool Window::self_test(){
             !pages->widget(5)->findChild<QPushButton*>("accessAllow")||
             !pages->widget(5)->findChild<QPushButton*>("accessRevoke"))
             return fail(__LINE__,"Inline privacy controls");
+        auto* setting_sections=pages->widget(5)->findChild<QStackedWidget*>("settingsPages");
+        if(!setting_sections||setting_sections->count()!=9||pages->widget(5)->findChild<QScrollArea*>("settingsScroll"))
+            return fail(__LINE__,"Fixed settings sections");
         if(!HomePage::access_dialog_self_test())return fail(__LINE__,"Quick Scan inline consent and default-deny controls");
         if(!HomePage::storage_dashboard_self_test())return fail(__LINE__,"Storage dashboard charts, volume selection and privacy reset");
 #ifdef Q_OS_WIN
@@ -439,7 +442,11 @@ bool Window::self_test(){
         pages->widget(0)->findChild<QPushButton*>("openSettings")->click();
         if(pages->currentIndex()!=5)return fail(__LINE__, "dashboard settings navigation");
         const auto* sidebar_title=findChild<QLabel*>("folderTitle");
-        if(!sidebar_title||sidebar_title->text()!="Settings"||folders->count()!=6)return fail(__LINE__,"settings sidebar");
+        if(!sidebar_title||sidebar_title->text()!="Settings"||folders->count()!=9)return fail(__LINE__,"settings sidebar");
+        for(int row=0;row<folders->count();++row){
+            folders->setCurrentRow(row);
+            if(setting_sections->currentIndex()!=row)return fail(__LINE__,"settings page switching");
+        }
         pages->setCurrentIndex(2);
         if(sidebar_title->text()!="Image"||folders->count()!=1||folders->item(0)->text()!="Evidence heatmaps")return fail(__LINE__,"image sidebar");
         pages->setCurrentIndex(0);

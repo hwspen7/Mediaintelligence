@@ -1,82 +1,103 @@
 #include "../shell/main_window.hpp"
 #include "../analysis_review.hpp"
+#include <QClipboard>
 
 void Window::build_settings(){
-        auto* setup=create_page("Settings","workspacePage",DesktopGlyph::Settings);
-        auto* setup_scroll=new QScrollArea;
-        setup_scroll->setObjectName("settingsScroll");
-        setup_scroll->setWidgetResizable(true);
-        setup_scroll->setFrameShape(QFrame::NoFrame);
-        auto* setup_content=new QWidget;
-        setup_content->setObjectName("settingsContent");
-        auto* setup_layout=new QVBoxLayout(setup_content);
-        setup_layout->setContentsMargins(0,0,10,0);
-        setup_layout->setSpacing(14);
-        const auto make_form=[&](const QString& title){
-            auto* section_layout=create_surface(setup_layout,title);
-            auto* form=new QFormLayout;
-            form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
-            form->setRowWrapPolicy(QFormLayout::WrapLongRows);
-            form->setHorizontalSpacing(16);
-            form->setVerticalSpacing(10);
-            section_layout->addLayout(form);
-            return form;
-        };
-        library_->setObjectName("settingsLibrary");
-        workspace_->setObjectName("settingsStorage");
-        python_->setObjectName("settingsRuntime");
-        count_->setObjectName("settingsHistory");
-        auto* privacy=create_surface(setup_layout,"Privacy & Access");
-        privacy->addWidget(home_->create_access_panel(setup_content));
-        auto* assets=make_form("Library and analysis");
-        field(assets,"Media library",library_,true);
-        field(assets,"Primary ONNX model",model_,false);
-        assets->addRow("Trusted model SHA-256",sha_);
-        model_dimensions_->addItems({"512","576","768","960"});model_dimensions_->setCurrentText("576");
-        assets->addRow("Model output dimensions",model_dimensions_);
-        auto* storage=make_form("Private storage");
-        field(storage,"Private workspace",workspace_,true);
-        field(storage,"Private quarantine",quarantine_,true);
-        auto* storage_actions=new QHBoxLayout;
-        auto* init=new QPushButton("Initialize workspace");
-        init->setObjectName("initializeWorkspace");
-        auto* init_quarantine=new QPushButton("Initialize quarantine");
-        init_quarantine->setObjectName("initializeQuarantine");
-        storage_actions->addWidget(init);
-        storage_actions->addWidget(init_quarantine);
-        storage_actions->addStretch();
-        storage->addRow(storage_actions);
-        auto* environment=make_form("Runtime environment");
-        field(environment,"Python executable",python_,false);
-        field(environment,"Repository",repo_,true);
-        field(environment,"Release binaries",bin_,true);
-        auto* anchors=make_form("Transaction history anchors");
-        anchors->addRow("History anchor count",count_);
-        anchors->addRow("History anchor tip",tip_);
-        auto* anchor_note=new QLabel("Retain transaction history anchors independently. Never reset an existing anchor to bypass recovery.");
-        anchor_note->setWordWrap(true);
-        anchors->addRow(anchor_note);
-        setup_layout->addStretch();
-        setup_scroll->setWidget(setup_content);
-        setup->addWidget(setup_scroll,1);
-        auto* diagnostics=new QDialog(this);
-        diagnostics_=diagnostics;
-        diagnostics->setObjectName("diagnosticsDialog");
-        diagnostics->setWindowTitle("Diagnostics");
-        diagnostics->resize(850,520);
-        auto* diagnostics_layout=new QVBoxLayout(diagnostics);
-        log_->setObjectName("activityLog");
-        log_->setReadOnly(true);
-        log_->setMaximumBlockCount(2000);
-        diagnostics_layout->addWidget(log_,1);
-        auto* close_details=new QDialogButtonBox(QDialogButtonBox::Close);
-        diagnostics_layout->addWidget(close_details);
-        connect(close_details,&QDialogButtonBox::rejected,diagnostics,&QDialog::hide);
-        auto* details=new QPushButton("Diagnostics");
-        details->setObjectName("openDiagnostics");
-        connect(details,&QPushButton::clicked,this,[diagnostics]{diagnostics->show();diagnostics->raise();diagnostics->activateWindow();});
-        auto* diagnostics_section=create_surface(setup_layout,"Support");
-        diagnostics_section->addWidget(details,0,Qt::AlignLeft);
+    auto* setup=create_page("Settings","workspacePage",DesktopGlyph::Settings);
+    settings_pages_=new QStackedWidget;
+    settings_pages_->setObjectName("settingsPages");
+    setup->addWidget(settings_pages_,1);
+    const auto section=[this](const QString& title,const QString& name){
+        auto* page=new QWidget;
+        page->setObjectName(name);
+        auto* layout=new QVBoxLayout(page);
+        layout->setContentsMargins(0,0,0,0);
+        layout->setSpacing(0);
+        auto* surface=create_surface(layout,title);
+        layout->setStretch(0,1);
+        settings_pages_->addWidget(page);
+        return surface;
+    };
+    const auto form=[](QVBoxLayout* surface){
+        auto* result=new QFormLayout;
+        result->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+        result->setRowWrapPolicy(QFormLayout::WrapLongRows);
+        result->setHorizontalSpacing(16);
+        result->setVerticalSpacing(10);
+        surface->addLayout(result);
+        return result;
+    };
+    auto* privacy=section("Privacy & Access","settingsPrivacyPage");
+    privacy->addWidget(home_->create_access_panel(settings_pages_->widget(0)),1);
+
+    auto* library=form(section("Media library","settingsLibraryPage"));
+    field(library,"Media library",library_,true);
+    library_->setObjectName("settingsLibrary");
+
+    auto* models=form(section("Model inference","settingsModelsPage"));
+    field(models,"Primary ONNX model",model_,false);
+    models->addRow("Trusted model SHA-256",sha_);
+    model_dimensions_->addItems({"512","576","768","960"});
+    model_dimensions_->setCurrentText("576");
+    models->addRow("Model output dimensions",model_dimensions_);
+    auto* verify=new QPushButton("Verify model identity");
+    connect(verify,&QPushButton::clicked,this,[this]{verify_model_identity();});
+    models->addRow(verify);
+
+    auto* workspace=form(section("Private workspace","settingsWorkspacePage"));
+    field(workspace,"Private workspace",workspace_,true);
+    workspace_->setObjectName("settingsStorage");
+    auto* init=new QPushButton("Initialize workspace");
+    init->setObjectName("initializeWorkspace");
+    workspace->addRow(init);
+
+    auto* quarantine=form(section("Private quarantine","settingsQuarantinePage"));
+    field(quarantine,"Private quarantine",quarantine_,true);
+    auto* init_quarantine=new QPushButton("Initialize quarantine");
+    init_quarantine->setObjectName("initializeQuarantine");
+    quarantine->addRow(init_quarantine);
+
+    auto* environment=form(section("Runtime environment","settingsRuntimePage"));
+    field(environment,"Python executable",python_,false);
+    python_->setObjectName("settingsRuntime");
+    field(environment,"Repository",repo_,true);
+    field(environment,"Release binaries",bin_,true);
+
+    auto* anchors=form(section("Transaction history","settingsHistoryPage"));
+    anchors->addRow("History anchor count",count_);
+    count_->setObjectName("settingsHistory");
+    anchors->addRow("History anchor tip",tip_);
+    auto* anchor_note=new QLabel("Retain transaction history anchors independently. Never reset an existing anchor to bypass recovery.");
+    anchor_note->setWordWrap(true);
+    anchors->addRow(anchor_note);
+
+    auto* tools=section("Storage & formats","settingsStorageToolsPage");
+    const auto tool_button=[this,tools](const QString& title,const std::function<void()>& action){
+        auto* button=new QPushButton(title);
+        connect(button,&QPushButton::clicked,this,[action]{action();});
+        tools->addWidget(button,0,Qt::AlignLeft);
+    };
+    tool_button("Storage properties",[this]{inspect_storage();});
+    tool_button("Engine resource settings",[this]{inspect_engine_settings();});
+    tool_button("Installed image capabilities",[this]{inspect_format_capabilities();});
+    tools->addStretch();
+
+    auto* diagnostics=section("Diagnostics","settingsDiagnosticsPage");
+    log_->setObjectName("activityLog");
+    log_->setReadOnly(true);
+    log_->setMaximumBlockCount(2000);
+    diagnostics->addWidget(log_,1);
+    auto* copy=new QPushButton("Copy diagnostics");
+    copy->setObjectName("openDiagnostics");
+    connect(copy,&QPushButton::clicked,this,[this]{QApplication::clipboard()->setText(log_->toPlainText());});
+    diagnostics->addWidget(copy,0,Qt::AlignRight);
+}
+
+void Window::show_diagnostics(){
+    if(!settings_pages_)return;
+    pages_->setCurrentIndex(5);
+    settings_pages_->setCurrentIndex(8);
+    if(auto* navigation=findChild<QListWidget*>("folderNavigation"))navigation->setCurrentRow(8);
 }
 
 void Window::field(QFormLayout* form,const QString& title,QLineEdit* edit,bool directory){

@@ -49,6 +49,8 @@ QFrame#detailFile QLabel { background: transparent; }
 QGroupBox { background: white; border: 1px solid #dedede; border-radius: 3px; margin-top: 15px; padding: 10px; font-weight: 600; }
 QGroupBox::title { subcontrol-origin: margin; left: 9px; padding: 0 4px; }
 QFrame#surface { background: white; border: 1px solid #e2e2e2; }
+QWidget#workspacePage QStackedWidget#settingsPages { background: transparent; border: 0; }
+QWidget#workspacePage QFrame#surface { border-radius: 9px; border-color: #e7e1e1; }
 QPushButton { background: white; color: #333; border: 1px solid #d7d7d7; border-radius: 6px; padding: 6px 10px; }
 QPushButton:hover { background: #f7eeee; border-color: #d9bcbc; }
 QPushButton:pressed { background: #eddddd; border-color: #caa6a6; }

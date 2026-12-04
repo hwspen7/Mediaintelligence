@@ -51,7 +51,7 @@ class Window final : public QMainWindow {
     QElapsedTimer task_clock_;
     QTimer task_timer_;
     QLabel* task_state_=new QLabel;
-    QDialog* diagnostics_=nullptr;
+    QStackedWidget* settings_pages_=nullptr;
     QList<QLabel*> dashboard_values_;
     MatchChart* dashboard_chart_=nullptr;
     QLabel* dashboard_source_=nullptr;
@@ -86,6 +86,7 @@ class Window final : public QMainWindow {
     void build_audio();
     void build_file_operations();
     void build_settings();
+    void show_diagnostics();
     void connect_navigation(QListWidget* folders,QLabel* folder_title);
     void build_ribbon(QHBoxLayout* ribbon_layout);
     void bind_tasks();
