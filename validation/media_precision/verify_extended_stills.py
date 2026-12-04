@@ -19,11 +19,15 @@ def sha(path):
 
 
 def run(*args, good=True):
-    p = subprocess.run([str(v) for v in args], capture_output=True, timeout=180)
+    command = [str(v) for v in args]
+    p = subprocess.run(command, capture_output=True, timeout=180)
+    context = f"{command[1]} / {command[-1]}"
+    detail = (f"{context}: exit={p.returncode}; "
+              f"stderr={p.stderr[-4000:]!r}; stdout={p.stdout[-1000:]!r}")
     if not good:
-        require(p.returncode != 0 and not p.stdout.strip(), "Invalid input published evidence")
+        require(p.returncode != 0 and not p.stdout.strip(), "Invalid input published evidence: " + detail)
         return None
-    require(p.returncode == 0, f"Command failed: {p.stderr[-2000:]!r}")
+    require(p.returncode == 0, "Command failed: " + detail)
     return p.stdout
 
 
@@ -37,6 +41,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="extended-still-") as temporary:
         root = Path(temporary)
         workspace = root / "workspace"
+        print("Initializing isolated workspace", flush=True)
         run(cli, "workspace-init", workspace)
         prefix = [cli, "image-quality-appcontainer", workspace, worker, worker.stat().st_size, sha(worker)]
         rgb = Image.new("RGB", (32, 32), (120, 120, 120))
@@ -63,6 +68,7 @@ def main():
         fixtures = sorted(root.glob("fixture*.*"))
         require(len(fixtures) == 11, "Extended still fixture coverage mismatch")
         for path in fixtures:
+            print(f"Testing {path.name}", flush=True)
             original = sha(path)
             report = json.loads(run(*prefix, path))
             require(report["complete"] is True and report["source_sha256"] == original and
@@ -81,18 +87,22 @@ def main():
                 require(abs(page["statistics"][0]["mean"] - 32769) <= 2, "16-bit gray precision loss")
             if path == pam:
                 require(abs(report["alpha_evidence"]["mean"] - 128 / 255) <= 1e-4, "PAM alpha loss")
-            require(sha(path) == original, "Source mutated")
+            require(sha(path) == original, f"{path.name}: source mutated")
+            print(f"PASS {path.name}", flush=True)
         bad = root / "invalid.ppm"
         bad.write_bytes(b"P6\n32 32\n255\n" + b"\x00" * 3)
+        print(f"Testing rejection: {bad.name}", flush=True)
         run(*prefix, bad, good=False)
         # Recognized-but-unsupported multi-entry ICO must not publish partial evidence.
         multi = root / "multi.ico"
         rgb.save(multi, sizes=[(16, 16), (32, 32)])
         require(multi.read_bytes()[4:6] == b"\x02\x00", "Multi-entry ICO fixture missing")
+        print(f"Testing rejection: {multi.name}", flush=True)
         run(*prefix, multi, good=False)
         # An unrelated format must not enter an extended decoder through auto-probing.
         wrong = root / "wrong.jp2"
         rgb.save(wrong, format="PNG")
+        print(f"Testing rejection: {wrong.name}", flush=True)
         run(*prefix, wrong, good=False)
     print("Extended still projection: PASS")
 
