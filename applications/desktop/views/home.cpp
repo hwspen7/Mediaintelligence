@@ -2,6 +2,8 @@
 #include "../components/icons.hpp"
 #include "../services/quick_scan.hpp"
 #include <QSettings>
+#include <QMouseEvent>
+#include <array>
 #include <QDateTime>
 #include <QJsonDocument>
 #include <QLocale>
@@ -24,6 +26,113 @@ QString count_text(qint64 n){return QLocale(QLocale::English,QLocale::UnitedStat
 QLabel* plain_label(const QString& text,const QString& name={}){
     auto* label=new QLabel(text);label->setTextFormat(Qt::PlainText);label->setObjectName(name);return label;
 }
+QString access_folder_name(const QString& folder){
+    const std::array<std::pair<QStandardPaths::StandardLocation,const char*>,4> names{{
+        {QStandardPaths::PicturesLocation,"Pictures"},{QStandardPaths::MoviesLocation,"Videos"},
+        {QStandardPaths::MusicLocation,"Music"},{QStandardPaths::DownloadLocation,"Downloads"}}};
+    QStringList matches;
+    for(const auto& [kind,label]:names){
+        const auto path=QDir::cleanPath(QDir::fromNativeSeparators(QStandardPaths::writableLocation(kind)));
+        if(path.compare(folder,Qt::CaseInsensitive)==0)matches<<QString::fromLatin1(label);
+    }
+    return matches.isEmpty()?QFileInfo(folder).fileName():matches.join(" / ");
+}
+class AccessFolderCard final:public QFrame{
+    QCheckBox* choice_{};
+public:
+    AccessFolderCard(const QString& folder,bool selected,QWidget* owner=nullptr):QFrame(owner){
+        setObjectName("accessFolderCard");
+        auto* content_layout=new QVBoxLayout(this);content_layout->setContentsMargins(12,8,12,8);content_layout->setSpacing(3);
+        const auto title=access_folder_name(folder);
+        const auto native_path=QDir::toNativeSeparators(folder);
+        choice_=new QCheckBox(title,this);choice_->setObjectName("accessFolderChoice");
+        choice_->setAccessibleName(title);choice_->setAccessibleDescription(native_path);
+        choice_->setChecked(selected);
+        content_layout->addWidget(choice_);
+        auto* path_label=plain_label(native_path,"accessFolderPath");
+        path_label->setWordWrap(true);path_label->setIndent(23);path_label->setToolTip(native_path);
+        path_label->setAttribute(Qt::WA_TransparentForMouseEvents);
+        content_layout->addWidget(path_label);
+        setCursor(Qt::PointingHandCursor);
+        connect(choice_,&QCheckBox::toggled,this,[this](bool checked){
+            setProperty("selected",checked);style()->unpolish(this);style()->polish(this);update();
+        });
+        setProperty("selected",selected);
+#ifdef Q_OS_WIN
+        setEnabled(quick_scan::fixed_path(folder));
+#else
+        setEnabled(false);
+#endif
+        if(!isEnabled()){
+            choice_->setChecked(false);setCursor(Qt::ArrowCursor);
+            setToolTip("This location is not on a supported local fixed drive.");
+        }
+    }
+    QCheckBox* choice()const{return choice_;}
+protected:
+    void mouseReleaseEvent(QMouseEvent* event)override{
+        if(isEnabled()&&event->button()==Qt::LeftButton&&rect().contains(event->position().toPoint())){
+            choice_->setFocus(Qt::MouseFocusReason);choice_->toggle();event->accept();return;
+        }
+        QFrame::mouseReleaseEvent(event);
+    }
+};
+class AccessDialog final:public QDialog{
+public:
+    QList<QCheckBox*> checks;
+    QPushButton* revoke_button{};
+    QPushButton* allow_button{};
+    QPushButton* dismiss_button{};
+    AccessDialog(const QStringList& candidates,const QStringList& approved,bool first,QWidget* owner=nullptr):QDialog(owner){
+        setObjectName("accessDialog");setWindowTitle("Privacy & Access");
+        setWindowFlag(Qt::WindowContextHelpButtonHint,false);
+        setMinimumWidth(520);
+        auto* content_layout=new QVBoxLayout(this);content_layout->setContentsMargins(20,18,20,16);content_layout->setSpacing(12);
+        auto* heading=new QHBoxLayout;heading->setSpacing(10);
+        auto* glyph=new QLabel;
+        glyph->setPixmap(desktop_icon(DesktopGlyph::Folder,QColor("#771719")).pixmap(30,30));
+        heading->addWidget(glyph);
+        heading->addWidget(plain_label("Choose folders","accessHeading"),1);
+        content_layout->addLayout(heading);
+        auto* intro=plain_label("Quick Scan reads file names and sizes in the folders you choose. It does not open, modify or upload media contents. Scans start only when you select Quick Scan.","accessIntro");
+        intro->setWordWrap(true);content_layout->addWidget(intro);
+        auto* folders=new QVBoxLayout;folders->setSpacing(6);
+        for(const auto& folder:candidates){
+            auto* card=new AccessFolderCard(folder,!first&&approved.contains(folder,Qt::CaseInsensitive),this);
+            folders->addWidget(card);checks<<card->choice();
+        }
+        if(candidates.isEmpty())folders->addWidget(plain_label("No eligible folders are available.","accessIntro"));
+        content_layout->addLayout(folders);
+        auto* footer=new QHBoxLayout;footer->setSpacing(8);
+        if(!first){
+            revoke_button=new QPushButton("Revoke Access");revoke_button->setObjectName("accessRevoke");
+            revoke_button->setAccessibleDescription("Revoke folder access and clear Quick Scan results");
+            revoke_button->setAutoDefault(false);footer->addWidget(revoke_button);
+        }
+        footer->addStretch();
+        dismiss_button=new QPushButton(first?"Skip":"Cancel");dismiss_button->setObjectName("accessDismiss");
+        dismiss_button->setAutoDefault(false);footer->addWidget(dismiss_button);
+        allow_button=new QPushButton(first?"Allow Access":"Save Changes");allow_button->setObjectName("accessAllow");
+        allow_button->setProperty("role","primary");allow_button->setAutoDefault(false);footer->addWidget(allow_button);
+        content_layout->addLayout(footer);
+        connect(dismiss_button,&QPushButton::clicked,this,&QDialog::reject);
+        connect(allow_button,&QPushButton::clicked,this,&QDialog::accept);
+        const auto update_label=[this,first]{
+            if(!first)return;
+            bool any=false;
+            for(const auto* check:checks)any=any||(check->isEnabled()&&check->isChecked());
+            allow_button->setEnabled(any);
+        };
+        for(auto* check:checks)connect(check,&QCheckBox::toggled,this,update_label);
+        update_label();
+        dismiss_button->setFocus(Qt::OtherFocusReason);
+    }
+    QStringList selected_folders(const QStringList& candidates)const{
+        QStringList selected;
+        for(qsizetype i=0;i<checks.size();++i)if(checks[i]->isEnabled()&&checks[i]->isChecked())selected<<candidates[i];
+        return selected;
+    }
+};
 bool valid_types(const QJsonArray& types){
     if(types.size()!=3)return false;
     for(const auto& entry:types){
@@ -117,35 +226,14 @@ void HomePage::first_launch(){
     if(!prefs.value("quickScan/configured",false).toBool()||prefs.contains("quickScan/locations"))configure(true);
 }
 void HomePage::configure(bool first){
-    QDialog dialog(this);dialog.setWindowTitle(first?"Media access":"Privacy & Access");
-    dialog.setMinimumWidth(490);
-    auto* layout=new QVBoxLayout(&dialog);
-    auto* intro=plain_label("Quick Scan reads file names and sizes in selected folders. No media contents are opened, uploaded or modified. No scan runs automatically.");
-    intro->setWordWrap(true);layout->addWidget(intro);
-    QList<QCheckBox*> checks;
     const auto candidates=quick_scan::locations();
-    for(const auto& folder:candidates){
-        auto* choice=new QCheckBox(QDir::toNativeSeparators(folder));choice->setChecked(approved_.contains(folder,Qt::CaseInsensitive));
-#ifdef Q_OS_WIN
-        choice->setEnabled(quick_scan::fixed_path(folder));
-#else
-        choice->setEnabled(false);
-#endif
-        layout->addWidget(choice);checks<<choice;
-    }
-    auto* revoke_button=new QPushButton("Revoke access and clear results");layout->addWidget(revoke_button);
-    auto* buttons=new QDialogButtonBox(QDialogButtonBox::Save|QDialogButtonBox::Cancel);
-    if(first)buttons->button(QDialogButtonBox::Cancel)->setText("Skip");
-    layout->addWidget(buttons);
-    connect(buttons,&QDialogButtonBox::accepted,&dialog,&QDialog::accept);
-    connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
-    connect(revoke_button,&QPushButton::clicked,&dialog,[this,&dialog]{revoke();dialog.reject();});
+    AccessDialog dialog(candidates,approved_,first,this);
+    if(dialog.revoke_button)connect(dialog.revoke_button,&QPushButton::clicked,&dialog,[this,&dialog]{revoke();dialog.reject();});
     if(dialog.exec()!=QDialog::Accepted){
         if(first)revoke();
         return;
     }
-    QStringList selected;
-    for(qsizetype i=0;i<checks.size();++i)if(checks[i]->isEnabled()&&checks[i]->isChecked())selected<<candidates[i];
+    const auto selected=dialog.selected_folders(candidates);
     QJsonObject bound;
 #ifdef Q_OS_WIN
     for(const auto& path:selected){
@@ -158,6 +246,31 @@ void HomePage::configure(bool first){
     if(busy()&&mode_=="scan")return;
     if(!quick_scan_authority::save(bound)){scan_status_->setText("Access preferences could not be saved");return;}
     approved_=bound.keys();
+}
+bool HomePage::access_dialog_self_test(){
+    const auto candidates=quick_scan::locations();
+    AccessDialog first(candidates,candidates,true);
+    if(first.windowTitle()!="Privacy & Access"||first.revoke_button||first.dismiss_button->text()!="Skip"||
+        first.allow_button->text()!="Allow Access"||first.allow_button->isEnabled()||
+        !first.selected_folders(candidates).isEmpty()||first.checks.size()!=candidates.size())return false;
+    for(qsizetype i=0;i<first.checks.size();++i){
+        auto* choice=first.checks[i];
+        if(choice->isChecked()||choice->accessibleDescription()!=QDir::toNativeSeparators(candidates[i]))return false;
+        if(choice->isEnabled()){
+            choice->click();
+            if(!first.allow_button->isEnabled()||first.selected_folders(candidates)!=QStringList{candidates[i]})return false;
+            choice->click();
+            if(first.allow_button->isEnabled())return false;
+        }
+    }
+    first.dismiss_button->click();
+    if(first.result()!=QDialog::Rejected)return false;
+    AccessDialog manage(candidates,candidates,false);
+    if(!manage.revoke_button||manage.dismiss_button->text()!="Cancel"||
+        manage.allow_button->text()!="Save Changes"||!manage.allow_button->isEnabled())return false;
+    for(const auto* choice:manage.checks)if(choice->isEnabled()!=choice->isChecked())return false;
+    manage.allow_button->click();
+    return manage.result()==QDialog::Accepted;
 }
 bool HomePage::stop_scan(){
     if(!busy()||mode_!="scan")return true;
