@@ -154,6 +154,22 @@ bool emit_bytes(const QByteArray& bytes){
 
 namespace {
 constexpr qsizetype preview_limit=1024*1024;
+bool contain_thumbnail_process(){
+#ifdef Q_OS_WIN
+    // The process owns this non-inheritable handle until OS process teardown.
+    // Closing it early would terminate this process as well. Nested decoder
+    // jobs remain independently enforced; no breakaway is allowed.
+    const HANDLE job=CreateJobObjectW(nullptr,nullptr);
+    if(!job)return false;
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
+    limits.BasicLimitInformation.LimitFlags=JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    if(!SetInformationJobObject(job,JobObjectExtendedLimitInformation,&limits,static_cast<DWORD>(sizeof(limits)))||
+        !AssignProcessToJobObject(job,GetCurrentProcess())){
+        CloseHandle(job);return false;
+    }
+#endif
+    return true;
+}
 bool valid_preview(const QByteArray& bytes){
     if(bytes.isEmpty()||bytes.size()>preview_limit)return false;
     const auto e=QJsonDocument::fromJson(bytes).object();
@@ -287,13 +303,14 @@ private:
 }
 
 int run_library_thumbnail(const QStringList& arguments){
-    if(arguments.size()!=5)return 2;
+    if(arguments.size()!=5||!contain_thumbnail_process())return 2;
     LibraryPreviewRuntime runtime;
     const auto bytes=thumbnail_payload(arguments[2],arguments[3],arguments[4],runtime,false);
     return bytes.isEmpty()?3:emit_bytes(bytes)?0:4;
 }
 
 int run_library_thumbnail_server(){
+    if(!contain_thumbnail_process())return 2;
     LibraryPreviewRuntime runtime;
     PreviewDiskCache cache;
     std::vector<char> input(256*1024+2);
