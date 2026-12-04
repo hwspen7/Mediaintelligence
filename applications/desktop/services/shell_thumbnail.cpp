@@ -25,6 +25,7 @@
 #endif
 #include <cstdio>
 #include <cstring>
+#include <vector>
 #ifdef Q_OS_WIN
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -205,6 +206,7 @@ QByteArray thumbnail_payload(const QString& path,const QString& kind,const QStri
     const auto canonical=source.canonicalFilePath();
     if(!source.isFile()||source.isSymLink()||canonical.isEmpty()||(kind!="image"&&kind!="video"))return {};
     const bool video=kind=="video";
+    static_cast<void>(source.size());static_cast<void>(source.lastModified());static_cast<void>(source.birthTime());
     QByteArray bytes;
 #ifdef Q_OS_WIN
     // Browser thumbnails are display previews only. Prefer the existing OS
@@ -293,11 +295,10 @@ int run_library_thumbnail(const QStringList& arguments){
 int run_library_thumbnail_server(){
     LibraryPreviewRuntime runtime;
     PreviewDiskCache cache;
-    QFile input;
-    if(!input.open(stdin,QIODevice::ReadOnly,QFileDevice::DontCloseHandle))return 2;
+    std::vector<char> input(256*1024+2);
     for(unsigned request=0;request<64;++request){
-        const auto line=input.readLine(256*1024+1);
-        if(line.isEmpty())return 0;
+        if(!std::fgets(input.data(),static_cast<int>(input.size()),stdin))return std::feof(stdin)?0:2;
+        const QByteArray line(input.data());
         if(!line.endsWith('\n')||line.size()>256*1024)return 2;
         const auto message=QJsonDocument::fromJson(line).object();
         const auto path=message.value("source").toString(),kind=message.value("kind").toString(),bin=message.value("bin").toString();
