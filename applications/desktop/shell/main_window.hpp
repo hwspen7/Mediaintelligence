@@ -88,6 +88,7 @@ class Window final : public QMainWindow {
     void build_ribbon(QHBoxLayout* ribbon_layout);
     void bind_tasks();
     void bind_library_actions();
+    void inspect_read_only_inventory();
     void bind_media_actions();
     void bind_transaction_actions();
     void update_overview_detail();
