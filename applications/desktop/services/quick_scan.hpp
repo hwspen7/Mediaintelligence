@@ -48,8 +48,8 @@ struct Totals{
     quint64 skipped{},errors{},visited{},queries{};
     quint64 remaining{2000000};
     qint64 milliseconds{60000},last_check{};
-    QString generation,run_id;
-    bool revoked{};
+    QString generation,run_id,root_identity;
+    bool revoked{},identity_changed{};
     bool bounded{};
     QElapsedTimer clock;
     bool checkpoint(){
@@ -129,6 +129,16 @@ inline QString volume_key(const QString& root){
     if(!GetVolumeNameForVolumeMountPointW(native.c_str(),buffer,128))return {};
     return QString::fromWCharArray(buffer).toCaseFolded();
 }
+inline QString directory_identity(HANDLE handle,const QString& path){
+    BY_HANDLE_FILE_INFORMATION info{};
+    if(!safe_directory(handle)||!same_path(handle,path)||!GetFileInformationByHandle(handle,&info))return {};
+    const auto volume=volume_key(path.left(3).toUpper());
+    if(volume.isEmpty())return {};
+    const auto index=(static_cast<quint64>(info.nFileIndexHigh)<<32)|info.nFileIndexLow;
+    if(!index)return {};
+    return volume+"|"+QString::number(info.dwVolumeSerialNumber,16)+"|"+QString::number(index,16);
+}
+inline QString identity_volume(const QString& identity){return identity.section('|',0,0);}
 inline bool excluded_name(const QString& name){
     static const QStringList names{"Windows","Program Files","Program Files (x86)","ProgramData",
         "System Volume Information","$Recycle.Bin","AppData"};
@@ -141,6 +151,9 @@ inline void enumerate(const QString& path,Totals& totals,unsigned depth){
     const Handle directory(CreateFileW(native.c_str(),FILE_LIST_DIRECTORY|FILE_READ_ATTRIBUTES,FILE_SHARE_READ,
         nullptr,OPEN_EXISTING,FILE_FLAG_BACKUP_SEMANTICS|FILE_FLAG_OPEN_REPARSE_POINT,nullptr));
     if(!safe_directory(directory.value)||!same_path(directory.value,path)){++totals.errors;return;}
+    if(depth==0&&!totals.root_identity.isEmpty()&&directory_identity(directory.value,path)!=totals.root_identity){
+        totals.identity_changed=true;totals.bounded=true;return;
+    }
     // Enumerate through the validated directory handle rather than a wildcard
     // path. This avoids a second path traversal and never opens file contents.
     std::vector<std::uint64_t> buffer(8192);
@@ -193,10 +206,29 @@ inline void lock_ancestors(const QString& path,const QStringList& parts,qsizetyp
     if(excluded_name(name)){++totals.errors;return;}
     lock_ancestors(path+(path.endsWith('/')?QString():QString("/"))+name,parts,index+1,totals);
 }
+// Resolve the selected directory only, holding each verified ancestor until
+// the next component is opened. Never enumerate a folder during consent.
+inline QString root_identity_at(const QString& path,const QStringList& parts,qsizetype index){
+    const auto native=extended(path).toStdWString();
+    const Handle h(CreateFileW(native.c_str(),FILE_READ_ATTRIBUTES,FILE_SHARE_READ,nullptr,OPEN_EXISTING,
+        FILE_FLAG_BACKUP_SEMANTICS|FILE_FLAG_OPEN_REPARSE_POINT,nullptr));
+    if(index==parts.size())return directory_identity(h.value,path);
+    BY_HANDLE_FILE_INFORMATION info{};
+    if(h.value==INVALID_HANDLE_VALUE||!GetFileInformationByHandle(h.value,&info)||
+        !(info.dwFileAttributes&FILE_ATTRIBUTE_DIRECTORY)||(info.dwFileAttributes&FILE_ATTRIBUTE_REPARSE_POINT)||
+        !same_path(h.value,path)||(index>1&&(info.dwFileAttributes&excluded)))return {};
+    const auto name=parts[index];
+    if(excluded_name(name))return {};
+    return root_identity_at(path+(path.endsWith('/')?QString():QString("/"))+name,parts,index+1);
+}
 inline bool fixed_path(const QString& path){
     return path.size()>3&&path[0].isLetter()&&path[1]==':'&&path[2]=='/'&&
         path==QDir::cleanPath(path)&&!path.mid(2).contains(':')&&!path.contains('\\')&&
         GetDriveTypeW(QDir::toNativeSeparators(path.left(3)).toStdWString().c_str())==DRIVE_FIXED;
+}
+inline QString root_identity(const QString& path){
+    if(!fixed_path(path))return {};
+    return root_identity_at(path.left(3).toUpper(),path.split('/',Qt::SkipEmptyParts),1);
 }
 inline QJsonArray devices(){
     QJsonArray result;
@@ -227,7 +259,7 @@ inline QJsonObject scan(const QStringList& roots,const QJsonObject& request={}){
     if(roots.isEmpty()||roots.size()>4)return {};
     QStringList unique;
     for(const auto& root:roots){
-        if(!allowed(root,grants.keys())||!fixed_path(root)||grants.value(root).toString()!=volume_key(root.left(3).toUpper()))return {};
+        if(!allowed(root,grants.keys())||!fixed_path(root)||grants.value(root).toString()!=root_identity(root))return {};
         for(const auto& prior:unique)
             if(root.compare(prior,Qt::CaseInsensitive)==0||root.startsWith(prior+"/",Qt::CaseInsensitive)||
                 prior.startsWith(root+"/",Qt::CaseInsensitive))return {};
@@ -238,17 +270,18 @@ inline QJsonObject scan(const QStringList& roots,const QJsonObject& request={}){
     Totals overall;overall.clock.start();overall.generation=generation;overall.run_id=run_id;
     for(const auto& root:unique){
         Totals local;local.clock.start();local.generation=generation;local.run_id=run_id;
+        local.root_identity=grants.value(root).toString();
         local.remaining=overall.remaining-overall.visited;
         local.milliseconds=qMax<qint64>(0,overall.milliseconds-overall.clock.elapsed());
         // Bound the whole request as well as each root.
         if(overall.visited>=overall.remaining||!overall.checkpoint()){overall.bounded=true;break;}
         const auto drive=root.left(3).toUpper();
         const auto identity=volume_key(drive);
-        if(identity.isEmpty()||identity!=grants.value(root).toString())return {};
+        if(identity.isEmpty()||identity!=identity_volume(grants.value(root).toString()))return {};
         if(volume_roots.contains(identity)&&volume_roots.value(identity)!=drive)return {};
         volume_roots.insert(identity,drive);
         lock_ancestors(drive,root.split('/',Qt::SkipEmptyParts),1,local);
-        if(local.revoked||volume_key(drive)!=identity||!quick_scan_authority::live(generation,run_id))return {};
+        if(local.revoked||local.identity_changed||volume_key(drive)!=identity||!quick_scan_authority::live(generation,run_id))return {};
         const auto previous=volumes.value(drive).toObject().value("volume_id").toString();
         if(!previous.isEmpty()&&previous!=identity)return {};
         overall.skipped+=local.skipped;overall.errors+=local.errors;overall.visited+=local.visited;
