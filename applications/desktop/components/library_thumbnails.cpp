@@ -76,16 +76,18 @@ LibraryThumbnails::~LibraryThumbnails(){
 }
 
 int LibraryThumbnails::parallelism()const{
-    int count=std::clamp(QThread::idealThreadCount()/2,2,6);
+    int count=std::clamp(QThread::idealThreadCount()/2,1,6);
 #ifdef Q_OS_WIN
     MEMORYSTATUSEX memory{};memory.dwLength=sizeof(memory);
     if(GlobalMemoryStatusEx(&memory)){
         // Native fallback can require substantial private working memory.
-        count=std::min(count,static_cast<int>(std::min<ULONGLONG>(6,memory.ullAvailPhys/(1024ull*1024*1024))));
+        count=std::min(count,static_cast<int>(std::min<ULONGLONG>(6,memory.ullAvailPhys/(2ull*1024*1024*1024))));
     }
     if(visible_view_){
-        const auto root=QFileInfo(model_->filePath(visible_view_->rootIndex())).absoluteDir().absolutePath();
-        const auto drive=QDir::toNativeSeparators(root.left(3)).toStdWString();
+        const auto path=QDir::fromNativeSeparators(model_->filePath(visible_view_->rootIndex()));
+        const auto parts=path.split('/',Qt::SkipEmptyParts);
+        const auto root=path.startsWith("//")&&parts.size()>=2?"//"+parts[0]+"/"+parts[1]+"/":path.left(3);
+        const auto drive=QDir::toNativeSeparators(root).toStdWString();
         const auto type=GetDriveTypeW(drive.c_str());
         if(type==DRIVE_REMOTE||type==DRIVE_REMOVABLE||type==DRIVE_CDROM)count=std::min(count,2);
     }
@@ -188,7 +190,7 @@ QString LibraryThumbnails::cached_identity(const QFileInfo& info){
     if(!info.isFile()||info.isSymLink())return {};
     const auto absolute=QDir::cleanPath(info.absoluteFilePath());
     if(absolute.isEmpty())return {};
-    return absolute+'\n'+QString::number(info.size())+'\n'+QString::number(info.lastModified().toMSecsSinceEpoch());
+    return absolute+'\n'+QString::number(info.size())+'\n'+QString::number(info.lastModified().toMSecsSinceEpoch())+'\n'+QString::number(info.birthTime().toMSecsSinceEpoch());
 }
 
 QPixmap LibraryThumbnails::thumbnail(const QString& source)const{
@@ -395,7 +397,7 @@ void LibraryThumbnails::finish(Lane& lane,const QByteArray& response,bool succes
     }
     pending_.remove(completed.key);lane.running={};lane.output.clear();lane.request.clear();
     // Recycle helpers periodically. The decoder sandbox is still per file.
-    if(++lane.completed>=64&&lane.process.state()==QProcess::Running)lane.process.kill();
+    if(++lane.completed>=64&&lane.process.state()==QProcess::Running)lane.process.closeWriteChannel();
     if(active_){
         repaint_file(completed.path);
         if(queue_.isEmpty()&&visible_view_&&visible_view_->isVisible())visible_view_->viewport()->update();
