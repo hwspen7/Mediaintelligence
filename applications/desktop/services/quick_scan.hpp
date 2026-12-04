@@ -66,8 +66,65 @@ struct IoAdmission{
         return true;
     }
 };
+inline constexpr std::size_t size_band_count=6;
+inline constexpr quint64 mib=1024ull*1024,gib=1024ull*mib;
+inline constexpr std::array<quint64,size_band_count-1> size_limits{mib,10*mib,100*mib,gib,10*gib};
+inline std::size_t size_band(quint64 size){
+    std::size_t band=0;while(band<size_limits.size()&&size>=size_limits[band])++band;return band;
+}
+struct SizeDistribution{
+    std::array<std::array<quint64,size_band_count>,3> counts{},sizes{};
+    bool merge(const SizeDistribution& other){
+        constexpr auto ceiling=static_cast<quint64>(std::numeric_limits<qint64>::max());
+        for(std::size_t i=0;i<3;++i)for(std::size_t j=0;j<size_band_count;++j)
+            if(counts[i][j]>ceiling-other.counts[i][j]||sizes[i][j]>ceiling-other.sizes[i][j])return false;
+        for(std::size_t i=0;i<3;++i)for(std::size_t j=0;j<size_band_count;++j){
+            counts[i][j]+=other.counts[i][j];sizes[i][j]+=other.sizes[i][j];
+        }
+        return true;
+    }
+    QJsonArray json()const{
+        QJsonArray families;
+        for(std::size_t i=0;i<3;++i){
+            QJsonArray bands;
+            for(std::size_t j=0;j<size_band_count;++j)
+                bands.append(QJsonObject{{"files",static_cast<qint64>(counts[i][j])},{"bytes",static_cast<qint64>(sizes[i][j])}});
+            families.append(bands);
+        }
+        return families;
+    }
+};
+inline bool valid_size_distribution(const QJsonObject& report){
+    const auto types=report.value("types").toArray(),families=report.value("size_distribution").toArray();
+    if(types.size()!=3||families.size()!=3)return false;
+    qint64 large_count=0,large_size=0;
+    constexpr auto maximum=std::numeric_limits<qint64>::max();
+    for(int i=0;i<3;++i){
+        const auto bands=families[i].toArray();
+        if(bands.size()!=static_cast<qsizetype>(size_band_count))return false;
+        qint64 total_count=0,total_size=0;
+        for(std::size_t j=0;j<size_band_count;++j){
+            const auto row=bands[static_cast<qsizetype>(j)].toObject();
+            const auto count=row.value("files").toInteger(-1),size=row.value("bytes").toInteger(-1);
+            if(count<0||count>2000000||size<0||(!count&&size)||total_count>2000000-count||total_size>maximum-size)return false;
+            const auto lower=j?size_limits[j-1]:0;
+            const auto upper=j<size_limits.size()?size_limits[j]:0;
+            if(count&&(static_cast<quint64>(size)/static_cast<quint64>(count)<lower||
+                (upper&&(static_cast<quint64>(size)/static_cast<quint64>(count)>=upper))))return false;
+            total_count+=count;total_size+=size;
+            if(j>=4){
+                if(large_count>maximum-count||large_size>maximum-size)return false;
+                large_count+=count;large_size+=size;
+            }
+        }
+        if(total_count!=types[i].toObject().value("files").toInteger(-1)||
+            total_size!=types[i].toObject().value("bytes").toInteger(-1))return false;
+    }
+    return large_count==report.value("large_files").toInteger(-1)&&large_size==report.value("large_bytes").toInteger(-1);
+}
 struct Totals{
     std::array<quint64,3> files{},bytes{};
+    SizeDistribution distribution;
     quint64 skipped{},errors{},visited{},queries{},large_files{},large_bytes{};
     static constexpr quint64 large_threshold=1024ull*1024*1024;
     quint64 remaining{2000000};
@@ -110,11 +167,11 @@ struct Totals{
         const auto i=family-1;
         if(size>static_cast<quint64>(std::numeric_limits<qint64>::max())||
             bytes[i]>static_cast<quint64>(std::numeric_limits<qint64>::max())-size){bounded=true;return;}
+        if(size>=large_threshold&&large_bytes>static_cast<quint64>(std::numeric_limits<qint64>::max())-size){bounded=true;return;}
+        const auto band=size_band(size);
         ++files[i];bytes[i]+=size;
-        if(size>=large_threshold){
-            if(large_bytes>static_cast<quint64>(std::numeric_limits<qint64>::max())-size){bounded=true;return;}
-            ++large_files;large_bytes+=size;
-        }
+        ++distribution.counts[i][band];distribution.sizes[i][band]+=size;
+        if(size>=large_threshold){++large_files;large_bytes+=size;}
     }
     bool flush(){
 #ifdef Q_OS_WIN
@@ -154,7 +211,7 @@ struct Totals{
         for(unsigned i=0;i<3;++i)types.append(QJsonObject{{"files",static_cast<qint64>(files[i])},{"bytes",static_cast<qint64>(bytes[i])}});
         return {{"types",types},{"skipped",static_cast<qint64>(skipped)},{"errors",static_cast<qint64>(errors)},
             {"complete",!bounded&&errors==0},{"limited",bounded},
-            {"large_files",static_cast<qint64>(large_files)},{"large_bytes",static_cast<qint64>(large_bytes)}};
+            {"large_files",static_cast<qint64>(large_files)},{"large_bytes",static_cast<qint64>(large_bytes)},{"size_distribution",distribution.json()}};
     }
 };
 #ifdef Q_OS_WIN
@@ -392,6 +449,7 @@ inline QJsonObject scan(const QStringList& roots,const QJsonObject& request={},
     }
     QJsonObject volumes;
     QHash<QString,QString> volume_roots;
+    QHash<QString,SizeDistribution> volume_distributions;
     Totals overall;overall.clock.start();overall.generation=generation;overall.run_id=run_id;
     for(const auto& root:unique){
         Totals local;local.clock.start();local.generation=generation;local.run_id=run_id;
@@ -425,7 +483,9 @@ inline QJsonObject scan(const QStringList& roots,const QJsonObject& request={},
         overall.large_files+=local.large_files;overall.large_bytes+=local.large_bytes;
         const auto prior_large=volume.value("large_bytes").toInteger();
         if(prior_large<0||static_cast<quint64>(prior_large)>static_cast<quint64>(std::numeric_limits<qint64>::max())-local.large_bytes)return {};
-        volumes.insert(drive,QJsonObject{{"types",types},{"volume_id",identity},
+        auto& volume_distribution=volume_distributions[drive];
+        if(!overall.distribution.merge(local.distribution)||!volume_distribution.merge(local.distribution))return {};
+        volumes.insert(drive,QJsonObject{{"types",types},{"volume_id",identity},{"size_distribution",volume_distribution.json()},
             {"large_files",volume.value("large_files").toInteger()+static_cast<qint64>(local.large_files)},
             {"large_bytes",prior_large+static_cast<qint64>(local.large_bytes)},
             {"complete",local.errors==0&&!local.bounded&&(volume.isEmpty()||volume.value("complete").toBool())}});
@@ -437,7 +497,10 @@ inline QJsonObject scan(const QStringList& roots,const QJsonObject& request={},
     if(overall.bounded)for(auto it=volumes.begin();it!=volumes.end();++it){auto record=it.value().toObject();record["complete"]=false;it.value()=record;}
     auto result=overall.json();result.insert("volumes",volumes);result.insert("generation",generation);result.insert("run_id",run_id);
     result.insert("metadata_operations",static_cast<qint64>(overall.io->operations));
-    result.insert("directory_query_bytes",static_cast<qint64>(overall.io->query_bytes));return result;
+    result.insert("directory_query_bytes",static_cast<qint64>(overall.io->query_bytes));
+    if(!valid_size_distribution(result))return {};
+    for(auto it=volumes.begin();it!=volumes.end();++it)if(!valid_size_distribution(it.value().toObject()))return {};
+    return result;
 }
 inline bool self_test(const QString& root){
     if(!fixed_path(root))return false;
