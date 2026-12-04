@@ -49,17 +49,20 @@ class AccessFolderCard final:public QFrame{
 public:
     AccessFolderCard(const QString& folder,bool selected,QWidget* owner=nullptr):QFrame(owner){
         setObjectName("accessFolderCard");
-        auto* content_layout=new QVBoxLayout(this);content_layout->setContentsMargins(12,8,12,8);content_layout->setSpacing(3);
+        auto* content_layout=new QHBoxLayout(this);content_layout->setContentsMargins(12,6,12,6);content_layout->setSpacing(8);
         const auto title=access_folder_name(folder);
         const auto native_path=QDir::toNativeSeparators(folder);
         choice_=new AccessFolderChoice(title,this);choice_->setObjectName("accessFolderChoice");
         choice_->setAccessibleName(title);choice_->setAccessibleDescription(native_path);
         choice_->setChecked(selected);
-        content_layout->addWidget(choice_);
-        auto* path_label=plain_label(native_path,"accessFolderPath");
-        path_label->setWordWrap(true);path_label->setIndent(23);path_label->setToolTip(native_path);
+        content_layout->addWidget(choice_,1);
+        auto* path_label=plain_label(fontMetrics().elidedText(native_path,Qt::ElideMiddle,210),"accessFolderPath");
+        path_label->setToolTip(native_path);
         path_label->setAttribute(Qt::WA_TransparentForMouseEvents);
+        path_label->setAlignment(Qt::AlignRight|Qt::AlignVCenter);
+        path_label->setFixedWidth(210);
         content_layout->addWidget(path_label);
+        setToolTip(native_path);
         setCursor(Qt::PointingHandCursor);
         connect(choice_,&QCheckBox::toggled,this,[this](bool checked){
             setProperty("selected",checked);style()->unpolish(this);style()->polish(this);update();
