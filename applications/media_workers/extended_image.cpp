@@ -38,13 +38,34 @@ void decode_extended_image(std::span<const std::byte> input,const ExtendedRaster
     AvInput source;
     // Restrict still-image demuxers. No video-as-image, SVG external resources,
     // generic playlists, or arbitrary image sequences.
-    constexpr auto formats="j2k_pipe,pbm_pipe,pgm_pipe,ppm_pipe,pam_pipe,ico";
     const std::string_view signature(reinterpret_cast<const char*>(input.data()),input.size());
-    // ICO directories can describe multiple distinct images. Never silently choose one.
-    if(signature.size()>=6&&signature.substr(0,4)==std::string_view("\0\0\1\0",4)&&
-        (static_cast<unsigned char>(signature[4])!=1||signature[5]!=0))
-        throw std::runtime_error("Multi-entry ICO requires complete page analysis");
-    const bool targa=signature.size()>=44&&signature.substr(signature.size()-18)==std::string_view("TRUEVISION-XFILE.\0",18);
+    const auto starts=[&](std::string_view magic){return signature.starts_with(magic);};
+    const char* demuxer=nullptr;
+    AVCodecID expected=AV_CODEC_ID_NONE;
+    const bool ico=starts(std::string_view("\0\0\1\0",4));
+    if(ico){
+        // ICO directories can describe multiple distinct images. Never silently choose one.
+        if(signature.size()<6||static_cast<unsigned char>(signature[4])!=1||signature[5]!=0)
+            throw std::runtime_error("ICO requires exactly one complete directory entry");
+        demuxer="ico";
+    }else if(starts(std::string_view("\x00\x00\x00\x0c" "jP  \r\n\x87\n",12))||
+             starts(std::string_view("\xff\x4f\xff\x51",4))){
+        demuxer="j2k_pipe";expected=AV_CODEC_ID_JPEG2000;
+    }else if(signature.size()>=3&&signature[0]=='P'&&
+        (signature[2]==' '||signature[2]=='\t'||signature[2]=='\r'||signature[2]=='\n'||
+         signature[2]=='\v'||signature[2]=='\f')){
+        switch(signature[1]){
+            case '1':case '4':demuxer="pbm_pipe";expected=AV_CODEC_ID_PBM;break;
+            case '2':case '5':demuxer="pgm_pipe";expected=AV_CODEC_ID_PGM;break;
+            case '3':case '6':demuxer="ppm_pipe";expected=AV_CODEC_ID_PPM;break;
+            case '7':demuxer="pam_pipe";expected=AV_CODEC_ID_PAM;break;
+            default:break;
+        }
+    }
+    // Strong header signatures take precedence over a coincidental TGA footer.
+    const bool targa=!demuxer&&signature.size()>=44&&
+        signature.substr(signature.size()-18)==std::string_view("TRUEVISION-XFILE.\0",18);
+    if(!demuxer&&!targa)throw std::runtime_error("Unsupported extended still signature");
     AvDecoder decoder;
     unsigned width{},height{};
     std::vector<std::byte> result;
@@ -104,14 +125,13 @@ void decode_extended_image(std::span<const std::byte> input,const ExtendedRaster
             consume(*decoder.frame);av_frame_unref(decoder.frame);
         }
     }else{
-        source.open(&memory,Memory::read,Memory::seek,formats);
+        source.open(&memory,Memory::read,Memory::seek,demuxer,demuxer);
         const int stream=select_stream(*source.format,AVMEDIA_TYPE_VIDEO);
+        if(source.format->nb_streams!=1)throw std::runtime_error("Extended still requires one image stream");
         const auto* parameters=source.format->streams[stream]->codecpar;
-        switch(parameters->codec_id){
-            case AV_CODEC_ID_JPEG2000:case AV_CODEC_ID_PBM:case AV_CODEC_ID_PGM:
-            case AV_CODEC_ID_PPM:case AV_CODEC_ID_PAM:case AV_CODEC_ID_PNG:case AV_CODEC_ID_BMP:break;
-            default:throw std::runtime_error("Unsupported extended still codec");
-        }
+        if(ico?(parameters->codec_id!=AV_CODEC_ID_PNG&&parameters->codec_id!=AV_CODEC_ID_BMP):
+               parameters->codec_id!=expected)
+            throw std::runtime_error("Extended still demuxer and codec disagree");
         decoder.open(parameters);
         decoder.decode(source.format,stream,consume);
     }
