@@ -93,9 +93,15 @@ void Window::build_ribbon(QHBoxLayout* ribbon_layout){
         entry(recovery_menu,"Undo rename...",4,"undoRename");
         recovery_menu->addSeparator();
         entry(recovery_menu,"Recovery status...",4,"recoveryStatus");
+        connect(recovery_menu->addAction("Enroll pending receipt..."),&QAction::triggered,this,[this]{reconcile_history(true);});
+        connect(recovery_menu->addAction("Reconcile history tail..."),&QAction::triggered,this,[this]{reconcile_history(false);});
         divider();
         auto* settings_menu=popup(command("Settings","commandSettings",DesktopGlyph::Settings,"Application configuration"));
         entry(settings_menu,"Workspace settings",5,QString());
+        connect(settings_menu->addAction("Engine resource settings..."),&QAction::triggered,this,[this]{inspect_engine_settings();});
+        connect(settings_menu->addAction("Storage properties..."),&QAction::triggered,this,[this]{inspect_storage();});
+        connect(settings_menu->addAction("Installed image capabilities..."),&QAction::triggered,this,[this]{inspect_format_capabilities();});
+        connect(settings_menu->addAction("Verify model identity..."),&QAction::triggered,this,[this]{verify_model_identity();});
         connect(settings_menu->addAction("Diagnostics"),&QAction::triggered,this,[this]{if(diagnostics_)diagnostics_->show();});
         ribbon_layout->addStretch();
         update_overview_detail();
