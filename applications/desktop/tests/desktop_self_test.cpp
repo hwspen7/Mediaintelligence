@@ -122,6 +122,7 @@ bool Window::self_test(){
             for(const auto& name:action_names[i])
                 if(!current->findChild<QPushButton*>(name))return fail(__LINE__, "required page control");
         }
+        if(!HomePage::access_dialog_self_test())return fail(__LINE__,"Quick Scan privacy consent dialog and default-deny controls");
 #ifdef Q_OS_WIN
         {
             const QJsonObject grant{{"schema",1},{"generation",QUuid::createUuid().toString(QUuid::WithoutBraces)},
