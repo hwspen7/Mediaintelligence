@@ -85,6 +85,21 @@ PageStatistics analyze(const B& b){
 int main(){
     try{
         {
+            std::array<std::byte,request_bytes> request{};
+            media::wire_write(request,0,version);
+            for(std::uint32_t codec=0;codec<=max_codec;++codec){
+                media::wire_write(request,20,codec);
+                require(valid_codec(codec)&&valid_request(request),"Supported native codec request rejected");
+            }
+            require(scaled_webp_codec==22&&scaled_wic_codec==23,"Scaled codec wire IDs changed");
+            media::wire_write(request,20,max_codec+1);
+            require(!valid_codec(max_codec+1)&&!valid_request(request),"Unknown codec accepted");
+            media::wire_write(request,20,scaled_webp_codec);
+            require(!valid_request(std::span<const std::byte>(request).first(request_bytes-1)),"Truncated request accepted");
+            media::wire_write(request,0,version+1);
+            require(!valid_request(request),"Unknown protocol version accepted");
+        }
+        {
             const Page p{0,1,1,4,64,3,2,1,true,{2},1,ColorDomain::icc_srgb};
             const std::array<double,4> samples{.125,.5,.75,.5};
             std::array<std::byte,block_header+sizeof(samples)> raw{};
