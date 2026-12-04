@@ -196,10 +196,56 @@ bool unchanged(const QFileInfo& original,const QString& canonical){
     return after.isFile()&&!after.isSymLink()&&after.canonicalFilePath()==canonical&&
         after.size()==original.size()&&after.lastModified()==original.lastModified()&&after.birthTime()==original.birthTime();
 }
-QByteArray native_payload(LibraryPreviewRuntime& runtime,const QString& source,bool video,const QString& bin,bool scaled=false){
+class NativePreviewBroker {
+    QProcess process_;
+    QStringList configuration_;
+    unsigned requests_{};
+    void stop(){
+        if(process_.state()!=QProcess::NotRunning){process_.kill();process_.waitForFinished(1000);}
+        configuration_.clear();requests_=0;
+    }
+public:
+    ~NativePreviewBroker(){stop();}
+    QByteArray request(const QStringList& command,bool video,const QString& mode){
+        if(command.size()!=7)return {};
+        const QStringList configuration{command[0],"thumbnail-broker",command[2],command[3],
+            command[4],command[5],video?"video":"image"};
+        if(configuration_!=configuration||requests_>=64||process_.state()!=QProcess::Running){
+            stop();configuration_=configuration;
+            process_.setStandardErrorFile(QProcess::nullDevice());
+            process_.start(configuration.first(),configuration.mid(1));
+            if(!process_.waitForStarted(1000)){stop();return {};}
+        }
+        const auto line=mode.toLatin1()+' '+command[6].toUtf8().toHex()+'\n';
+        if(line.size()>256*1024||process_.write(line)!=line.size()){stop();return {};}
+        ++requests_;
+        QElapsedTimer elapsed;elapsed.start();
+        QByteArray response;
+        while(elapsed.elapsed()<12000){
+            if(!process_.bytesAvailable()&&process_.state()!=QProcess::NotRunning)
+                process_.waitForReadyRead(50);
+            response+=process_.readAllStandardOutput();
+            if(response.size()>preview_limit){stop();return {};}
+            const auto end=response.indexOf('\n');
+            if(end>=0){
+                if(end!=response.size()-1){stop();return {};}
+                return response.left(end).trimmed();
+            }
+            if(process_.state()==QProcess::NotRunning)break;
+        }
+        stop();return {};
+    }
+};
+QByteArray native_payload(LibraryPreviewRuntime& runtime,const QString& source,bool video,const QString& bin,
+    const QString& mode="full",NativePreviewBroker* broker=nullptr){
     auto command=runtime.command(source,video,bin);
     if(command.size()!=7)return {};
-    if(scaled)command[1]="image-thumbnail-appcontainer";
+    if(broker){
+        const auto bytes=broker->request(command,video,mode);
+        return valid_preview(bytes)?bytes:QByteArray{};
+    }
+    if(mode=="scaled")command[1]="image-thumbnail-appcontainer";
+    else if(mode=="stream")command[1]="image-thumbnail-stream-appcontainer";
     QProcess process;
     process.setStandardErrorFile(QProcess::nullDevice());
     process.start(command.first(),command.mid(1));
@@ -217,7 +263,7 @@ QByteArray native_payload(LibraryPreviewRuntime& runtime,const QString& source,b
     if(!video&&e.value("sample_domain").toString().isEmpty())return {};
     return QJsonDocument(e).toJson(QJsonDocument::Compact);
 }
-QByteArray thumbnail_payload(const QString& path,const QString& kind,const QString& bin,LibraryPreviewRuntime& runtime,bool grid){
+QByteArray thumbnail_payload(const QString& path,const QString& kind,const QString& bin,LibraryPreviewRuntime& runtime,bool grid,NativePreviewBroker* broker=nullptr){
     const QFileInfo source(path);
     const auto canonical=source.canonicalFilePath();
     if(!source.isFile()||source.isSymLink()||canonical.isEmpty()||(kind!="image"&&kind!="video"))return {};
@@ -231,10 +277,11 @@ QByteArray thumbnail_payload(const QString& path,const QString& kind,const QStri
     if(grid||video)bytes=shell_payload(shell_thumbnail(canonical,true));
     static const QStringList scaled_formats{"webp","jpg","jpeg","jpe","jfif","png","bmp","tif","tiff","jxr","wdp","hdp"};
     if(bytes.isEmpty()&&grid&&!video&&scaled_formats.contains(source.suffix().toLower()))
-        bytes=native_payload(runtime,canonical,false,bin,true);
+        bytes=native_payload(runtime,canonical,false,bin,"scaled",broker);
     if(bytes.isEmpty()&&grid&&!video)bytes=shell_payload(shell_thumbnail(canonical,false));
 #endif
-    if(bytes.isEmpty()&&!video)bytes=native_payload(runtime,canonical,false,bin);
+    if(bytes.isEmpty()&&!video&&grid)bytes=native_payload(runtime,canonical,false,bin,"stream",broker);
+    if(bytes.isEmpty()&&!video)bytes=native_payload(runtime,canonical,false,bin,"full",broker);
 #ifdef Q_OS_WIN
     if(bytes.isEmpty()&&video)bytes=shell_payload(ffmpeg_thumbnail(canonical));
 #ifdef MEDIA_AUDIO_PLAYBACK
@@ -242,7 +289,7 @@ QByteArray thumbnail_payload(const QString& path,const QString& kind,const QStri
 #endif
     if(bytes.isEmpty()&&(!grid||video))bytes=shell_payload(shell_thumbnail(canonical,false));
 #endif
-    if(bytes.isEmpty()&&video)bytes=native_payload(runtime,canonical,true,bin);
+    if(bytes.isEmpty()&&video)bytes=native_payload(runtime,canonical,true,bin,"full",broker);
     if(!unchanged(source,canonical)||!valid_preview(bytes))return {};
     return bytes;
 }
@@ -313,6 +360,7 @@ int run_library_thumbnail_server(){
     if(!contain_thumbnail_process())return 2;
     LibraryPreviewRuntime runtime;
     PreviewDiskCache cache;
+    NativePreviewBroker broker;
     std::vector<char> input(256*1024+2);
     for(unsigned request=0;request<64;++request){
         if(!std::fgets(input.data(),static_cast<int>(input.size()),stdin))return std::feof(stdin)?0:2;
@@ -327,7 +375,7 @@ int run_library_thumbnail_server(){
             const auto key=cache.key(source,kind,bin);
             bytes=cache.load(key);
             if(bytes.isEmpty()){
-                bytes=thumbnail_payload(canonical,kind,bin,runtime,true);
+                bytes=thumbnail_payload(canonical,kind,bin,runtime,true,&broker);
                 if(!bytes.isEmpty()&&unchanged(source,canonical))cache.store(key,bytes);
             }
             if(!unchanged(source,canonical))bytes.clear();
