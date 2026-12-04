@@ -129,7 +129,7 @@ void Window::inspect_native_report(QString source,QString expected,bool audio,bo
     }
 
 void Window::inspect_sequence(bool semantic){
-            if(bin_->text().trimmed().isEmpty()||workspace_->text().trimmed().isEmpty())return;
+            if(!QFileInfo(exe("media_cli")).isFile()||workspace_->text().trimmed().isEmpty())return;
             const auto filter="Image sequences (*.gif *.png *.apng *.webp *.tif *.tiff *.jxl *.heic *.heif *.avif *.heics *.heifs *.avifs)";
             const auto source=QFileDialog::getOpenFileName(this,"Image sequence",path(library_),filter);
             if(source.isEmpty())return;
