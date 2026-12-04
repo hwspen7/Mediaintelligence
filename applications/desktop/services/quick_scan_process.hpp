@@ -10,6 +10,7 @@
 #include <QRegularExpression>
 #include <cstdint>
 #include <array>
+#include <cstring>
 #include <userenv.h>
 #include <objbase.h>
 #include <netfw.h>
@@ -151,7 +152,7 @@ inline ClassifierPipe classifier_from_args(const QStringList& args){
     if(args.size()!=4)return {};
     bool first=false,second=false;
     const auto a=args[2].toULongLong(&first),b=args[3].toULongLong(&second);
-    if(!first||!second||!a||!b||a==b||a>UINTPTR_MAX||b>UINTPTR_MAX)return {};
+    if(!first||!second||!a||!b||a==b||a>static_cast<qulonglong>(UINTPTR_MAX)||b>static_cast<qulonglong>(UINTPTR_MAX))return {};
     return {reinterpret_cast<HANDLE>(static_cast<std::uintptr_t>(a)),reinterpret_cast<HANDLE>(static_cast<std::uintptr_t>(b))};
 }
 inline QByteArray digest_handle(HANDLE handle){
@@ -184,11 +185,22 @@ inline bool container_token(HANDLE process,PSID sid){
     if(!GetTokenInformation(token.h,TokenCapabilities,data.data(),static_cast<DWORD>(data.size()),&size)||
         reinterpret_cast<const TOKEN_GROUPS*>(data.data())->GroupCount!=0)return false;
     DWORD count{};PSID_AND_ATTRIBUTES exceptions{};
-    if(NetworkIsolationGetAppContainerConfig(&count,&exceptions)!=ERROR_SUCCESS)return false;
+    const HMODULE firewall=LoadLibraryExW(L"FirewallAPI.dll",nullptr,LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if(!firewall)return false;
+    using GetConfig=DWORD (WINAPI*)(DWORD*,PSID_AND_ATTRIBUTES*);
+    const auto address=GetProcAddress(firewall,"NetworkIsolationGetAppContainerConfig");
+    GetConfig get{};static_assert(sizeof(get)==sizeof(address));std::memcpy(&get,&address,sizeof(get));
+    const bool loaded=get&&get(&count,&exceptions)==ERROR_SUCCESS;
     bool exempt=false;
-    for(DWORD i=0;i<count;++i)if(EqualSid(exceptions[i].Sid,sid)){exempt=true;break;}
-    if(exceptions)LocalFree(exceptions);
-    return !exempt;
+    if(loaded&&exceptions){
+        for(DWORD i=0;i<count;++i){
+            if(exceptions[i].Sid&&EqualSid(exceptions[i].Sid,sid))exempt=true;
+            if(exceptions[i].Sid)HeapFree(GetProcessHeap(),0,exceptions[i].Sid);
+        }
+        HeapFree(GetProcessHeap(),0,exceptions);
+    }
+    FreeLibrary(firewall);
+    return loaded&&!exempt;
 }
 struct ClassifierContainer{
     PSID sid{};
