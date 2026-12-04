@@ -3,7 +3,7 @@
 #include <QPainter>
 #include <QPainterPath>
 
-QIcon desktop_icon(DesktopGlyph glyph,const QColor& ink){
+QIcon desktop_icon(DesktopGlyph glyph,const QColor& ink,const QColor& background){
     const int resolution=glyph==DesktopGlyph::AudioCover?192:64;
     QPixmap canvas(resolution,resolution);
     canvas.fill(Qt::transparent);
@@ -33,7 +33,7 @@ QIcon desktop_icon(DesktopGlyph glyph,const QColor& ink){
         // Quiet square audio tile with a small speaker glyph. The surrounding
         // space is intentional; the toolbar audio waveform is unchanged.
         painter.setPen(Qt::NoPen);
-        painter.setBrush(QColor("#f6f1f1"));
+        painter.setBrush(background);
         painter.drawRoundedRect(QRectF(.4,.4,23.2,23.2),2.2,2.2);
         painter.setBrush(Qt::NoBrush);
         painter.setPen(QPen(ink,.67,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
