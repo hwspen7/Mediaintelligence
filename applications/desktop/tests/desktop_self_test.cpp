@@ -144,6 +144,11 @@ bool Window::self_test(){
                 !quick_scan::scan({root}).isEmpty()||quick_scan::allowed(root,{root})||
                 quick_scan::fixed_path("C:/")||quick_scan::fixed_path("//server/share/folder"))
                 return fail(__LINE__,"quick scan counts, exclusions, source preservation and scope denial");
+            QProcess denied;
+            denied.start(QCoreApplication::applicationFilePath(),{"--quick-scan",root});
+            if(!denied.waitForStarted(3000)||!denied.waitForFinished(5000)||denied.exitStatus()!=QProcess::NormalExit||
+                denied.exitCode()==0||!denied.readAllStandardOutput().isEmpty())
+                return fail(__LINE__,"quick scan helper rejects unauthorized scope");
         }
 #endif
         pages->setCurrentIndex(6);
@@ -217,7 +222,7 @@ bool Window::self_test(){
         for(int i=0;i<command_names.size();++i){
             auto* button=commands[i];
             if(button->text()!=command_names[i]||button->icon().isNull()||button->iconSize()!=QSize(26,26))return fail(__LINE__, "ribbon label and icon");
-            if(!dynamic_cast<RibbonButton*>(button)||button->size()!=QSize(80,66)||button->focusPolicy()!=Qt::StrongFocus)return fail(__LINE__,"rounded ribbon component");
+            if(!dynamic_cast<RibbonButton*>(button)||button->size()!=QSize(76,66)||button->focusPolicy()!=Qt::StrongFocus)return fail(__LINE__,"rounded ribbon component");
             if(i!=0&&i!=1&&i!=4&&i!=9&&(!button->menu()||button->menu()->actions().isEmpty()||button->popupMode()!=QToolButton::InstantPopup))return fail(__LINE__, "ribbon popup contents");
             if((i==0||i==1||i==4||i==9)&&button->menu())return fail(__LINE__,"direct command behavior");
         }
