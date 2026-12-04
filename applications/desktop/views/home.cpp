@@ -8,6 +8,7 @@
 #include <QRegularExpression>
 #include <QSet>
 #include <limits>
+#include <utility>
 
 namespace {
 QSettings preferences(){return QSettings("MediaIntelligence","MediaIntelligence");}
@@ -36,7 +37,8 @@ HomePage::HomePage(QWidget* parent):QWidget(parent){
     setObjectName("homePage");
     auto prefs=preferences();
     const auto available=quick_scan::locations();
-    for(const auto& path:prefs.value("quickScan/locations").toStringList())
+    const auto saved=quick_scan_authority::load().value("roots").toObject();
+    for(const auto& path:saved.keys())
         if(available.contains(path,Qt::CaseInsensitive)&&!approved_.contains(path,Qt::CaseInsensitive))approved_<<path;
     auto* layout=new QVBoxLayout(this);layout->setContentsMargins(18,14,18,12);layout->setSpacing(10);
     auto* top=new QHBoxLayout;
@@ -57,7 +59,19 @@ HomePage::HomePage(QWidget* parent):QWidget(parent){
     connect(scan_,&QPushButton::clicked,this,[this]{scan();});
     connect(access,&QPushButton::clicked,this,[this]{configure();});
     connect(cancel_,&QPushButton::clicked,this,[this]{
-        discarded_=true;task_.kill();scan_status_->setText("Quick Scan cancelled");
+        if(stop_scan())scan_status_->setText("Quick Scan cancelled");
+    });
+    connect(&task_,&QProcess::started,this,[this]{
+        if(mode_=="scan"){
+            if(request_.isEmpty()||task_.write(request_)!=request_.size()){discarded_=true;task_.kill();}
+            request_.fill(0);request_.clear();
+        }
+        task_.closeWriteChannel();
+    });
+    connect(&task_,&QProcess::readyReadStandardOutput,this,[this]{
+        const auto chunk=task_.readAllStandardOutput();
+        if(output_.size()+chunk.size()>256*1024){discarded_=true;task_.kill();scan_status_->setText("Response exceeded limit");return;}
+        output_+=chunk;
     });
     timeout_.setSingleShot(true);
     connect(&timeout_,&QTimer::timeout,this,[this]{discarded_=true;task_.kill();
@@ -78,7 +92,7 @@ HomePage::~HomePage(){
 bool HomePage::busy()const{return task_.state()!=QProcess::NotRunning;}
 void HomePage::launch(const QString& mode,const QStringList& arguments){
     if(busy())return;
-    mode_=mode;discarded_=false;scan_->setEnabled(false);refresh_->setEnabled(false);cancel_->setVisible(mode=="scan");
+    mode_=mode;discarded_=false;output_.clear();scan_->setEnabled(false);refresh_->setEnabled(false);cancel_->setVisible(mode=="scan");
     task_.setStandardErrorFile(QProcess::nullDevice());
     timeout_.start(mode=="scan"?75000:12000);
     task_.start(QCoreApplication::applicationFilePath(),arguments);
@@ -89,7 +103,8 @@ void HomePage::refresh(){
     launch("storage",{"--storage-overview"});
 }
 void HomePage::first_launch(){
-    if(!preferences().value("quickScan/configured",false).toBool())configure(true);
+    const auto prefs=preferences();
+    if(!prefs.value("quickScan/configured",false).toBool()||prefs.contains("quickScan/locations"))configure(true);
 }
 void HomePage::configure(bool first){
     QDialog dialog(this);dialog.setWindowTitle(first?"Media access":"Privacy & Access");
@@ -121,25 +136,46 @@ void HomePage::configure(bool first){
     }
     QStringList selected;
     for(qsizetype i=0;i<checks.size();++i)if(checks[i]->isEnabled()&&checks[i]->isChecked())selected<<candidates[i];
-    if(selected!=approved_){revoke();approved_=selected;}
-    auto prefs=preferences();prefs.setValue("quickScan/configured",true);prefs.setValue("quickScan/locations",approved_);prefs.sync();
-    if(prefs.status()!=QSettings::NoError){revoke();scan_status_->setText("Access preferences could not be saved");}
+    QJsonObject bound;
+#ifdef Q_OS_WIN
+    for(const auto& path:selected){
+        const auto identity=quick_scan::volume_key(path.left(3).toUpper());
+        if(identity.isEmpty()){scan_status_->setText("Could not verify selected volume");return;}
+        bound.insert(path,identity);
+    }
+#endif
+    revoke();
+    if(busy()&&mode_=="scan")return;
+    if(!quick_scan_authority::save(bound)){scan_status_->setText("Access preferences could not be saved");return;}
+    approved_=bound.keys();
+}
+bool HomePage::stop_scan(){
+    if(!busy()||mode_!="scan")return true;
+    discarded_=true;request_.fill(0);request_.clear();task_.kill();
+    if(!task_.waitForFinished(3000)){
+        scan_status_->setText("Stopping scan; termination not confirmed");return false;
+    }
+    return true;
 }
 void HomePage::revoke(){
-    if(busy()&&mode_=="scan"){discarded_=true;task_.kill();}
-    approved_.clear();scan_result_={};
-    auto prefs=preferences();prefs.setValue("quickScan/configured",true);prefs.remove("quickScan/locations");prefs.sync();
-    scan_status_->setText("Media usage not scanned");render();
+    const bool cleared=quick_scan_authority::clear();
+    const bool stopped=stop_scan();
+    approved_.clear();scan_generation_.clear();scan_result_={};output_.clear();
+    render();
+    scan_status_->setText(!cleared?"Could not persist access revocation":!stopped?"Stopping scan; termination not confirmed":"Media usage not scanned");
 }
 void HomePage::scan(){
     if(busy())return;
     if(approved_.isEmpty()){configure();if(approved_.isEmpty())return;}
     // Reconfirm current scope every time. A remembered preference is not
     // permission to scan automatically, or to scan a substituted drive.
+    const auto grant=quick_scan_authority::load();
+    const auto bound=grant.value("roots").toObject();
     QStringList roots;
     for(const auto& root:approved_){
 #ifdef Q_OS_WIN
-        if(!quick_scan::allowed(root,approved_)||!quick_scan::fixed_path(root)){
+        if(!quick_scan::allowed(root,bound.keys())||!quick_scan::fixed_path(root)||
+            bound.value(root).toString()!=quick_scan::volume_key(root.left(3).toUpper())){
             revoke();scan_status_->setText("Location changed. Select scan access again.");return;
         }
 #else
@@ -157,15 +193,25 @@ void HomePage::scan(){
     }
     if(QMessageBox::question(this,"Quick Scan","Scan metadata in these folders only?\n\n"+distinct.join('\n'),
         QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes)return;
-    if(busy()||approved_!=roots)return;
+    if(busy()||approved_!=roots||quick_scan_authority::load()!=grant)return;
+    const auto request=quick_scan_authority::request(grant,distinct);
+    if(request.isEmpty())return;
+    scan_generation_=request.value("generation").toString();
+    request_=QJsonDocument(request).toJson(QJsonDocument::Compact);
     scan_result_={};render();scan_status_->setText("Scanning selected folders...");
-    launch("scan",QStringList{"--quick-scan"}+distinct);
+    launch("scan",{"--quick-scan"});
 }
 void HomePage::finish(bool success){
     timeout_.stop();
-    const auto data=task_.readAllStandardOutput();
+    const auto tail=task_.readAllStandardOutput();
+    if(output_.size()+tail.size()>256*1024)discarded_=true;else output_+=tail;
+    const auto data=std::exchange(output_,QByteArray{});
+    request_.fill(0);request_.clear();
     scan_->setEnabled(true);refresh_->setEnabled(true);cancel_->hide();
     if(discarded_)return;
+    if(mode_=="scan"&&!quick_scan_authority::active(scan_generation_)){
+        scan_result_={};render();scan_status_->setText("Scan access revoked");return;
+    }
     const auto report=QJsonDocument::fromJson(data).object();
     if(!success||data.size()>256*1024||report.isEmpty()){
         if(mode_=="scan")scan_status_->setText("Quick Scan failed; no results published");
@@ -194,12 +240,16 @@ void HomePage::finish(bool success){
         render();
     }else{
         const auto volumes=report.value("volumes").toObject();
-        bool valid=valid_types(report.value("types").toArray())&&report.value("complete").isBool()&&
+        bool valid=report.value("generation").toString()==scan_generation_&&valid_types(report.value("types").toArray())&&report.value("complete").isBool()&&
             report.value("errors").toInteger(-1)>=0&&report.value("skipped").toInteger(-1)>=0;
         for(auto it=volumes.begin();it!=volumes.end();++it){
             bool authorized=false;
             for(const auto& path:approved_)if(path.left(3).compare(it.key(),Qt::CaseInsensitive)==0){authorized=true;break;}
             valid=valid&&authorized&&!it.value().toObject().value("volume_id").toString().isEmpty()&&
+#ifdef Q_OS_WIN
+                it.value().toObject().value("volume_id").toString()==quick_scan::volume_key(it.key())&&
+#endif
+
                 valid_types(it.value().toObject().value("types").toArray());
         }
         if(!valid){scan_status_->setText("Invalid scan result; no results published");return;}
