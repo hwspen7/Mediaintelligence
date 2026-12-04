@@ -27,6 +27,7 @@ struct Preferences final:QSettings{
 };
 inline Preferences preferences(){return Preferences();}
 inline constexpr qsizetype max_request=32768;
+inline constexpr qsizetype max_roots=16;
 inline const QString grant_key="quickScan/protectedGrant";
 inline const QString lease_key="quickScan/activeLease";
 inline QByteArray protect(const QByteArray& input,bool encrypt){
@@ -56,7 +57,7 @@ inline QJsonObject load(){
     if(grant.value("schema").toInt()!=1||QUuid(grant.value("generation").toString()).isNull()||
         !grant.value("roots").isObject()||(grant.contains("automatic")&&!grant.value("automatic").isBool()))return {};
     const auto roots=grant.value("roots").toObject();
-    if(roots.isEmpty()||roots.size()>4)return {};
+    if(roots.isEmpty()||roots.size()>max_roots)return {};
     for(auto it=roots.begin();it!=roots.end();++it)
         if(it.key().isEmpty()||!it.value().isString()||it.value().toString().isEmpty())return {};
     return grant;
@@ -72,7 +73,7 @@ inline bool automatic(const QJsonObject& grant){
 }
 inline bool save(const QJsonObject& roots,bool automatic_scan=false){
     if(roots.isEmpty())return clear();
-    if(roots.size()>4)return false;
+    if(roots.size()>max_roots)return false;
     for(auto it=roots.begin();it!=roots.end();++it)if(it.key().isEmpty()||it.value().toString().isEmpty())return false;
     const QJsonObject grant{{"schema",1},{"generation",QUuid::createUuid().toString(QUuid::WithoutBraces)},{"roots",roots},{"automatic",automatic_scan}};
     const auto blob=protect(QJsonDocument(grant).toJson(QJsonDocument::Compact),true);
@@ -102,7 +103,7 @@ inline bool authorized(const QJsonObject& request,const QJsonObject& grant){
     const auto issued=request.value("issued").toInteger(-1),now=QDateTime::currentMSecsSinceEpoch();
     if(issued<now-30000||issued>now+1000)return false;
     const auto selected=request.value("roots").toObject(),allowed=grant.value("roots").toObject();
-    if(selected.isEmpty()||selected.size()>4)return false;
+    if(selected.isEmpty()||selected.size()>max_roots)return false;
     for(auto it=selected.begin();it!=selected.end();++it)
         if(!it.value().isString()||it.value().toString().isEmpty()||allowed.value(it.key())!=it.value())return false;
     return true;
