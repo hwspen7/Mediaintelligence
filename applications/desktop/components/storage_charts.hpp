@@ -20,14 +20,14 @@ class Distribution final:public QWidget{
 public:
     Distribution(const std::array<double,3>& values,const QString& center,const QString& caption,bool scanned,QWidget* owner=nullptr):
         QWidget(owner),values_(values),center_(center),caption_(caption),scanned_(scanned){
-        setObjectName("storageDistributionChart");setMinimumSize(140,140);
+        setObjectName("storageDistributionChart");setMinimumSize(112,104);
         setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Expanding);
         setAccessibleName(scanned?center+" "+caption:"Media not scanned");
     }
 protected:
     void paintEvent(QPaintEvent*)override{
         QPainter painter(this);painter.setRenderHint(QPainter::Antialiasing);
-        const auto side=std::max(1.0,static_cast<double>(qMin(width(),height()))-32.0);
+        const auto side=std::max(1.0,static_cast<double>(qMin(width(),height()))-24.0);
         const QRectF ring((width()-side)/2.0,(height()-side)/2.0,side,side);
         QPen pen(QColor("#eae5e5"),qMax(12.0,side*0.16),Qt::SolidLine,Qt::FlatCap);
         painter.setPen(pen);painter.drawEllipse(ring);
@@ -40,11 +40,11 @@ protected:
                 consumed+=angle;
             }
         }
-        auto center_font=font();center_font.setBold(true);center_font.setPixelSize(side>=155?21:17);
+        auto center_font=font();center_font.setBold(true);center_font.setPixelSize(side>=155?20:side>=110?16:13);
         painter.setFont(center_font);painter.setPen(QColor("#30292a"));
-        painter.drawText(QRectF(0,height()/2.0-25,width(),28),Qt::AlignCenter,center_);
+        painter.drawText(QRectF(0,height()/2.0-(caption_.isEmpty()?14:22),width(),28),Qt::AlignCenter,center_);
         auto caption_font=font();caption_font.setPixelSize(11);painter.setFont(caption_font);painter.setPen(QColor("#655b5c"));
-        painter.drawText(QRectF(0,height()/2.0+3,width(),22),Qt::AlignCenter,caption_);
+        if(!caption_.isEmpty())painter.drawText(QRectF(0,height()/2.0+3,width(),18),Qt::AlignCenter,caption_);
     }
 };
 class Activity final:public QWidget{
