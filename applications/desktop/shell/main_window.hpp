@@ -90,6 +90,8 @@ class Window final : public QMainWindow {
     void bind_library_actions();
     void inspect_read_only_inventory();
     void inspect_engine_settings();
+    void export_native_evidence(int medium);
+    void inspect_exact_duplicates();
     void inspect_storage();
     void inspect_format_capabilities();
     void verify_model_identity();
