@@ -6,11 +6,12 @@ QString Window::exe(const QString& name)const{return QDir(path(bin_)).filePath(n
 
 void Window::append(const QString& value){log_->appendPlainText(value);}
 
-void Window::start(const QString& program,const QStringList& args,std::function<void(const QByteArray&)> done,std::function<void(const QString&)> failed){
+void Window::start(const QString& program,const QStringList& args,std::function<void(const QByteArray&)> done,std::function<void(const QString&)> failed,const QString& stdout_file){
         if(process_.state()!=QProcess::NotRunning)return;
         output_.clear();output_overflow_=false;completed_=std::move(done);failed_=std::move(failed);task_error_.clear();panel_->setEnabled(false);
         append("Running "+program);
         task_clock_.restart();task_state_->setText("Working...");task_state_->show();task_timer_.start(1000);
+        process_.setStandardOutputFile(stdout_file,QIODevice::Truncate);
         process_.setProgram(program);process_.setArguments(args);process_.start();
     }
 
