@@ -1,0 +1,302 @@
+#include "library_thumbnails.hpp"
+#include <QListView>
+#include <QAbstractItemView>
+#include <QDir>
+#include "../views/library.hpp"
+#include <QFileSystemModel>
+#include <QFileInfo>
+#include <QDateTime>
+#include <QPainter>
+#include <QApplication>
+#include <QStyle>
+#include <QStyleOptionViewItem>
+#include <QTextOption>
+#include <QTextLayout>
+#include <QDebug>
+#include <QMouseEvent>
+#include <QEvent>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QRegularExpression>
+#include <utility>
+
+LibraryThumbnails::LibraryThumbnails(QListView* view,QFileSystemModel* model)
+    :QStyledItemDelegate(view),view_(view),visible_view_(view),model_(model){
+    view_->viewport()->installEventFilter(this);
+    hover_animation_.setDuration(130);
+    hover_animation_.setEasingCurve(QEasingCurve::OutCubic);
+    connect(&hover_animation_,&QVariantAnimation::valueChanged,this,[this](const QVariant& value){
+        hover_progress_=value.toReal();
+        if(hover_.isValid())view_->viewport()->update(view_->visualRect(hover_));
+        if(previous_hover_.isValid())view_->viewport()->update(view_->visualRect(previous_hover_));
+    });
+    dispatch_.setSingleShot(true);
+    dispatch_.setInterval(5);
+    deadline_.setSingleShot(true);
+    deadline_.setInterval(26000);
+    connect(&dispatch_,&QTimer::timeout,this,[this]{pump();});
+    connect(&deadline_,&QTimer::timeout,this,[this]{overflow_=true;process_.kill();});
+    connect(&process_,&QProcess::readyReadStandardOutput,this,[this]{
+        const auto bytes=process_.readAllStandardOutput();
+        if(output_.size()+bytes.size()>1024*1024){overflow_=true;process_.kill();return;}
+        output_+=bytes;
+    });
+    connect(&process_,&QProcess::readyReadStandardError,this,[this]{
+        const auto diagnostic=process_.readAllStandardError().left(512);
+        if(!diagnostic.isEmpty())qWarning().noquote()<<"Library thumbnail:"<<QString::fromUtf8(diagnostic);
+    });
+    connect(&process_,&QProcess::errorOccurred,this,[this](QProcess::ProcessError error){
+        if(error==QProcess::FailedToStart)finish(-1,QProcess::CrashExit);
+    });
+    connect(&process_,qOverload<int,QProcess::ExitStatus>(&QProcess::finished),this,[this](int code,QProcess::ExitStatus status){finish(code,status);});
+}
+
+LibraryThumbnails::~LibraryThumbnails(){
+    dispatch_.stop();deadline_.stop();
+    QObject::disconnect(&process_,nullptr,this,nullptr);
+    if(process_.state()!=QProcess::NotRunning){process_.kill();process_.waitForFinished(1000);}
+}
+
+void LibraryThumbnails::set_hover(const QModelIndex& index){
+    if(hover_==index)return;
+    hover_animation_.stop();
+    if(previous_hover_.isValid())view_->viewport()->update(view_->visualRect(previous_hover_));
+    previous_hover_=hover_;
+    hover_=index;
+    hover_progress_=0.0;
+    hover_animation_.setStartValue(0.0);hover_animation_.setEndValue(1.0);hover_animation_.start();
+}
+
+bool LibraryThumbnails::eventFilter(QObject* watched,QEvent* event){
+    if(watched==view_->viewport()){
+        if(event->type()==QEvent::MouseMove)set_hover(view_->indexAt(static_cast<QMouseEvent*>(event)->position().toPoint()));
+        else if(event->type()==QEvent::Leave){set_hover(QModelIndex());if(pressed_.isValid())view_->viewport()->update(view_->visualRect(pressed_));pressed_=QModelIndex();}
+        else if(event->type()==QEvent::MouseButtonPress&&static_cast<QMouseEvent*>(event)->button()==Qt::LeftButton){
+            pressed_=view_->indexAt(static_cast<QMouseEvent*>(event)->position().toPoint());
+            if(pressed_.isValid())view_->viewport()->update(view_->visualRect(pressed_));
+        }else if(event->type()==QEvent::MouseButtonRelease){
+            if(pressed_.isValid())view_->viewport()->update(view_->visualRect(pressed_));
+            pressed_=QModelIndex();
+        }
+    }
+    return QObject::eventFilter(watched,event);
+}
+
+void LibraryThumbnails::configure(Command command,Allow allow){
+    command_=std::move(command);allow_=std::move(allow);reset();
+}
+
+void LibraryThumbnails::reset(){
+    dispatch_.stop();queue_.clear();pending_.clear();cache_.clear();
+    if(!running_.key.isEmpty()){discard_=true;pending_.insert(running_.key);}
+    if(visible_view_)visible_view_->viewport()->update();
+}
+
+void LibraryThumbnails::set_active(bool active){
+    active_=active;
+    if(!active){queue_.clear();pending_.clear();dispatch_.stop();if(!running_.key.isEmpty())pending_.insert(running_.key);}
+    else if(visible_view_)visible_view_->viewport()->update();
+}
+
+void LibraryThumbnails::set_visible_view(QAbstractItemView* view){
+    if(!view||view==visible_view_)return;
+    visible_view_=view;queue_.clear();pending_.clear();dispatch_.stop();
+    if(!running_.key.isEmpty())pending_.insert(running_.key);
+    visible_view_->viewport()->update();
+}
+
+QString LibraryThumbnails::identity(const QString& path){
+    return cached_identity(QFileInfo(path));
+}
+
+QString LibraryThumbnails::cached_identity(const QFileInfo& info){
+    if(!info.isFile()||info.isSymLink())return {};
+    const auto absolute=QDir::cleanPath(info.absoluteFilePath());
+    if(absolute.isEmpty())return {};
+    return absolute+'\n'+QString::number(info.size())+'\n'+QString::number(info.lastModified().toMSecsSinceEpoch());
+}
+
+QPixmap LibraryThumbnails::thumbnail(const QString& source)const{
+    const auto* value=cache_.object(identity(source));return value?*value:QPixmap();
+}
+void LibraryThumbnails::remember(const QString& source,const QPixmap& pixmap){
+    const auto key=identity(source);
+    if(key.isEmpty()||pixmap.isNull())return;
+    cache_.insert(key,new QPixmap(pixmap),qMax(1,pixmap.width()*pixmap.height()*4+512));
+    repaint_file(source);
+}
+
+void LibraryThumbnails::repaint_file(const QString& source){
+    if(!visible_view_||!visible_view_->isVisible())return;
+    const auto index=model_->index(source);
+    if(index.isValid()&&index.parent()==visible_view_->rootIndex())visible_view_->viewport()->update(visible_view_->visualRect(index));
+}
+
+QPixmap LibraryThumbnails::visible_thumbnail(const QModelIndex& index)const{
+    if(!active_||!command_||!allow_||index.column()!=0||!index.isValid())return {};
+    // QFileSystemModel already owns this metadata. Do not resolve filesystem
+    // paths or query external drives for every paint / mouse-wheel event.
+    const auto info=model_->fileInfo(index);
+    static const auto patterns=LibraryView::patterns(LibraryView::Mode::Images)+LibraryView::patterns(LibraryView::Mode::Videos);
+    if(!patterns.contains("*."+info.suffix().toLower()))return {};
+    const auto key=cached_identity(info);
+    if(key.isEmpty())return {};
+    if(const auto* cached=cache_.object(key))return *cached;
+    const_cast<LibraryThumbnails*>(this)->enqueue(info.absoluteFilePath(),key);
+    return {};
+}
+
+bool LibraryThumbnails::has_thumbnail(const QString& source)const{
+    const auto* value=cache_.object(identity(source));
+    return value&&!value->isNull();
+}
+
+QImage LibraryThumbnails::parse_preview(const QByteArray& bytes){
+    if(bytes.size()>1024*1024)return {};
+    QJsonParseError error{};
+    const auto document=QJsonDocument::fromJson(bytes,&error);
+    if(error.error!=QJsonParseError::NoError||!document.isObject())return {};
+    const auto result=document.object();
+    const int w=result.value("width").toInt(),h=result.value("height").toInt();
+    const auto hex=result.value("rgb_hex").toString().toLatin1();
+    const auto digest=result.value("source_sha256").toString();
+    static const QRegularExpression digest_pattern("^[0-9a-f]{64}$");
+    static const QRegularExpression rgb_pattern("^[0-9a-fA-F]+$");
+    if(w<=0||h<=0||w>192||h>192||hex.size()!=w*h*6||
+        (result.value("encoding").toString()!="shell_rgb8"&&!digest_pattern.match(digest).hasMatch())||
+        !rgb_pattern.match(QString::fromLatin1(hex)).hasMatch())return {};
+    const auto rgb=QByteArray::fromHex(hex);
+    if(rgb.size()!=w*h*3)return {};
+    return QImage(reinterpret_cast<const uchar*>(rgb.constData()),w,h,w*3,QImage::Format_RGB888).copy();
+}
+
+QSize LibraryThumbnails::sizeHint(const QStyleOptionViewItem& option,const QModelIndex& index)const{
+    if(view_->viewMode()==QListView::IconMode&&view_->gridSize().isValid())return view_->gridSize()-QSize(4,4);
+    return QStyledItemDelegate::sizeHint(option,index);
+}
+
+void LibraryThumbnails::paint(QPainter* painter,const QStyleOptionViewItem& option,const QModelIndex& index) const{
+    if(view_->viewMode()!=QListView::IconMode){QStyledItemDelegate::paint(painter,option,index);return;}
+    QStyleOptionViewItem item(option);
+    initStyleOption(&item,index);
+    const auto cached=visible_thumbnail(index);
+    painter->save();
+    painter->setRenderHint(QPainter::Antialiasing);
+    const bool selected=item.state.testFlag(QStyle::State_Selected);
+    const bool down=pressed_==index;
+    const qreal hover=hover_==index?hover_progress_:previous_hover_==index?1.0-hover_progress_:0.0;
+    const auto face=QRectF(item.rect).adjusted(2,2,-2,-2).translated(0,down?1.0:-hover);
+    if(selected||hover>0.0||down){
+        QColor shadow("#503333");shadow.setAlpha(qRound(14*hover));
+        if(!down){painter->setPen(Qt::NoPen);painter->setBrush(shadow);painter->drawRoundedRect(face.translated(0,2),8,8);}
+        QColor fill(down?"#ead8d8":selected?"#f2e6e6":"#faf4f4");
+        QColor outline(selected||down?"#c79d9d":"#e9dada");
+        if(!selected&&!down){fill.setAlpha(qRound(255*hover));outline.setAlpha(qRound(255*hover));}
+        painter->setPen(QPen(outline,1));painter->setBrush(fill);
+        painter->drawRoundedRect(face,8,8);
+    }
+    const auto extent=view_->iconSize();
+    const int side=qMax(1,qMin(extent.width(),qRound(face.width())-18));
+    const QRect picture(qRound(face.center().x()-side/2.0),qRound(face.top()+9),side,side);
+    // Draw real pixels at the actual target size (QIcon can refuse to upscale).
+    if(!cached.isNull()){
+        const auto scaled=cached.scaled(picture.size(),Qt::KeepAspectRatio,Qt::SmoothTransformation);
+        painter->drawPixmap(QRect(QPoint(picture.center().x()-scaled.width()/2,picture.center().y()-scaled.height()/2),scaled.size()),scaled);
+    }else{
+        const auto fallback=item.icon.pixmap(QSize(48,48));
+        if(!fallback.isNull()){
+            const auto scaled=fallback.scaled(qMin(48,picture.width()),qMin(48,picture.height()),Qt::KeepAspectRatio,Qt::SmoothTransformation);
+            painter->drawPixmap(QRect(QPoint(picture.center().x()-scaled.width()/2,picture.center().y()-scaled.height()/2),scaled.size()),scaled);
+        }
+    }
+    painter->setFont(item.font);
+    painter->setPen(QColor("#393333"));
+    const QRectF text_area(face.left()+8,picture.bottom()+7,face.width()-16,face.bottom()-picture.bottom()-9);
+    const QFontMetrics metrics(item.font);
+    QTextOption text_options(Qt::AlignHCenter|Qt::AlignTop);
+    text_options.setWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
+    QTextLayout lines(item.text,item.font);
+    lines.setTextOption(text_options);
+    lines.beginLayout();
+    auto first=lines.createLine();
+    if(first.isValid()){
+        first.setLineWidth(text_area.width());
+        first.setPosition(QPointF(0,0));
+    }
+    lines.endLayout();
+    painter->setClipRect(text_area);
+    if(first.isValid()){
+        const int consumed=first.textLength();
+        if(consumed>=item.text.size())painter->drawText(text_area,Qt::AlignHCenter|Qt::AlignTop,item.text);
+        else{
+            painter->drawText(QRectF(text_area.left(),text_area.top(),text_area.width(),metrics.height()),Qt::AlignHCenter|Qt::AlignVCenter,item.text.left(consumed));
+            painter->drawText(QRectF(text_area.left(),text_area.top()+metrics.height(),text_area.width(),metrics.height()),Qt::AlignHCenter|Qt::AlignVCenter,metrics.elidedText(item.text.mid(consumed),Qt::ElideMiddle,qRound(text_area.width())));
+        }
+    }
+    painter->restore();
+}
+
+void LibraryThumbnails::enqueue(const QString& path,const QString& key){
+    if(!active_||path==priority_source_||pending_.contains(key)||queue_.size()>=48)return;
+    pending_.insert(key);queue_.enqueue({path,key});
+    if(!dispatch_.isActive()&&process_.state()==QProcess::NotRunning)dispatch_.start();
+}
+
+void LibraryThumbnails::pump(){
+    if(process_.state()!=QProcess::NotRunning)return;
+    if(!active_||!visible_view_||!visible_view_->isVisible()){queue_.clear();pending_.clear();return;}
+    while(!queue_.isEmpty()){
+        const auto request=queue_.dequeue();
+        if(request.path==priority_source_||cache_.contains(request.key)||!allow_||!allow_(request.path)||identity(request.path)!=request.key){pending_.remove(request.key);continue;}
+        const auto index=model_->index(request.path);
+        if(!index.isValid()||index.parent()!=visible_view_->rootIndex()||
+            !visible_view_->visualRect(index).intersects(visible_view_->viewport()->rect())){pending_.remove(request.key);continue;}
+        const auto args=command_(request.path);
+        if(args.size()<2){pending_.remove(request.key);queue_.clear();pending_.clear();return;}
+        running_=request;overflow_=false;discard_=false;output_.clear();
+        process_.setProgram(args.first());process_.setArguments(args.mid(1));deadline_.start();process_.start();
+        return;
+    }
+}
+
+void LibraryThumbnails::finish(int code,QProcess::ExitStatus status){
+    if(running_.key.isEmpty())return;
+    deadline_.stop();
+    const auto tail=process_.readAllStandardOutput();
+    if(output_.size()+tail.size()>1024*1024)overflow_=true;else output_+=tail;
+    if(!discard_&&allow_&&allow_(running_.path)&&identity(running_.path)==running_.key&&!has_thumbnail(running_.path)){
+        const auto image=!overflow_&&code==0&&status==QProcess::NormalExit?parse_preview(output_):QImage();
+        if(!image.isNull())remember(running_.path,QPixmap::fromImage(image));
+        else if(!cache_.contains(running_.key))cache_.insert(running_.key,new QPixmap(),512);
+    }
+    const auto completed=running_.path;
+    pending_.remove(running_.key);running_={};output_.clear();
+    if(active_){
+        repaint_file(completed);
+        if(queue_.isEmpty()&&visible_view_&&visible_view_->isVisible())visible_view_->viewport()->update();
+        dispatch_.start();
+    }
+}
+
+LibraryDetailsRows::LibraryDetailsRows(QAbstractItemView* view,LibraryThumbnails* thumbnails)
+    :QStyledItemDelegate(view),thumbnails_(thumbnails){}
+
+QSize LibraryDetailsRows::sizeHint(const QStyleOptionViewItem& option,const QModelIndex& index)const{
+    auto size=QStyledItemDelegate::sizeHint(option,index);
+    size.setHeight(qMax(size.height(),38));return size;
+}
+
+void LibraryDetailsRows::paint(QPainter* painter,const QStyleOptionViewItem& option,const QModelIndex& index)const{
+    if(index.column()!=0){QStyledItemDelegate::paint(painter,option,index);return;}
+    QStyleOptionViewItem item(option);initStyleOption(&item,index);
+    const auto preview=thumbnails_->visible_thumbnail(index);
+    if(!preview.isNull())item.icon=QIcon(preview.scaled(32,32,Qt::KeepAspectRatio,Qt::SmoothTransformation));
+    else if(!item.icon.isNull()){
+        const auto icon=item.icon.pixmap(QSize(32,32));
+        if(!icon.isNull())item.icon=QIcon(icon.scaled(32,32,Qt::KeepAspectRatio,Qt::SmoothTransformation));
+    }
+    item.decorationSize=QSize(32,32);
+    item.decorationPosition=QStyleOptionViewItem::Left;
+    const auto* style=item.widget?item.widget->style():QApplication::style();
+    style->drawControl(QStyle::CE_ItemViewItem,&item,painter,item.widget);
+}
