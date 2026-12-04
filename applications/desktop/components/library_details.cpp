@@ -1,4 +1,5 @@
 #include "library_details.hpp"
+#include "library_report_format.hpp"
 #include "../analysis_review.hpp"
 #include "library_thumbnails.hpp"
 #include "icons.hpp"
@@ -116,8 +117,12 @@ LibraryDetails::LibraryDetails(QWidget* parent):QFrame(parent){
     connect(metrics_,&QLabel::customContextMenuRequested,this,[this](const QPoint& point){
         const auto report=exact_report();
         if(report.isEmpty())return;
-        QMenu menu(this);auto* copy=menu.addAction("Copy exact values");
-        if(menu.exec(metrics_->mapToGlobal(point))==copy)QApplication::clipboard()->setText(report);
+        QMenu menu(this);
+        auto* copy=menu.addAction("Copy exact values");
+        auto* raw=menu.addAction("Copy complete JSON evidence");
+        const auto selected=menu.exec(metrics_->mapToGlobal(point));
+        if(selected==copy)QApplication::clipboard()->setText(report);
+        else if(selected==raw)QApplication::clipboard()->setText(raw_report());
     });
     pages_->addWidget(analysis);outer->addWidget(pages_,1);
     auto* footer=new QHBoxLayout;footer->setSpacing(8);
@@ -172,6 +177,10 @@ void LibraryDetails::set_analysis_command(AnalysisCommand command){analysis_comm
 QString LibraryDetails::exact_report() const{
     const auto it=results_.constFind(page_keys_.value(page_number_->property("index").toInt()));
     return it==results_.cend()?QString():it->report;
+}
+QString LibraryDetails::raw_report() const{
+    const auto it=results_.constFind(page_keys_.value(page_number_->property("index").toInt()));
+    return it==results_.cend()?QString():it->raw_json;
 }
 
 void LibraryDetails::showEvent(QShowEvent* event){
@@ -309,17 +318,21 @@ void LibraryDetails::paginate(const QString& report){
         return document.size().height()<=pages_->contentsRect().height()-5;
     };
     const auto append=[&](const QString& key,const QString& value,bool heading){
-        const auto shade=entries.size()%2==0?"#ffffff":"#f5f2f2";
-        const auto key_color=heading?"#30292a":"#655b5c";
-        entries<<QString("<tr><td valign='middle' width='%1' bgcolor='%2' style='color:%3;'>%4</td><td valign='middle' width='%5' bgcolor='%2' align='right' style='color:#292929;'>%6</td></tr>")
-            .arg(width*57/100).arg(shade).arg(key_color).arg(escape(key)).arg(width-width*57/100).arg(escape(value));
+        if(heading){
+            entries<<QString("<tr><td colspan='2' bgcolor='#eee8e8' style='color:#771719;font-weight:600;'>%1</td></tr>")
+                .arg(escape(key));
+            return;
+        }
+        const auto shade=entries.size()%2==0?"#ffffff":"#faf8f8";
+        entries<<QString("<tr><td valign='middle' width='%1' bgcolor='%2' style='color:#655b5c;'>%3</td><td valign='middle' width='%4' bgcolor='%2' align='right' style='color:#292929;'>%5</td></tr>")
+            .arg(width*57/100).arg(shade).arg(escape(key)).arg(width-width*57/100).arg(escape(value));
     };
     for(const auto& paragraph:report.split('\n')){
         const auto split=paragraph.indexOf(':');
-        const auto key=split<0?paragraph:paragraph.left(split+1);
+        const auto key=split<0?paragraph:paragraph.left(split);
         const auto raw=split<0?QString():paragraph.mid(split+1).trimmed();
         const auto& value=raw;
-        const auto keys=wrap(key,left);
+        const auto keys=wrap(key,raw.isEmpty()?width-8:left);
         const auto values=wrap(value,right);
         const auto group_rows=qMax(keys.size(),values.size());
         if(group_rows<=qMax(1,rows-1)){
@@ -341,6 +354,8 @@ void LibraryDetails::paginate(const QString& report){
             if(fits(table(entries.mid(offset,middle)))){best=middle;low=middle+1;}
             else high=middle-1;
         }
+        // Do not leave a section heading alone at the bottom of a page.
+        if(best>1&&offset+best<entries.size()&&entries.at(offset+best-1).contains("colspan='2'"))--best;
         report_pages_<<table(entries.mid(offset,best));offset+=best;
     }
     if(report_pages_.isEmpty())report_pages_<<QString();
@@ -494,7 +509,7 @@ void LibraryDetails::show_analysis(const QString& source,const QString& kind,con
     if(!page_keys_.contains(kind))return;
     // Present every field returned by the native engine, including metadata,
     // booleans and array elements. Keep exact JSON scalar representations.
-    QString report,display_report;
+    QString report;
     const auto label=[](QString key){
         if(key=="natural_statistics")return QString("Local luminance statistics");
         key.replace('_',' ');
@@ -504,12 +519,12 @@ void LibraryDetails::show_analysis(const QString& source,const QString& kind,con
     std::function<void(const QString&,const QJsonValue&,int)> append;
     append=[&](const QString& key,const QJsonValue& value,int depth){
         const auto prefix=QString(qMin(depth,4)*2,QChar(' '))+key+":";
-        report+=prefix;display_report+=prefix;
+        report+=prefix;
         if(depth<8&&value.isObject()&&!value.toObject().isEmpty()){
-            report+='\n';display_report+='\n';const auto object=value.toObject();
+            report+='\n';const auto object=value.toObject();
             for(auto it=object.begin();it!=object.end();++it)append(label(it.key()),it.value(),depth+1);
         }else if(depth<8&&value.isArray()&&!value.toArray().isEmpty()){
-            report+='\n';display_report+='\n';const auto array=value.toArray();
+            report+='\n';const auto array=value.toArray();
             if(key=="Local luminance statistics"&&array.size()==6){
                 // Same order and normalization as natural_statistics.hpp.
                 static const QStringList names{
@@ -529,12 +544,7 @@ void LibraryDetails::show_analysis(const QString& source,const QString& kind,con
         }else{
             const auto encoded=QJsonDocument(QJsonArray{value}).toJson(QJsonDocument::Compact);
             const auto exact=QString::fromUtf8(encoded.mid(1,encoded.size()-2));
-            QString shown=exact;
-            if(value.isDouble()&&(exact.contains('.')||exact.contains('e',Qt::CaseInsensitive)))
-                shown=QString::number(value.toDouble(),'g',7);
-            else if(value.isNull())shown=QString::fromUtf8("\xE2\x80\x94");
             report+=' ';report+=exact;report+='\n';
-            display_report+=' ';display_report+=shown;display_report+='\n';
         }
     };
     // Filter the dedicated tabs by their actual evidence domain.
@@ -549,8 +559,19 @@ void LibraryDetails::show_analysis(const QString& source,const QString& kind,con
     for(const auto& key:{QString("width"),QString("height")})if(section.contains(key))append(label(key),section.value(key),0);
     for(auto it=section.begin();it!=section.end();++it)if(it.key()!="width"&&it.key()!="height")append(label(it.key()),it.value(),0);
     if(report.endsWith('\n'))report.chop(1);
-    if(display_report.endsWith('\n'))display_report.chop(1);
-    set_result(kind,{std::move(report),QString(),std::move(display_report)});
+    auto display_section=section;
+    if(kind=="image"){
+        // Avoid repeating verified dedicated precision/color evidence in Quality.
+        if(analysis_review::native_available(result)){
+            display_section.remove("native_precision");
+            display_section.remove("native_layout_sha256");
+            if(result.value("quality_scope").toString()=="all_exr_parts_levels_channels")
+                display_section.remove("channels");
+        }
+        if(analysis_review::color_available(result))display_section.remove("alpha_evidence");
+    }
+    set_result(kind,{std::move(report),QString(),library_report_format::display(display_section),
+        QString::fromUtf8(QJsonDocument(result).toJson(QJsonDocument::Indented))});
 }
 void LibraryDetails::show_analysis_error(const QString& source,const QString& error){
     if(selected_.isEmpty()||QFileInfo(source).canonicalFilePath()!=selected_)return;
