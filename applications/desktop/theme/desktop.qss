@@ -165,7 +165,7 @@ QDialog#accessDialog QPushButton#accessAllow { min-width: 106px; }
 
 /* Storage intelligence: flat panels and native charts. */
 QFrame#storageMetrics { background: #faf6f6; border: 1px solid #e7dfdf; border-radius: 10px; }
-QFrame#storagePanel, QFrame#storageCapacityPanel, QFrame#storageSizePanel, QFrame#storageMediaDetails, QFrame#storageInsightsPanel, QFrame#storageAggregateSizes, QFrame#storageUnavailablePanel { background: #ffffff; border: 1px solid #e7e1e1; border-radius: 9px; }
+QFrame#storagePanel, QFrame#storageCapacityPanel, QFrame#storageSizePanel, QFrame#storageMediaDetails, QFrame#storageInsightsPanel, QFrame#storageAggregateSizes, QFrame#storageUnavailablePanel, QFrame#storageActionsPanel { background: #ffffff; border: 1px solid #e7e1e1; border-radius: 9px; }
 QFrame#storagePanel QLabel, QFrame#storageMetrics QLabel, QFrame#storageCapacityPanel QLabel, QFrame#storageSizePanel QLabel, QFrame#storageMediaDetails QLabel { background: transparent; }
 QLabel#storageSection { font-size: 15px; font-weight: 600; color: #30292a; }
 QLabel#storageMetricLabel { font-size: 12px; color: #514849; }
@@ -191,3 +191,5 @@ QWidget#homePage QLabel#homeScanStatus { font-size: 11px; }
 QWidget#homePage QProgressBar#storageSizeBar { background: #eee8e8; border: 0; border-radius: 3px; }
 QWidget#homePage QProgressBar#storageSizeBar::chunk { background: #771719; border-radius: 3px; }
 QWidget#homePage QComboBox#storageSizeFilter { min-width: 86px; padding: 3px 8px; }
+
+QWidget#homePage QPushButton[storageAction="true"] { text-align: left; padding: 5px 9px; min-height: 21px; }
