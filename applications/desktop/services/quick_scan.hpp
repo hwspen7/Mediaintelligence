@@ -435,24 +435,27 @@ inline int run(const QStringList& args){
     QJsonObject report;
     if(args.size()==2&&args[1]=="--quick-scan-isolation-probe"){
         quick_scan_process::Handle mutex(CreateMutexW(nullptr,TRUE,L"Local\\MediaIntelligence.QuickScan"));
-        if(!mutex.h||GetLastError()==ERROR_ALREADY_EXISTS)return 4;
+        if(!mutex.h||GetLastError()==ERROR_ALREADY_EXISTS){quick_scan_process::fail("scan session mutex");return 4;}
         const auto encrypted=quick_scan_authority::protect(QByteArray("QuickScanIsolationProbe"),true);
         return quick_scan_process::launch(encrypted,true);
     }else if(args.size()==4&&args[1]=="--quick-scan-probe-worker"){
-        if(!quick_scan_process::restricted_worker()||
-            quick_scan_authority::protect(quick_scan_process::read_request(),false)!="QuickScanIsolationProbe")return 4;
+        if(!quick_scan_process::restricted_worker()){quick_scan_process::fail("broker restricted token or job validation");return 4;}
+        if(quick_scan_authority::protect(quick_scan_process::read_request(),false)!="QuickScanIsolationProbe"){
+            quick_scan_process::fail("broker DPAPI or request pipe");return 4;
+        }
         const auto classifier=quick_scan_process::classifier_from_args(args);
         media::quick_scan_wire::Request request{};request.signature=media::quick_scan_wire::magic;request.count=4;
         std::memcpy(request.extensions[0].data(),".png",4);std::memcpy(request.extensions[1].data(),".mp4",4);
         std::memcpy(request.extensions[2].data(),".mp3",4);std::memcpy(request.extensions[3].data(),".txt",4);
         media::quick_scan_wire::Response reply{};
-        if(!classifier.exchange(request,reply)||reply.family[0]!=1||reply.family[1]!=2||reply.family[2]!=3||reply.family[3]!=0)return 4;
+        if(!classifier.exchange(request,reply)){quick_scan_process::fail("classifier initial protocol exchange");return 4;}
+        if(reply.family[0]!=1||reply.family[1]!=2||reply.family[2]!=3||reply.family[3]!=0){quick_scan_process::fail("classifier initial format mismatch",ERROR_INVALID_DATA);return 4;}
         request={};request.signature=media::quick_scan_wire::magic;
         std::array<std::uint8_t,media::quick_scan_wire::batch_limit> expected{};
         const auto verify_batch=[&]{
             if(!request.count)return true;
-            if(!classifier.exchange(request,reply))return false;
-            for(std::uint32_t i=0;i<request.count;++i)if(reply.family[i]!=expected[i])return false;
+            if(!classifier.exchange(request,reply))return quick_scan_process::fail("classifier registry exchange");
+            for(std::uint32_t i=0;i<request.count;++i)if(reply.family[i]!=expected[i])return quick_scan_process::fail("classifier registry mismatch",ERROR_INVALID_DATA);
             request={};request.signature=media::quick_scan_wire::magic;return true;
         };
         for(const auto& format:media::media_formats){
@@ -464,14 +467,21 @@ inline int run(const QStringList& args){
         }
         if(!verify_batch())return 4;
         request={};request.signature=media::quick_scan_wire::magic;request.count=media::quick_scan_wire::batch_limit+1;
-        if(!classifier.exchange(request,reply)||reply.family[0]!=1||!classifier.finish())return 4;
+        if(!classifier.exchange(request,reply)){quick_scan_process::fail("network probe exchange");return 4;}
+        if(reply.family[0]!=1){
+            DWORD ipv4{},ipv6{};
+            std::memcpy(&ipv4,reply.family.data()+4,sizeof(ipv4));
+            std::memcpy(&ipv6,reply.family.data()+8,sizeof(ipv6));
+            quick_scan_process::fail("IPv4 loopback probe",ipv4);quick_scan_process::fail("IPv6 loopback probe",ipv6);return 4;
+        }
+        if(!classifier.finish()){quick_scan_process::fail("classifier shutdown exchange");return 4;}
         report={{"probe","restricted-job-and-dpapi"},{"network_isolated",true},{"classifier_verified",true}};
     }else if(args.size()==2&&args[1]=="--storage-overview")report={{"devices",devices()}};
     else if(args.size()==2&&args[1]=="--quick-scan"){
         const auto request=quick_scan_process::read_request();
         // One scan per interactive session; no shared mutation or decoder job.
         quick_scan_process::Handle mutex(CreateMutexW(nullptr,TRUE,L"Local\\MediaIntelligence.QuickScan"));
-        if(!mutex.h||GetLastError()==ERROR_ALREADY_EXISTS)return 4;
+        if(!mutex.h||GetLastError()==ERROR_ALREADY_EXISTS){quick_scan_process::fail("scan session mutex");return 4;}
         return quick_scan_process::launch(request);
     }else if(args.size()==4&&args[1]=="--quick-scan-worker"){
         if(!quick_scan_process::restricted_worker())return 4;
