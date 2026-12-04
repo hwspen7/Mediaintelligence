@@ -17,6 +17,8 @@
 #include <QEvent>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QJsonArray>
+#include <QCoreApplication>
 #include <QRegularExpression>
 #include <utility>
 #include <QThread>
@@ -42,6 +44,28 @@ LibraryThumbnails::LibraryThumbnails(QListView* view,QFileSystemModel* model)
     dispatch_.setSingleShot(true);
     dispatch_.setInterval(5);
     clock_.start();
+    retry_timer_.setSingleShot(true);retry_timer_.setInterval(30000);
+    connect(&retry_timer_,&QTimer::timeout,this,[this]{if(active_&&visible_view_)visible_view_->viewport()->update();});
+    storage_deadline_.setSingleShot(true);storage_deadline_.setInterval(2500);
+    connect(&storage_deadline_,&QTimer::timeout,this,[this]{storage_probe_.kill();});
+    connect(&storage_probe_,qOverload<int,QProcess::ExitStatus>(&QProcess::finished),this,[this](int code,QProcess::ExitStatus status){
+        storage_deadline_.stop();
+        const auto raw=storage_probe_.readAllStandardOutput();
+        if(code==0&&status==QProcess::NormalExit&&raw.size()<=65536){
+            const auto report=QJsonDocument::fromJson(raw).object();
+            const auto disks=report.value("disks").toArray();
+            if(report.value("topology_complete").toBool()&&!disks.isEmpty()){
+                int limit=6;
+                for(const auto& disk:disks){
+                    const auto medium=disk.toObject().value("medium").toString();
+                    limit=std::min(limit,medium=="nvme"?6:medium=="solid_state"?4:medium=="rotating"?1:2);
+                }
+                storage_limit_=limit;
+            }
+        }
+        if(active_)dispatch_.start();
+    });
+    connect(&storage_probe_,&QProcess::errorOccurred,this,[this](QProcess::ProcessError error){if(error==QProcess::FailedToStart)storage_deadline_.stop();});
     connect(&dispatch_,&QTimer::timeout,this,[this]{pump();});
     prefetch_.setSingleShot(true);prefetch_.setInterval(80);
     connect(&prefetch_,&QTimer::timeout,this,[this]{
@@ -67,7 +91,9 @@ LibraryThumbnails::LibraryThumbnails(QListView* view,QFileSystemModel* model)
 }
 
 LibraryThumbnails::~LibraryThumbnails(){
-    active_=false;dispatch_.stop();prefetch_.stop();
+    active_=false;dispatch_.stop();prefetch_.stop();retry_timer_.stop();storage_deadline_.stop();
+    QObject::disconnect(&storage_probe_,nullptr,this,nullptr);
+    if(storage_probe_.state()!=QProcess::NotRunning){storage_probe_.kill();storage_probe_.waitForFinished(1000);}
     for(auto& lane:lanes_){
         lane->deadline.stop();QObject::disconnect(&lane->process,nullptr,this,nullptr);
         if(lane->process.state()!=QProcess::NotRunning)lane->process.kill();
@@ -92,7 +118,27 @@ int LibraryThumbnails::parallelism()const{
         if(type==DRIVE_REMOTE||type==DRIVE_REMOVABLE||type==DRIVE_CDROM)count=std::min(count,2);
     }
 #endif
-    return std::clamp(count,1,6);
+    return std::clamp(std::min(count,storage_limit_),1,6);
+}
+
+void LibraryThumbnails::refresh_storage_profile(){
+    if(!visible_view_)return;
+    const auto root=model_->filePath(visible_view_->rootIndex());
+    if(root.isEmpty()||root==storage_root_||storage_probe_.state()!=QProcess::NotRunning)return;
+    storage_root_=root;storage_limit_=2;
+    const auto cli=QDir(QCoreApplication::applicationDirPath()).filePath("media_cli.exe");
+    if(!QFileInfo(cli).isFile())return;
+    storage_probe_.setStandardErrorFile(QProcess::nullDevice());
+    storage_deadline_.start();
+    storage_probe_.start(cli,{"storage-probe",root});
+}
+
+void LibraryThumbnails::cancel(Lane& lane){
+    if(lane.running.key.isEmpty()||lane.discard)return;
+    lane.discard=true;
+    // The helper enters a kill-on-close Job before processing any request.
+    // Terminating it therefore also terminates its decoder descendants.
+    if(lane.process.state()!=QProcess::NotRunning)lane.process.kill();
 }
 
 void LibraryThumbnails::create_lane(){
@@ -130,7 +176,7 @@ bool LibraryThumbnails::in_flight(const QString& source)const{
 void LibraryThumbnails::clear_requests(bool discard){
     dispatch_.stop();prefetch_.stop();queue_.clear();pending_.clear();
     for(auto& lane:lanes_)if(!lane->running.key.isEmpty()){
-        if(discard)lane->discard=true;
+        if(discard)cancel(*lane);
         pending_.insert(lane->running.key);
     }
 }
@@ -335,10 +381,11 @@ void LibraryThumbnails::enqueue(const QString& path,const QString& key){
 }
 void LibraryThumbnails::pump(){
     if(!active_||!visible_view_||!visible_view_->isVisible()){clear_requests(true);return;}
+    refresh_storage_profile();
     const auto limit=parallelism();
+    for(auto& slot:lanes_)if(!slot->running.key.isEmpty()&&!visible(slot->running,true))cancel(*slot);
     if(queue_.isEmpty())return;
     while(static_cast<int>(lanes_.size())<limit)create_lane();
-    for(auto& slot:lanes_)if(!slot->running.key.isEmpty()&&!visible(slot->running,true))slot->discard=true;
     int busy=0;
     for(const auto& slot:lanes_)if(!slot->running.key.isEmpty())++busy;
     for(auto& slot:lanes_){
@@ -393,6 +440,7 @@ void LibraryThumbnails::finish(Lane& lane,const QByteArray& response,bool succes
         else{
             if(retry_after_.size()>=4096)retry_after_.clear();
             retry_after_.insert(completed.key,clock_.elapsed()+30000);
+            if(!retry_timer_.isActive())retry_timer_.start();
         }
     }
     pending_.remove(completed.key);lane.running={};lane.output.clear();lane.request.clear();
