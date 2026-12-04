@@ -2,18 +2,7 @@
 #include "../analysis_review.hpp"
 
 void Window::bind_library_actions(){
-        connect(required_control("scanLibrary"),&QPushButton::clicked,this,[this]{
-            if(!config()){QMessageBox::warning(this,"Configuration","Set paths and trusted model digest.");return;}
-            const auto out=QFileDialog::getSaveFileName(this,"New review database",{},"SQLite (*.sqlite)");
-            if(out.isEmpty()||QFileInfo::exists(out))return;
-            groups_->clear();clear_dashboard();database_=out;review_root_=path(library_);page_offset_=0;previous_->setEnabled(false);next_->setEnabled(false);refresh_overview_rows();
-            const auto script=QDir(path(repo_)).filePath("intelligence/library_intelligence/scale_library_review.py");
-            start(path(python_),{script,"--cli",exe("media_cli"),"--review",exe("media_library_review"),
-                "--image-worker",exe("media_bmp_worker"),"--video-worker",exe("media_video_worker"),
-                "--workspace",path(workspace_),"--library",path(library_),"--model",path(model_),
-                "--model-sha256",sha_->text(),"--dimensions",model_dimensions_->currentText(),"--output",out,"--mode","sparse"},
-                [this](const QByteArray& b){if(json(b).value("complete").toBool())load_groups();});
-        });
+        connect(required_control("scanLibrary"),&QPushButton::clicked,this,[this]{scan_library(false);});
         connect(required_control("openReview"),&QPushButton::clicked,this,[this]{
             if(library_->text().trimmed().isEmpty())return;
             const auto selected=QFileDialog::getOpenFileName(this,"Open completed review",{},"SQLite (*.sqlite)");
@@ -33,7 +22,7 @@ void Window::bind_library_actions(){
             inspect_native_report(item->data(0,Qt::UserRole).toString(),item->data(2,Qt::UserRole).toString());
         });
         connect(required_control("keeperRecommendations"),&QPushButton::clicked,this,[this]{
-            if(database_.isEmpty()||!config())return;
+            if(database_.isEmpty()||!review_runtime())return;
             const auto out=QFileDialog::getSaveFileName(this,"New quality report",{},"JSON (*.json)");
             if(out.isEmpty()||QFileInfo::exists(out))return;
             start(path(python_),{QDir(path(repo_)).filePath("intelligence/perceptual_quality/quality_keeper_review.py"),"--database",database_,
@@ -154,4 +143,84 @@ void Window::inspect_exact_duplicates(){
         analysis_review::show(this,"Exact duplicate review",QJsonObject{{"library",root},{"groups",group_count},
             {"members",count},{"preview",preview},{"evidence_path",out},{"review_only",true},{"mutation_authorized",false}});
     },{},partial);
+}
+
+void Window::scan_library(bool advanced){
+    if(process_.state()!=QProcess::NotRunning)return;
+    if(!config()){QMessageBox::warning(this,"Configuration","Configure the native runtime and trusted primary model digest.");return;}
+    QStringList options{"--mode","sparse"};
+    if(advanced){
+        bool ok=false;
+        const auto mode=QInputDialog::getItem(this,"Library retrieval","Search mode",{"sparse","reference"},0,false,&ok);
+        if(!ok)return;
+        options={"--mode",mode};
+        const auto secondary=QMessageBox::question(this,"Secondary model","Include a separately trusted secondary ONNX model?",
+            QMessageBox::Yes|QMessageBox::No|QMessageBox::Cancel,QMessageBox::No);
+        if(secondary==QMessageBox::Cancel)return;
+        if(secondary==QMessageBox::Yes){
+            const auto model=QFileDialog::getOpenFileName(this,"Secondary ONNX model",path(library_),"ONNX (*.onnx)");
+            if(model.isEmpty())return;
+            const auto digest=QInputDialog::getText(this,"Secondary model","Expected trusted SHA-256",QLineEdit::Normal,{},&ok);
+            if(!ok||!analysis_review::digest(digest)||evidence_hash(model,128ll*1024*1024)!=digest){
+                append("Secondary model digest mismatch");return;
+            }
+            const auto dimensions=QInputDialog::getItem(this,"Secondary model","Output dimensions",{"512","576","768","960"},1,false,&ok);
+            if(!ok)return;
+            options<< "--secondary"<<model<<"--secondary-sha256"<<digest<<"--secondary-dimensions"<<dimensions;
+        }
+        const auto precision=QMessageBox::question(this,"Trusted image precision","Include regional precision evidence for a trusted RGB image corpus?",
+            QMessageBox::Yes|QMessageBox::No|QMessageBox::Cancel,QMessageBox::No);
+        if(precision==QMessageBox::Cancel)return;
+        if(precision==QMessageBox::Yes){
+            options<<"--trusted-image-precision";
+            const auto precision_mode=QInputDialog::getItem(this,"Precision retrieval","Candidate strategy",{"sparse","reference"},0,false,&ok);
+            if(!ok)return;
+            if(precision_mode=="sparse")options<<"--image-precision-sparse";
+            const auto reuse=QMessageBox::question(this,"Precision index","Reuse a verified completed precision database?",
+                QMessageBox::Yes|QMessageBox::No|QMessageBox::Cancel,QMessageBox::No);
+            if(reuse==QMessageBox::Cancel)return;
+            if(reuse==QMessageBox::Yes){
+                const auto prior=QFileDialog::getOpenFileName(this,"Trusted prior precision database",{},"SQLite (*.sqlite)");
+                if(prior.isEmpty())return;
+                const auto digest=QInputDialog::getText(this,"Prior precision database","Expected SHA-256",QLineEdit::Normal,{},&ok);
+                if(!ok||!analysis_review::digest(digest)||evidence_hash(prior,8ll*1024*1024*1024)!=digest){
+                    append("Prior precision database identity mismatch");return;
+                }
+                options<<"--image-precision-prior"<<prior<<"--image-precision-prior-sha256"<<digest;
+            }
+        }
+    }
+    const auto out=QFileDialog::getSaveFileName(this,"New review database",{},"SQLite (*.sqlite)");
+    if(out.isEmpty()||QFileInfo::exists(out))return;
+    const auto script=QDir(path(repo_)).filePath("intelligence/library_intelligence/scale_library_review.py");
+    if(!QFileInfo(script).isFile()){append("Library analysis module missing");return;}
+    groups_->clear();clear_dashboard();database_=out;review_root_=path(library_);page_offset_=0;
+    previous_->setEnabled(false);next_->setEnabled(false);refresh_overview_rows();
+    const QStringList args{script,"--cli",exe("media_cli"),"--review",exe("media_library_review"),
+        "--image-worker",exe("media_bmp_worker"),"--video-worker",exe("media_video_worker"),
+        "--workspace",path(workspace_),"--library",path(library_),"--model",path(model_),
+        "--model-sha256",sha_->text(),"--dimensions",model_dimensions_->currentText(),"--output",out};
+    start(path(python_),args+options,[this](const QByteArray& b){
+        const auto result=json(b);
+        if(result.value("complete").toBool()&&result.value("review_only").toBool()&&!result.value("mutation_authorized").toBool(true))
+            load_groups();
+        else append("Library report incomplete or invalid");
+    });
+}
+
+void Window::refresh_native_index(bool rebuild){
+    if(process_.state()!=QProcess::NotRunning||workspace_->text().trimmed().isEmpty()||library_->text().trimmed().isEmpty())return;
+    QStringList args{rebuild?"workspace-rebuild":"workspace-index",path(workspace_),path(library_)};
+    if(rebuild){
+        if(QMessageBox::question(this,"Rebuild inventory","Create a separate native index without replacing the previous database?",
+            QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes)return;
+        args<<QUuid::createUuid().toString(QUuid::Id128).toLower();
+    }
+    start(exe("media_cli"),args,[this](const QByteArray& raw){
+        const auto result=QString::fromUtf8(raw);
+        if(!result.startsWith("Index published: yes")||!result.contains("Generation: ")||!result.contains("Database: ")){
+            append("Native index evidence invalid");return;
+        }
+        QMessageBox::information(this,"Native library index",result.trimmed());
+    });
 }
