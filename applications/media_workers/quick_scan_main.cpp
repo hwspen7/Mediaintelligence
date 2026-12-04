@@ -36,7 +36,8 @@ bool isolated(){
     BOOL job=FALSE;
     return container&&empty&&IsProcessInJob(GetCurrentProcess(),nullptr,&job)&&job;
 }
-bool network_probe(std::array<DWORD,2>& errors){
+bool network_probe(const std::array<std::uint16_t,2>& ports,std::array<DWORD,2>& errors){
+    if(!ports[0]||!ports[1])return false;
     // A capability-less AppContainer must not connect even to a local
     // endpoint. No external address, DNS lookup or application data is used.
     WSADATA data{};
@@ -48,20 +49,40 @@ bool network_probe(std::array<DWORD,2>& errors){
         const SOCKET socket_handle=socket(family,SOCK_STREAM,IPPROTO_TCP);
         if(socket_handle==INVALID_SOCKET){
             const auto error=WSAGetLastError();errors[index]=static_cast<DWORD>(error);
-            if(error!=WSAEACCES&&error!=WSAEAFNOSUPPORT&&error!=WSAEPROTONOSUPPORT)denied=false;
+            if(error!=WSAEACCES)denied=false;
             continue;
+        }
+        u_long nonblocking=1;
+        if(ioctlsocket(socket_handle,FIONBIO,&nonblocking)){
+            errors[index]=static_cast<DWORD>(WSAGetLastError());closesocket(socket_handle);denied=false;continue;
         }
         int result{};
         if(family==AF_INET){
-            sockaddr_in address{};address.sin_family=AF_INET;address.sin_port=htons(9);
+            sockaddr_in address{};address.sin_family=AF_INET;address.sin_port=htons(ports[index]);
             address.sin_addr.s_addr=htonl(INADDR_LOOPBACK);
             result=connect(socket_handle,reinterpret_cast<const sockaddr*>(&address),static_cast<int>(sizeof(address)));
         }else{
-            sockaddr_in6 address{};address.sin6_family=AF_INET6;address.sin6_port=htons(9);address.sin6_addr.u.Byte[15]=1;
+            sockaddr_in6 address{};address.sin6_family=AF_INET6;address.sin6_port=htons(ports[index]);address.sin6_addr.u.Byte[15]=1;
             result=connect(socket_handle,reinterpret_cast<const sockaddr*>(&address),static_cast<int>(sizeof(address)));
         }
-        const auto error=result==SOCKET_ERROR?WSAGetLastError():0;errors[index]=static_cast<DWORD>(error);closesocket(socket_handle);
-        if(result!=SOCKET_ERROR||error!=WSAEACCES)denied=false;
+        int error=result==SOCKET_ERROR?WSAGetLastError():0;
+        if(error==WSAEWOULDBLOCK){
+            fd_set writable{},failed{};FD_SET(socket_handle,&writable);FD_SET(socket_handle,&failed);
+            timeval wait{1,0};
+            const auto selected=select(0,nullptr,&writable,&failed,&wait);
+            if(selected==0)error=WSAETIMEDOUT;
+            else if(selected==SOCKET_ERROR)error=WSAGetLastError();
+            else{
+                int status{},length=static_cast<int>(sizeof(status));
+                error=getsockopt(socket_handle,SOL_SOCKET,SO_ERROR,reinterpret_cast<char*>(&status),&length)==0?
+                    status:WSAGetLastError();
+            }
+        }
+        errors[index]=static_cast<DWORD>(error);closesocket(socket_handle);
+        // Refusal or timeout alone is NOT isolation evidence. The controller
+        // must independently prove that both listeners are reachable and
+        // received no connection from the isolated worker.
+        if(error!=WSAEACCES&&error!=WSAECONNREFUSED&&error!=WSAETIMEDOUT)denied=false;
     }
     WSACleanup();return denied;
 }
@@ -77,7 +98,9 @@ int main(){
         Response response{};response.signature=magic;response.count=request.count;
         if(request.count==batch_limit+1){
             std::array<DWORD,2> errors{};
-            response.family[0]=network_probe(errors)?1u:0u;
+            std::array<std::uint16_t,2> ports{};
+            std::memcpy(ports.data(),request.extensions[0].data(),sizeof(ports));
+            response.family[0]=network_probe(ports,errors)?1u:0u;
             std::memcpy(response.family.data()+4,&errors[0],sizeof(DWORD));
             std::memcpy(response.family.data()+8,&errors[1],sizeof(DWORD));
             if(!transfer(output,&response,static_cast<DWORD>(sizeof(response)),true))return 3;
