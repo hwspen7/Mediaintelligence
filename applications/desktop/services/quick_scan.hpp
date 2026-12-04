@@ -129,7 +129,7 @@ struct Totals{
         const auto utf8=name.mid(dot).toLower().toUtf8();
 #ifdef Q_OS_WIN
         if(classifier){
-            if(utf8.size()>=media::quick_scan_wire::extension_limit||utf8.contains('\0'))return;
+            if(utf8.size()>=static_cast<qsizetype>(media::quick_scan_wire::extension_limit)||utf8.contains('\0'))return;
             pending.signature=media::quick_scan_wire::magic;
             const auto index=pending.count++;
             std::memcpy(pending.extensions[index].data(),utf8.constData(),static_cast<std::size_t>(utf8.size()));
