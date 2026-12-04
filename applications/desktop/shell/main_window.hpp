@@ -89,6 +89,11 @@ class Window final : public QMainWindow {
     void bind_tasks();
     void bind_library_actions();
     void inspect_read_only_inventory();
+    void inspect_engine_settings();
+    void inspect_storage();
+    void inspect_format_capabilities();
+    void verify_model_identity();
+    void reconcile_history(bool enroll);
     void bind_media_actions();
     void bind_transaction_actions();
     void update_overview_detail();
