@@ -447,6 +447,22 @@ inline int run(const QStringList& args){
         std::memcpy(request.extensions[2].data(),".mp3",4);std::memcpy(request.extensions[3].data(),".txt",4);
         media::quick_scan_wire::Response reply{};
         if(!classifier.exchange(request,reply)||reply.family[0]!=1||reply.family[1]!=2||reply.family[2]!=3||reply.family[3]!=0)return 4;
+        request={};request.signature=media::quick_scan_wire::magic;
+        std::array<std::uint8_t,media::quick_scan_wire::batch_limit> expected{};
+        const auto verify_batch=[&]{
+            if(!request.count)return true;
+            if(!classifier.exchange(request,reply))return false;
+            for(std::uint32_t i=0;i<request.count;++i)if(reply.family[i]!=expected[i])return false;
+            request={};request.signature=media::quick_scan_wire::magic;return true;
+        };
+        for(const auto& format:media::media_formats){
+            if(format.extension.size()>=media::quick_scan_wire::extension_limit)return 4;
+            const auto i=request.count++;
+            std::memcpy(request.extensions[i].data(),format.extension.data(),format.extension.size());
+            expected[i]=format.family==media::FormatFamily::image?1u:format.family==media::FormatFamily::video?2u:3u;
+            if(request.count==media::quick_scan_wire::batch_limit&&!verify_batch())return 4;
+        }
+        if(!verify_batch())return 4;
         request={};request.signature=media::quick_scan_wire::magic;request.count=media::quick_scan_wire::batch_limit+1;
         if(!classifier.exchange(request,reply)||reply.family[0]!=1||!classifier.finish())return 4;
         report={{"probe","restricted-job-and-dpapi"},{"network_isolated",true},{"classifier_verified",true}};
