@@ -57,7 +57,7 @@ function Invoke-ProfessionalDesktopStage {
         New-Item -ItemType Directory -Path $preview | Out-Null
         $env:MEDIA_DESKTOP_PREVIEW_PARENT = $preview
         $env:MEDIA_DESKTOP_TEST_REPORT = Join-Path $StageDirectory "self-test.txt"
-        foreach ($mode in @("smoke","self-test")) {
+        foreach ($mode in @("smoke","self-test","business-self-test")) {
             $stdout = Join-Path $StageDirectory "$mode.stdout.log"
             $stderr = Join-Path $StageDirectory "$mode.stderr.log"
             # Retain the actual process handle, including for short-lived GUI
@@ -76,7 +76,8 @@ function Invoke-ProfessionalDesktopStage {
                 $handle = $p.Handle
                 $outTask = $p.StandardOutput.ReadToEndAsync()
                 $errTask = $p.StandardError.ReadToEndAsync()
-                $finished = $p.WaitForExit(60000)
+                $timeout = if ($mode -eq "business-self-test") { 120000 } else { 60000 }
+                $finished = $p.WaitForExit($timeout)
                 if (-not $finished) {
                     & "$env:SystemRoot\System32\taskkill.exe" /PID $p.Id /T /F | Out-Host
                     if (-not $p.WaitForExit(5000)) { throw "Staged desktop $mode termination failed" }
@@ -165,7 +166,7 @@ if ($desktop) {
     if ($LASTEXITCODE -ne 0) { throw "Professional desktop build failed" }
     $bin = Join-Path (Resolve-Path $BuildDirectory).Path "Release"
     $env:PATH = (Join-Path $QtRoot "bin") + ";" + $env:PATH
-    ctest --test-dir $BuildDirectory -C Release -R "^(desktop_smoke|desktop_review_self_test)$" --no-tests=error --output-on-failure
+    ctest --test-dir $BuildDirectory -C Release -R "^(desktop_smoke|desktop_review_self_test|desktop_business_self_test)$" --no-tests=error --output-on-failure
     if ($LASTEXITCODE -ne 0) { throw "Desktop self-test failed" }
     Invoke-ProfessionalDesktopStage -BuildDirectory $BuildDirectory -QtRoot $QtRoot -StageDirectory $StageDirectory -Installed $installed
 }
