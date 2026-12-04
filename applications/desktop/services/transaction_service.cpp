@@ -248,8 +248,8 @@ void Window::reconcile_history(bool enroll){
         start(exe("media_archive_review"),args,[this,count,tip](const QByteArray& raw){
             const auto e=json(raw);const auto next=e.value("anchor_count").toInteger(-1);
             const auto digest=e.value("anchor_tip").toString();
-            bool ok=false;const auto previous=count.toULongLong(&ok);
-            if(!ok||next<0||static_cast<qulonglong>(next)<previous||!analysis_review::digest(digest)||
+            bool count_ok=false;const auto previous=count.toULongLong(&count_ok);
+            if(!count_ok||next<0||static_cast<qulonglong>(next)<previous||!analysis_review::digest(digest)||
                 !e.value("mutation_authorized").isBool()||e.value("mutation_authorized").toBool()||
                 count_->text()!=count||tip_->text()!=tip){
                 append("History reconciliation evidence invalid; retain the original anchor.");return;
