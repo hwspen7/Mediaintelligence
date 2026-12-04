@@ -125,7 +125,10 @@ void Window::connect_navigation(QListWidget* folders,QLabel* folder_title){
         for(auto* ancestor=target->parentWidget();ancestor;ancestor=ancestor->parentWidget()){
             if(auto* scroll=qobject_cast<QScrollArea*>(ancestor)){scroll->ensureWidgetVisible(target,12,12);break;}
         }
-        if(target->isEnabled())target->setFocus(Qt::OtherFocusReason);
+        if(target->isEnabled()){
+            target->setFocus(Qt::OtherFocusReason);
+            if(pages_->currentIndex()==7)if(auto* button=qobject_cast<QPushButton*>(target))button->click();
+        }
     };
     connect(folders,&QListWidget::itemClicked,this,focus_section);
     connect(folders,&QListWidget::itemActivated,this,focus_section);
