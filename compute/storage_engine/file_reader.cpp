@@ -189,11 +189,15 @@ FileReader::FileReader(const std::filesystem::path& path)
     if (state_->handle == INVALID_HANDLE_VALUE) os_error("Open file");
     if (GetFileType(state_->handle) != FILE_TYPE_DISK)
         throw std::runtime_error("Not a disk file");
-    if(allow_exfat_snapshot){
-        wchar_t fs_name[32]{};
-        if(!GetVolumeInformationByHandleW(state_->handle,nullptr,0,nullptr,nullptr,nullptr,fs_name,static_cast<DWORD>(std::size(fs_name))))os_error("Query snapshot source filesystem");
-        state_->exfat_snapshot=CompareStringOrdinal(fs_name,-1,L"exFAT",-1,TRUE)==CSTR_EQUAL;
-    }
+    // Check the actual opened volume, not only a drive-letter probe. exFAT
+    // identifiers can change on rename; never admit them to stable identity APIs.
+    wchar_t fs_name[32]{};
+    if(!GetVolumeInformationByHandleW(state_->handle,nullptr,0,nullptr,nullptr,nullptr,fs_name,
+        static_cast<DWORD>(std::size(fs_name))))os_error("Query source filesystem");
+    const bool exfat=CompareStringOrdinal(fs_name,-1,L"exFAT",-1,TRUE)==CSTR_EQUAL;
+    if(exfat&&!allow_exfat_snapshot)
+        throw std::runtime_error("exFAT source requires read-only content observation or snapshot; stable file identity unavailable");
+    state_->exfat_snapshot=exfat;
 #else
     // At most two directory descriptors during traversal, plus file descriptor.
     state_->handles=reader_handle_budget().acquire_now(3);
@@ -401,6 +405,31 @@ bool ReadOnlyMediaSnapshot::is_exfat(const std::filesystem::path& input){
     if(!GetVolumeInformationW(root.c_str(),nullptr,0,nullptr,nullptr,nullptr,
         filesystem,static_cast<DWORD>(std::size(filesystem))))os_error("Query media source filesystem");
     return CompareStringOrdinal(filesystem,-1,L"exFAT",-1,TRUE)==CSTR_EQUAL;
+}
+
+ReadOnlyMediaSnapshot::ContentEvidence ReadOnlyMediaSnapshot::hash_source(const std::filesystem::path& source,std::stop_token stop){
+    check_stop(stop);
+    FileReader reader(source,true);
+    const auto initial=reader.identity();
+    Digest digest;
+    std::vector<std::byte> buffer(block_size);
+    std::uint64_t total=0;
+    while(const auto count=fill(reader,buffer,stop)){
+        if(count>initial.size-total)throw std::runtime_error("Read-only source grew");
+        digest.update(std::span(buffer).first(count));
+        total+=count;
+    }
+    check_stop(stop);
+    if(total!=initial.size||reader.identity()!=initial)
+        throw std::runtime_error("Read-only source changed");
+    // Reopen the same path while its original handle and parents remain locked.
+    FileReader reopened(source,true);
+    if(reopened.identity()!=initial)throw std::runtime_error("Read-only source path changed");
+    const auto bytes=digest.finish();
+    constexpr char hex[]="0123456789abcdef";
+    std::string sha;sha.reserve(64);
+    for(const auto byte:bytes){sha.push_back(hex[byte>>4]);sha.push_back(hex[byte&15]);}
+    return {total,std::move(sha)};
 }
 
 ReadOnlyMediaSnapshot::ReadOnlyMediaSnapshot(const std::filesystem::path& source,const std::filesystem::path& workspace){
