@@ -151,12 +151,26 @@ inline media::DecodedDimensions convert_lcms(IWICImagingFactory* factory,IWICBit
 }
 #endif
 inline media::DecodedDimensions convert(IWICImagingFactory* factory,IWICBitmapFrameDecode* frame,
-    unsigned w,unsigned h,bool jpeg,bool tiff,std::span<std::byte> output,std::span<double> precise={},bool allow_missing=false,unsigned* domain=nullptr){
+    unsigned w,unsigned h,bool jpeg,bool tiff,std::span<std::byte> output,std::span<double> precise={},bool allow_missing=false,unsigned* domain=nullptr,
+    std::span<const std::byte> embedded_profile={}){
     const auto pixels=static_cast<std::uint64_t>(w)*h;
     if(!media::valid_analysis_geometry(w,h)||(!output.empty()&&pixels*3>output.size())||
         (!precise.empty()&&pixels*4!=precise.size())||(output.empty()&&precise.empty()))
         throw std::runtime_error("Color-managed raster budget exceeded");
-    auto source=source_context(factory,frame,allow_missing);
+    ComPtr<IWICColorContext> source;
+    if(!embedded_profile.empty()){
+        // Container-authenticated ICC bytes take precedence over optional WIC metadata exposure.
+        if(embedded_profile.size()<132||embedded_profile.size()>4u*1024u*1024u)
+            throw std::runtime_error("Embedded ICC profile extent");
+        const auto info=media::color::validate_icc(embedded_profile);
+        if(!media::color::signature_is(info.color_space,"RGB ")&&
+            !media::color::signature_is(info.color_space,"GRAY")&&
+            !media::color::signature_is(info.color_space,"CMYK"))
+            throw std::runtime_error("Unsupported embedded ICC model");
+        check(factory->CreateColorContext(source.GetAddressOf()),"Create container ICC context");
+        check(source->InitializeFromMemory(reinterpret_cast<const BYTE*>(embedded_profile.data()),
+            static_cast<UINT>(embedded_profile.size())),"Initialize container ICC context");
+    }else source=source_context(factory,frame,allow_missing);
     WICColorContextType kind{};
     if(source)check(source->GetType(&kind),"Read source color type");
     if(domain)*domain=!source?6u:kind==WICColorContextProfile?1u:5u;
