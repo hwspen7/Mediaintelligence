@@ -30,6 +30,17 @@ Copy-Item (Join-Path $PSScriptRoot "professional-vcpkg.json") (Join-Path $manife
 if ($LASTEXITCODE -ne 0) { throw "vcpkg bootstrap failed" }
 & (Join-Path $vcpkg "vcpkg.exe") install --triplet=x64-windows-static --host-triplet=x64-windows "--x-manifest-root=$manifest" "--x-install-root=$installed"
 if ($LASTEXITCODE -ne 0) { throw "Professional dependency build failed" }
+# Verify the actual pinned static SDK before configuring any worker.
+$ffmpeg = Get-ChildItem -LiteralPath (Join-Path $installed "x64-windows-static/tools/ffmpeg") -Filter ffmpeg.exe -File -Recurse | Select-Object -First 1
+if (-not $ffmpeg) { throw "Pinned FFmpeg executable missing" }
+$decoders = (& $ffmpeg.FullName -hide_banner -decoders | Out-String)
+if ($LASTEXITCODE -ne 0) { throw "Pinned FFmpeg decoder inspection failed" }
+foreach ($codec in @("png","bmp","jpeg2000","targa","pbm","pgm","ppm","pam")) {
+    if ($decoders -notmatch ("(?m)^\s*V\S{5}\s+" + [regex]::Escape($codec) + "\s")) {
+        throw "Pinned FFmpeg SDK missing required software decoder: $codec"
+    }
+}
+Write-Host "Pinned FFmpeg still decoder inventory: PASS"
 $toolchain = Join-Path $vcpkg "scripts/buildsystems/vcpkg.cmake"
 $desktop = $QtRoot -or $StageDirectory
 $desktopArgs = @()
