@@ -12,6 +12,10 @@
 #include <QStringList>
 #include <QByteArray>
 #include <functional>
+#include <memory>
+#include <vector>
+#include <QHash>
+#include <QElapsedTimer>
 
 class QListView;
 class QAbstractItemView;
@@ -35,7 +39,7 @@ public:
     bool has_thumbnail(const QString& source)const;
     QPixmap thumbnail(const QString& source)const;
     void remember(const QString& source,const QPixmap& pixmap);
-    bool in_flight(const QString& source)const{return running_.path==source&&!running_.key.isEmpty();}
+    bool in_flight(const QString& source)const;
     void reserve(const QString& source){priority_source_=source;}
     QSize sizeHint(const QStyleOptionViewItem& option,const QModelIndex& index)const override;
     void paint(QPainter* painter,const QStyleOptionViewItem& option,const QModelIndex& index) const override;
@@ -47,26 +51,39 @@ private:
     QVariantAnimation hover_animation_;
     qreal hover_progress_{1.0};
     struct Request {QString path,key;};
+    struct Lane {
+        QProcess process;
+        QTimer deadline;
+        Request running;
+        QByteArray output,request;
+        bool discard{},failed{};
+        unsigned completed{};
+    };
     static QString identity(const QString& path);
     static QString cached_identity(const QFileInfo& info);
     void repaint_file(const QString& source);
     void enqueue(const QString& path,const QString& key);
     void pump();
-    void finish(int code,QProcess::ExitStatus status);
+    void create_lane();
+    void finish(Lane& lane,const QByteArray& response,bool success);
+    void drain(Lane& lane);
+    void clear_requests(bool discard);
+    bool visible(const Request& request,bool margin=false)const;
+    int parallelism()const;
     QListView* view_;
     QAbstractItemView* visible_view_;
     QFileSystemModel* model_;
     Command command_;
     Allow allow_;
-    mutable QCache<QString,QPixmap> cache_{32*1024*1024};
+    mutable QCache<QString,QPixmap> cache_{256*1024*1024};
     QQueue<Request> queue_;
     QSet<QString> pending_;
-    Request running_;
     QString priority_source_;
-    QProcess process_;
-    QTimer dispatch_,deadline_;
-    QByteArray output_;
-    bool active_{},overflow_{},discard_{};
+    std::vector<std::unique_ptr<Lane>> lanes_;
+    QHash<QString,qint64> retry_after_;
+    QElapsedTimer clock_;
+    QTimer dispatch_,prefetch_;
+    bool active_{};
 };
 
 // A separate read-only delegate for the details table; both views share one
