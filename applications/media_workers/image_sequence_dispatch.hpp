@@ -159,7 +159,8 @@ std::size_t decode_native_tiff_request(std::span<const std::byte> request,
     };
     std::uint32_t pages{};
     const auto codec=media::wire_read(request,20);
-    if(codec==17||codec==18)pages=wic_streaming::decode(handle,length,read,sink,true,false,false,true,codec==18);
+    if(codec==23)pages=wic_streaming::decode(handle,length,read,sink,false,false,false,false,false,true);
+    else if(codec==17||codec==18)pages=wic_streaming::decode(handle,length,read,sink,true,false,false,true,codec==18);
     else if(codec==16)pages=wic_streaming::decode(handle,length,read,sink,false,false,true);
     else if(codec==13)pages=wic_streaming::decode(handle,length,read,sink,false,true);
     else if(codec==11)pages=wic_streaming::decode(handle,length,read,sink,true);
