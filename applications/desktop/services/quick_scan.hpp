@@ -2,6 +2,7 @@
 #include "quick_scan_authority.hpp"
 #include "quick_scan_process.hpp"
 #include "quick_scan_network.hpp"
+#include "storage_profile_qt.hpp"
 #include <QCoreApplication>
 #include <QThread>
 #include <QStandardPaths>
@@ -147,17 +148,20 @@ inline bool valid_volume_distributions(const QJsonObject& report){
 struct Totals{
     std::array<quint64,3> files{},bytes{};
     SizeDistribution distribution;
+    storage_profile_qt::Profile profile;
+    quint64 reference_time{};
     quint64 skipped{},errors{},visited{},queries{},large_files{},large_bytes{};
     static constexpr quint64 large_threshold=1024ull*1024*1024;
     quint64 remaining{2000000};
-    qint64 milliseconds{60000},last_check{};
+    qint64 milliseconds{60000},last_check{},last_progress{};
+    quint64 prior_visited{};
     QString generation,run_id,root_identity;
     bool revoked{},identity_changed{};
     bool bounded{},classifier_failed{};
 #ifdef Q_OS_WIN
     const quick_scan_process::ClassifierPipe* classifier{};
     media::quick_scan_wire::Request pending{};
-    std::array<quint64,media::quick_scan_wire::batch_limit> pending_sizes{};
+    std::array<quint64,media::quick_scan_wire::batch_limit> pending_sizes{},pending_modified{};
 #endif
     QElapsedTimer clock;
     IoAdmission owned_io;
@@ -173,6 +177,10 @@ struct Totals{
     bool budget(){
         if(visited>=remaining||!checkpoint()){bounded=true;return false;}
         ++visited;
+        if(!generation.isEmpty()&&clock.elapsed()-last_progress>=1000){
+            last_progress=clock.elapsed();
+            std::fprintf(stderr,"MI_SCAN_PROGRESS %llu\n",static_cast<unsigned long long>(prior_visited+visited));std::fflush(stderr);
+        }
         // Bound metadata traversal rate without changing system-wide I/O policy.
         if(visited%128==0){
             const auto target=static_cast<qint64>(visited/128)*5;
@@ -195,6 +203,17 @@ struct Totals{
         ++distribution.counts[i][band];distribution.sizes[i][band]+=size;
         if(size>=large_threshold){++large_files;large_bytes+=size;}
     }
+    bool record_media(unsigned family,quint64 size,const std::u8string_view extension,quint64 modified){
+        if(!family)return true;
+        const auto* entry=media::find_format(extension);
+        if(!entry||family>3||storage_profile_qt::family(*entry)!=family){classifier_failed=true;bounded=true;return false;}
+        const auto before=files[family-1];accumulate(family,size);
+        if(files[family-1]==before)return false;
+        if(!profile.add(static_cast<std::size_t>(entry-media::media_formats.data()),family-1,size,modified,reference_time)){
+            classifier_failed=true;bounded=true;return false;
+        }
+        return true;
+    }
     bool flush(){
 #ifdef Q_OS_WIN
         if(!classifier||!pending.count)return !classifier_failed;
@@ -202,13 +221,15 @@ struct Totals{
         if(!classifier->exchange(pending,reply)){classifier_failed=true;bounded=true;return false;}
         for(std::uint32_t i=0;i<pending.count;++i){
             if(reply.family[i]>3){classifier_failed=true;bounded=true;return false;}
-            accumulate(reply.family[i],pending_sizes[i]);
+            const auto& ext=pending.extensions[i];
+            std::size_t length=0;while(length<ext.size()&&ext[length])++length;
+            if(!record_media(reply.family[i],pending_sizes[i],std::u8string_view(reinterpret_cast<const char8_t*>(ext.data()),length),pending_modified[i]))return false;
         }
         pending={};
 #endif
         return !classifier_failed;
     }
-    void add(const QString& name,quint64 size){
+    void add(const QString& name,quint64 size,quint64 modified=0){
         const auto dot=name.lastIndexOf('.');
         if(dot<0)return;
         const auto utf8=name.mid(dot).toLower().toUtf8();
@@ -218,7 +239,7 @@ struct Totals{
             pending.signature=media::quick_scan_wire::magic;
             const auto index=pending.count++;
             std::memcpy(pending.extensions[index].data(),utf8.constData(),static_cast<std::size_t>(utf8.size()));
-            pending_sizes[index]=size;
+            pending_sizes[index]=size;pending_modified[index]=modified;
             if(pending.count==media::quick_scan_wire::batch_limit)flush();
             return;
         }
@@ -226,14 +247,14 @@ struct Totals{
         // In-process classification is used only by the synthetic self-test,
         // never by a real authorized scan request.
         const auto* f=media::find_format(std::u8string_view(reinterpret_cast<const char8_t*>(utf8.constData()),static_cast<std::size_t>(utf8.size())));
-        if(f)accumulate(f->family==media::FormatFamily::image?1u:f->family==media::FormatFamily::video?2u:3u,size);
+        if(f)record_media(storage_profile_qt::family(*f),size,std::u8string_view(reinterpret_cast<const char8_t*>(utf8.constData()),static_cast<std::size_t>(utf8.size())),modified);
     }
     QJsonObject json()const{
         QJsonArray types;
         for(unsigned i=0;i<3;++i)types.append(QJsonObject{{"files",static_cast<qint64>(files[i])},{"bytes",static_cast<qint64>(bytes[i])}});
         return {{"types",types},{"skipped",static_cast<qint64>(skipped)},{"errors",static_cast<qint64>(errors)},
             {"complete",!bounded&&errors==0},{"limited",bounded},
-            {"large_files",static_cast<qint64>(large_files)},{"large_bytes",static_cast<qint64>(large_bytes)},{"size_distribution",distribution.json()}};
+            {"large_files",static_cast<qint64>(large_files)},{"large_bytes",static_cast<qint64>(large_bytes)},{"size_distribution",distribution.json()},{"metadata_profile",storage_profile_qt::json(profile)}};
     }
 };
 #ifdef Q_OS_WIN
@@ -369,7 +390,7 @@ inline void enumerate_handle(HANDLE handle,const QString& path,Totals& totals,un
                     }
                 }
                 else if(entry->EndOfFile.QuadPart<0){++totals.errors;}
-                else totals.add(name,static_cast<quint64>(entry->EndOfFile.QuadPart));
+                else totals.add(name,static_cast<quint64>(entry->EndOfFile.QuadPart),entry->LastWriteTime.QuadPart>0?static_cast<quint64>(entry->LastWriteTime.QuadPart):0);
                 if(totals.bounded||totals.identity_changed)return;
             }
             if(!entry->NextEntryOffset)break;
@@ -497,15 +518,19 @@ inline QJsonObject scan(const QStringList& roots,const QJsonObject& request={},
             if(contains_path(prior,root)||contains_path(root,prior))return {};
         unique<<root;
     }
-    QJsonObject volumes;
+    QJsonObject volumes,root_footprint;
     QHash<QString,QString> volume_roots;
     QHash<QString,SizeDistribution> volume_distributions;
+    QHash<QString,storage_profile_qt::Profile> volume_profiles;
     Totals overall;overall.clock.start();overall.generation=generation;overall.run_id=run_id;
+    FILETIME reference{};GetSystemTimeAsFileTime(&reference);
+    overall.reference_time=(static_cast<quint64>(reference.dwHighDateTime)<<32)|reference.dwLowDateTime;
     qsizetype roots_remaining=unique.size();
     QStringList processed_roots;
     for(const auto& root:unique){
         Totals local;local.clock.start();local.generation=generation;local.run_id=run_id;
-        local.root_identity=grants.value(root).toString();local.io=overall.io;local.classifier=classifier;
+        local.root_identity=grants.value(root).toString();local.io=overall.io;local.classifier=classifier;local.reference_time=overall.reference_time;
+        local.prior_visited=overall.visited;
         local.remaining=(overall.remaining-overall.visited)/static_cast<quint64>(roots_remaining);
         local.milliseconds=qMax<qint64>(0,overall.milliseconds-overall.clock.elapsed())/roots_remaining;
         --roots_remaining;
@@ -539,7 +564,15 @@ inline QJsonObject scan(const QStringList& roots,const QJsonObject& request={},
         if(prior_large<0||static_cast<quint64>(prior_large)>static_cast<quint64>(std::numeric_limits<qint64>::max())-local.large_bytes)return {};
         auto& volume_distribution=volume_distributions[drive];
         if(!overall.distribution.merge(local.distribution)||!volume_distribution.merge(local.distribution))return {};
+        auto local_roots=volume.value("root_footprint").toObject();
+        const QJsonObject root_record{{"types",local.json().value("types")},{"complete",local.errors==0&&!local.bounded}};
+        local_roots.insert(root,root_record);root_footprint.insert(root,root_record);
+        auto& volume_profile=volume_profiles[drive];
+        if(!overall.profile.merge(local.profile)||!volume_profile.merge(local.profile))return {};
         volumes.insert(drive,QJsonObject{{"types",types},{"volume_id",identity},{"size_distribution",volume_distribution.json()},
+            {"metadata_profile",storage_profile_qt::json(volume_profile)},{"root_footprint",local_roots},
+            {"skipped",volume.value("skipped").toInteger()+static_cast<qint64>(local.skipped)},
+            {"errors",volume.value("errors").toInteger()+static_cast<qint64>(local.errors)},
             {"large_files",volume.value("large_files").toInteger()+static_cast<qint64>(local.large_files)},
             {"large_bytes",prior_large+static_cast<qint64>(local.large_bytes)},
             {"complete",local.errors==0&&!local.bounded&&(volume.isEmpty()||volume.value("complete").toBool())}});
@@ -554,9 +587,10 @@ inline QJsonObject scan(const QStringList& roots,const QJsonObject& request={},
         if(volumes.contains(drive)){auto record=volumes.value(drive).toObject();record["complete"]=false;volumes.insert(drive,record);}
     }
     auto result=overall.json();result.insert("volumes",volumes);result.insert("generation",generation);result.insert("run_id",run_id);
+    result.insert("root_footprint",root_footprint);
     result.insert("metadata_operations",static_cast<qint64>(overall.io->operations));
     result.insert("directory_query_bytes",static_cast<qint64>(overall.io->query_bytes));
-    if(!valid_volume_distributions(result))return {};
+    if(!valid_volume_distributions(result)||!storage_profile_qt::valid_volumes(result)||!storage_profile_qt::valid_footprints(result,unique))return {};
     return result;
 }
 inline bool self_test(const QString& root){
