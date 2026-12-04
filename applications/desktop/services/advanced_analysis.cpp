@@ -22,7 +22,7 @@ const QList<Workflow> video_workflows{
     {"Cross-rate review", "crossrate"}, {"Video and audio review", "audiovideo"},
     {"Reference quality", "videoref"}, {"HDR display color", "hdrcolor"},
     {"Native video similarity", "native-video-match"}, {"Video and audio quality", "native-av-quality"},
-    {"Native timeline summary", "native-video-summary"}
+    {"Native timeline summary", "native-video-summary"}, {"Fixed-rate timeline review", "fixedtimeline"}
 };
 const QList<Workflow> audio_workflows{
     {"Semantic inference", "semantic"}, {"Index semantic reports", "semanticindex"},
@@ -108,7 +108,7 @@ void Window::open_advanced_analysis(int medium){
         const auto key=type->currentData().toString();
         const bool pair=QStringList{"upscale","precisionreview","qualityprecision","learned","colorprecision","edits","variable",
             "crossrate","audiovideo","videoref","hdrcolor","polyphonic","audioedit","audioquality","channel","fusion",
-            "native-reference","native-sequence","native-image-match","native-video-match","native-audio-match"}.contains(key);
+            "native-reference","native-sequence","native-image-match","native-video-match","native-audio-match","fixedtimeline"}.contains(key);
         primary.first->setVisible(key!="semanticindex");
         if(auto* label=qobject_cast<QLabel*>(form->labelForField(primary.first))){
             label->setVisible(!primary.first->isHidden());
@@ -216,7 +216,7 @@ void Window::open_advanced_analysis(int medium){
         auto* view=new QPlainTextEdit;view->setReadOnly(true);
         QJsonParseError error{};auto doc=QJsonDocument::fromJson(display,&error);
         if(error.error==QJsonParseError::NoError&&doc.isObject()&&doc.object().value("segments").isArray()&&
-            QStringList{"edits","variable","crossrate","audiovideo"}.contains(key)){
+            QStringList{"edits","variable","crossrate","audiovideo","fixedtimeline"}.contains(key)){
             const auto data=doc.object();
             const auto segments=data.value("segments").toArray();
             auto* timeline=new QTreeWidget;
@@ -346,7 +346,7 @@ void Window::open_advanced_analysis(int medium){
         else{
             if(reference==source||!QFileInfo(reference).isFile())return;
             args[0]=key=="edits"?"video-edit-review-appcontainer":key=="crossrate"?"video-cross-rate-review-appcontainer":
-                key=="audiovideo"?"video-review-with-audio-appcontainer":"video-variable-review-appcontainer";
+                key=="audiovideo"?"video-review-with-audio-appcontainer":key=="fixedtimeline"?"video-review-appcontainer":"video-variable-review-appcontainer";
             args<<reference;
             if(key=="edits"||key=="crossrate")args<<period_a->currentText()<<period_b->currentText();
         }
