@@ -2,6 +2,7 @@
 #include <QWidget>
 #include <QPainter>
 #include <QPaintEvent>
+#include <QPolygonF>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QDateTime>
@@ -34,7 +35,7 @@ protected:
         if(scanned_&&total>0){
             int consumed=0;
             for(std::size_t i=0;i<values_.size();++i){
-                const auto angle=i+1==values_.size()?5760-consumed:qRound(5760.0*values_[i]/total);
+                const auto angle=i+1==values_.size()?5760-consumed:qBound(0,qRound(5760.0*values_[i]/total),5760-consumed);
                 if(angle>0){pen.setColor(palette[i]);painter.setPen(pen);painter.drawArc(ring,1440-consumed,-angle);}
                 consumed+=angle;
             }
