@@ -703,7 +703,8 @@ int run(const std::vector<fs::path>& args) {
                 if(!w){w=p.width;h=p.height;}
                 if(w!=p.width||h!=p.height)throw std::runtime_error("Scaled thumbnail geometry changed");
                 rgb.insert(rgb.end(),block.samples.begin(),block.samples.end());
-            },{256*1024*1024,12000,media::WorkerIsolation::app_container},{},webp?22u:23u);
+            },{256*1024*1024,12000,media::WorkerIsolation::app_container},{},
+            webp?media::native_tiff::scaled_webp_codec:media::native_tiff::scaled_wic_codec);
         if(pages!=1||!w||!h||rgb.size()!=static_cast<std::size_t>(w)*h*3||
             !media::audit_unchanged(args[5],before))throw std::runtime_error("Scaled thumbnail incomplete");
         std::cout<<"{\"review_only\":true,\"width\":"<<w<<",\"height\":"<<h
