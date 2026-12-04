@@ -87,6 +87,7 @@ HomePage::HomePage(QWidget* parent):QWidget(parent){
 }
 HomePage::~HomePage(){
     QObject::disconnect(&task_,nullptr,this,nullptr);
+    if(mode_=="scan")quick_scan_authority::release(scan_run_);
     if(task_.state()!=QProcess::NotRunning){task_.kill();task_.waitForFinished(1000);}
 }
 bool HomePage::busy()const{return task_.state()!=QProcess::NotRunning;}
@@ -131,7 +132,7 @@ void HomePage::configure(bool first){
     connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
     connect(revoke_button,&QPushButton::clicked,&dialog,[this,&dialog]{revoke();dialog.reject();});
     if(dialog.exec()!=QDialog::Accepted){
-        if(first){auto prefs=preferences();prefs.setValue("quickScan/configured",true);prefs.sync();}
+        if(first)revoke();
         return;
     }
     QStringList selected;
@@ -151,7 +152,7 @@ void HomePage::configure(bool first){
 }
 bool HomePage::stop_scan(){
     if(!busy()||mode_!="scan")return true;
-    discarded_=true;request_.fill(0);request_.clear();task_.kill();
+    discarded_=true;quick_scan_authority::release(scan_run_);request_.fill(0);request_.clear();task_.kill();
     if(!task_.waitForFinished(3000)){
         scan_status_->setText("Stopping scan; termination not confirmed");return false;
     }
@@ -160,7 +161,7 @@ bool HomePage::stop_scan(){
 void HomePage::revoke(){
     const bool cleared=quick_scan_authority::clear();
     const bool stopped=stop_scan();
-    approved_.clear();scan_generation_.clear();scan_result_={};output_.clear();
+    approved_.clear();scan_generation_.clear();scan_run_.clear();scan_result_={};output_.clear();
     render();
     scan_status_->setText(!cleared?"Could not persist access revocation":!stopped?"Stopping scan; termination not confirmed":"Media usage not scanned");
 }
@@ -195,8 +196,8 @@ void HomePage::scan(){
         QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes)return;
     if(busy()||approved_!=roots||quick_scan_authority::load()!=grant)return;
     const auto request=quick_scan_authority::request(grant,distinct);
-    if(request.isEmpty())return;
-    scan_generation_=request.value("generation").toString();
+    if(request.isEmpty()||!quick_scan_authority::issue(request)){scan_status_->setText("Could not issue scan permission");return;}
+    scan_generation_=request.value("generation").toString();scan_run_=request.value("run_id").toString();
     request_=QJsonDocument(request).toJson(QJsonDocument::Compact);
     scan_result_={};render();scan_status_->setText("Scanning selected folders...");
     launch("scan",{"--quick-scan"});
@@ -208,8 +209,10 @@ void HomePage::finish(bool success){
     const auto data=std::exchange(output_,QByteArray{});
     request_.fill(0);request_.clear();
     scan_->setEnabled(true);refresh_->setEnabled(true);cancel_->hide();
+    const bool live=mode_!="scan"||quick_scan_authority::live(scan_generation_,scan_run_);
+    if(mode_=="scan")quick_scan_authority::release(scan_run_);
     if(discarded_)return;
-    if(mode_=="scan"&&!quick_scan_authority::active(scan_generation_)){
+    if(!live){
         scan_result_={};render();scan_status_->setText("Scan access revoked");return;
     }
     const auto report=QJsonDocument::fromJson(data).object();
@@ -240,7 +243,7 @@ void HomePage::finish(bool success){
         render();
     }else{
         const auto volumes=report.value("volumes").toObject();
-        bool valid=report.value("generation").toString()==scan_generation_&&valid_types(report.value("types").toArray())&&report.value("complete").isBool()&&
+        bool valid=report.value("run_id").toString()==scan_run_&&report.value("generation").toString()==scan_generation_&&valid_types(report.value("types").toArray())&&report.value("complete").isBool()&&
             report.value("errors").toInteger(-1)>=0&&report.value("skipped").toInteger(-1)>=0;
         for(auto it=volumes.begin();it!=volumes.end();++it){
             bool authorized=false;
