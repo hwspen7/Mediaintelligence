@@ -102,3 +102,56 @@ void Window::inspect_read_only_inventory(){
         analysis_review::show(this,"Read-only inventory",footer);
     },{},partial);
 }
+
+void Window::inspect_exact_duplicates(){
+    if(process_.state()!=QProcess::NotRunning||library_->text().trimmed().isEmpty()||workspace_->text().trimmed().isEmpty())return;
+    const auto root=QFileInfo(path(library_)).canonicalFilePath();
+    const auto workspace=QFileInfo(path(workspace_)).canonicalFilePath();
+    if(root.isEmpty()||workspace.isEmpty()||!QFileInfo(root).isDir()||!QFileInfo(workspace).isDir()||
+        LibraryView::within_root(root,workspace)){
+        append("Separate source library and private workspace required");return;
+    }
+    const auto out=QDir(workspace).filePath("exact-duplicates-"+QUuid::createUuid().toString(QUuid::WithoutBraces)+".txt");
+    const auto partial=out+".partial";
+    {
+        QFile reserve(partial);
+        if(!reserve.open(QIODevice::WriteOnly|QIODevice::NewOnly)){append("Exact review evidence reservation failed");return;}
+    }
+    start(exe("media_cli"),{"duplicates-external",workspace,root},[this,root,out,partial](const QByteArray&){
+        QFile file(partial);
+        if(!file.open(QIODevice::ReadOnly)){append("Exact review evidence unavailable");return;}
+        const auto groups_line=QString::fromUtf8(file.readLine(256)).trimmed();
+        const auto members_line=QString::fromUtf8(file.readLine(256)).trimmed();
+        const auto groups=QRegularExpression("^Verified groups: ([0-9]+)$").match(groups_line);
+        const auto members=QRegularExpression("^Members: ([0-9]+)$").match(members_line);
+        bool groups_ok=false,members_ok=false;
+        const auto expected_groups=groups.captured(1).toLongLong(&groups_ok),expected_members=members.captured(1).toLongLong(&members_ok);
+        if(!groups_ok||!members_ok){append("Invalid exact review counts");return;}
+        qint64 count=0,group_count=0,group_members=0;QString prior;
+        QJsonArray preview;
+        while(!file.atEnd()){
+            const auto line=file.readLine(256*1024+1);
+            if(!line.endsWith('\n')||line.size()>256*1024||line.size()<68||line.mid(64,2)!="  "){
+                append("Invalid exact duplicate record");return;
+            }
+            const auto sha=QString::fromLatin1(line.left(64));
+            auto filename=QString::fromUtf8(line.mid(66));filename.chop(1);if(filename.endsWith('\r'))filename.chop(1);
+            if(!analysis_review::digest(sha)||filename.isEmpty()||(!prior.isEmpty()&&sha<prior)){
+                append("Invalid exact duplicate group");return;
+            }
+            if(sha!=prior){
+                if(!prior.isEmpty()&&group_members<2){append("Incomplete exact duplicate group");return;}
+                prior=sha;++group_count;group_members=0;
+            }
+            ++count;++group_members;
+            if(preview.size()<200)preview.append(QJsonObject{{"sha256",sha},{"path",filename}});
+        }
+        if(count!=expected_members||group_count!=expected_groups||(group_count&&group_members<2)){
+            append("Exact review coverage mismatch");return;
+        }
+        file.close();
+        if(!QFile::rename(partial,out)){append("Unable to publish exact duplicate evidence");return;}
+        analysis_review::show(this,"Exact duplicate review",QJsonObject{{"library",root},{"groups",group_count},
+            {"members",count},{"preview",preview},{"evidence_path",out},{"review_only",true},{"mutation_authorized",false}});
+    },{},partial);
+}
