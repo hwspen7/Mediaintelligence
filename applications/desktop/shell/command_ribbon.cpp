@@ -41,6 +41,7 @@ void Window::build_ribbon(QHBoxLayout* ribbon_layout){
         connect(library_command,&QToolButton::clicked,this,[this]{choose_library_source();});
         auto* scan_menu=popup(command("Scan","commandScan",DesktopGlyph::Scan,"Start a media analysis"));
         entry(scan_menu,"Library scan...",1,"scanLibrary");
+        connect(scan_menu->addAction("Read-only media inventory..."),&QAction::triggered,this,[this]{inspect_read_only_inventory();});
         entry(scan_menu,"Audio similarity scan...",3,"scanAudioLibrary");
         auto* review_menu=popup(command("Review","commandReview",DesktopGlyph::Review,"Review analysis evidence"));
         entry(review_menu,"Review workspace",1,QString());
