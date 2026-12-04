@@ -507,8 +507,8 @@ void LibraryDetails::show_analysis(const QString& source,const QString& kind,con
         if(!page_keys_.contains(kind)){page_keys_<<kind;update_categories();}
     }
     if(!page_keys_.contains(kind))return;
-    // Present every field returned by the native engine, including metadata,
-    // booleans and array elements. Keep exact JSON scalar representations.
+    // Preserve exact values separately from the concise semantic display.
+    // The complete JSON object remains available through the evidence menu.
     QString report;
     const auto label=[](QString key){
         if(key=="natural_statistics")return QString("Local luminance statistics");
