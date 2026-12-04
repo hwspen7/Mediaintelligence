@@ -4,11 +4,12 @@
 #include <QPainterPath>
 
 QIcon desktop_icon(DesktopGlyph glyph,const QColor& ink){
-    QPixmap canvas(64,64);
+    const int resolution=glyph==DesktopGlyph::AudioCover?192:64;
+    QPixmap canvas(resolution,resolution);
     canvas.fill(Qt::transparent);
     QPainter painter(&canvas);
     painter.setRenderHint(QPainter::Antialiasing);
-    painter.scale(64.0/24.0,64.0/24.0);
+    painter.scale(resolution/24.0,resolution/24.0);
     QPen pen(ink,1.65,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin);
     painter.setPen(pen);
     painter.setBrush(Qt::NoBrush);
@@ -28,6 +29,28 @@ QIcon desktop_icon(DesktopGlyph glyph,const QColor& ink){
     }
     case DesktopGlyph::Audio:
         line(3,10,3,14);line(7.5,6,7.5,18);line(12,3,12,21);line(16.5,7,16.5,17);line(21,10,21,14);break;
+    case DesktopGlyph::AudioCover:{
+        // Dedicated browser speaker cover, matching the burgundy line icon
+        // family. No raster assets, OS icon lookup or media decode needed.
+        painter.setPen(QPen(ink,.72,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
+        painter.drawRoundedRect(QRectF(6.2,3.2,11.6,17.6),1.05,1.05);
+        painter.drawEllipse(QPointF(12,8.4),2.3,2.3);
+        painter.drawEllipse(QPointF(12,8.4),.85,.85);
+        painter.drawEllipse(QPointF(12,15.4),3.5,3.5);
+        painter.drawEllipse(QPointF(12,15.4),1.4,1.4);
+        for(const qreal x:{7.7,16.3})for(const qreal y:{4.7,19.3})
+            painter.drawEllipse(QPointF(x,y),.38,.38);
+        for(int wave=0;wave<3;++wave){
+            const qreal offset=1.35*wave,top=8.8-offset,bottom=15.2+offset;
+            QPainterPath left;left.moveTo(4.9-offset,top);
+            left.quadTo(3.2-offset,12,4.9-offset,bottom);
+            painter.drawPath(left);
+            QPainterPath right;right.moveTo(19.1+offset,top);
+            right.quadTo(20.8+offset,12,19.1+offset,bottom);
+            painter.drawPath(right);
+        }
+        break;
+    }
     case DesktopGlyph::Files:
         rect(4,3,12,16);line(8,8,12,8);line(8,12,12,12);line(19,7,19,21);line(19,21,8,21);break;
     case DesktopGlyph::Settings:
