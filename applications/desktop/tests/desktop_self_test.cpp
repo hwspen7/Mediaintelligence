@@ -122,6 +122,30 @@ bool Window::self_test(){
             for(const auto& name:action_names[i])
                 if(!current->findChild<QPushButton*>(name))return fail(__LINE__, "required page control");
         }
+#ifdef Q_OS_WIN
+        {
+            QTemporaryDir scan_fixture;
+            if(!scan_fixture.isValid())return fail(__LINE__,"quick scan fixture");
+            const auto root=QDir::cleanPath(QDir::fromNativeSeparators(scan_fixture.path()));
+            const auto write=[&](const QString& name,qint64 size){
+                QFile file(scan_fixture.filePath(name));
+                return file.open(QIODevice::WriteOnly)&&file.resize(size);
+            };
+            if(!QDir(root).mkdir("nested")||!write("first.PNG",11)||!write("nested/clip.mp4",17)||
+                !write("song.mp3",23)||!write("ignored.txt",29)||!write("hidden.png",31))
+                return fail(__LINE__,"quick scan metadata fixtures");
+            const auto hidden=QDir::toNativeSeparators(scan_fixture.filePath("hidden.png")).toStdWString();
+            if(!SetFileAttributesW(hidden.c_str(),FILE_ATTRIBUTE_HIDDEN))
+                return fail(__LINE__,"quick scan hidden fixture");
+            const auto preserved=evidence_hash(scan_fixture.filePath("first.PNG"));
+            const bool correct=quick_scan::self_test(root);
+            SetFileAttributesW(hidden.c_str(),FILE_ATTRIBUTE_NORMAL);
+            if(!correct||preserved!=evidence_hash(scan_fixture.filePath("first.PNG"))||
+                !quick_scan::scan({root}).isEmpty()||quick_scan::allowed(root,{root})||
+                quick_scan::fixed_path("C:/")||quick_scan::fixed_path("//server/share/folder"))
+                return fail(__LINE__,"quick scan counts, exclusions, source preservation and scope denial");
+        }
+#endif
         pages->setCurrentIndex(6);
         {
             QTemporaryDir inputs;
@@ -197,6 +221,10 @@ bool Window::self_test(){
             if(i!=0&&i!=1&&i!=4&&i!=9&&(!button->menu()||button->menu()->actions().isEmpty()||button->popupMode()!=QToolButton::InstantPopup))return fail(__LINE__, "ribbon popup contents");
             if((i==0||i==1||i==4||i==9)&&button->menu())return fail(__LINE__,"direct command behavior");
         }
+        findChild<QToolButton*>("commandHome")->click();
+        if(pages->currentIndex()!=7||folders->count()!=3||folders->item(0)->text()!="Storage")
+            return fail(__LINE__,"home storage navigation");
+        pages->setCurrentIndex(6);
         auto* hover_button=dynamic_cast<RibbonButton*>(commands.first());
         const auto settle_hover=[]{
             QEventLoop loop;
