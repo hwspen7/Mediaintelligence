@@ -633,7 +633,7 @@ void HomePage::render(){
         auto* capacity_legend=new QFormLayout;capacity_legend->setVerticalSpacing(7);
         capacity_legend->addRow(plain_label("Used"),plain_label(capacity_sum?bytes_text(used):QString("—"),"storageLegendValue"));
         capacity_legend->addRow(plain_label("Free"),plain_label(capacity_sum?bytes_text(free_sum):QString("—"),"storageLegendValue"));
-        capacity_legend->addRow(plain_label("Volumes"),plain_label(count_text(counted.size()),"storageLegendValue"));
+        capacity_legend->addRow(plain_label("Volumes"),plain_label(count_text(static_cast<qint64>(counted.size())),"storageLegendValue"));
         usage_row->addLayout(capacity_legend,1);capacity_layout->addLayout(usage_row,1);
         middle->insertWidget(0,capacity_panel,5);
         distribution->setToolTip("Media from approved folders only; logical sizes are not allocated disk usage.");
@@ -653,7 +653,8 @@ void HomePage::render(){
         histogram->addWidget(plain_label("Size","storageSubtle"),0,3,Qt::AlignRight);
         const QStringList bands{"< 1 MiB","1–10 MiB","10–100 MiB","100 MiB–1 GiB","1–10 GiB","≥ 10 GiB"};
         std::array<qint64,quick_scan::size_band_count> counts{};
-        std::array<long double,quick_scan::size_band_count> sizes{};
+        std::array<quint64,quick_scan::size_band_count> sizes{};
+        std::array<bool,quick_scan::size_band_count> size_overflows{};
         const bool has_distribution=scanned&&quick_scan::valid_size_distribution(observed);
         const auto families=observed.value("size_distribution").toArray();
         long double selected_total=0;
@@ -662,20 +663,23 @@ void HomePage::render(){
             const auto items=families[family].toArray();
             for(std::size_t band=0;band<quick_scan::size_band_count;++band){
                 const auto entry=items[static_cast<qsizetype>(band)].toObject();
-                counts[band]+=entry.value("files").toInteger();sizes[band]+=static_cast<long double>(entry.value("bytes").toInteger());
-                selected_total+=static_cast<long double>(entry.value("bytes").toInteger());
+                const auto amount=static_cast<quint64>(entry.value("bytes").toInteger());
+                counts[band]+=entry.value("files").toInteger();
+                if(amount>std::numeric_limits<quint64>::max()-sizes[band])size_overflows[band]=true;
+                else if(!size_overflows[band])sizes[band]+=amount;
+                selected_total+=static_cast<long double>(amount);
             }
         }
         for(std::size_t band=0;band<quick_scan::size_band_count;++band){
             const int row=static_cast<int>(band)+1;
             histogram->addWidget(plain_label(bands[static_cast<qsizetype>(band)]),row,0);
             auto* bar=new QProgressBar;bar->setObjectName("storageSizeBar");bar->setRange(0,1000);bar->setTextVisible(false);bar->setFixedHeight(7);
-            bar->setValue(has_distribution&&selected_total>0?qRound(1000.0*static_cast<double>(sizes[band]/selected_total)):0);
-            bar->setToolTip(!has_distribution?"Not scanned":selected_total>0?QString::number(100.0*static_cast<double>(sizes[band]/selected_total),'f',1)+"%":"0%");
+            bar->setValue(has_distribution&&selected_total>0&&!size_overflows[band]?qRound(1000.0*static_cast<double>(static_cast<long double>(sizes[band])/selected_total)):0);
+            bar->setToolTip(!has_distribution?"Not scanned":size_overflows[band]?"Over limit":selected_total>0?QString::number(100.0*static_cast<double>(static_cast<long double>(sizes[band])/selected_total),'f',1)+"%":"0%");
             histogram->addWidget(bar,row,1);
             auto* count_label=plain_label(has_distribution?count_text(counts[band]):QString("—"),"storageLegendValue");
             count_label->setObjectName("storageBandCount"+QString::number(row));histogram->addWidget(count_label,row,2,Qt::AlignRight);
-            const auto size_label=!has_distribution?QString("—"):sizes[band]>static_cast<long double>(std::numeric_limits<qint64>::max())?QString("Over limit"):bytes_text(static_cast<qint64>(sizes[band]));
+            const auto size_label=!has_distribution?QString("—"):(size_overflows[band]||sizes[band]>static_cast<quint64>(std::numeric_limits<qint64>::max()))?QString("Over limit"):bytes_text(static_cast<qint64>(sizes[band]));
             auto* amount_label=plain_label(size_label,"storageLegendValue");amount_label->setObjectName("storageBandBytes"+QString::number(row));
             histogram->addWidget(amount_label,row,3,Qt::AlignRight);
         }
