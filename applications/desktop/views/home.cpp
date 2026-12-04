@@ -235,7 +235,7 @@ HomePage::HomePage(QWidget* parent):QWidget(parent){
     });
     access_monitor_.start();
     device_monitor_.setInterval(10000);
-    connect(&device_monitor_,&QTimer::timeout,this,[this]{if(isVisible()&&!busy())refresh();});
+    connect(&device_monitor_,&QTimer::timeout,this,[this]{if(isVisible()&&!busy())launch("storage",{"--storage-overview"});});
     render();summary_->setText("Storage information not loaded");
 }
 HomePage::~HomePage(){
@@ -436,7 +436,15 @@ void HomePage::finish(bool success){
             if(!same){clear_scan_results();results_invalidated=true;scan_status_->setText("Storage changed; run Quick Scan again");break;}
         }
         if(prior_devices!=devices_||results_invalidated||prior_selection!=selected_volume_||summary_->text()=="Reading storage information...")render();
-        if(prior_devices!=devices_&&navigation_changed_)navigation_changed_();
+        const auto nav_signature=[](const QJsonArray& volumes){
+            QJsonArray result;
+            for(const auto& item:volumes){
+                const auto volume=item.toObject();
+                result.append(QJsonObject{{"root",volume.value("root")},{"label",volume.value("label")},{"volume_id",volume.value("volume_id")}});
+            }
+            return result;
+        };
+        if((nav_signature(prior_devices)!=nav_signature(devices_)||prior_selection!=selected_volume_)&&navigation_changed_)navigation_changed_();
     }else{
         const auto volumes=report.value("volumes").toObject();
         bool valid=report.value("run_id").toString()==scan_run_&&report.value("generation").toString()==scan_generation_&&valid_types(report.value("types").toArray())&&report.value("complete").isBool()&&
@@ -502,7 +510,8 @@ void HomePage::show_large_files(){
         line->addWidget(plain_label(observed.isEmpty()?"Not scanned":count_text(observed.value("large_files").toInteger())+"  |  "+bytes_text(observed.value("large_bytes").toInteger())));
         content_layout->addLayout(line);
     }
-    auto* note=plain_label("Approved folders only. Logical file size; no individual file paths retained.","storageSubtle");
+    auto* note=plain_label(selected.value("complete").toBool()?"Approved folders only. Logical file size; no individual file paths retained.":
+        "Approved folders only. Results may be incomplete; no individual file paths retained.","storageSubtle");
     note->setWordWrap(true);content_layout->addWidget(note);
     auto* close=new QPushButton("Close");content_layout->addWidget(close,0,Qt::AlignRight);
     connect(close,&QPushButton::clicked,&dialog,&QDialog::accept);dialog.exec();
@@ -595,7 +604,7 @@ void HomePage::render(){
     insight("Top category",scanned&&distribution_total>0?category_names[static_cast<int>(largest)]:scanned?"No media":missing);
     insight("Exact groups",all&&exact_groups_>=0?count_text(exact_groups_)+" (library review)":all?"Review required":"See All Storage");
     if(all&&review_candidates_>=0)insight("Duplicate candidates",count_text(review_candidates_));
-    insight("Large files",scanned?count_text(observed.value("large_files").toInteger())+"  |  "+bytes_text(observed.value("large_bytes").toInteger()):missing);
+    insight("Large files (≥ 1 GiB)",scanned?count_text(observed.value("large_files").toInteger())+"  |  "+bytes_text(observed.value("large_bytes").toInteger()):missing);
     insight("Last scan",scanned?last_scan_time_:missing);
     insight("Scope",scanned?(complete?"Approved folders":"Partial results"):"Approved folders only");
     insight_layout->addLayout(insight_form);insight_layout->addStretch();top_row->addWidget(insights,4);
