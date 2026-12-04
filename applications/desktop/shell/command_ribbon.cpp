@@ -37,9 +37,12 @@ void Window::build_ribbon(QHBoxLayout* ribbon_layout){
             ribbon_layout->addWidget(line);
         };
 
+        auto* home_command=command("Home","commandHome",DesktopGlyph::Home,"Storage overview");
+        connect(home_command,&QToolButton::clicked,this,[this]{pages_->setCurrentIndex(7);home_->refresh();});
         auto* library_command=command("Library","commandLibrary",DesktopGlyph::Folder,"Open a folder or file");
         connect(library_command,&QToolButton::clicked,this,[this]{choose_library_source();});
         auto* scan_menu=popup(command("Scan","commandScan",DesktopGlyph::Scan,"Start a media analysis"));
+        connect(scan_menu->addAction("Quick Scan"),&QAction::triggered,this,[this]{pages_->setCurrentIndex(7);home_->scan();});
         entry(scan_menu,"Library scan...",1,"scanLibrary");
         connect(scan_menu->addAction("Advanced library scan..."),&QAction::triggered,this,[this]{scan_library(true);});
         connect(scan_menu->addAction("Refresh native index..."),&QAction::triggered,this,[this]{refresh_native_index(false);});
@@ -107,6 +110,7 @@ void Window::build_ribbon(QHBoxLayout* ribbon_layout){
         divider();
         auto* settings_menu=popup(command("Settings","commandSettings",DesktopGlyph::Settings,"Application configuration"));
         entry(settings_menu,"Workspace settings",5,QString());
+        connect(settings_menu->addAction("Privacy & Access"),&QAction::triggered,this,[this]{pages_->setCurrentIndex(5);home_->configure();});
         connect(settings_menu->addAction("Engine resource settings..."),&QAction::triggered,this,[this]{inspect_engine_settings();});
         connect(settings_menu->addAction("Storage properties..."),&QAction::triggered,this,[this]{inspect_storage();});
         connect(settings_menu->addAction("Installed image capabilities..."),&QAction::triggered,this,[this]{inspect_format_capabilities();});
