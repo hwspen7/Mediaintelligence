@@ -310,9 +310,18 @@ struct ClassifierContainer{
         PROCESS_INFORMATION pi{};
         wchar_t windows[MAX_PATH]{};
         const auto length=GetWindowsDirectoryW(windows,MAX_PATH);
-        if(!length||length>=MAX_PATH)return false;
-        std::wstring environment=L"PATH="+std::wstring(windows)+L"\\System32";
-        environment.push_back(L'\0');environment+=L"SystemRoot="+std::wstring(windows);
+        if(!length||length>=MAX_PATH)return fail("read Windows directory");
+        // Match the isolated decoder launch environment: AppContainer creation
+        // requires LOCALAPPDATA even when the caller supplies an explicit block.
+        // All writable locations point into this unique profile, not the user's
+        // ordinary profile; never inherit credentials, proxies or custom PATH.
+        const std::wstring system_directory(windows,length);
+        std::wstring environment=L"LOCALAPPDATA="+work;
+        environment.push_back(L'\0');environment+=L"PATH="+system_directory+L"\\System32";
+        environment.push_back(L'\0');environment+=L"SystemRoot="+system_directory;
+        environment.push_back(L'\0');environment+=L"TEMP="+work;
+        environment.push_back(L'\0');environment+=L"TMP="+work;
+        environment.push_back(L'\0');environment+=L"WINDIR="+system_directory;
         environment.push_back(L'\0');environment.push_back(L'\0');
         auto command=L"\""+staged+L"\"";
         if(!CreateProcessW(staged.c_str(),command.data(),nullptr,nullptr,TRUE,
