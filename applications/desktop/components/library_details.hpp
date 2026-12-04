@@ -34,12 +34,13 @@ public:
     void clear();
     int page_count()const noexcept{return static_cast<int>(page_keys_.size());}
     QString exact_report() const;
+    QString raw_report() const;
 protected:
     void showEvent(QShowEvent* event) override;
     void hideEvent(QHideEvent* event) override;
     bool eventFilter(QObject* watched,QEvent* event) override;
 private:
-    struct Result{QString report,status;QString display_report{};};
+    struct Result{QString report,status;QString display_report{},raw_json{};};
     void request_preview();
     void finish_preview(int exit_code,QProcess::ExitStatus status);
     void schedule_analysis();
