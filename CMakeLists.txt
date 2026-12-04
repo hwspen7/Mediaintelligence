@@ -494,7 +494,8 @@ if(MEDIA_BUILD_QT)
     add_test(NAME desktop_smoke COMMAND media_desktop --smoke)
     add_test(NAME desktop_review_self_test COMMAND media_desktop --self-test)
     add_test(NAME desktop_business_self_test COMMAND media_desktop --business-self-test)
-    set_tests_properties(desktop_business_self_test PROPERTIES
+    add_test(NAME desktop_thumbnail_self_test COMMAND media_desktop --thumbnail-self-test)
+    set_tests_properties(desktop_business_self_test desktop_thumbnail_self_test PROPERTIES
       TIMEOUT 120
       ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_PLUGIN_PATH=$<TARGET_FILE_DIR:media_desktop>/qt-plugins;QT_QPA_PLATFORM_PLUGIN_PATH=$<TARGET_FILE_DIR:media_desktop>/qt-plugins/platforms")
     set_tests_properties(desktop_smoke desktop_review_self_test PROPERTIES
