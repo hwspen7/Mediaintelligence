@@ -309,6 +309,7 @@ QByteArray thumbnail_payload(const QString& path,const QString& kind,const QStri
 
 // Non-authoritative display cache. Never use this data for fingerprints,
 // analysis, or mutation authorization. Decode only validated bounded RGB.
+const QByteArray missing_audio_art=R"({"audio_art_unavailable":true})";
 class PreviewDiskCache {
     QString root_;
     unsigned writes_{};
@@ -330,17 +331,21 @@ public:
             QString::number(build.size())+'\n'+QString::number(build.lastModified().toMSecsSinceEpoch());
         return QDir(root_).filePath(QString::fromLatin1(QCryptographicHash::hash(material.toUtf8(),QCryptographicHash::Sha256).toHex())+".json");
     }
-    QByteArray load(const QString& path)const{
+    QByteArray load(const QString& path,bool audio=false)const{
         if(path.isEmpty())return {};
         const QFileInfo info(path);
         if(!info.isFile()||info.isSymLink()||info.size()<=0||info.size()>preview_limit)return {};
         QFile file(path);if(!file.open(QIODevice::ReadOnly))return {};
         const auto bytes=file.read(preview_limit+1);
+        if(audio&&bytes==missing_audio_art){
+            const auto age=info.lastModified().secsTo(QDateTime::currentDateTime());
+            return age>=0&&age<3600?bytes:QByteArray{};
+        }
         if(!valid_preview(bytes))return {};
         return QJsonDocument(QJsonDocument::fromJson(bytes).object()).toJson(QJsonDocument::Compact);
     }
-    void store(const QString& path,const QByteArray& bytes){
-        if(path.isEmpty()||!valid_preview(bytes)||QFileInfo(path).isSymLink())return;
+    void store(const QString& path,const QByteArray& bytes,bool audio=false){
+        if(path.isEmpty()||(!valid_preview(bytes)&&!(audio&&bytes==missing_audio_art))||QFileInfo(path).isSymLink())return;
         QSaveFile file(path);file.setDirectWriteFallback(false);
         if(file.open(QIODevice::WriteOnly)&&file.write(bytes)==bytes.size()&&file.commit()){
             if(++writes_==1||writes_%64==0)prune();
@@ -365,6 +370,20 @@ private:
 int run_library_thumbnail(const QStringList& arguments){
     if(arguments.size()!=5||!contain_thumbnail_process())return 2;
     LibraryPreviewRuntime runtime;
+    if(arguments[3]=="audio"){
+        const QFileInfo source(arguments[2]);
+        const auto canonical=source.canonicalFilePath();
+        if(canonical.isEmpty()||!source.isFile()||source.isSymLink())return 3;
+        PreviewDiskCache cache;
+        const auto key=cache.key(source,"audio",arguments[4]);
+        auto bytes=cache.load(key,true);
+        if(bytes.isEmpty()){
+            bytes=thumbnail_payload(canonical,"audio",arguments[4],runtime,false);
+            if(unchanged(source,canonical))cache.store(key,bytes.isEmpty()?missing_audio_art:bytes,true);
+        }
+        if(!unchanged(source,canonical)||bytes.isEmpty()||bytes==missing_audio_art)return 3;
+        return emit_bytes(bytes)?0:4;
+    }
     const auto bytes=thumbnail_payload(arguments[2],arguments[3],arguments[4],runtime,false);
     return bytes.isEmpty()?3:emit_bytes(bytes)?0:4;
 }
@@ -386,12 +405,14 @@ int run_library_thumbnail_server(){
         QByteArray bytes;
         if(!canonical.isEmpty()&&source.isFile()&&!source.isSymLink()&&(kind=="image"||kind=="video"||kind=="audio")){
             const auto key=cache.key(source,kind,bin);
-            bytes=cache.load(key);
+            const bool audio=kind=="audio";
+            bytes=cache.load(key,audio);
             if(bytes.isEmpty()){
                 bytes=thumbnail_payload(canonical,kind,bin,runtime,true,&broker);
-                if(!bytes.isEmpty()&&unchanged(source,canonical))cache.store(key,bytes);
+                if(unchanged(source,canonical)&&(!bytes.isEmpty()||audio))
+                    cache.store(key,bytes.isEmpty()?missing_audio_art:bytes,audio);
             }
-            if(!unchanged(source,canonical))bytes.clear();
+            if(bytes==missing_audio_art||!unchanged(source,canonical))bytes.clear();
         }
         if(bytes.isEmpty())bytes="{}";
         if(!emit_bytes(bytes+'\n'))return 3;
