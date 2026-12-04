@@ -5,6 +5,8 @@
 #include "similarity_search/workspace_index.hpp"
 #include "image_processing/image_intelligence.hpp"
 #include "image_processing/image_route.hpp"
+#include "professional_media/typed_rgb_projection.hpp"
+#include "image_processing/native_tiff_ipc.hpp"
 #include "image_processing/image_review_frames.hpp"
 #include "video_processing/video_intelligence.hpp"
 #include "video_processing/video_review.hpp"
@@ -89,7 +91,7 @@ int run(const std::vector<fs::path>& args) {
     // Stage only explicitly read-only, single-source commands. Never use
     // legacy exFAT identity for inventory, persistent indexing or mutation.
     const bool snapshot_allowed=(args.size()==9&&args[0]=="video-contact-page-appcontainer")||
-        (args.size()==6&&(args[0]=="image-preview-appcontainer"||args[0]=="image-thumbnail-appcontainer"||args[0]=="video-preview-appcontainer"||
+        (args.size()==6&&(args[0]=="image-preview-appcontainer"||args[0]=="image-thumbnail-appcontainer"||args[0]=="image-thumbnail-stream-appcontainer"||args[0]=="video-preview-appcontainer"||
         args[0]=="image-rgb-appcontainer"||args[0]=="image-color-managed-rgb-appcontainer"||
         args[0]=="image-quality-appcontainer"||args[0]=="video-quality-appcontainer"||
         args[0]=="video-quality-dense-appcontainer"||args[0]=="video-quality-with-audio-appcontainer"||
@@ -559,6 +561,67 @@ int run(const std::vector<fs::path>& args) {
         std::cout.flush();
         if(!std::cout)throw std::runtime_error("RGB output incomplete");
         return 0;
+    }
+    if(args.size()==6&&args[0]=="image-thumbnail-stream-appcontainer"){
+        // Browser-only projection of authenticated typed blocks. No full
+        // resolution RGB raster, float raster, embedding or feature cache.
+        const auto* format=media::image_format_for_path(args[5]);
+        if(!format)throw std::invalid_argument("Unknown thumbnail format");
+        const auto route=media::image_route(format->extension,media::professional_raw_available);
+        const auto plan=media::image_color_plan(format->extension,media::professional_raw_available,media::ImageColorIntent::review);
+        if(!plan.available||(route.still!=media::ImageRoute::typed&&route.still!=media::ImageRoute::scanlines))
+            throw std::invalid_argument("Streamed thumbnail requires a typed still image");
+        const auto layout=media::open_workspace_layout(args[1]);
+        const media::ArtifactExpectation expected{unsigned_value(args[3]),args[4].string()};
+        const auto before=media::fingerprint(args[5]);
+        struct Cell {std::array<std::uint64_t,3> sum{};std::uint64_t count{};};
+        std::vector<Cell> cells;
+        unsigned width{},height{},w{},h{};
+        auto color_domain=media::native_tiff::ColorDomain::native;
+        const auto pages=media::native_tiff::visit_in_worker(args[2],expected,layout.temporary,args[5],
+            [&](const media::native_tiff::BlockView& block){
+                const auto& page=block.page;
+                const auto [pw,ph]=media::projected_dimensions(page);
+                if(page.index||!media::valid_analysis_geometry(pw,ph))
+                    throw std::runtime_error("Invalid thumbnail page geometry");
+                if(cells.empty()){
+                    width=pw;height=ph;color_domain=page.color_domain;
+                    const auto largest=std::max(width,height);
+                    w=std::max(1u,std::min(width,192u*width/largest));
+                    h=std::max(1u,std::min(height,192u*height/largest));
+                    cells.resize(static_cast<std::size_t>(w)*h);
+                    if(plan.managed_transport&&color_domain==media::native_tiff::ColorDomain::native&&
+                        !(route.typed_codec==14&&page.sample_format==3))
+                        throw std::runtime_error("Managed thumbnail sample domain unavailable");
+                    if(!plan.managed_transport&&color_domain!=media::native_tiff::ColorDomain::native)
+                        throw std::runtime_error("Unexpected thumbnail color domain");
+                }
+                if(pw!=width||ph!=height||page.color_domain!=color_domain)
+                    throw std::runtime_error("Thumbnail page geometry or color changed");
+                media::visit_typed_colors(block,[&](unsigned x,unsigned y,const std::array<double,3>& rgb){
+                    const auto dx=static_cast<unsigned>((static_cast<std::uint64_t>(x+1)*w-1)/width);
+                    const auto dy=static_cast<unsigned>((static_cast<std::uint64_t>(y+1)*h-1)/height);
+                    auto& cell=cells[static_cast<std::size_t>(dy)*w+dx];
+                    for(unsigned c=0;c<3;++c)cell.sum[c]+=std::to_integer<unsigned>(media::review_quantize(rgb[c]));
+                    ++cell.count;
+                });
+            },media::large_image_limits(),{},plan.codec);
+        if(pages!=1||cells.empty()||!media::audit_unchanged(args[5],before))
+            throw std::runtime_error("Streamed thumbnail incomplete or changed");
+        std::vector<std::byte> rgb(cells.size()*3);
+        for(unsigned y=0;y<h;++y)for(unsigned x=0;x<w;++x){
+            const auto i=static_cast<std::size_t>(y)*w+x;
+            const auto expected_count=static_cast<std::uint64_t>((x+1)*width/w-x*width/w)*((y+1)*height/h-y*height/h);
+            if(!expected_count||cells[i].count!=expected_count)throw std::runtime_error("Thumbnail coverage mismatch");
+            for(unsigned c=0;c<3;++c)rgb[i*3+c]=static_cast<std::byte>((cells[i].sum[c]+expected_count/2)/expected_count);
+        }
+        std::cout<<"{\"review_only\":true,\"width\":"<<w<<",\"height\":"<<h
+            <<",\"source_sha256\":\""<<before.sha256
+            <<"\",\"sample_domain\":\"streamed_display_projection\",\"color_domain\":"<<static_cast<unsigned>(color_domain)
+            <<",\"rgb_hex\":\"";
+        constexpr char hex[]="0123456789abcdef";
+        for(const auto value:rgb){const auto v=std::to_integer<unsigned>(value);std::cout<<hex[v>>4]<<hex[v&15];}
+        std::cout<<"\"}\n";return 0;
     }
     if(args.size()==6&&args[0]=="image-thumbnail-appcontainer"){
         auto extension=args[5].extension().u8string();
