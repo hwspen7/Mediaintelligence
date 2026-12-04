@@ -155,7 +155,7 @@ QDialog#accessDialog QCheckBox#accessFolderChoice::indicator { width: 16px; heig
 QDialog#accessDialog QCheckBox#accessFolderChoice::indicator:unchecked { background: #ffffff; border: 1px solid #bfb3b3; border-radius: 4px; }
 QDialog#accessDialog QCheckBox#accessFolderChoice::indicator:checked {
     background: #771719; border: 1px solid #771719; border-radius: 4px;
-    image: url(:/desktop/access-check.svg);
+    image: url(:/desktop/access-check.xpm);
 }
 QDialog#accessDialog QCheckBox#accessFolderChoice::indicator:unchecked:disabled { background: #efeded; border-color: #d9d3d3; }
 QDialog#accessDialog QPushButton { min-height: 22px; padding: 5px 13px; border-radius: 7px; }
