@@ -150,6 +150,9 @@ Window::Window(){
         build_settings();
         build_library();
         home_=new HomePage;pages->addWidget(home_);
+        home_->bind_actions([this]{choose_library_source();},[this]{pages_->setCurrentIndex(0);},
+            [this]{pages_->setCurrentIndex(5);home_->configure();});
+        connect(pages,&QStackedWidget::currentChanged,this,[this](int index){if(index==7)refresh_dashboard();});
         folder_layout->addWidget(library_view_->footer());
         connect(pages,&QStackedWidget::currentChanged,this,[this](int index){library_view_->footer()->setVisible(index==6);});
         library_view_->footer()->setVisible(pages->currentIndex()==6);
