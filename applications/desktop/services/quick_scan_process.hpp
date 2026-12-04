@@ -20,9 +20,17 @@ inline QByteArray read_request(){
     if(!input||input==INVALID_HANDLE_VALUE||GetFileType(input)!=FILE_TYPE_PIPE)return {};
     QByteArray result;
     char buffer[4096];
+    const auto started=GetTickCount64();
     for(;;){
+        if(GetTickCount64()-started>5000)return {};
+        DWORD ready{};
+        if(!PeekNamedPipe(input,nullptr,0,nullptr,&ready,nullptr)){
+            if(GetLastError()==ERROR_BROKEN_PIPE)break;
+            return {};
+        }
+        if(!ready){Sleep(10);continue;}
         DWORD n{};
-        if(!ReadFile(input,buffer,sizeof(buffer),&n,nullptr)){
+        if(!ReadFile(input,buffer,qMin<DWORD>(ready,static_cast<DWORD>(sizeof(buffer))),&n,nullptr)){
             if(GetLastError()==ERROR_BROKEN_PIPE)break;
             return {};
         }
@@ -105,14 +113,32 @@ inline bool configure_job(HANDLE job){
     return SetInformationJobObject(job,JobObjectExtendedLimitInformation,&limit,static_cast<DWORD>(sizeof(limit)))&&
         SetInformationJobObject(job,JobObjectCpuRateControlInformation,&cpu,static_cast<DWORD>(sizeof(cpu)));
 }
+inline std::wstring job_name(const QString& run_id){
+    if(QUuid(run_id).isNull())return {};
+    return (QStringLiteral("Local\\MediaIntelligence.QuickScan.")+run_id).toStdWString();
+}
+inline bool drain_job(HANDLE job,DWORD milliseconds){
+    if(!job)return true;
+    const auto started=GetTickCount64();
+    do{
+        JOBOBJECT_BASIC_ACCOUNTING_INFORMATION accounting{};
+        if(!QueryInformationJobObject(job,JobObjectBasicAccountingInformation,&accounting,
+            static_cast<DWORD>(sizeof(accounting)),nullptr))return false;
+        if(!accounting.ActiveProcesses)return true;
+        Sleep(10);
+    }while(GetTickCount64()-started<milliseconds);
+    return false;
+}
 inline int launch(const QByteArray& request,bool probe=false){
     // No unrestricted fallback: the worker is suspended until its job is set.
     if(!probe&&!quick_scan_authority::claim(QJsonDocument::fromJson(request).object()))return 2;
     if(probe&&request.isEmpty())return 2;
     Handle restricted;
     if(!restricted_token(restricted))return 4;
-    Handle job(CreateJobObjectW(nullptr,nullptr));
-    if(!job.h||!configure_job(job.h))return 4;
+    const auto name=probe?std::wstring{}:job_name(QJsonDocument::fromJson(request).object().value("run_id").toString());
+    if(!probe&&name.empty())return 2;
+    Handle job(CreateJobObjectW(nullptr,name.empty()?nullptr:name.c_str()));
+    if(!job.h||GetLastError()==ERROR_ALREADY_EXISTS||!configure_job(job.h))return 4;
     SECURITY_ATTRIBUTES inheritable{sizeof(SECURITY_ATTRIBUTES),nullptr,TRUE};
     Handle input_read,input_write;
     if(!CreatePipe(&input_read.h,&input_write.h,&inheritable,65536)||
