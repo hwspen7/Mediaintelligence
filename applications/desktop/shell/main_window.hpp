@@ -92,6 +92,11 @@ class Window final : public QMainWindow {
     void inspect_engine_settings();
     void export_native_evidence(int medium,const QString& requested={},const QString& supplied_source={},int supplied_channel=0);
     void inspect_exact_duplicates();
+    void scan_library(bool advanced);
+    void scan_audio_library(bool advanced);
+    void inspect_native_audio_library();
+    void refresh_native_index(bool rebuild);
+    bool review_runtime()const;
     void inspect_storage();
     void inspect_format_capabilities();
     void verify_model_identity();
