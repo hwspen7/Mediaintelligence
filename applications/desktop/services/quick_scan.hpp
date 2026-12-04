@@ -432,6 +432,9 @@ inline QJsonObject scan(const QStringList& roots,const QJsonObject& request={},
         if(overall.bounded)break;
     }
     if(overall.revoked||!quick_scan_authority::live(generation,run_id)||!classifier->finish())return {};
+    // A shared budget may stop before later approved roots on the same volume.
+    // Conservatively mark all returned volume results partial in that case.
+    if(overall.bounded)for(auto it=volumes.begin();it!=volumes.end();++it){auto record=it.value().toObject();record["complete"]=false;it.value()=record;}
     auto result=overall.json();result.insert("volumes",volumes);result.insert("generation",generation);result.insert("run_id",run_id);
     result.insert("metadata_operations",static_cast<qint64>(overall.io->operations));
     result.insert("directory_query_bytes",static_cast<qint64>(overall.io->query_bytes));return result;
