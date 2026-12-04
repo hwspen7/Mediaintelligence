@@ -651,11 +651,11 @@ int run(const std::vector<fs::path>& args) {
         };
         if(args[0]=="image-quality-appcontainer"){
             if(media::is_exr_source(args[5])){
-                struct Visual {unsigned part,w,h;media::PixelQuality quality;};
+                struct Visual {unsigned part,w,h;media::PixelQuality quality;std::string domain;};
                 std::vector<Visual> projections;
                 const auto report=media::observe_exr_structure(layout.root,args[5],args[2],expected,
                     [&](unsigned part,media::RgbView view){
-                        projections.push_back({part,view.width,view.height,media::analyze_pixels(view)});
+                        projections.push_back({part,view.width,view.height,media::analyze_pixels(view),std::string(view.sample_domain)});
                     },{},limits);
                 std::cout<<std::setprecision(17)<<"{\"schema\":1,\"review_only\":true,\"complete\":true,\"mutation_authorized\":false"
                     <<",\"quality_scope\":\"all_exr_parts_levels_channels\",\"sample_domain\":\"native_exr_structured\""
@@ -687,8 +687,8 @@ int run(const std::vector<fs::path>& args) {
                 for(std::size_t i=0;i<projections.size();++i){
                     if(i)std::cout<<',';
                     const auto& p=projections[i];
-                    std::cout<<"{\"part\":"<<p.part<<",\"width\":"<<p.w<<",\"height\":"<<p.h<<",\"quality_precision\":\"float64_prequantization_review\",\"quality\":";
-                    print_quality(p.quality);std::cout<<'}';
+                    std::cout<<"{\"part\":"<<p.part<<",\"width\":"<<p.w<<",\"height\":"<<p.h<<",\"quality_precision\":\"float64_prequantization_review\",\"sample_domain\":";
+                    json_string(p.domain);std::cout<<",\"quality\":";print_quality(p.quality);std::cout<<'}';
                 }
                 std::cout<<"]}\n";return 0;
             }

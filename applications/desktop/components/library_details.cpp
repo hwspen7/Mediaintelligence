@@ -1,4 +1,5 @@
 #include "library_details.hpp"
+#include "../analysis_review.hpp"
 #include "library_thumbnails.hpp"
 #include "icons.hpp"
 #include "../views/library.hpp"
@@ -21,7 +22,7 @@ namespace {
 constexpr qsizetype result_limit=1024*1024;
 QString title_for(const QString& key){
     if(key=="precision")return "Native sample statistics";
-    if(key=="color")return "Linear color statistics";
+    if(key=="color")return "Color and alpha evidence";
     if(key=="image")return "Image quality";
     if(key=="video")return "Video quality";
     if(key=="video-dense")return "Dense video analysis";
@@ -417,7 +418,18 @@ void LibraryDetails::finish_analysis(int code,QProcess::ExitStatus status){
             set_result(kind,{"","File changed during analysis"});
         else if(code==0&&status==QProcess::NormalExit&&!analysis_overflow_){
             const auto doc=QJsonDocument::fromJson(analysis_output_);
-            if(doc.isObject()&&doc.object().value("review_only").toBool())show_analysis(selected_,kind,doc.object());
+            if(doc.isObject()&&doc.object().value("review_only").toBool()){
+                const auto report=doc.object();
+                if(media_kind(selected_)=="image"&&(kind=="image"||kind=="precision"||kind=="color")){
+                    if(analysis_review::accepted(report,report.value("source_sha256").toString())){
+                        // A single engine observation supplies all three
+                        // tabs; do not independently decode the same raster.
+                        show_analysis(selected_,"image",report);
+                        show_analysis(selected_,"precision",report);
+                        show_analysis(selected_,"color",report);
+                    }else set_result(kind,{"","Invalid source or analysis evidence"});
+                }else show_analysis(selected_,kind,report);
+            }
             else set_result(kind,{"","Invalid analysis evidence"});
         }else{
             const auto error=QString::fromUtf8(analysis_error_).trimmed();
@@ -474,26 +486,9 @@ void LibraryDetails::show_analysis(const QString& source,const QString& kind,con
         }
         if(!page_keys_.contains(kind)){page_keys_<<kind;update_categories();}
     }
-    if((kind=="precision"||kind=="color")&&media_kind(selected_)=="image"&&result.contains("source_sha256")){
-        const bool provided=kind=="precision"?(result.contains("native_precision")||result.value("quality_scope").toString()=="native_samples_only"||result.contains("native_layout_sha256")):(result.contains("sample_domain")||result.contains("color_policy"));
+    if((kind=="precision"||kind=="color")&&media_kind(selected_)=="image"){
+        const bool provided=kind=="precision"?analysis_review::native_available(result):analysis_review::color_available(result);
         if(!provided){set_result(kind,{"","Requested evidence unavailable"});return;}
-        if(!page_keys_.contains(kind)){page_keys_<<kind;update_categories();}
-    }else if((kind=="precision"||kind=="color")&&media_kind(selected_)=="image"){
-        const auto domain=result.value("pixel_domain").toString();
-        const auto bits=result.value("sample_bits").toInt();
-        const auto channels=result.value("channel_count").toInt();
-        const auto fields=result.value("sample_statistics").toArray();
-        const bool native_domain=domain=="unsigned_code"||domain=="signed_code"||domain=="floating_code"||domain=="raw_unsigned_sensor"||domain=="raw_float_sensor"||domain=="decoded_color_code"||domain=="decoded_color_float"||domain=="exr_float_code"||domain=="linear_srgb"||domain=="camera_linear_render";
-        if(!native_domain||(kind=="color"&&domain!="linear_srgb"&&domain!="camera_linear_render")||(kind=="precision"&&(domain=="linear_srgb"||domain=="camera_linear_render"))||(bits<1||bits>32)||channels<1||channels>4||fields.size()!=channels||
-            result.value("width").toInt()<=0||result.value("height").toInt()<=0){
-            set_result(kind,{"","Invalid precision evidence"});return;
-        }
-        // Ordinary 8-bit raster images already have a quality report; avoid
-        // an unnecessary duplicate tab unless the rendered analysis failed.
-        if(bits==8&&channels<4&&result.value("frame_count").toInt(1)==1&&
-            domain!="decoded_color_code"&&!results_.value("image").report.isEmpty()){
-            set_result(kind,{"","Not needed for 8-bit raster"});return;
-        }
         if(!page_keys_.contains(kind)){page_keys_<<kind;update_categories();}
     }
     if(!page_keys_.contains(kind))return;
@@ -542,9 +537,17 @@ void LibraryDetails::show_analysis(const QString& source,const QString& kind,con
             display_report+=' ';display_report+=shown;display_report+='\n';
         }
     };
-    // Keep the primary dimensions first; preserve all other fields below.
-    for(const auto& key:{QString("width"),QString("height")})if(result.contains(key))append(label(key),result.value(key),0);
-    for(auto it=result.begin();it!=result.end();++it)if(it.key()!="width"&&it.key()!="height")append(label(it.key()),it.value(),0);
+    // Filter the dedicated tabs by their actual evidence domain.
+    QJsonObject section=result;
+    if(kind=="precision"||kind=="color"){
+        const QStringList common{"source_sha256","complete","quality_scope","width","height","sample_domain"};
+        const QStringList specific=kind=="precision"?QStringList{"native_precision","native_layout_sha256","channels","parts","visual_projection_complete","visual_projection_error"}:
+            QStringList{"color_managed","color_policy","quality_precision","alpha_evidence","frames","parts","visual_projections","visual_projection_complete"};
+        section={};
+        for(const auto& key:common+specific)if(result.contains(key))section.insert(key,result.value(key));
+    }
+    for(const auto& key:{QString("width"),QString("height")})if(section.contains(key))append(label(key),section.value(key),0);
+    for(auto it=section.begin();it!=section.end();++it)if(it.key()!="width"&&it.key()!="height")append(label(it.key()),it.value(),0);
     if(report.endsWith('\n'))report.chop(1);
     if(display_report.endsWith('\n'))display_report.chop(1);
     set_result(kind,{std::move(report),QString(),std::move(display_report)});

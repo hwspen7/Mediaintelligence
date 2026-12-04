@@ -484,7 +484,15 @@ bool Window::self_test(){
             if(!precision_tab||precision_tab->isVisible())return fail(__LINE__,"precision initially hidden");
             report_fixture.show_analysis(temp.filePath("sample.png"),"precision",QJsonObject{{"review_only",true},{"sample_bits",16}});
             if(precision_tab->isVisible())return fail(__LINE__,"invalid precision remains hidden");
-            report_fixture.show_analysis(temp.filePath("sample.png"),"precision",QJsonObject{{"review_only",true},{"pixel_domain","unsigned_code"},{"sample_bits",16},{"channel_count",1},{"width",32},{"height",32},{"sample_statistics",QJsonArray{QJsonObject{{"channel_index",0},{"sample_count",1024},{"minimum",65534},{"maximum",65535},{"mean",65534.5},{"variance",.25}}}}});
+            QJsonObject native_report{{"review_only",true},{"complete",true},{"mutation_authorized",false},
+                {"source_sha256",QString(64,'a')},{"quality_scope","single_full_image"},{"width",32},{"height",32},
+                {"native_precision",QJsonObject{{"complete",false},{"pages",QJsonArray{}}}}};
+            report_fixture.show_analysis(temp.filePath("sample.png"),"precision",native_report);
+            if(precision_tab->isVisible())return fail(__LINE__,"Incomplete native samples must remain hidden");
+            native_report["native_precision"]=QJsonObject{{"complete",true},{"pages",QJsonArray{
+                QJsonObject{{"bits",16},{"channels",1},{"statistics",QJsonArray{
+                    QJsonObject{{"finite",1024},{"min",65534},{"max",65535},{"mean",65534.5},{"variance",.25}}}}}}}};
+            report_fixture.show_analysis(temp.filePath("sample.png"),"precision",native_report);
             if(!precision_tab->isVisible()||precision_tab->text()!="Precision")return fail(__LINE__,"valid precision category");
             precision_tab->click();
             if(!precision_tab->isChecked()||!report_fixture.exact_report().contains("65534.5"))return fail(__LINE__,"precision exact report");
