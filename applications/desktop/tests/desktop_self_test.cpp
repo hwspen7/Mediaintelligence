@@ -196,7 +196,12 @@ bool Window::self_test(){
                     return fail(__LINE__,"Quick Scan shared directory rename");
                 if(quick_scan::same_path(held.value,original)||!QDir(root).mkdir("nested"))
                     return fail(__LINE__,"Quick Scan renamed handle retains identity");
-                const auto replacement=quick_scan::root_identity(original);
+                QString replacement;
+                {
+                    const quick_scan::Handle replacement_handle(CreateFileW(original_native.c_str(),FILE_READ_ATTRIBUTES,
+                        quick_scan::directory_sharing,nullptr,OPEN_EXISTING,FILE_FLAG_BACKUP_SEMANTICS|FILE_FLAG_OPEN_REPARSE_POINT,nullptr));
+                    replacement=quick_scan::directory_identity(replacement_handle.value,original);
+                }
                 quick_scan::Totals changed;changed.clock.start();changed.root_identity=identity;
                 quick_scan::enumerate(original,changed,0);
                 const bool safe=!replacement.isEmpty()&&replacement!=identity&&changed.identity_changed&&changed.files[1]==0;
