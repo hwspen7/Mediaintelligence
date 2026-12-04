@@ -131,3 +131,33 @@ QLabel#homeSummary { font-size: 13px; color: #514849; }
 QLabel#homeScanStatus { color: #655b5c; }
 QProgressBar#homeCapacityBar { border: 0; border-radius: 4px; background: #eee8e8; }
 QProgressBar#homeCapacityBar::chunk { background: #771719; border-radius: 4px; }
+
+
+/* Privacy consent: compact, keyboard-accessible folder selection. */
+QDialog#accessDialog { background: #ffffff; }
+QDialog#accessDialog QLabel { background: transparent; color: #30292a; }
+QDialog#accessDialog QLabel#accessHeading { font-size: 19px; font-weight: 600; }
+QDialog#accessDialog QLabel#accessIntro { font-size: 13px; color: #514849; }
+QDialog#accessDialog QFrame#accessFolderCard {
+    background: #ffffff; border: 1px solid #e3dcdc; border-radius: 8px;
+}
+QDialog#accessDialog QFrame#accessFolderCard:hover { background: #faf6f6; border-color: #cbaaaa; }
+QDialog#accessDialog QFrame#accessFolderCard[selected="true"] { background: #faf3f3; border-color: #771719; }
+QDialog#accessDialog QFrame#accessFolderCard:disabled { background: #f7f7f7; border-color: #e8e5e5; }
+QDialog#accessDialog QLabel#accessFolderPath { color: #655b5c; font-size: 12px; }
+QDialog#accessDialog QCheckBox#accessFolderChoice {
+    background: transparent; color: #30292a; font-weight: 600; font-size: 13px; spacing: 7px;
+    border: 1px solid transparent; border-radius: 3px; padding: 0;
+}
+QDialog#accessDialog QCheckBox#accessFolderChoice:focus { border-color: #b48485; }
+QDialog#accessDialog QCheckBox#accessFolderChoice:disabled { color: #989090; }
+QDialog#accessDialog QCheckBox#accessFolderChoice::indicator { width: 16px; height: 16px; }
+QDialog#accessDialog QCheckBox#accessFolderChoice::indicator:unchecked { background: #ffffff; border: 1px solid #bfb3b3; border-radius: 4px; }
+QDialog#accessDialog QCheckBox#accessFolderChoice::indicator:checked {
+    background: #771719; border: 1px solid #771719; border-radius: 4px;
+    image: url(:/desktop/access-check.svg);
+}
+QDialog#accessDialog QCheckBox#accessFolderChoice::indicator:unchecked:disabled { background: #efeded; border-color: #d9d3d3; }
+QDialog#accessDialog QPushButton { min-height: 22px; padding: 5px 13px; border-radius: 7px; }
+QDialog#accessDialog QPushButton#accessRevoke { color: #771719; border-color: #ddcccc; }
+QDialog#accessDialog QPushButton#accessAllow { min-width: 106px; }
