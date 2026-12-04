@@ -89,7 +89,7 @@ int run(const std::vector<fs::path>& args) {
     // Stage only explicitly read-only, single-source commands. Never use
     // legacy exFAT identity for inventory, persistent indexing or mutation.
     const bool snapshot_allowed=(args.size()==9&&args[0]=="video-contact-page-appcontainer")||
-        (args.size()==6&&(args[0]=="image-preview-appcontainer"||args[0]=="video-preview-appcontainer"||
+        (args.size()==6&&(args[0]=="image-preview-appcontainer"||args[0]=="image-thumbnail-appcontainer"||args[0]=="video-preview-appcontainer"||
         args[0]=="image-rgb-appcontainer"||args[0]=="image-color-managed-rgb-appcontainer"||
         args[0]=="image-quality-appcontainer"||args[0]=="video-quality-appcontainer"||
         args[0]=="video-quality-dense-appcontainer"||args[0]=="video-quality-with-audio-appcontainer"||
@@ -559,6 +559,34 @@ int run(const std::vector<fs::path>& args) {
         std::cout.flush();
         if(!std::cout)throw std::runtime_error("RGB output incomplete");
         return 0;
+    }
+    if(args.size()==6&&args[0]=="image-thumbnail-appcontainer"){
+        if(args[5].extension()!=u8".webp"&&args[5].extension()!=u8".WEBP")
+            throw std::invalid_argument("Scaled thumbnail supports static WebP");
+        const auto layout=media::open_workspace_layout(args[1]);
+        const media::ArtifactExpectation expected{unsigned_value(args[3]),args[4].string()};
+        const auto before=media::fingerprint(args[5]);
+        std::vector<std::byte> rgb;unsigned w{},h{};
+        const auto pages=media::native_tiff::visit_in_worker(args[2],expected,layout.temporary,args[5],
+            [&](const media::native_tiff::BlockView& block){
+                const auto& p=block.page;const auto& r=block.region;
+                if(p.index||p.width<1||p.height<1||p.width>192||p.height>192||
+                    p.channels!=3||p.bits!=8||p.sample_format!=1||p.photometric!=2||p.orientation!=1||
+                    p.extra_count||p.color_domain!=media::native_tiff::ColorDomain::native||
+                    r.x||r.width!=p.width||static_cast<std::size_t>(r.y)*p.width*3!=rgb.size())
+                    throw std::runtime_error("Scaled thumbnail evidence geometry");
+                if(!w){w=p.width;h=p.height;}
+                if(w!=p.width||h!=p.height)throw std::runtime_error("Scaled thumbnail geometry changed");
+                rgb.insert(rgb.end(),block.samples.begin(),block.samples.end());
+            },{256*1024*1024,12000,media::WorkerIsolation::app_container},{},22);
+        if(pages!=1||!w||!h||rgb.size()!=static_cast<std::size_t>(w)*h*3||
+            !media::audit_unchanged(args[5],before))throw std::runtime_error("Scaled thumbnail incomplete");
+        std::cout<<"{\"review_only\":true,\"width\":"<<w<<",\"height\":"<<h
+            <<",\"source_sha256\":\""<<before.sha256
+            <<"\",\"sample_domain\":\"scaled_assumed_srgb_display\",\"rgb_hex\":\"";
+        constexpr char hex[]="0123456789abcdef";
+        for(const auto value:rgb){const auto v=std::to_integer<unsigned>(value);std::cout<<hex[v>>4]<<hex[v&15];}
+        std::cout<<"\"}\n";return 0;
     }
     if(args.size()==6&&(args[0]=="image-preview-appcontainer"||args[0]=="video-preview-appcontainer")){
         const auto layout=media::open_workspace_layout(args[1]);
