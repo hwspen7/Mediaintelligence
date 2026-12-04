@@ -68,7 +68,8 @@ struct IoAdmission{
 };
 struct Totals{
     std::array<quint64,3> files{},bytes{};
-    quint64 skipped{},errors{},visited{},queries{};
+    quint64 skipped{},errors{},visited{},queries{},large_files{},large_bytes{};
+    static constexpr quint64 large_threshold=1024ull*1024*1024;
     quint64 remaining{2000000};
     qint64 milliseconds{60000},last_check{};
     QString generation,run_id,root_identity;
@@ -110,6 +111,10 @@ struct Totals{
         if(size>static_cast<quint64>(std::numeric_limits<qint64>::max())||
             bytes[i]>static_cast<quint64>(std::numeric_limits<qint64>::max())-size){bounded=true;return;}
         ++files[i];bytes[i]+=size;
+        if(size>=large_threshold){
+            if(large_bytes>static_cast<quint64>(std::numeric_limits<qint64>::max())-size){bounded=true;return;}
+            ++large_files;large_bytes+=size;
+        }
     }
     bool flush(){
 #ifdef Q_OS_WIN
@@ -148,7 +153,8 @@ struct Totals{
         QJsonArray types;
         for(unsigned i=0;i<3;++i)types.append(QJsonObject{{"files",static_cast<qint64>(files[i])},{"bytes",static_cast<qint64>(bytes[i])}});
         return {{"types",types},{"skipped",static_cast<qint64>(skipped)},{"errors",static_cast<qint64>(errors)},
-            {"complete",!bounded&&errors==0},{"limited",bounded}};
+            {"complete",!bounded&&errors==0},{"limited",bounded},
+            {"large_files",static_cast<qint64>(large_files)},{"large_bytes",static_cast<qint64>(large_bytes)}};
     }
 };
 #ifdef Q_OS_WIN
@@ -415,7 +421,14 @@ inline QJsonObject scan(const QStringList& roots,const QJsonObject& request={},
             types[static_cast<int>(i)]=QJsonObject{{"files",old.value("files").toInteger()+static_cast<qint64>(local.files[i])},
                 {"bytes",old.value("bytes").toInteger()+static_cast<qint64>(local.bytes[i])}};
         }
-        volumes.insert(drive,QJsonObject{{"types",types},{"volume_id",identity}});
+        if(overall.large_bytes>static_cast<quint64>(std::numeric_limits<qint64>::max())-local.large_bytes)return {};
+        overall.large_files+=local.large_files;overall.large_bytes+=local.large_bytes;
+        const auto prior_large=volume.value("large_bytes").toInteger();
+        if(prior_large<0||static_cast<quint64>(prior_large)>static_cast<quint64>(std::numeric_limits<qint64>::max())-local.large_bytes)return {};
+        volumes.insert(drive,QJsonObject{{"types",types},{"volume_id",identity},
+            {"large_files",volume.value("large_files").toInteger()+static_cast<qint64>(local.large_files)},
+            {"large_bytes",prior_large+static_cast<qint64>(local.large_bytes)},
+            {"complete",local.errors==0&&!local.bounded&&(volume.isEmpty()||volume.value("complete").toBool())}});
         if(overall.bounded)break;
     }
     if(overall.revoked||!quick_scan_authority::live(generation,run_id)||!classifier->finish())return {};
