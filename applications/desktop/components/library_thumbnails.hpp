@@ -70,6 +70,8 @@ private:
     void clear_requests(bool discard);
     bool visible(const Request& request,bool margin=false)const;
     int parallelism()const;
+    void refresh_storage_profile();
+    void cancel(Lane& lane);
     QListView* view_;
     QAbstractItemView* visible_view_;
     QFileSystemModel* model_;
@@ -82,7 +84,10 @@ private:
     std::vector<std::unique_ptr<Lane>> lanes_;
     QHash<QString,qint64> retry_after_;
     QElapsedTimer clock_;
-    QTimer dispatch_,prefetch_;
+    QTimer dispatch_,prefetch_,storage_deadline_,retry_timer_;
+    QProcess storage_probe_;
+    QString storage_root_;
+    int storage_limit_{2};
     bool active_{};
 };
 
