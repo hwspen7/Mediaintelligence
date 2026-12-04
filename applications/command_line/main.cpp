@@ -86,7 +86,63 @@ void json_string(std::string_view value){
     }
     std::cout<<'"';
 }
+int run(const std::vector<fs::path>& args);
+int thumbnail_broker(const std::vector<fs::path>& args){
+    // A trusted broker may live across requests; untrusted codecs never do.
+    // The command family and worker identity are fixed at process creation.
+    if(args.size()!=6||(args[5]!="image"&&args[5]!="video"))
+        throw std::invalid_argument("Invalid thumbnail broker configuration");
+    const bool video=args[5]=="video";
+    for(unsigned request=0;request<64;++request){
+        std::string line;
+        for(int c; (c=std::cin.get())!=EOF&&c!='\n';){
+            if(line.size()>=256*1024)return 2;
+            line.push_back(static_cast<char>(c));
+        }
+        if(line.empty())return std::cin.eof()?0:2;
+        if(line.back()=='\r')line.pop_back();
+        const auto split=line.find(' ');
+        if(split==std::string::npos||split+1>=line.size())return 2;
+        const auto mode=line.substr(0,split);
+        const auto hex=line.substr(split+1);
+        if(hex.size()%2||(video&&mode!="full")||(!video&&mode!="full"&&mode!="scaled"&&mode!="stream"))return 2;
+        const auto digit=[](char c)->unsigned{
+            if(c>='0'&&c<='9')return static_cast<unsigned>(c-'0');
+            if(c>='a'&&c<='f')return static_cast<unsigned>(c-'a'+10);
+            throw std::invalid_argument("Invalid thumbnail path encoding");
+        };
+        std::u8string source;
+        source.reserve(hex.size()/2);
+        for(std::size_t i=0;i<hex.size();i+=2){
+            const auto value=digit(hex[i])*16+digit(hex[i+1]);
+            if(!value)return 2;
+            source.push_back(static_cast<char8_t>(value));
+        }
+        std::vector<fs::path> call{
+            video?"video-preview-appcontainer":mode=="scaled"?"image-thumbnail-appcontainer":
+                mode=="stream"?"image-thumbnail-stream-appcontainer":"image-preview-appcontainer",
+            args[1],args[2],args[3],args[4],fs::path(source)};
+        std::ostringstream capture;
+        int result=1;
+        {
+            struct Restore{
+                std::streambuf* old;
+                ~Restore(){std::cout.rdbuf(old);}
+            } restore{std::cout.rdbuf(capture.rdbuf())};
+            try{result=run(call);}catch(const std::exception& error){
+                std::cerr<<"Thumbnail request failed: "<<error.what()<<'\n';
+            }
+        }
+        auto response=capture.str();
+        if(!response.empty()&&response.back()=='\n')response.pop_back();
+        if(result||response.empty()||response.size()>1024*1024||response.find('\n')!=std::string::npos)response="{}";
+        std::cout<<response<<'\n'<<std::flush;
+        if(!std::cout)return 3;
+    }
+    return 0;
+}
 int run(const std::vector<fs::path>& args) {
+    if(!args.empty()&&args[0]=="thumbnail-broker")return thumbnail_broker(args);
 #ifdef _WIN32
     // Stage only explicitly read-only, single-source commands. Never use
     // legacy exFAT identity for inventory, persistent indexing or mutation.
