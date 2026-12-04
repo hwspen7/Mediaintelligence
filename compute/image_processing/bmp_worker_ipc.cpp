@@ -462,7 +462,7 @@ std::uint32_t native_tiff::visit_in_worker(const std::filesystem::path& worker,
     const ArtifactExpectation& expected,const std::filesystem::path& workspace,
     const std::filesystem::path& source,const std::function<void(const BlockView&)>& sink,
     WorkerLimits limits,std::stop_token stop,std::uint32_t codec){
-    if(codec>21||!sink||limits.isolation!=WorkerIsolation::app_container)
+    if(codec>22||!sink||limits.isolation!=WorkerIsolation::app_container)
         throw std::invalid_argument("Typed TIFF requires isolated streaming");
 #ifdef _WIN32
     if(stop.stop_requested())throw Cancelled{};
