@@ -56,7 +56,17 @@ inline bool restricted_worker(){
     TOKEN_ELEVATION elevation{};
     if(!GetTokenInformation(token.h,TokenElevation,&elevation,sizeof(elevation),&size)||elevation.TokenIsElevated)return false;
     BOOL in_job=FALSE;
-    return IsProcessInJob(GetCurrentProcess(),nullptr,&in_job)&&in_job;
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION limit{};
+    JOBOBJECT_CPU_RATE_CONTROL_INFORMATION cpu{};
+    constexpr DWORD required=JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE|JOB_OBJECT_LIMIT_ACTIVE_PROCESS|
+        JOB_OBJECT_LIMIT_PROCESS_MEMORY|JOB_OBJECT_LIMIT_JOB_MEMORY|JOB_OBJECT_LIMIT_PROCESS_TIME;
+    return IsProcessInJob(GetCurrentProcess(),nullptr,&in_job)&&in_job&&
+        QueryInformationJobObject(nullptr,JobObjectExtendedLimitInformation,&limit,static_cast<DWORD>(sizeof(limit)),nullptr)&&
+        (limit.BasicLimitInformation.LimitFlags&required)==required&&limit.BasicLimitInformation.ActiveProcessLimit==1&&
+        limit.ProcessMemoryLimit<=192u*1024u*1024u&&limit.JobMemoryLimit<=192u*1024u*1024u&&
+        QueryInformationJobObject(nullptr,JobObjectCpuRateControlInformation,&cpu,static_cast<DWORD>(sizeof(cpu)),nullptr)&&
+        (cpu.ControlFlags&(JOB_OBJECT_CPU_RATE_CONTROL_ENABLE|JOB_OBJECT_CPU_RATE_CONTROL_HARD_CAP))==
+            (JOB_OBJECT_CPU_RATE_CONTROL_ENABLE|JOB_OBJECT_CPU_RATE_CONTROL_HARD_CAP)&&cpu.CpuRate<=1000;
 }
 inline bool restricted_token(Handle& restricted){
     Handle source;
@@ -95,9 +105,10 @@ inline bool configure_job(HANDLE job){
     return SetInformationJobObject(job,JobObjectExtendedLimitInformation,&limit,static_cast<DWORD>(sizeof(limit)))&&
         SetInformationJobObject(job,JobObjectCpuRateControlInformation,&cpu,static_cast<DWORD>(sizeof(cpu)));
 }
-inline int launch(const QByteArray& request){
+inline int launch(const QByteArray& request,bool probe=false){
     // No unrestricted fallback: the worker is suspended until its job is set.
-    if(!quick_scan_authority::claim(QJsonDocument::fromJson(request).object()))return 2;
+    if(!probe&&!quick_scan_authority::claim(QJsonDocument::fromJson(request).object()))return 2;
+    if(probe&&request.isEmpty())return 2;
     Handle restricted;
     if(!restricted_token(restricted))return 4;
     Handle job(CreateJobObjectW(nullptr,nullptr));
@@ -113,16 +124,19 @@ inline int launch(const QByteArray& request){
     };
     if(!duplicate(STD_OUTPUT_HANDLE,output)||!duplicate(STD_ERROR_HANDLE,error))return 4;
     SIZE_T bytes{};
-    InitializeProcThreadAttributeList(nullptr,2,0,&bytes);
+    InitializeProcThreadAttributeList(nullptr,3,0,&bytes);
     if(!bytes)return 4;
     std::vector<std::max_align_t> storage((bytes+sizeof(std::max_align_t)-1)/sizeof(std::max_align_t));
     auto* attributes=reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(storage.data());
-    if(!InitializeProcThreadAttributeList(attributes,2,0,&bytes))return 4;
+    if(!InitializeProcThreadAttributeList(attributes,3,0,&bytes))return 4;
     struct Attributes{LPPROC_THREAD_ATTRIBUTE_LIST p;~Attributes(){DeleteProcThreadAttributeList(p);}} cleanup{attributes};
     HANDLE handles[]{input_read.h,output.h,error.h};
     if(!UpdateProcThreadAttribute(attributes,0,PROC_THREAD_ATTRIBUTE_HANDLE_LIST,handles,sizeof(handles),nullptr,nullptr))return 4;
     HANDLE jobs[]{job.h};
     if(!UpdateProcThreadAttribute(attributes,0,PROC_THREAD_ATTRIBUTE_JOB_LIST,jobs,sizeof(jobs),nullptr,nullptr))return 4;
+    DWORD64 mitigation=PROCESS_CREATION_MITIGATION_POLICY_IMAGE_LOAD_NO_REMOTE_ALWAYS_ON|
+        PROCESS_CREATION_MITIGATION_POLICY_EXTENSION_POINT_DISABLE_ALWAYS_ON;
+    if(!UpdateProcThreadAttribute(attributes,0,PROC_THREAD_ATTRIBUTE_MITIGATION_POLICY,&mitigation,sizeof(mitigation),nullptr,nullptr))return 4;
     STARTUPINFOEXW startup{};
     startup.StartupInfo.cb=sizeof(startup);
     startup.StartupInfo.dwFlags=STARTF_USESTDHANDLES;
@@ -130,7 +144,7 @@ inline int launch(const QByteArray& request){
     startup.lpAttributeList=attributes;
     PROCESS_INFORMATION process{};
     const auto executable=QDir::toNativeSeparators(QCoreApplication::applicationFilePath()).toStdWString();
-    auto command=std::wstring(L"\"")+executable+L"\" --quick-scan-worker";
+    auto command=std::wstring(L"\"")+executable+(probe?L"\" --quick-scan-probe-worker":L"\" --quick-scan-worker");
     if(!CreateProcessAsUserW(restricted.h,executable.c_str(),command.data(),nullptr,nullptr,TRUE,
         CREATE_SUSPENDED|CREATE_NO_WINDOW|EXTENDED_STARTUPINFO_PRESENT|BELOW_NORMAL_PRIORITY_CLASS,
         nullptr,nullptr,&startup.StartupInfo,&process))return 4;
