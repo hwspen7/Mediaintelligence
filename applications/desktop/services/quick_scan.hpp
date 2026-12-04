@@ -250,10 +250,11 @@ struct Handle{
 };
 inline constexpr DWORD excluded=FILE_ATTRIBUTE_REPARSE_POINT|FILE_ATTRIBUTE_HIDDEN|
     FILE_ATTRIBUTE_SYSTEM|FILE_ATTRIBUTE_OFFLINE|0x00040000u|0x00400000u;
-inline bool safe_directory(HANDLE h){
+inline bool safe_directory(HANDLE h,bool volume_root=false){
     BY_HANDLE_FILE_INFORMATION info{};
+    const DWORD prohibited=volume_root?excluded&~(FILE_ATTRIBUTE_HIDDEN|FILE_ATTRIBUTE_SYSTEM):excluded;
     return h!=INVALID_HANDLE_VALUE&&GetFileInformationByHandle(h,&info)&&
-        (info.dwFileAttributes&FILE_ATTRIBUTE_DIRECTORY)&&!(info.dwFileAttributes&excluded);
+        (info.dwFileAttributes&FILE_ATTRIBUTE_DIRECTORY)&&!(info.dwFileAttributes&prohibited);
 }
 inline bool component_name(const QString& name){
     return !name.isEmpty()&&name!="."&&name!=".."&&!name.contains('/')&&!name.contains('\\')&&
@@ -305,7 +306,7 @@ inline QString volume_key(const QString& root){
 }
 inline QString directory_identity(HANDLE handle,const QString& path){
     BY_HANDLE_FILE_INFORMATION info{};
-    if(!safe_directory(handle)||!same_path(handle,path)||!GetFileInformationByHandle(handle,&info))return {};
+    if(!safe_directory(handle,path.size()==3)||!same_path(handle,path)||!GetFileInformationByHandle(handle,&info))return {};
     const auto volume=volume_key(path.left(3).toUpper());
     if(volume.isEmpty())return {};
     const auto index=(static_cast<quint64>(info.nFileIndexHigh)<<32)|info.nFileIndexLow;
@@ -321,7 +322,7 @@ inline bool excluded_name(const QString& name){
 inline void enumerate_handle(HANDLE handle,const QString& path,Totals& totals,unsigned depth){
     if(depth>128){++totals.errors;return;}
     if(!totals.query())return;
-    if(!safe_directory(handle)||!same_path(handle,path)){++totals.errors;totals.identity_changed=true;return;}
+    if(!safe_directory(handle,path.size()==3)||!same_path(handle,path)){++totals.errors;totals.identity_changed=true;return;}
     if(depth==0&&!totals.root_identity.isEmpty()&&directory_identity(handle,path)!=totals.root_identity){
         totals.identity_changed=true;totals.bounded=true;return;
     }
@@ -331,11 +332,11 @@ inline void enumerate_handle(HANDLE handle,const QString& path,Totals& totals,un
     const auto extent=buffer.size()*sizeof(std::uint64_t);
     for(;;){
         if(!totals.query(static_cast<quint64>(extent)))return;
-        if(!safe_directory(handle)||!same_path(handle,path)){totals.identity_changed=true;return;}
+        if(!safe_directory(handle,path.size()==3)||!same_path(handle,path)){totals.identity_changed=true;return;}
         if(!GetFileInformationByHandleEx(handle,FileIdBothDirectoryInfo,buffer.data(),static_cast<DWORD>(extent))){
             const auto error=GetLastError();
             if(error!=ERROR_NO_MORE_FILES)++totals.errors;
-            if(!same_path(handle,path)||!safe_directory(handle))totals.identity_changed=true;
+            if(!same_path(handle,path)||!safe_directory(handle,path.size()==3))totals.identity_changed=true;
             return;
         }
         std::size_t offset=0;
@@ -501,6 +502,7 @@ inline QJsonObject scan(const QStringList& roots,const QJsonObject& request={},
     QHash<QString,SizeDistribution> volume_distributions;
     Totals overall;overall.clock.start();overall.generation=generation;overall.run_id=run_id;
     qsizetype roots_remaining=unique.size();
+    QStringList processed_roots;
     for(const auto& root:unique){
         Totals local;local.clock.start();local.generation=generation;local.run_id=run_id;
         local.root_identity=grants.value(root).toString();local.io=overall.io;local.classifier=classifier;
@@ -541,12 +543,16 @@ inline QJsonObject scan(const QStringList& roots,const QJsonObject& request={},
             {"large_files",volume.value("large_files").toInteger()+static_cast<qint64>(local.large_files)},
             {"large_bytes",prior_large+static_cast<qint64>(local.large_bytes)},
             {"complete",local.errors==0&&!local.bounded&&(volume.isEmpty()||volume.value("complete").toBool())}});
+        processed_roots<<root;
         if(overall.visited>=overall.remaining||overall.clock.elapsed()>=overall.milliseconds){overall.bounded=true;break;}
     }
     if(overall.revoked||!quick_scan_authority::live(generation,run_id)||!classifier->finish())return {};
     // A shared budget may stop before later approved roots on the same volume.
     // Conservatively mark all returned volume results partial in that case.
-    if(overall.bounded)for(auto it=volumes.begin();it!=volumes.end();++it){auto record=it.value().toObject();record["complete"]=false;it.value()=record;}
+    for(const auto& root:unique)if(!processed_roots.contains(root)){
+        const auto drive=root.left(3).toUpper();
+        if(volumes.contains(drive)){auto record=volumes.value(drive).toObject();record["complete"]=false;volumes.insert(drive,record);}
+    }
     auto result=overall.json();result.insert("volumes",volumes);result.insert("generation",generation);result.insert("run_id",run_id);
     result.insert("metadata_operations",static_cast<qint64>(overall.io->operations));
     result.insert("directory_query_bytes",static_cast<qint64>(overall.io->query_bytes));
