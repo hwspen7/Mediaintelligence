@@ -26,7 +26,7 @@ constexpr ImageRoutePlan image_route(std::u8string_view ext,bool professional) n
         return {professional?ImageRoute::typed:ImageRoute::unavailable,14,professional};
     if(ext==u8".exr")return {professional?ImageRoute::exr:ImageRoute::unavailable,0,false};
     if(professional_raw_extension(ext))return {professional?ImageRoute::typed:ImageRoute::unavailable,15,false};
-    if(ext==u8".bmp")return {ImageRoute::scanlines,9,false};
+    if(ext==u8".bmp"||ext==u8".dib")return {ImageRoute::scanlines,9,false};
     if(ext==u8".jp2"||ext==u8".j2k"||ext==u8".tga"||ext==u8".ico"||
        ext==u8".ppm"||ext==u8".pgm"||ext==u8".pbm"||ext==u8".pam")
         return {professional?ImageRoute::typed:ImageRoute::unavailable,21,false};
