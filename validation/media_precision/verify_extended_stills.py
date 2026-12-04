@@ -58,6 +58,10 @@ def main():
         require(tga.read_bytes().endswith(b"TRUEVISION-XFILE.\x00"), "TGA fixture footer absent")
         ico = root / "fixture.ico"
         rgb.save(ico, sizes=[(32, 32)])
+        require(ico.read_bytes()[22:30] == b"\x89PNG\r\n\x1a\n", "PNG-backed ICO fixture missing")
+        dib = root / "fixture-dib.ico"
+        rgb.save(dib, sizes=[(32, 32)], bitmap_format="bmp")
+        require(dib.read_bytes()[22:26] == struct.pack("<I", 40), "DIB-backed ICO fixture missing")
         gray = root / "fixture.pgm"
         gray.write_bytes(b"P5\n32 32\n65535\n" + struct.pack(">H", 32769) * 1024)
         pam = root / "fixture.pam"
@@ -66,7 +70,7 @@ def main():
         pbm = root / "fixture.pbm"
         pbm.write_bytes(b"P4\n32 32\n" + bytes(128))
         fixtures = sorted(root.glob("fixture*.*"))
-        require(len(fixtures) == 11, "Extended still fixture coverage mismatch")
+        require(len(fixtures) == 12, "Extended still fixture coverage mismatch")
         for path in fixtures:
             print(f"Testing {path.name}", flush=True)
             original = sha(path)
