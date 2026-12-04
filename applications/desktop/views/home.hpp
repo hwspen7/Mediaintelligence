@@ -28,6 +28,7 @@ public:
     void refresh();
     void configure(bool first=false);
     void first_launch();
+    static bool access_dialog_self_test();
     void scan();
     void revoke();
     bool busy()const;
