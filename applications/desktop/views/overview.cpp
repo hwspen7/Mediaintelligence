@@ -201,6 +201,7 @@ void Window::clear_dashboard(){
 
 void Window::refresh_dashboard(){
         clear_dashboard();
+        if(home_)home_->set_review_summary(-1);
         if(!dashboard_source_||database_.isEmpty()||review_root_.isEmpty()||library_->text().trimmed().isEmpty())return;
         const auto root=QFileInfo(path(library_)).canonicalFilePath();
         if(root.isEmpty()||root!=QFileInfo(review_root_).canonicalFilePath())return;
@@ -236,6 +237,7 @@ void Window::refresh_dashboard(){
         if(counts[1]>counts[0]||counts[2]>counts[0])return;
         for(int i=0;i<4;++i)dashboard_values_[i]->setText(QLocale().toString(counts[i]));
         dashboard_source_->setText("Completed review");
+        if(home_)home_->set_review_summary(counts[1]);
         refresh_library_index();
         if(dashboard_chart_)dashboard_chart_->set_counts(counts[1],counts[2]);
         if(dashboard_animation_&&isVisible()&&!QApplication::arguments().contains("--self-test")){
