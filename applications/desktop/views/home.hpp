@@ -13,11 +13,12 @@ class HomePage final : public QWidget{
     QVBoxLayout* devices_layout_{};
     QLabel* heading_{};
     QLabel* scan_status_{};
-    QPushButton *scan_{},*refresh_{},*cancel_{};
+    QPushButton *refresh_{},*cancel_{};
     QJsonArray devices_;
     QJsonObject scan_result_;
     QString selected_volume_;
     int volume_page_{};
+    int size_family_{};
     static constexpr int volumes_per_page=5;
     QString last_scan_time_;
     qint64 exact_groups_=-1,review_candidates_=-1,review_candidate_bytes_=-1;
