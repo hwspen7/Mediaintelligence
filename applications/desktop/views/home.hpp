@@ -7,7 +7,7 @@
 
 class HomePage final : public QWidget{
     QProcess task_;
-    QTimer timeout_;
+    QTimer timeout_,access_monitor_;
     QVBoxLayout* devices_layout_{};
     QLabel* summary_{};
     QLabel* scan_status_{};
