@@ -1,3 +1,4 @@
+#include "../../../interfaces/storage_engine/media_formats.hpp"
 #include <QTextDocument>
 #include <QRegularExpression>
 #include <QJsonArray>
@@ -263,6 +264,15 @@ bool Window::self_test(){
         auto* browser=library_view_->findChild<QTreeView*>("libraryFiles");
         auto* file_types=library_view_->findChild<QComboBox*>("libraryFileTypes");
         if(!browser||!file_types||!browser->model())return fail(__LINE__,"library browser controls");
+        if(file_types->count()!=static_cast<int>(media::media_formats.size())+1)
+            return fail(__LINE__,"canonical format selector count");
+        for(const auto& entry:media::media_formats){
+            const auto suffix=QString::fromUtf8(reinterpret_cast<const char*>(entry.extension.data()),static_cast<qsizetype>(entry.extension.size()));
+            const auto mode=entry.family==media::FormatFamily::image?LibraryView::Mode::Images:
+                entry.family==media::FormatFamily::video?LibraryView::Mode::Videos:LibraryView::Mode::Audio;
+            if(!LibraryView::patterns(mode).contains("*"+suffix)||file_types->findData("*"+suffix)<0)
+                return fail(__LINE__,"canonical format selector membership",suffix);
+        }
         const auto visible_names=[browser]{
             QStringList names;
             const auto root=browser->rootIndex();
@@ -530,6 +540,13 @@ bool Window::self_test(){
                 QEventLoop loop;QTimer::singleShot(25,&loop,&QEventLoop::quit);loop.exec();
             }
             if(requested!=QStringList{"video","video-dense","audio"}||automatic.page_count()!=3)return fail(__LINE__,"automatic video analysis scheduling");
+            automatic.clear();requested.clear();
+            automatic.select_file(temp.filePath("sample.png"));
+            schedule_timer.restart();
+            while(requested.isEmpty()&&schedule_timer.elapsed()<1600){
+                QEventLoop loop;QTimer::singleShot(25,&loop,&QEventLoop::quit);loop.exec();
+            }
+            if(requested!=QStringList{"image"})return fail(__LINE__,"one image observation for all precision and color tabs");
             automatic.clear();requested.clear();
             automatic.select_file(temp.filePath("sample.png"));
             automatic.select_file(temp.filePath("sample.wav"));
