@@ -149,12 +149,16 @@ Window::Window(){
         build_file_operations();
         build_settings();
         build_library();
+        home_=new HomePage;pages->addWidget(home_);
         folder_layout->addWidget(library_view_->footer());
         connect(pages,&QStackedWidget::currentChanged,this,[this](int index){library_view_->footer()->setVisible(index==6);});
         library_view_->footer()->setVisible(pages->currentIndex()==6);
         connect_navigation(folders,folder_title);
         build_ribbon(ribbon_layout);
-        pages->setCurrentIndex(6);
+        pages->setCurrentIndex(7);
+        const auto test=QCoreApplication::arguments();
+        if(!test.contains("--self-test")&&!test.contains("--business-self-test")&&!test.contains("--thumbnail-self-test")&&!test.contains("--smoke"))
+            QTimer::singleShot(0,home_,[this]{home_->refresh();home_->first_launch();});
         bind_tasks();
         bind_library_actions();
         bind_media_actions();
