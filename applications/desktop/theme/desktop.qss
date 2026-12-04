@@ -122,3 +122,12 @@ QFrame#libraryDetails QPushButton#libraryDetailsClose:pressed { background: #e5d
 QFrame#libraryDetails QPushButton#libraryDetailsClose:focus { border: 0; }
 QLabel#libraryDetailName { font-size: 12px; font-weight: 600; padding: 0; }
 QLabel#libraryAnalysisMetrics { font-size: 12px; padding: 0; }
+
+QWidget#homeStorageContent, QScrollArea#homeStorageScroll { background: white; border: 0; }
+QFrame#homeDrive { background: #fff; border: 1px solid #e7e1e1; border-radius: 9px; }
+QFrame#homeDrive QLabel { background: transparent; border: 0; }
+QLabel#homeDriveTitle { font-size: 15px; font-weight: 600; color: #30292a; }
+QLabel#homeSummary { font-size: 13px; color: #514849; }
+QLabel#homeScanStatus { color: #655b5c; }
+QProgressBar#homeCapacityBar { border: 0; border-radius: 4px; background: #eee8e8; }
+QProgressBar#homeCapacityBar::chunk { background: #771719; border-radius: 4px; }
