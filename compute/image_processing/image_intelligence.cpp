@@ -72,14 +72,14 @@ void visit_image_pixels(const std::filesystem::path& workspace,
     const auto route=image_route(format->extension,professional_raw_available);
     const bool professional_still=route.typed_codec==14;
     const auto ext=format->extension;
-    const bool managed_wic=color_managed&&(ext==u8".png"||ext==u8".jpg"||ext==u8".jpeg"||ext==u8".tif"||ext==u8".tiff");
     const bool raw_projection=route.typed_codec==15;
     const bool extended_projection=route.typed_codec==21;
-    const bool auto_wic=analysis_color&&limits.isolation==WorkerIsolation::app_container&&
-        (ext==u8".png"||ext==u8".jpg"||ext==u8".jpeg"||ext==u8".jpe"||ext==u8".jfif");
-    const bool auto_professional=analysis_color&&professional_still&&limits.isolation==WorkerIsolation::app_container;
-    const bool auto_webp=analysis_color&&ext==u8".webp"&&limits.isolation==WorkerIsolation::app_container;
-    const bool managed_transport=managed_wic||auto_wic||auto_webp||auto_professional||(color_managed&&professional_still);
+    const auto intent=color_managed?ImageColorIntent::explicit_managed:
+        analysis_color&&limits.isolation==WorkerIsolation::app_container?ImageColorIntent::review:ImageColorIntent::native;
+    const auto color_plan=image_color_plan(ext,professional_raw_available,intent);
+    if(!color_plan.available)throw std::runtime_error("Requested image color transport unavailable");
+    const bool managed_transport=color_plan.managed_transport;
+    const bool auto_professional=intent==ImageColorIntent::review&&professional_still;
     if(!color_managed&&route.still==ImageRoute::typed&&limits.isolation!=WorkerIsolation::app_container){
         // Retain the existing low-depth PNG compatibility path, but do not
         // silently send an explicitly high-precision image through RGB8.
@@ -97,13 +97,13 @@ void visit_image_pixels(const std::filesystem::path& workspace,
             header[3]!=std::byte{'G'}||std::to_integer<unsigned>(header[24])>8)
             throw std::runtime_error("PNG high precision or invalid header requires isolated native transport");
     }
-    if((!color_managed||professional_still||managed_wic)&&limits.isolation==WorkerIsolation::app_container&&
+    if(limits.isolation==WorkerIsolation::app_container&&
         (route.still==ImageRoute::typed||route.still==ImageRoute::scanlines)){
         // The caller's process-memory ceiling is not silently increased.
         // Bound concurrent high-memory worker reservations across callers.
         static ResourceBudget worker_budget(large_still_worker_memory);
         auto worker_lease=worker_budget.acquire_now(limits.memory_bytes);
-        const auto codec=managed_wic?17u:auto_wic?18u:auto_webp?20u:(auto_professional||color_managed)?19u:route.typed_codec;
+        const auto codec=color_plan.codec;
         if(worker.empty()||artifact.sha256.empty())throw std::invalid_argument("Trusted decoder worker required");
         const auto source_evidence=fingerprint(source,stop);
         if(source_evidence.identity!=before)throw std::runtime_error("Image changed before streaming");
@@ -137,7 +137,9 @@ void visit_image_pixels(const std::filesystem::path& workspace,
                             case native_tiff::ColorDomain::nclx_pq:domain="nclx_pq_sdr_review_prequantization";break;
                             case native_tiff::ColorDomain::nclx_hlg:domain="nclx_hlg_sdr_review_prequantization";break;
                             case native_tiff::ColorDomain::exif_srgb:domain="exif_srgb_prequantization";break;
-                            case native_tiff::ColorDomain::assumed_srgb:domain="assumed_srgb_prequantization";break;
+                            case native_tiff::ColorDomain::assumed_srgb:
+                                if(color_managed)throw std::runtime_error("Explicit managed color requires source color metadata");
+                                domain="assumed_srgb_prequantization";break;
                             case native_tiff::ColorDomain::native:
                                 if(color_managed||!auto_professional||p.sample_format!=3)
                                     throw std::runtime_error("Expected explicit managed color transport");
