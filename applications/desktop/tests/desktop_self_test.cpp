@@ -149,8 +149,12 @@ bool Window::self_test(){
             if(!isolated.waitForStarted(3000)||!isolated.waitForFinished(20000)||isolated.exitStatus()!=QProcess::NormalExit||isolated.exitCode()!=0)
                 return fail(__LINE__,"Quick Scan restricted worker and job qualification",QString::number(isolated.exitCode()));
             const auto isolation=QJsonDocument::fromJson(isolated.readAllStandardOutput()).object();
+            const auto denial_code=[](qint64 code){return code==10013||code==10061||code==10060;};
             if(isolation.value("probe")!="restricted-job-and-dpapi"||!isolation.value("network_isolated").toBool()||
-                !isolation.value("classifier_verified").toBool())return fail(__LINE__,"Quick Scan AppContainer and network denial");
+                !isolation.value("classifier_verified").toBool()||!isolation.value("live_loopback_control").toBool()||
+                !denial_code(isolation.value("ipv4_denial_code").toInteger(-1))||
+                !denial_code(isolation.value("ipv6_denial_code").toInteger(-1)))
+                return fail(__LINE__,"Quick Scan AppContainer and live network denial");
             QTemporaryDir scan_fixture;
             if(!scan_fixture.isValid())return fail(__LINE__,"quick scan fixture");
             const auto root=QDir::cleanPath(QDir::fromNativeSeparators(scan_fixture.path()));
