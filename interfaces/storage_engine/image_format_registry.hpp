@@ -40,7 +40,7 @@ inline constexpr bool professional_raw_available=
         e==u8".x3f"||
         e==u8".raw";
 }
-inline constexpr std::array<ImageFormatEntry,51> image_format_registry{{
+inline constexpr std::array<ImageFormatEntry,62> image_format_registry{{
     ImageFormatEntry{u8".jpg","JPEG",true}, {u8".jpeg","JPEG",true},
     {u8".png","PNG",true}, {u8".apng","APNG",false}, {u8".bmp","BMP",true},
     {u8".gif","GIF",true}, {u8".tif","TIFF",true}, {u8".tiff","TIFF",true},
@@ -71,7 +71,18 @@ inline constexpr std::array<ImageFormatEntry,51> image_format_registry{{
     {u8".dcr","Kodak DCR",professional_raw_available},
     {u8".rwl","Leica RAW",professional_raw_available},
     {u8".x3f","Sigma RAW",professional_raw_available},
-    {u8".raw","Camera RAW",professional_raw_available}
+    {u8".raw","Camera RAW",professional_raw_available},
+    {u8".jpe","JPEG",false},
+    {u8".jfif","JPEG",false},
+    {u8".dib","DIB",false},
+    {u8".ico","ICO",false},
+    {u8".jp2","JPEG 2000",false},
+    {u8".j2k","JPEG 2000",false},
+    {u8".tga","Targa",false},
+    {u8".ppm","PPM",false},
+    {u8".pgm","PGM",false},
+    {u8".pbm","PBM",false},
+    {u8".pam","PAM",false}
 }};
 
 [[nodiscard]] inline constexpr const ImageFormatEntry* find_image_format(std::u8string_view extension){

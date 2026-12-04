@@ -1,3 +1,4 @@
+#include "../../../interfaces/storage_engine/media_formats.hpp"
 #include "../shell/main_window.hpp"
 #include "library_preview_runtime.hpp"
 #include "../video_contact.hpp"
@@ -102,8 +103,9 @@ void Window::show_audio_database(const QString& database){
     }
 
 bool Window::is_video(const QString& source){
-        const auto suffix=QFileInfo(source).suffix().toLower();
-        return QStringList{"mp4","mkv","mov","m4v","webm","avi","wmv","mpeg","mpg","mts","m2ts","3gp"}.contains(suffix);
+        const auto suffix=("."+QFileInfo(source).suffix().toLower()).toUtf8();
+        const auto* entry=media::find_format({reinterpret_cast<const char8_t*>(suffix.constData()),static_cast<std::size_t>(suffix.size())});
+        return entry&&entry->family==media::FormatFamily::video;
     }
 
 QStringList Window::worker_args(const QString& source)const{
