@@ -237,7 +237,13 @@ void Window::refresh_dashboard(){
         if(counts[1]>counts[0]||counts[2]>counts[0])return;
         for(int i=0;i<4;++i)dashboard_values_[i]->setText(QLocale().toString(counts[i]));
         dashboard_source_->setText("Completed review");
-        if(home_)home_->set_review_summary(counts[1]);
+        if(home_){
+            const auto candidates=summary.value("exact_candidate_count").toInteger(-1);
+            const auto candidate_bytes=summary.value("exact_candidate_logical_bytes").toInteger(-1);
+            if(candidates>=0&&candidates<=counts[0]&&candidate_bytes>=0)
+                home_->set_review_summary(counts[1],candidates,candidate_bytes);
+            else home_->set_review_summary(counts[1]);
+        }
         refresh_library_index();
         if(dashboard_chart_)dashboard_chart_->set_counts(counts[1],counts[2]);
         if(dashboard_animation_&&isVisible()&&!QApplication::arguments().contains("--self-test")){
