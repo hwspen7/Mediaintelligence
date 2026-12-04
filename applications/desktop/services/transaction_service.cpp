@@ -18,11 +18,11 @@ void Window::update_anchor(const QByteArray& bytes){
 
 void Window::bind_transaction_actions(){
         connect(required_control("initializeWorkspace"),&QPushButton::clicked,this,[this]{
-            if(workspace_->text().trimmed().isEmpty()||bin_->text().trimmed().isEmpty())return;
+            if(workspace_->text().trimmed().isEmpty()||!QFileInfo(exe("media_cli")).isFile())return;
             start(exe("media_cli"),{"workspace-init",path(workspace_)},{});
         });
         connect(required_control("initializeQuarantine"),&QPushButton::clicked,this,[this]{
-            if(quarantine_->text().trimmed().isEmpty()||bin_->text().trimmed().isEmpty())return;
+            if(quarantine_->text().trimmed().isEmpty()||!QFileInfo(exe("media_archive_review")).isFile())return;
             start(exe("media_archive_review"),{"init",path(quarantine_)},{});
         });
         connect(required_control("recoveryStatus"),&QPushButton::clicked,this,[this]{
