@@ -18,12 +18,14 @@
 #include <vector>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include "../../../interfaces/storage_engine/media_formats.hpp"
 #ifdef Q_OS_WIN
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <winternl.h>
 #endif
 
 namespace quick_scan {
@@ -43,6 +45,26 @@ inline bool allowed(const QString& root,const QStringList& approved){
     return !root.isEmpty()&&approved.contains(root,Qt::CaseInsensitive)&&
         locations().contains(root,Qt::CaseInsensitive);
 }
+// Strict application-side admission for issued metadata operations. One
+// shared clock spans the whole scan; no per-root burst or accumulated credit.
+struct IoAdmission{
+    static constexpr qint64 interval_ns=4000000; // at most 250 admitted operations/s
+    static constexpr quint64 max_operations=15000;
+    static constexpr quint64 max_query_bytes=512ull*1024*1024;
+    QElapsedTimer clock;
+    qint64 next{};
+    quint64 operations{},query_bytes{};
+    bool admit(quint64 bytes){
+        if(!clock.isValid())clock.start();
+        if(operations>=max_operations||bytes>max_query_bytes-query_bytes||clock.elapsed()>=60000)return false;
+        const auto remaining=next-clock.nsecsElapsed();
+        if(remaining>0)QThread::usleep(static_cast<unsigned long>((remaining+999)/1000));
+        if(clock.elapsed()>=60000)return false;
+        next=clock.nsecsElapsed()+interval_ns;
+        ++operations;query_bytes+=bytes;
+        return true;
+    }
+};
 struct Totals{
     std::array<quint64,3> files{},bytes{};
     quint64 skipped{},errors{},visited{},queries{};
@@ -52,6 +74,8 @@ struct Totals{
     bool revoked{},identity_changed{};
     bool bounded{};
     QElapsedTimer clock;
+    IoAdmission owned_io;
+    IoAdmission* io=&owned_io;
     bool checkpoint(){
         if(clock.elapsed()>=milliseconds){bounded=true;return false;}
         if(!generation.isEmpty()&&(last_check==0||clock.elapsed()-last_check>=250)){
@@ -70,11 +94,9 @@ struct Totals{
         }
         return true;
     }
-    bool query(){
-        if(!checkpoint())return false;
-        ++queries;
-        if(queries%16==0)QThread::msleep(5);
-        return checkpoint();
+    bool query(quint64 bytes=0){
+        if(!checkpoint()||!io->admit(bytes)){bounded=true;return false;}
+        ++queries;return checkpoint();
     }
     void add(const QString& name,quint64 size){
         const auto dot=name.lastIndexOf('.');
@@ -94,9 +116,10 @@ struct Totals{
     }
 };
 #ifdef Q_OS_WIN
-// No file contents are opened. Directory handles deny write/delete sharing,
-// preventing a checked directory from being renamed or changed into a junction
-// while its descendants are enumerated. Unavailable handles fail closed.
+// No file contents are opened. Every descendant is opened relative to a
+// previously validated directory handle, not by resolving a concatenated path.
+// Shared read/write/delete permits concurrent normal filesystem operations.
+inline constexpr DWORD directory_sharing=FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE;
 struct Handle{
     HANDLE value{INVALID_HANDLE_VALUE};
     explicit Handle(HANDLE v):value(v){}
@@ -110,6 +133,36 @@ inline bool safe_directory(HANDLE h){
     BY_HANDLE_FILE_INFORMATION info{};
     return h!=INVALID_HANDLE_VALUE&&GetFileInformationByHandle(h,&info)&&
         (info.dwFileAttributes&FILE_ATTRIBUTE_DIRECTORY)&&!(info.dwFileAttributes&excluded);
+}
+inline bool component_name(const QString& name){
+    return !name.isEmpty()&&name!="."&&name!=".."&&!name.contains('/')&&!name.contains('\\')&&
+        !name.contains(':')&&!name.contains(QChar(0))&&name.size()<=255;
+}
+inline HANDLE relative_directory(HANDLE parent,const QString& name,ACCESS_MASK access){
+    if(parent==INVALID_HANDLE_VALUE||!component_name(name))return INVALID_HANDLE_VALUE;
+    using Open=NTSTATUS (NTAPI*)(PHANDLE,ACCESS_MASK,POBJECT_ATTRIBUTES,PIO_STATUS_BLOCK,
+        PLARGE_INTEGER,ULONG,ULONG,ULONG,ULONG,PVOID,ULONG);
+    static const auto open=[]{
+        const auto address=GetProcAddress(GetModuleHandleW(L"ntdll.dll"),"NtCreateFile");
+        Open function{};static_assert(sizeof(function)==sizeof(address));
+        std::memcpy(&function,&address,sizeof(function));return function;
+    }();
+    if(!open)return INVALID_HANDLE_VALUE;
+    auto wide=name.toStdWString();
+    UNICODE_STRING unicode{};
+    unicode.Length=static_cast<USHORT>(wide.size()*sizeof(wchar_t));
+    unicode.MaximumLength=unicode.Length;unicode.Buffer=wide.data();
+    OBJECT_ATTRIBUTES object{};
+    object.Length=sizeof(object);object.RootDirectory=parent;object.ObjectName=&unicode;
+    // OBJ_DONT_REPARSE + OBJ_CASE_INSENSITIVE. Reject reparse traversal even
+    // if the entry changes between enumeration and this single-component open.
+    object.Attributes=0x00001000u|0x00000040u;
+    IO_STATUS_BLOCK status{};
+    HANDLE handle=INVALID_HANDLE_VALUE;
+    constexpr ULONG open_existing=1u,directory_file=1u,synchronous=0x20u,open_reparse=0x00200000u;
+    const auto result=open(&handle,access|SYNCHRONIZE,&object,&status,nullptr,0,directory_sharing,
+        open_existing,directory_file|synchronous|open_reparse,nullptr,0);
+    return result>=0?handle:INVALID_HANDLE_VALUE;
 }
 inline QString extended(const QString& path){
     return QStringLiteral("\\\\?\\")+QDir::toNativeSeparators(path);
@@ -144,14 +197,11 @@ inline bool excluded_name(const QString& name){
         "System Volume Information","$Recycle.Bin","AppData"};
     return names.contains(name,Qt::CaseInsensitive);
 }
-inline void enumerate(const QString& path,Totals& totals,unsigned depth){
+inline void enumerate_handle(HANDLE handle,const QString& path,Totals& totals,unsigned depth){
     if(depth>128){++totals.errors;return;}
     if(!totals.query())return;
-    const auto native=extended(path).toStdWString();
-    const Handle directory(CreateFileW(native.c_str(),FILE_LIST_DIRECTORY|FILE_READ_ATTRIBUTES,FILE_SHARE_READ,
-        nullptr,OPEN_EXISTING,FILE_FLAG_BACKUP_SEMANTICS|FILE_FLAG_OPEN_REPARSE_POINT,nullptr));
-    if(!safe_directory(directory.value)||!same_path(directory.value,path)){++totals.errors;return;}
-    if(depth==0&&!totals.root_identity.isEmpty()&&directory_identity(directory.value,path)!=totals.root_identity){
+    if(!safe_directory(handle)||!same_path(handle,path)){++totals.errors;totals.identity_changed=true;return;}
+    if(depth==0&&!totals.root_identity.isEmpty()&&directory_identity(handle,path)!=totals.root_identity){
         totals.identity_changed=true;totals.bounded=true;return;
     }
     // Enumerate through the validated directory handle rather than a wildcard
@@ -159,9 +209,12 @@ inline void enumerate(const QString& path,Totals& totals,unsigned depth){
     std::vector<std::uint64_t> buffer(8192);
     const auto extent=buffer.size()*sizeof(std::uint64_t);
     for(;;){
-        if(!totals.query())return;
-        if(!GetFileInformationByHandleEx(directory.value,FileIdBothDirectoryInfo,buffer.data(),static_cast<DWORD>(extent))){
-            if(GetLastError()!=ERROR_NO_MORE_FILES)++totals.errors;
+        if(!totals.query(static_cast<quint64>(extent)))return;
+        if(!safe_directory(handle)||!same_path(handle,path)){totals.identity_changed=true;return;}
+        if(!GetFileInformationByHandleEx(handle,FileIdBothDirectoryInfo,buffer.data(),static_cast<DWORD>(extent))){
+            const auto error=GetLastError();
+            if(error!=ERROR_NO_MORE_FILES)++totals.errors;
+            if(!same_path(handle,path)||!safe_directory(handle))totals.identity_changed=true;
             return;
         }
         std::size_t offset=0;
@@ -179,10 +232,23 @@ inline void enumerate(const QString& path,Totals& totals,unsigned depth){
                     ++totals.errors;return;
                 }
                 if(entry->FileAttributes&excluded||excluded_name(name))++totals.skipped;
-                else if(entry->FileAttributes&FILE_ATTRIBUTE_DIRECTORY)enumerate(path+"/"+name,totals,depth+1);
+                else if(entry->FileAttributes&FILE_ATTRIBUTE_DIRECTORY){
+                    if(!totals.query())return;
+                    const Handle child(relative_directory(handle,name,FILE_LIST_DIRECTORY|FILE_READ_ATTRIBUTES));
+                    BY_HANDLE_FILE_INFORMATION info{};
+                    if(child.value==INVALID_HANDLE_VALUE||!GetFileInformationByHandle(child.value,&info)||
+                        !safe_directory(child.value)){++totals.skipped;++totals.errors;}
+                    else{
+                        const auto id=(static_cast<quint64>(info.nFileIndexHigh)<<32)|info.nFileIndexLow;
+                        if(entry->FileId.QuadPart&&id!=static_cast<quint64>(entry->FileId.QuadPart)){
+                            ++totals.errors;totals.identity_changed=true;return;
+                        }
+                        enumerate_handle(child.value,path+"/"+name,totals,depth+1);
+                    }
+                }
                 else if(entry->EndOfFile.QuadPart<0){++totals.errors;}
                 else totals.add(name,static_cast<quint64>(entry->EndOfFile.QuadPart));
-                if(totals.bounded)return;
+                if(totals.bounded||totals.identity_changed)return;
             }
             if(!entry->NextEntryOffset)break;
             if(entry->NextEntryOffset<header||entry->NextEntryOffset%alignof(FILE_ID_BOTH_DIR_INFO)||
@@ -191,35 +257,50 @@ inline void enumerate(const QString& path,Totals& totals,unsigned depth){
         }
     }
 }
-inline void lock_ancestors(const QString& path,const QStringList& parts,qsizetype index,Totals& totals){
-    if(!totals.checkpoint())return;
-    if(index==parts.size()){enumerate(path,totals,0);return;}
-    const auto native=extended(path).toStdWString();
-    const Handle ancestor(CreateFileW(native.c_str(),FILE_READ_ATTRIBUTES,FILE_SHARE_READ,nullptr,
-        OPEN_EXISTING,FILE_FLAG_BACKUP_SEMANTICS|FILE_FLAG_OPEN_REPARSE_POINT,nullptr));
-    // The volume root may carry a system/hidden flag; never follow a reparse point.
-    BY_HANDLE_FILE_INFORMATION info{};
-    if(ancestor.value==INVALID_HANDLE_VALUE||!GetFileInformationByHandle(ancestor.value,&info)||
-        !(info.dwFileAttributes&FILE_ATTRIBUTE_DIRECTORY)||(info.dwFileAttributes&FILE_ATTRIBUTE_REPARSE_POINT)||!same_path(ancestor.value,path)||
-        (index>1&&(info.dwFileAttributes&excluded))){++totals.errors;return;}
-    const auto name=parts[index];
-    if(excluded_name(name)){++totals.errors;return;}
-    lock_ancestors(path+(path.endsWith('/')?QString():QString("/"))+name,parts,index+1,totals);
-}
-// Resolve the selected directory only, holding each verified ancestor until
-// the next component is opened. Never enumerate a folder during consent.
-inline QString root_identity_at(const QString& path,const QStringList& parts,qsizetype index){
-    const auto native=extended(path).toStdWString();
-    const Handle h(CreateFileW(native.c_str(),FILE_READ_ATTRIBUTES,FILE_SHARE_READ,nullptr,OPEN_EXISTING,
+inline void enumerate(const QString& path,Totals& totals,unsigned depth){
+    if(!totals.query())return;
+    const Handle directory(CreateFileW(extended(path).toStdWString().c_str(),
+        FILE_LIST_DIRECTORY|FILE_READ_ATTRIBUTES,directory_sharing,nullptr,OPEN_EXISTING,
         FILE_FLAG_BACKUP_SEMANTICS|FILE_FLAG_OPEN_REPARSE_POINT,nullptr));
-    if(index==parts.size())return directory_identity(h.value,path);
+    if(directory.value==INVALID_HANDLE_VALUE){++totals.errors;return;}
+    enumerate_handle(directory.value,path,totals,depth);
+}
+inline bool ancestor_safe(HANDLE handle,const QString& path,qsizetype index){
     BY_HANDLE_FILE_INFORMATION info{};
-    if(h.value==INVALID_HANDLE_VALUE||!GetFileInformationByHandle(h.value,&info)||
-        !(info.dwFileAttributes&FILE_ATTRIBUTE_DIRECTORY)||(info.dwFileAttributes&FILE_ATTRIBUTE_REPARSE_POINT)||
-        !same_path(h.value,path)||(index>1&&(info.dwFileAttributes&excluded)))return {};
+    return handle!=INVALID_HANDLE_VALUE&&GetFileInformationByHandle(handle,&info)&&
+        (info.dwFileAttributes&FILE_ATTRIBUTE_DIRECTORY)&&!(info.dwFileAttributes&FILE_ATTRIBUTE_REPARSE_POINT)&&
+        same_path(handle,path)&&(index==1||!(info.dwFileAttributes&excluded));
+}
+inline void walk_ancestors(HANDLE parent,const QString& path,const QStringList& parts,qsizetype index,Totals& totals){
+    if(!totals.query()||!ancestor_safe(parent,path,index)){++totals.errors;return;}
+    if(index==parts.size()){enumerate_handle(parent,path,totals,0);return;}
     const auto name=parts[index];
-    if(excluded_name(name))return {};
-    return root_identity_at(path+(path.endsWith('/')?QString():QString("/"))+name,parts,index+1);
+    if(excluded_name(name)||!component_name(name)){++totals.errors;return;}
+    const auto access=index+1==parts.size()?FILE_LIST_DIRECTORY|FILE_READ_ATTRIBUTES:FILE_READ_ATTRIBUTES|FILE_TRAVERSE;
+    if(!totals.query())return;
+    const Handle child(relative_directory(parent,name,access));
+    walk_ancestors(child.value,path+(path.endsWith('/')?QString():QString("/"))+name,parts,index+1,totals);
+    if(!ancestor_safe(parent,path,index))totals.identity_changed=true;
+}
+inline void lock_ancestors(const QString& path,const QStringList& parts,qsizetype index,Totals& totals){
+    if(!totals.query())return;
+    const Handle volume(CreateFileW(extended(path).toStdWString().c_str(),FILE_READ_ATTRIBUTES|FILE_TRAVERSE,
+        directory_sharing,nullptr,OPEN_EXISTING,FILE_FLAG_BACKUP_SEMANTICS|FILE_FLAG_OPEN_REPARSE_POINT,nullptr));
+    walk_ancestors(volume.value,path,parts,index,totals);
+}
+inline QString identity_walk(HANDLE parent,const QString& path,const QStringList& parts,qsizetype index){
+    if(!ancestor_safe(parent,path,index))return {};
+    if(index==parts.size())return directory_identity(parent,path);
+    const auto name=parts[index];
+    if(excluded_name(name)||!component_name(name))return {};
+    const Handle child(relative_directory(parent,name,FILE_READ_ATTRIBUTES|FILE_TRAVERSE));
+    const auto result=identity_walk(child.value,path+(path.endsWith('/')?QString():QString("/"))+name,parts,index+1);
+    return ancestor_safe(parent,path,index)?result:QString{};
+}
+inline QString root_identity_at(const QString& path,const QStringList& parts,qsizetype index){
+    const Handle volume(CreateFileW(extended(path).toStdWString().c_str(),FILE_READ_ATTRIBUTES|FILE_TRAVERSE,
+        directory_sharing,nullptr,OPEN_EXISTING,FILE_FLAG_BACKUP_SEMANTICS|FILE_FLAG_OPEN_REPARSE_POINT,nullptr));
+    return identity_walk(volume.value,path,parts,index);
 }
 inline bool fixed_path(const QString& path){
     return path.size()>3&&path[0].isLetter()&&path[1]==':'&&path[2]=='/'&&
@@ -270,7 +351,7 @@ inline QJsonObject scan(const QStringList& roots,const QJsonObject& request={}){
     Totals overall;overall.clock.start();overall.generation=generation;overall.run_id=run_id;
     for(const auto& root:unique){
         Totals local;local.clock.start();local.generation=generation;local.run_id=run_id;
-        local.root_identity=grants.value(root).toString();
+        local.root_identity=grants.value(root).toString();local.io=overall.io;
         local.remaining=overall.remaining-overall.visited;
         local.milliseconds=qMax<qint64>(0,overall.milliseconds-overall.clock.elapsed());
         // Bound the whole request as well as each root.
@@ -300,13 +381,15 @@ inline QJsonObject scan(const QStringList& roots,const QJsonObject& request={}){
         if(overall.bounded)break;
     }
     if(overall.revoked||!quick_scan_authority::live(generation,run_id))return {};
-    auto result=overall.json();result.insert("volumes",volumes);result.insert("generation",generation);result.insert("run_id",run_id);return result;
+    auto result=overall.json();result.insert("volumes",volumes);result.insert("generation",generation);result.insert("run_id",run_id);
+    result.insert("metadata_operations",static_cast<qint64>(overall.io->operations));
+    result.insert("directory_query_bytes",static_cast<qint64>(overall.io->query_bytes));return result;
 }
 inline bool self_test(const QString& root){
     if(!fixed_path(root))return false;
     Totals t;t.clock.start();
     enumerate(root,t,0);
-    return !t.bounded&&t.errors==0&&t.files[0]==1&&t.bytes[0]==11&&
+    return !t.bounded&&!t.identity_changed&&t.errors==0&&t.files[0]==1&&t.bytes[0]==11&&
         t.files[1]==1&&t.bytes[1]==17&&t.files[2]==1&&t.bytes[2]==23&&t.skipped>=1;
 }
 #endif
