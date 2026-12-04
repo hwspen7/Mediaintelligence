@@ -242,7 +242,10 @@ QByteArray native_payload(LibraryPreviewRuntime& runtime,const QString& source,b
     if(command.size()!=7)return {};
     if(broker){
         const auto bytes=broker->request(command,video,mode);
-        return valid_preview(bytes)?bytes:QByteArray{};
+        if(!valid_preview(bytes))return {};
+        const auto report=QJsonDocument::fromJson(bytes).object();
+        if(!video&&report.value("sample_domain").toString().isEmpty())return {};
+        return bytes;
     }
     if(mode=="scaled")command[1]="image-thumbnail-appcontainer";
     else if(mode=="stream")command[1]="image-thumbnail-stream-appcontainer";
