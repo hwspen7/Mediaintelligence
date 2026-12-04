@@ -382,15 +382,11 @@ void LibraryDetails::schedule_analysis(){
     if(!isVisible()||selected_.isEmpty()||!analysis_command_||analysis_process_.state()!=QProcess::NotRunning||!analysis_kind_.isEmpty())return;
     auto order=page_keys_;
     if(media_kind(selected_)=="video"&&!order.contains("audio"))order<<"audio";
-    if(media_kind(selected_)=="image"&&!order.contains("precision")){
-        // Extension is only a scheduling hint. The worker validates the
-        // actual content and native sample layout before showing evidence.
-        static const QStringList candidates{"png","apng","tif","tiff","heic","heif","avif","jxl","exr","dng","raw","cr2","cr3","nef","arw","orf","raf","rw2","pef","srw","x3f","mrw"};
-        if(candidates.contains(QFileInfo(selected_).suffix().toLower()))order<<"precision";
-    }
-    if(media_kind(selected_)=="image"&&!order.contains("color")){
-        static const QStringList icc_candidates{"jpg","jpeg","jpe","jfif","png","tif","tiff","bmp","heic","heif","avif","jxl","dng","raw","cr2","cr3","nef","arw","orf","raf","rw2","pef","srw","x3f","mrw"};
-        if(icc_candidates.contains(QFileInfo(selected_).suffix().toLower()))order<<"color";
+    // All still and sequence image evidence comes from one engine report.
+    // Precision/color tabs are discovered from verified evidence, not suffix lists.
+    if(media_kind(selected_)=="image"){
+        order.removeAll("precision");
+        order.removeAll("color");
     }
     const auto current=page_keys_.value(page_number_->property("index").toInt());
     if(order.removeOne(current))order.prepend(current);
@@ -428,7 +424,9 @@ void LibraryDetails::finish_analysis(int code,QProcess::ExitStatus status){
                         show_analysis(selected_,"precision",report);
                         show_analysis(selected_,"color",report);
                     }else set_result(kind,{"","Invalid source or analysis evidence"});
-                }else show_analysis(selected_,kind,report);
+                }else if(analysis_review::accepted(report,report.value("source_sha256").toString()))
+                    show_analysis(selected_,kind,report);
+                else set_result(kind,{"","Invalid source or analysis evidence"});
             }
             else set_result(kind,{"","Invalid analysis evidence"});
         }else{
