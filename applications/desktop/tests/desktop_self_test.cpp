@@ -304,6 +304,10 @@ bool Window::self_test(){
         if(!expect_names({"nested","sample.mp4"}))return fail(__LINE__,"video listing");
         library_view_->select_mode(LibraryView::Mode::Audio);
         if(!expect_names({"nested","sample.wav"}))return fail(__LINE__,"audio listing");
+        const auto* compact_audio=library_view_->findChild<QListView*>("libraryItems");
+        if(!compact_audio||compact_audio->iconSize().width()>82||
+            compact_audio->gridSize().height()!=compact_audio->iconSize().height()+52)
+            return fail(__LINE__,"compact square audio grid");
         library_view_->select_mode(LibraryView::Mode::Folders);
         if(!expect_names({"nested"}))return fail(__LINE__,"folder listing");
         library_view_->select_mode(LibraryView::Mode::FileTypes);
@@ -371,7 +375,7 @@ bool Window::self_test(){
         items->selectionModel()->setCurrentIndex(audio_entry,QItemSelectionModel::ClearAndSelect);
         if(details->isHidden()||library_view_->findChild<QLabel*>("libraryDetailName")->text()!="sample.wav")return fail(__LINE__,"icon view selection details");
         const auto* audio_preview=details->findChild<QLabel*>("libraryPreview");
-        if(!audio_preview||audio_preview->pixmap().toImage()!=cover.pixmap(64,64).toImage())
+        if(!audio_preview||audio_preview->pixmap().toImage()!=cover.pixmap(88,88).toImage())
             return fail(__LINE__,"audio details uses shared speaker cover");
         arrangement->click();
         if(listing->currentIndex()!=0||items->viewMode()!=QListView::IconMode||browser->iconSize()!=QSize(32,32)||
