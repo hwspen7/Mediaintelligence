@@ -22,7 +22,9 @@ QStringList LibraryPreviewRuntime::command(const QString& source,bool video,cons
     }
     if(cli.isEmpty()){error_="Native preview runtime is unavailable";return {};}
     if(workspace_.isEmpty()){
-        const auto parent=QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation);
+        const auto configured_parent=qEnvironmentVariable("MEDIA_DESKTOP_PREVIEW_PARENT");
+        const auto parent=configured_parent.isEmpty()?QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation):
+            configured_parent;
         if(parent.isEmpty()||!QFileInfo(parent).isDir()){error_="Local preview storage is unavailable";return {};}
         const auto target=QDir(parent).absoluteFilePath("MediaIntelligence-Preview");
         if(!QFileInfo::exists(target)){
