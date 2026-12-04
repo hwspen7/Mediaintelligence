@@ -138,9 +138,9 @@ void Window::inspect_sequence(bool semantic){
             if(source_sha.isEmpty()||args.isEmpty()||args[0]!="image"){append("Sequence source or worker unavailable");return;}
             if(!semantic){
                 args[0]="image-sequence-analysis-jsonl-appcontainer";
-                start(exe("media_cli"),args,[this,source_sha](const QByteArray& data){
+                start(exe("media_cli"),args,[this,source_sha](const QByteArray& payload){
                     sequence_review::Evidence evidence;
-                    if(!sequence_review::parse(data,source_sha,{},{},evidence)){append("Sequence evidence invalid");return;}
+                    if(!sequence_review::parse(payload,source_sha,{},{},evidence)){append("Sequence evidence invalid");return;}
                     sequence_review::show(this,evidence,false);
                 });
                 return;
@@ -156,9 +156,9 @@ void Window::inspect_sequence(bool semantic){
             const auto dimensions=model_dimensions_->currentText();
             const QStringList command{"--sequence-semantic",args[1],model,QString::number(size),model_sha,dimensions,"1",
                 args[2],args[3],args[4],source,reference};
-            start(exe("media_library_review"),command,[this,source_sha,reference_sha,model_sha](const QByteArray& data){
+            start(exe("media_library_review"),command,[this,source_sha,reference_sha,model_sha](const QByteArray& payload){
                 sequence_review::Evidence evidence;
-                if(!sequence_review::parse(data,source_sha,model_sha,reference_sha,evidence)){append("Semantic evidence invalid");return;}
+                if(!sequence_review::parse(payload,source_sha,model_sha,reference_sha,evidence)){append("Semantic evidence invalid");return;}
                 sequence_review::show(this,evidence,true);
             });
 }

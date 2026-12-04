@@ -240,6 +240,12 @@ jobs:
       - name: Run complete native CTest on the professional build
         if: ${{ !cancelled() && steps.professional_build.outcome == 'success' }}
         run: ctest --test-dir build/professional -C Release --no-tests=error --output-on-failure
+      - name: Verify merged video contact page command
+        if: ${{ !cancelled() && steps.professional_build.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          python tests/video_processing/test_video_contact_command.py build/professional/Release/media_cli.exe build/professional/Release/media_video_worker.exe datasets/video_fixtures/colors.mp4
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Verify native multipart deep and multilevel EXR pixels
         if: ${{ !cancelled() && steps.professional_build.outcome == 'success' }}
         shell: pwsh
