@@ -281,6 +281,7 @@ void LibraryView::apply_filters(){
     thumbnails_->set_active(mode_!=Mode::Indexed&&!root_.isEmpty());
     model_->setNameFilters(mode_==Mode::All||mode_==Mode::Indexed||mode_==Mode::Folders?QStringList():
         mode_==Mode::FileTypes&&!extension.isEmpty()?QStringList{extension}:patterns(mode_));
+    update_grid();
 }
 
 void LibraryView::select_mode(Mode mode){
@@ -319,7 +320,7 @@ void LibraryView::set_preview_command(LibraryDetails::PreviewCommand command){
         [this](const QString& source){thumbnails_->reserve(source);});
     thumbnails_->configure(std::move(command),[this](const QString& source){
         const auto suffix="*."+QFileInfo(source).suffix().toLower();
-        return (patterns(Mode::Images).contains(suffix)||patterns(Mode::Videos).contains(suffix))&&within_root(root_,source);
+        return (patterns(Mode::Images).contains(suffix)||patterns(Mode::Videos).contains(suffix)||patterns(Mode::Audio).contains(suffix))&&within_root(root_,source);
     });
 }
 
@@ -329,8 +330,9 @@ void LibraryView::update_grid(){
     // Leave a small trailing gutter for Qt icon-mode inclusive wrap bounds.
     const int available=qMin(items_->viewport()->width(),items_->maximumViewportSize().width());
     const int width=qMax(1,(available-12)/columns);
-    const int extent=qMax(12,qMin(112,width-16));
-    const QSize icon(extent,extent),grid(width,extent+60);
+    const bool audio_grid=mode_==Mode::Audio||(mode_==Mode::FileTypes&&patterns(Mode::Audio).contains(types_->currentData().toString()));
+    const int extent=qMax(12,qMin(audio_grid?82:112,width-16));
+    const QSize icon(extent,extent),grid(width,extent+(audio_grid?52:60));
     if(items_->iconSize()!=icon)items_->setIconSize(icon);
     if(items_->gridSize()!=grid)items_->setGridSize(grid);
 }
@@ -471,9 +473,11 @@ void Window::build_library(){
     }
     library_view_->set_preview_command([this](const QString& source){
         const auto extension="*."+QFileInfo(source).suffix().toLower();
-        if(!LibraryView::patterns(LibraryView::Mode::Images).contains(extension)&&!is_video(source))return QStringList();
+        const bool audio=LibraryView::patterns(LibraryView::Mode::Audio).contains(extension);
+        const bool video=is_video(source);
+        if(!LibraryView::patterns(LibraryView::Mode::Images).contains(extension)&&!video&&!audio)return QStringList();
         return QStringList{QCoreApplication::applicationFilePath(),"--library-thumbnail",source,
-            is_video(source)?"video":"image",bin_->text().trimmed()};
+            audio?"audio":video?"video":"image",bin_->text().trimmed()};
     });
     connect(library_,&QLineEdit::textChanged,this,[this]{
         library_view_->set_library(library_->text());
