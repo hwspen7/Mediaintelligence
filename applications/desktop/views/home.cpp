@@ -87,10 +87,11 @@ protected:
 class AccessDialog final:public QDialog{
 public:
     QList<QCheckBox*> checks;
+    QCheckBox* automatic_choice{};
     QPushButton* revoke_button{};
     QPushButton* allow_button{};
     QPushButton* dismiss_button{};
-    AccessDialog(const QStringList& candidates,const QStringList& approved,bool first,QWidget* owner=nullptr):QDialog(owner){
+    AccessDialog(const QStringList& candidates,const QStringList& approved,bool first,bool automatic_enabled,QWidget* owner=nullptr):QDialog(owner){
         setObjectName("accessDialog");setWindowTitle("Privacy & Access");
         setWindowFlag(Qt::WindowContextHelpButtonHint,false);
         setMinimumWidth(520);
@@ -101,15 +102,19 @@ public:
         heading->addWidget(glyph);
         heading->addWidget(plain_label("Choose folders","accessHeading"),1);
         content_layout->addLayout(heading);
-        auto* intro=plain_label("Quick Scan reads file names and sizes in the folders you choose. It does not open, modify or upload media contents. Scans start only when you select Quick Scan.","accessIntro");
+        auto* intro=plain_label("Quick Scan reads file names and sizes in the folders you allow. It does not open, modify or upload media contents.","accessIntro");
         intro->setWordWrap(true);content_layout->addWidget(intro);
         auto* folders=new QVBoxLayout;folders->setSpacing(6);
         for(const auto& folder:candidates){
-            auto* card=new AccessFolderCard(folder,!first&&approved.contains(folder,Qt::CaseInsensitive),this);
+            auto* card=new AccessFolderCard(folder,approved.contains(folder,Qt::CaseInsensitive),this);
             folders->addWidget(card);checks<<card->choice();
         }
         if(candidates.isEmpty())folders->addWidget(plain_label("No eligible folders are available.","accessIntro"));
         content_layout->addLayout(folders);
+        automatic_choice=new QCheckBox("Scan approved folders when MediaIntelligence opens",this);
+        automatic_choice->setObjectName("automaticScanConsent");
+        automatic_choice->setChecked(automatic_enabled);
+        content_layout->addWidget(automatic_choice);
         auto* footer=new QHBoxLayout;footer->setSpacing(8);
         if(!first){
             revoke_button=new QPushButton("Revoke Access");revoke_button->setObjectName("accessRevoke");
@@ -198,6 +203,7 @@ HomePage::HomePage(QWidget* parent):QWidget(parent){
     connect(scan_,&QPushButton::clicked,this,[this]{scan();});
     connect(access,&QPushButton::clicked,this,[this]{if(open_access_)open_access_();else configure();});
     connect(cancel_,&QPushButton::clicked,this,[this]{
+        startup_scan_.stop();
         if(stop_scan())scan_status_->setText("Quick Scan cancelled");
     });
     connect(&task_,&QProcess::started,this,[this]{
@@ -232,6 +238,15 @@ HomePage::HomePage(QWidget* parent):QWidget(parent){
         }
     });
     access_monitor_.start();
+    startup_scan_.setSingleShot(true);
+    connect(&startup_scan_,&QTimer::timeout,this,[this]{
+        if(!quick_scan_authority::automatic(quick_scan_authority::load()))return;
+        if(busy()){
+            if(mode_=="storage")startup_scan_.start(250);
+            return;
+        }
+        scan_authorized(true);
+    });
     device_monitor_.setInterval(10000);
     connect(&device_monitor_,&QTimer::timeout,this,[this]{if(isVisible()&&!busy())launch("storage",{"--storage-overview"});});
     render();
@@ -256,12 +271,24 @@ void HomePage::refresh(){
 }
 void HomePage::first_launch(){
     device_monitor_.start();
-    const auto prefs=quick_scan_authority::preferences();
+    auto prefs=quick_scan_authority::preferences();
+    prefs.sync();
+    const auto grant=quick_scan_authority::load();
     if(!prefs.value("quickScan/configured",false).toBool()||prefs.contains("quickScan/locations"))configure(true);
+    else if(!grant.isEmpty()&&!grant.contains("automatic")&&!prefs.value("quickScan/autoPrompted",false).toBool()){
+        // Existing manual consent is not consent to a startup scan.
+        configure(false);
+        prefs.setValue("quickScan/autoPrompted",true);prefs.sync();
+    }
+    queue_automatic_scan();
 }
 void HomePage::configure(bool first){
     const auto candidates=quick_scan::locations();
-    AccessDialog dialog(candidates,approved_,first,this);
+    const auto current_grant=quick_scan_authority::load();
+    // First-run recommendations are selected, but no grant is written until
+    // the user explicitly presses Allow Access. Skip preserves default deny.
+    AccessDialog dialog(candidates,first?candidates:approved_,first,
+        first||(!current_grant.isEmpty()&&!current_grant.contains("automatic"))||quick_scan_authority::automatic(current_grant),this);
     if(dialog.revoke_button)connect(dialog.revoke_button,&QPushButton::clicked,&dialog,[this,&dialog]{revoke();dialog.reject();});
     if(dialog.exec()!=QDialog::Accepted){
         if(first)revoke();
@@ -278,34 +305,43 @@ void HomePage::configure(bool first){
 #endif
     revoke();
     if(busy()&&mode_=="scan")return;
-    if(!quick_scan_authority::save(bound)){scan_status_->setText("Access preferences could not be saved");return;}
+    if(!quick_scan_authority::load().isEmpty()){scan_status_->setText("Could not replace prior access safely");return;}
+    if(!quick_scan_authority::save(bound,dialog.automatic_choice->isChecked())){scan_status_->setText("Access preferences could not be saved");return;}
     approved_=bound.keys();
+    queue_automatic_scan();
 }
 bool HomePage::access_dialog_self_test(){
     const auto candidates=quick_scan::locations();
-    AccessDialog first(candidates,candidates,true);
+    AccessDialog first(candidates,candidates,true,true);
     if(first.windowTitle()!="Privacy & Access"||first.revoke_button||first.dismiss_button->text()!="Skip"||
-        first.allow_button->text()!="Allow Access"||first.allow_button->isEnabled()||
-        !first.selected_folders(candidates).isEmpty()||first.checks.size()!=candidates.size())return false;
+        first.allow_button->text()!="Allow Access"||!first.automatic_choice->isChecked()||
+        first.checks.size()!=candidates.size())return false;
+    QStringList eligible;
     for(qsizetype i=0;i<first.checks.size();++i){
         auto* choice=first.checks[i];
-        if(choice->isChecked()||choice->accessibleDescription()!=QDir::toNativeSeparators(candidates[i]))return false;
-        if(choice->isEnabled()){
-            choice->click();
-            if(!first.allow_button->isEnabled()||first.selected_folders(candidates)!=QStringList{candidates[i]}||
-                !choice->parentWidget()->property("selected").toBool())return false;
-            choice->click();
-            if(first.allow_button->isEnabled()||choice->parentWidget()->property("selected").toBool())return false;
-        }
+        if(choice->accessibleDescription()!=QDir::toNativeSeparators(candidates[i])||
+            choice->isEnabled()!=choice->isChecked())return false;
+        if(choice->isEnabled()){eligible<<candidates[i];choice->click();}
     }
+    if(first.allow_button->isEnabled()||!first.selected_folders(candidates).isEmpty())return false;
+    for(auto* choice:first.checks)if(choice->isEnabled())choice->click();
+    if(first.selected_folders(candidates)!=eligible||first.allow_button->isEnabled()!=!eligible.isEmpty())return false;
     first.dismiss_button->click();
     if(first.result()!=QDialog::Rejected)return false;
-    AccessDialog manage(candidates,candidates,false);
+    AccessDialog manage(candidates,candidates,false,false);
     if(!manage.revoke_button||manage.dismiss_button->text()!="Cancel"||
-        manage.allow_button->text()!="Save Changes"||!manage.allow_button->isEnabled())return false;
+        manage.allow_button->text()!="Save Changes"||!manage.allow_button->isEnabled()||manage.automatic_choice->isChecked())return false;
     for(const auto* choice:manage.checks)if(choice->isEnabled()!=choice->isChecked())return false;
+    manage.automatic_choice->click();
     manage.allow_button->click();
-    return manage.result()==QDialog::Accepted;
+    if(manage.result()!=QDialog::Accepted||!manage.automatic_choice->isChecked())return false;
+    const QJsonObject legacy{{"roots",QJsonObject{{"C:/Pictures","fixture"}}}};
+    auto consent=legacy;consent["automatic"]=true;
+    if(quick_scan_authority::automatic(legacy)||!quick_scan_authority::automatic(consent))return false;
+    consent["automatic"]=false;
+    if(quick_scan_authority::automatic(consent))return false;
+    consent["automatic"]=true;consent["roots"]=QJsonObject{};
+    return !quick_scan_authority::automatic(consent);
 }
 bool HomePage::stop_scan(){
     if(!busy()||mode_!="scan")return true;
@@ -329,18 +365,28 @@ bool HomePage::stop_scan(){
     return true;
 }
 void HomePage::revoke(){
+    startup_scan_.stop();
     const bool cleared=quick_scan_authority::clear();
     const bool stopped=stop_scan();
     approved_.clear();scan_generation_.clear();scan_run_.clear();clear_scan_results();output_.clear();
     render();
     scan_status_->setText(!cleared?"Could not persist access revocation":!stopped?"Stopping scan; termination not confirmed":"");
 }
+void HomePage::queue_automatic_scan(){
+    if(!approved_.isEmpty()&&quick_scan_authority::automatic(quick_scan_authority::load()))startup_scan_.start(300);
+}
 void HomePage::scan(){
+    startup_scan_.stop();
     if(busy())return;
-    if(approved_.isEmpty()){configure();if(approved_.isEmpty())return;}
-    // Clicking Quick Scan authorizes one execution within the existing grant.
-    // Always verify current directory identity; never scan automatically.
+    if(approved_.isEmpty()){configure();if(approved_.isEmpty())return;startup_scan_.stop();}
+    scan_authorized(false);
+}
+void HomePage::scan_authorized(bool automatic){
+    if(busy()||approved_.isEmpty())return;
+    // Both paths use the same identity checks, short-lived lease and worker.
+    // Automatic execution additionally requires explicit stored startup consent.
     const auto grant=quick_scan_authority::load();
+    if(automatic&&!quick_scan_authority::automatic(grant))return;
     const auto bound=grant.value("roots").toObject();
     QStringList roots;
     for(const auto& root:approved_){
