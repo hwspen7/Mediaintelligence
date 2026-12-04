@@ -34,7 +34,8 @@ inline QString label(const QString& key){
         {"mean_alpha","Mean opacity"},{"transparent_fraction","Transparent pixels"},{"bits","Sample depth"},
         {"sample_bits","Sample depth"},{"native_bytes","Native sample bytes"},{"finite","Finite samples"},
         {"nan","NaN samples"},{"positive_infinity","Positive infinities"},{"negative_infinity","Negative infinities"},
-        {"min","Minimum"},{"max","Maximum"},{"mse","MSE"},{"ssim","SSIM"},{"psnr_db","PSNR"},
+        {"min","Minimum"},{"max","Maximum"},{"sample_format","Sample encoding"},{"photometric","Color interpretation"},
+        {"little_endian","Little-endian byte order"},{"mse","MSE"},{"ssim","SSIM"},{"psnr_db","PSNR"},
         {"ms_ssim","MS-SSIM"},{"gmsd_valid_interior","GMSD (valid interior)"}
     };
     return names.value(key,analysis_review::label(key));
@@ -82,10 +83,29 @@ inline QString number(double v,int digits=6){
 inline QString scalar(const QString& key,const QJsonValue& value){
     if(value.isNull()||value.isUndefined())return "Unavailable";
     if(value.isBool())return value.toBool()?"Yes":"No";
-    if(value.isString())return enum_text(value.toString()).simplified();
+    if(value.isString()){
+        const auto text=enum_text(value.toString()).simplified();
+        return text.isEmpty()?QString("Unavailable"):text;
+    }
     const double n=value.toDouble();
     if(!std::isfinite(n))return "Unavailable";
     if(key=="color_domain")return analysis_review::color_domain(value.toInt(-1));
+    if(key=="sample_format"){
+        switch(value.toInt(-1)){
+        case 1:return "Unsigned integer";
+        case 2:return "Signed integer";
+        case 3:return "Floating point";
+        default:break;
+        }
+    }
+    if(key=="photometric"){
+        switch(value.toInt(-1)){
+        case 0:return "Grayscale (white is zero)";
+        case 1:return "Grayscale (black is zero)";
+        case 2:return "RGB";
+        default:break;
+        }
+    }
     if(key=="rate")return number(n/1000.,7)+" kHz";
     if(key=="decoded_seconds"||key=="duration_estimate_seconds")return QString::number(n,'f',2)+" s";
     if(key=="container_bitrate_estimate_bps")return number(n/1000.)+" kb/s";
@@ -141,6 +161,8 @@ class Formatter {
     void heading(const QString& name){rows_<<name+":";}
     void object(const QJsonObject& data,const QString& group,int depth){
         if(depth>12)return;
+        if(data.value("complete").isBool()&&!data.value("complete").toBool())
+            row(group.isEmpty()?QString("Coverage"):group+" / Coverage","Incomplete");
         const auto keys=ordered(data);
         QStringList scalars,children,methods;
         for(const auto& key:keys){
@@ -175,8 +197,6 @@ class Formatter {
             heading(group.isEmpty()?QString("Analysis method"):group+" / Method");
             for(const auto& key:methods)row(label(key),scalar(key,data.value(key)));
         }
-        if(data.value("complete").isBool()&&!data.value("complete").toBool())
-            row(group.isEmpty()?QString("Coverage"):group+" / Coverage","Incomplete");
     }
     void array(const QString& key,const QJsonArray& values,const QString& group,int depth){
         if(depth>12||values.isEmpty())return;
