@@ -15,7 +15,9 @@ class HomePage final : public QWidget{
     QJsonArray devices_;
     QJsonObject scan_result_;
     QStringList approved_;
-    QString mode_;
+    QString mode_,scan_generation_;
+    QByteArray request_,output_;
+    bool stop_scan();
     bool discarded_{};
     void launch(const QString& mode,const QStringList& arguments);
     void render();
