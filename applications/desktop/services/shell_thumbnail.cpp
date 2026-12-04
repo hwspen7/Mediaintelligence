@@ -179,9 +179,10 @@ bool unchanged(const QFileInfo& original,const QString& canonical){
     return after.isFile()&&!after.isSymLink()&&after.canonicalFilePath()==canonical&&
         after.size()==original.size()&&after.lastModified()==original.lastModified()&&after.birthTime()==original.birthTime();
 }
-QByteArray native_payload(LibraryPreviewRuntime& runtime,const QString& source,bool video,const QString& bin){
-    const auto command=runtime.command(source,video,bin);
+QByteArray native_payload(LibraryPreviewRuntime& runtime,const QString& source,bool video,const QString& bin,bool scaled=false){
+    auto command=runtime.command(source,video,bin);
     if(command.size()!=7)return {};
+    if(scaled)command[1]="image-thumbnail-appcontainer";
     QProcess process;
     process.setStandardErrorFile(QProcess::nullDevice());
     process.start(command.first(),command.mid(1));
@@ -210,6 +211,8 @@ QByteArray thumbnail_payload(const QString& path,const QString& kind,const QStri
     // thumbnail cache, and request the bounded OS surrogate for grid misses.
     // The strict one-shot details/analysis path retains native image priority.
     if(grid||video)bytes=shell_payload(shell_thumbnail(canonical,true));
+    if(bytes.isEmpty()&&grid&&!video&&source.suffix().compare("webp",Qt::CaseInsensitive)==0)
+        bytes=native_payload(runtime,canonical,false,bin,true);
     if(bytes.isEmpty()&&grid&&!video)bytes=shell_payload(shell_thumbnail(canonical,false));
 #endif
     if(bytes.isEmpty()&&!video)bytes=native_payload(runtime,canonical,false,bin);
