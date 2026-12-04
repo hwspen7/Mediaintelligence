@@ -1,4 +1,5 @@
 #include "../shell/main_window.hpp"
+#include "../analysis_review.hpp"
 
 bool Window::anchor()const{
         bool ok{};static_cast<void>(count_->text().toULongLong(&ok));
@@ -229,3 +230,50 @@ void Window::bind_transaction_actions(){
         });
 }
 
+
+void Window::reconcile_history(bool enroll){
+    if(process_.state()!=QProcess::NotRunning||!anchor()||workspace_->text().trimmed().isEmpty())return;
+    bool ok=false;
+    const auto id=QInputDialog::getText(this,"Transaction history","Authenticated request ID",QLineEdit::Normal,{},&ok);
+    if(!ok||!QRegularExpression("^[0-9a-f]{32}$").match(id).hasMatch())return;
+    const auto ws=path(workspace_),count=count_->text(),tip=tip_->text();
+    const QStringList common{ws,id,count,tip};
+    const auto apply=[this,enroll,common,count,tip,id](const QString& approval){
+        if(count_->text()!=count||tip_->text()!=tip){append("History anchor changed; retry review.");return;}
+        const auto explanation=enroll?"Enroll the verified completed receipt":"Reconcile the authenticated history tail";
+        if(QMessageBox::question(this,"Explicit history approval",QString(explanation)+" for request "+id+
+            "? This changes the history anchor, not media files.",QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes)return;
+        auto args=QStringList{enroll?"enroll-pending":"reconcile-tail"}+common;
+        if(enroll)args<<approval;
+        start(exe("media_archive_review"),args,[this,count,tip](const QByteArray& raw){
+            const auto e=json(raw);const auto next=e.value("anchor_count").toInteger(-1);
+            const auto digest=e.value("anchor_tip").toString();
+            bool ok=false;const auto previous=count.toULongLong(&ok);
+            if(!ok||next<0||static_cast<qulonglong>(next)<previous||!analysis_review::digest(digest)||
+                !e.value("mutation_authorized").isBool()||e.value("mutation_authorized").toBool()||
+                count_->text()!=count||tip_->text()!=tip){
+                append("History reconciliation evidence invalid; retain the original anchor.");return;
+            }
+            count_->setText(QString::number(next));tip_->setText(digest);
+            append("Retain reconciled anchor independently: "+count_->text()+" "+digest);
+            invalidate_review();analysis_review::show(this,"History reconciliation",e);
+        });
+    };
+    if(enroll){
+        start(exe("media_archive_review"),QStringList{"enroll-preview"}+common,[this,apply](const QByteArray& raw){
+            const auto e=json(raw);const auto digest=e.value("approval_sha256").toString();
+            if(!analysis_review::digest(digest)||e.value("mutation_authorized").toBool(true)){
+                append("Pending receipt approval invalid");return;
+            }
+            apply(digest);
+        });
+    }else{
+        start(exe("media_archive_review"),QStringList{"operation-status"}+common,[this,apply](const QByteArray& raw){
+            const auto e=json(raw);
+            if(!e.value("requires_review").isBool()||e.value("mutation_authorized").toBool(true)){
+                append("Invalid recovery status");return;
+            }
+            analysis_review::show(this,"Recovery status",e);apply({});
+        });
+    }
+}
