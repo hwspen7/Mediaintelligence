@@ -100,7 +100,7 @@ class Window final : public QMainWindow {
     void field(QFormLayout* form,const QString& title,QLineEdit* edit,bool directory);
     bool config()const;
     void start(const QString& program,const QStringList& args,std::function<void(const QByteArray&)> done,
-        std::function<void(const QString&)> failed={});
+        std::function<void(const QString&)> failed={},const QString& stdout_file={});
     static QJsonObject json(const QByteArray& bytes);
     void load_groups();
     static bool audio_page(const QString& database,const QString& library,qint64 offset,
