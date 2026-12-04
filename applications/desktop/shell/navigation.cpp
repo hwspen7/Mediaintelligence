@@ -82,8 +82,15 @@ void Window::connect_navigation(QListWidget* folders,QLabel* folder_title){
             add("Recovery",DesktopGlyph::Recovery,"recoveryStatus");
             add("Cross-volume transfer",DesktopGlyph::Archive,"crossVolumePlan");
             break;
+        case 7:
+            folder_title->setText("Home");
+            add("Storage",DesktopGlyph::Home,"homeRefresh");
+            add("Quick Scan",DesktopGlyph::Scan,"homeQuickScan");
+            add("Privacy & Access",DesktopGlyph::Settings,"homePrivacy");
+            break;
         case 5:
             folder_title->setText("Settings");
+            add("Privacy & Access",DesktopGlyph::Settings,"settingsPrivacy");
             add("Library and analysis",DesktopGlyph::Folder,"settingsLibrary");
             add("Private storage",DesktopGlyph::Archive,"settingsStorage");
             add("Runtime environment",DesktopGlyph::Settings,"settingsRuntime");
