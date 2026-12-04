@@ -143,6 +143,7 @@ public:
     Window();
     bool self_test();
     bool business_self_test();
+    bool thumbnail_self_test();
 protected:
     void showEvent(QShowEvent* event) override;
     void resizeEvent(QResizeEvent* event) override;
