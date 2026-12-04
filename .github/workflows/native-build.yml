@@ -320,6 +320,15 @@ jobs:
             --workspace-parent "$env:RUNNER_TEMP" `
             --output "$env:RUNNER_TEMP/qt-engine-integration.json"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Qualify persistent thumbnail pipeline and scaled WebP
+        if: ${{ !cancelled() && steps.professional_build.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          python validation/media_precision/verify_thumbnail_pipeline.py `
+            --desktop build/professional/Release/media_desktop.exe `
+            --workspace-parent "$env:RUNNER_TEMP" `
+            --output "$env:RUNNER_TEMP/thumbnail-pipeline.json"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Qualify large professional stills beyond legacy IPC
         if: ${{ !cancelled() && steps.professional_build.outcome == 'success' }}
         shell: pwsh
