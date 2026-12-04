@@ -481,13 +481,18 @@ bool Window::self_test(){
                 rendered<<document.toPlainText();
             }
             const auto all=compact(rendered.join('\n'));
-            QString expected="Width:32Height:24Nested:[1]:true[2]:false[3]:Lastfield:\"complete\"Quality:";
-            for(int i=0;i<40;++i)expected+=QString("Metric%1:%2").arg(i,2,10,QChar('0')).arg(i);
-            expected+="Reviewonly:true";
-            if(all!=expected){
-                qWarning().noquote()<<"Report expected:"<<expected<<"Report actual:"<<all;
-                return fail(__LINE__,"all native report fields in order");
+            if(!all.contains("Width32pxHeight24px")||!all.contains("Imagequalitymetrics")||
+                !all.contains("Component1Yes")||!all.contains("Component2No")||
+                !all.contains("Lastfieldcomplete")||all.contains("Reviewonly"))
+                return fail(__LINE__,"readable grouped report",all);
+            for(int i=0;i<40;++i){
+                const auto expected=QString("Metric%1%2").arg(i,2,10,QChar('0')).arg(i);
+                if(!all.contains(expected))return fail(__LINE__,"all quality metrics remain available",expected);
             }
+            const auto raw=QJsonDocument::fromJson(report_fixture.raw_report().toUtf8()).object();
+            if(raw.value("quality").toObject()!=quality||!raw.value("review_only").toBool()||
+                raw.value("nested").toArray().size()!=3)
+                return fail(__LINE__,"complete original JSON retained");
             for(qsizetype i=forward.size()-2;i>=0;--i){
                 if(!report_previous->isEnabled())return fail(__LINE__,"reverse report pagination");
                 report_previous->click();
@@ -509,8 +514,8 @@ bool Window::self_test(){
                 report_next->click();
             }
             const auto normalized=compact(numeric_text);
-            if(normalized!="Noise:0.09659455Reviewonly:true")
-                return fail(__LINE__,"compact floating point display",QString("Expected: Noise:0.09659455Reviewonly:true\nRendered: %1\nHTML: %2\nRaw: %3").arg(normalized,report_metrics->text(),report_fixture.exact_report()));
+            if(normalized!="Noise0.0965946")
+                return fail(__LINE__,"compact floating point display",normalized);
             const auto exact=report_fixture.exact_report();
             if(compact(exact)!="Noise:0.0965945521600657Reviewonly:true")
                 return fail(__LINE__,"exact floating point preservation",exact);
@@ -524,7 +529,7 @@ bool Window::self_test(){
                 report_next->click();
             }
             const auto normalized_labels=compact(labels);
-            for(const auto& label:QStringList{"Variance(32px,/8):0.11","Kurtosis(32px,/32):0.22","Neighborcorrelation(32px,mapped):0.33","Variance(16px,/8):0.44","Kurtosis(16px,/32):0.55","Neighborcorrelation(16px,mapped):0.66"})
+            for(const auto& label:QStringList{"Variance(32px,/8)0.11","Kurtosis(32px,/32)0.22","Neighborcorrelation(32px,mapped)0.33","Variance(16px,/8)0.44","Kurtosis(16px,/32)0.55","Neighborcorrelation(16px,mapped)0.66"})
                 if(!normalized_labels.contains(label))return fail(__LINE__,"named natural statistics",labels);
             report_fixture.show_analysis_error(temp.filePath("sample.png"),"Read file identity failed");
             if(!report_metrics->isHidden()||!scope->text().contains("Read file identity"))return fail(__LINE__,"inline analysis error");
