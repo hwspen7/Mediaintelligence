@@ -13,6 +13,7 @@ inline constexpr std::size_t audio_frame_limit=400000;
 inline constexpr unsigned audio_hop_ms=1000*audio_hop/audio_rate;
 inline constexpr std::size_t audio_min_matches=1024/audio_hop_ms;
 struct AudioFrame {std::array<std::uint8_t,audio_bands> bands{};std::uint16_t peak{};bool informative{};};
+enum class AudioSampleDomain : std::uint32_t { unit_normalized=0, bounded_float64=1 };
 struct AudioObservation {
     FileIdentity identity;
     unsigned source_rate{},channels{};
@@ -21,10 +22,13 @@ struct AudioObservation {
     std::uint64_t clipped_samples{},total_samples{};
     double rms{},peak_amplitude{};
     ChannelQualityEvidence channel_quality{};
+    AudioSampleDomain sample_domain=AudioSampleDomain::unit_normalized;
 };
 class AudioFingerprintBuilder {
     unsigned rate_,channels_;
     std::size_t limit_;
+    AudioSampleDomain domain_;
+    double amplitude_limit_;
     unsigned phase_{},accum_count_{};
     double accum_{};
     std::uint64_t input_{},clipped_{};
@@ -73,7 +77,12 @@ class AudioFingerprintBuilder {
         window_.erase(window_.begin(),window_.begin()+audio_hop);
     }
 public:
-    AudioFingerprintBuilder(unsigned rate,unsigned channels,std::size_t limit=audio_frame_limit):rate_(rate),channels_(channels),limit_(limit),channel_quality_(rate,channels){
+    AudioFingerprintBuilder(unsigned rate,unsigned channels,std::size_t limit=audio_frame_limit,
+        AudioSampleDomain domain=AudioSampleDomain::unit_normalized):rate_(rate),channels_(channels),limit_(limit),domain_(domain),
+        amplitude_limit_(domain==AudioSampleDomain::bounded_float64?audio_float_amplitude_limit:1.),
+        channel_quality_(rate,channels,amplitude_limit_){
+        if(domain!=AudioSampleDomain::unit_normalized&&domain!=AudioSampleDomain::bounded_float64)
+            throw std::invalid_argument("Invalid audio sample domain");
         if(rate<audio_rate||rate>192000||!channels||channels>8||!limit||limit>audio_frame_limit)
             throw std::invalid_argument("Unsupported PCM geometry or budget");
         window_.reserve(audio_window);
@@ -82,11 +91,12 @@ public:
     void append_frame(const std::array<double,audio_channel_limit>& values){
         if(input_>=static_cast<std::uint64_t>(rate_)*7200)
             throw std::runtime_error("Audio sample budget exceeded");
+        for(unsigned c=0;c<channels_;++c)
+            if(!std::isfinite(values[c])||std::abs(values[c])>amplitude_limit_)
+                throw std::invalid_argument("Invalid normalized PCM sample");
         double mono{};
         for(unsigned c=0;c<channels_;++c){
             const auto value=values[c];
-            if(!std::isfinite(value)||value< -1.||value>1.)
-                throw std::invalid_argument("Invalid normalized PCM sample");
             mono+=value;square_sum_+=value*value;
             peak_amplitude_=std::max(peak_amplitude_,std::abs(value));
             if(std::abs(value)>=32760./32768.)++clipped_;
@@ -117,7 +127,7 @@ public:
         if(!input_||frames_.empty())throw std::runtime_error("Insufficient audio samples");
         const auto total=input_*channels_;
         return {{},rate_,channels_,input_,std::move(frames_),clipped_,total,
-            std::sqrt(square_sum_/static_cast<double>(total)),peak_amplitude_,channel_quality_.finish()};
+            std::sqrt(square_sum_/static_cast<double>(total)),peak_amplitude_,channel_quality_.finish(),domain_};
     }
 };
 inline double audio_similarity(const AudioFrame& a,const AudioFrame& b){

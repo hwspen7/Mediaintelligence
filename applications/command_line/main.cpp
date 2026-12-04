@@ -837,6 +837,7 @@ int run(const std::vector<fs::path>& args) {
             const auto audio=media::observe_audio(args[2],expected,layout.temporary,args[5],limits);
             if(audio.identity!=source.identity||!media::audit_unchanged(args[5],source))throw std::runtime_error("Audio quality source changed");
             std::cout<<"{\"review_only\":true,\"complete\":true,\"mutation_authorized\":false,\"source_sha256\":\""<<source.sha256<<"\",\"audio\":";print_audio(media::analyze_audio(audio));
+            std::cout<<",\"audio_sample_domain\":\""<<(audio.sample_domain==media::AudioSampleDomain::bounded_float64?"bounded_float64":"unit_normalized_float64")<<"\"";
             const auto& cq=audio.channel_quality;
             std::cout<<",\"channel_quality\":{\"scope\":\"decoded_normalized_pcm_diagnostics_not_subjective_mos\",\"frames\":"<<cq.frames
                 <<",\"downmix_rms\":"<<cq.downmix_rms<<",\"cancellation_ratio\":"<<cq.cancellation_ratio<<",\"channels\":[";
