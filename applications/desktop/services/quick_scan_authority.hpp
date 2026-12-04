@@ -54,7 +54,7 @@ inline QJsonObject load(){
     const auto plain=protect(blob,false);
     const auto grant=QJsonDocument::fromJson(plain).object();
     if(grant.value("schema").toInt()!=1||QUuid(grant.value("generation").toString()).isNull()||
-        !grant.value("roots").isObject())return {};
+        !grant.value("roots").isObject()||(grant.contains("automatic")&&!grant.value("automatic").isBool()))return {};
     const auto roots=grant.value("roots").toObject();
     if(roots.isEmpty()||roots.size()>4)return {};
     for(auto it=roots.begin();it!=roots.end();++it)
@@ -63,18 +63,22 @@ inline QJsonObject load(){
 }
 inline bool clear(){
     auto prefs=preferences();prefs.remove(grant_key);prefs.remove(lease_key);prefs.remove("quickScan/locations");
-    prefs.setValue("quickScan/configured",true);prefs.sync();
+    prefs.setValue("quickScan/configured",true);prefs.setValue("quickScan/autoPrompted",true);prefs.sync();
     return prefs.status()==QSettings::NoError&&!prefs.contains(grant_key)&&!prefs.contains(lease_key);
 }
-inline bool save(const QJsonObject& roots){
+inline bool automatic(const QJsonObject& grant){
+    // Legacy manual grants never acquire automatic execution implicitly.
+    return grant.value("automatic").isBool()&&grant.value("automatic").toBool()&&!grant.value("roots").toObject().isEmpty();
+}
+inline bool save(const QJsonObject& roots,bool automatic_scan=false){
     if(roots.isEmpty())return clear();
     if(roots.size()>4)return false;
     for(auto it=roots.begin();it!=roots.end();++it)if(it.key().isEmpty()||it.value().toString().isEmpty())return false;
-    const QJsonObject grant{{"schema",1},{"generation",QUuid::createUuid().toString(QUuid::WithoutBraces)},{"roots",roots}};
+    const QJsonObject grant{{"schema",1},{"generation",QUuid::createUuid().toString(QUuid::WithoutBraces)},{"roots",roots},{"automatic",automatic_scan}};
     const auto blob=protect(QJsonDocument(grant).toJson(QJsonDocument::Compact),true);
     if(blob.isEmpty())return false;
     auto prefs=preferences();prefs.remove("quickScan/locations");prefs.remove(lease_key);prefs.setValue(grant_key,blob);
-    prefs.setValue("quickScan/configured",true);prefs.sync();
+    prefs.setValue("quickScan/configured",true);prefs.setValue("quickScan/autoPrompted",true);prefs.sync();
     return prefs.status()==QSettings::NoError&&load()==grant;
 }
 inline bool active(const QString& generation){
