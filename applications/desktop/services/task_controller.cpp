@@ -2,7 +2,10 @@
 
 QString Window::path(QLineEdit* e){return QDir::cleanPath(e->text().trimmed());}
 
-QString Window::exe(const QString& name)const{return QDir(path(bin_)).filePath(name+".exe");}
+QString Window::exe(const QString& name)const{
+    const auto directory=bin_->text().trimmed().isEmpty()?QCoreApplication::applicationDirPath():path(bin_);
+    return QDir(directory).filePath(name+".exe");
+}
 
 void Window::append(const QString& value){log_->appendPlainText(value);}
 
