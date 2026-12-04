@@ -45,11 +45,15 @@ bool Window::self_test(){
         const auto shown=library_report_format::display(audio);
         for(const auto& expected:QStringList{"Audio properties:","Decoded duration: 47.42 s","Sample rate: 44.1 kHz",
             "Channels: 2","Signal level:","Peak amplitude: 0.795194","Clipped samples: 0%",
-            "Informative audio: 100%","Channel 1:","Channel 2:","DC offset: 6.49047e-06",
+            "Informative audio: 100%","Channel 1:","Channel 2:",
             "Sample representation: 64-bit float (bounded)"})
             if(!shown.contains(expected))return fail(__LINE__,"audio report readability",shown);
         for(const auto& unwanted:QStringList{"bounded_float64","Source SHA-256","Review only","Mutation authorized","Index:"})
             if(shown.contains(unwanted))return fail(__LINE__,"internal audio fields in presentation",shown);
+        bool dc_ok=false;
+        const auto dc=library_report_format::scalar("dc",QJsonValue(6.490465e-6)).toDouble(&dc_ok);
+        if(!dc_ok||qAbs(dc-6.490465e-6)>1e-10||dc==0)
+            return fail(__LINE__,"small nonzero audio value preserved",shown);
         const QJsonObject video{{"width",1920},{"height",1080},{"sample_count",60},
             {"quality_scope","sampled_full_visible_frames"},{"complete",false},
             {"duration_estimate_seconds",60.123},{"container_bitrate_estimate_bps",1800000},
@@ -58,8 +62,10 @@ bool Window::self_test(){
         for(const auto& expected:QStringList{"Width: 1920 px","Estimated duration: 60.12 s","Estimated container bitrate: 1800 kb/s",
             "Sampling interval: 1000 ms","Sampled full visible frames","Coverage: Incomplete"})
             if(!video_text.contains(expected))return fail(__LINE__,"video report readability",video_text);
-        const auto precision=library_report_format::display(QJsonObject{{"native_precision",QJsonObject{{"pages",QJsonArray{
-            QJsonObject{{"index",0},{"bits",16},{"statistics",QJsonArray{QJsonObject{{"mean",65534.5}}}}}}}}}});
+        const QJsonObject sample_page{{"index",0},{"bits",16},{"sample_format",1},
+            {"statistics",QJsonArray{QJsonObject{{"mean",65534.5}}}}};
+        const QJsonObject native_precision{{"pages",QJsonArray{sample_page}}};
+        const auto precision=library_report_format::display(QJsonObject{{"native_precision",native_precision}});
         if(!precision.contains("Sample depth: 16 bit")||!precision.contains("Mean: 65534.5"))
             return fail(__LINE__,"native precision presentation",precision);
         const auto color=library_report_format::display(QJsonObject{{"sample_domain","icc_srgb_prequantization"},
