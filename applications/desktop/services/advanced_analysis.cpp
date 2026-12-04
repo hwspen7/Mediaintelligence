@@ -111,7 +111,7 @@ void Window::open_advanced_analysis(int medium){
             "native-reference","native-sequence","native-image-match","native-video-match","native-audio-match"}.contains(key);
         primary.first->setVisible(key!="semanticindex");
         if(auto* label=qobject_cast<QLabel*>(form->labelForField(primary.first))){
-            label->setVisible(primary.first->isVisible());
+            label->setVisible(!primary.first->isHidden());
             label->setText(key=="semanticsearch"?"Evidence database":key=="version"?"Versions":"Source");
         }
         secondary.first->setVisible(pair);
@@ -121,19 +121,19 @@ void Window::open_advanced_analysis(int medium){
         manifest.first->setVisible(QStringList{"learned","localization","modelprecision","semantic",
             "semanticindex","neural","separation"}.contains(key));
         for(auto* row:{model.first,manifest.first})
-            if(auto* label=form->labelForField(row))label->setVisible(row->isVisible());
+            if(auto* label=form->labelForField(row))label->setVisible(!row->isHidden());
         decoder.first->setVisible(QStringList{"videoref","hdrcolor","neural","separation","audioquality","streamrestore"}.contains(key));
-        probe.first->setVisible(decoder.first->isVisible());
+        probe.first->setVisible(!decoder.first->isHidden());
         for(auto* row:{decoder.first,probe.first})
-            if(auto* label=form->labelForField(row))label->setVisible(row->isVisible());
+            if(auto* label=form->labelForField(row))label->setVisible(!row->isHidden());
         query->setVisible(key=="semanticsearch");
-        if(auto* label=form->labelForField(query))label->setVisible(query->isVisible());
+        if(auto* label=form->labelForField(query))label->setVisible(!query->isHidden());
         method->clear();
         if(key=="separation")method->addItems({"ica","hpss","onnx","hdemucs"});
         if(key=="neural")method->addItems({"dpdfnet","waveform","hdemucs"});
         if(key=="enhance"||key=="streamrestore")method->addItems({"Remove DC","Declick","50 Hz hum","60 Hz hum"});
         method->setVisible(method->count()>0);
-        if(auto* label=form->labelForField(method))label->setVisible(method->isVisible());
+        if(auto* label=form->labelForField(method))label->setVisible(!method->isHidden());
         const bool periods=key=="edits"||key=="crossrate"||key=="channel";
         for(auto* p:{period_a,period_b}){
             p->setVisible(periods);if(auto* label=qobject_cast<QLabel*>(form->labelForField(p))){
@@ -350,14 +350,27 @@ void Window::open_advanced_analysis(int medium){
         }
         const auto left=digest(source),right=reference.isEmpty()?QString{}:digest(reference);
         if(left.isEmpty()||(!reference.isEmpty()&&right.isEmpty()))return;
-        start(exe("media_cli"),args,[this,finish,source,reference,left,right,out,key](const QByteArray& bytes){
+        const auto partial=key=="stream"?out+".jsonl.partial":QString{};
+        if(!partial.isEmpty()){
+            QFile reservation(partial);
+            if(!reservation.open(QIODevice::WriteOnly|QIODevice::NewOnly)){
+                append("Unable to reserve video stream evidence");return;
+            }
+        }
+        start(exe("media_cli"),args,[this,finish,source,reference,left,right,out,key,partial](const QByteArray& bytes){
             if(evidence_hash(source,4ll*1024*1024*1024)!=left||(!reference.isEmpty()&&evidence_hash(reference,4ll*1024*1024*1024)!=right)){
                 QMessageBox::warning(this,"Video analysis","Input changed during review.");return;
             }
             if(key=="stream"){
                 QJsonObject footer;
                 qint64 frames=0;bool header=false,ended=false;
-                for(const auto& line:bytes.split('\n')){
+                QFile input(partial);
+                if(!input.open(QIODevice::ReadOnly)){append("Video stream evidence unavailable");return;}
+                while(!input.atEnd()){
+                    const auto line=input.readLine(256*1024+1);
+                    if(line.isEmpty()||!line.endsWith('\n')||line.size()>256*1024){
+                        append("Truncated or oversized video stream record");return;
+                    }
                     if(line.trimmed().isEmpty())continue;
                     const auto row=json(line);
                     const auto kind=row.value("kind").toString();
@@ -375,11 +388,11 @@ void Window::open_advanced_analysis(int medium){
                     append("Invalid or discontinuous video quality stream");return;
                 }
                 if(!header||!ended){append("Incomplete video quality stream");return;}
-                QFile stream(out+".jsonl");
-                if(!stream.open(QIODevice::WriteOnly|QIODevice::NewOnly)||stream.write(bytes)!=bytes.size()||!stream.flush()){
-                    append("Unable to retain complete video quality stream");return;
+                input.close();
+                if(!QFile::rename(partial,out+".jsonl")){
+                    append("Unable to publish complete video quality stream");return;
                 }
-                stream.close();footer.insert("frame_evidence_path",out+".jsonl");
+                footer.insert("frame_evidence_path",out+".jsonl");
                 analysis_review::show(this,QFileInfo(source).fileName(),footer);return;
             }
             QJsonParseError error{};
@@ -392,7 +405,7 @@ void Window::open_advanced_analysis(int medium){
                 QMessageBox::warning(this,"Video analysis","Could not save the analysis evidence.");return;
             }
             finish(bytes);
-        });return;
+        },{},partial);return;
     }
     if(!QFileInfo(path(python_)).isFile()||!QFileInfo(path(repo_)).isDir()){
         QMessageBox::warning(this,"Analysis","Configure Python and the analysis repository in Settings.");return;
