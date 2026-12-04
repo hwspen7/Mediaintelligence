@@ -498,7 +498,7 @@ int run(const std::vector<fs::path>& args) {
 #endif
         std::cout<<"{\"schema\":1,\"width\":"<<w<<",\"height\":"<<h<<",\"bytes\":"<<rgb.size()<<",\"source_sha256\":";
         json_string(before.sha256);
-        const auto encoding=managed?std::string("icc_managed_srgb8_white"):domain.ends_with("rgb8")?domain:std::string("rgb8");
+        const auto encoding=managed?(domain.starts_with("icc_")?std::string("icc_managed_srgb8_white"):domain):domain.ends_with("rgb8")?domain:std::string("rgb8");
         std::cout<<",\"encoding\":\""<<encoding<<"\",\"transport\":\"rgb8\",\"sample_domain\":";
         json_string(domain);std::cout<<",\"review_only\":true}\n";
         std::cout.write(reinterpret_cast<const char*>(rgb.data()),static_cast<std::streamsize>(rgb.size()));
@@ -511,11 +511,12 @@ int run(const std::vector<fs::path>& args) {
         const media::ArtifactExpectation expected{unsigned_value(args[3]),args[4].string()};
         const auto limits=args[0].string().starts_with("image-")?media::large_image_limits():media::WorkerLimits{256*1024*1024,120000,media::WorkerIsolation::app_container};
         const auto before=media::fingerprint(args[5]);
-        std::vector<std::byte> rgb;unsigned w{},h{};
+        std::vector<std::byte> rgb;unsigned w{},h{};std::string preview_domain;
         if(args[0]=="image-preview-appcontainer"){
             media::visit_image_pixels(layout.root,args[5],args[2],expected,
                 [&](media::RgbView image,const std::string& sha,const std::string&){
                     if(sha!=before.sha256)throw std::runtime_error("Preview source changed");
+                    preview_domain=image.sample_domain;
                     const auto largest=std::max(image.width,image.height);
                     w=std::max(1u,std::min(image.width,192u*image.width/largest));
                     h=std::max(1u,std::min(image.height,192u*image.height/largest));
@@ -529,7 +530,7 @@ int run(const std::vector<fs::path>& args) {
                         const auto n=static_cast<std::uint64_t>(x1-x0)*(y1-y0);
                         for(unsigned c=0;c<3;++c)rgb[(static_cast<std::size_t>(y)*w+x)*3+c]=static_cast<std::byte>((sums[c]+n/2)/n);
                     }
-                },{},limits);
+                },{},limits,false,true);
         }else{
             // A one-page preview does not claim complete video coverage.
             const auto page=media::observe_video_page(args[2],expected,layout.temporary,args[5],1000,0,1,limits);
@@ -539,7 +540,9 @@ int run(const std::vector<fs::path>& args) {
         }
         if(media::FileReader(args[5]).identity()!=before.identity)throw std::runtime_error("Preview identity changed");
         std::cout<<"{\"review_only\":true,\"width\":"<<w<<",\"height\":"<<h<<",\"source_sha256\":";
-        json_string(before.sha256);std::cout<<",\"rgb_hex\":\"";
+        json_string(before.sha256);
+        if(!preview_domain.empty()){std::cout<<",\"sample_domain\":";json_string(preview_domain);}
+        std::cout<<",\"rgb_hex\":\"";
         constexpr char hex[]="0123456789abcdef";
         for(const auto b:rgb){const auto v=std::to_integer<unsigned>(b);std::cout<<hex[v>>4]<<hex[v&15];}
         std::cout<<"\"}\n";return 0;
