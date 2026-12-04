@@ -56,6 +56,47 @@ std::uint32_t decode(HANDLE handle,std::uint64_t length,unsigned codec,Sink&& si
             });
         return 1;
     }
+    if(codec==22){
+        // Display-only scaled WebP. Do not approximate embedded profiles,
+        // transparency, orientation metadata or animation: those use the
+        // existing native review or OS display paths.
+        const auto* input=reinterpret_cast<const std::uint8_t*>(in.data());
+        const auto tag=[&](std::size_t at,std::string_view value){
+            return at<=in.size()&&value.size()<=in.size()-at&&
+                std::string_view(reinterpret_cast<const char*>(in.data()+at),value.size())==value;
+        };
+        if(in.size()<12||!tag(0,"RIFF")||!tag(8,"WEBP")||typed::integer(in,4,4,true)+8!=in.size())
+            throw std::runtime_error("Invalid scaled WebP extent");
+        for(std::size_t at=12;at<in.size();){
+            if(in.size()-at<8)throw std::runtime_error("Truncated scaled WebP chunk");
+            const auto n=typed::integer(in,at+4,4,true);
+            if(n+(n&1u)>in.size()-at-8)throw std::runtime_error("Invalid scaled WebP chunk");
+            if(tag(at,"ICCP")||tag(at,"EXIF")||tag(at,"ANIM")||tag(at,"ANMF")||tag(at,"ALPH"))
+                throw std::runtime_error("Scaled WebP requires opaque untagged still");
+            at+=8+static_cast<std::size_t>(n+(n&1u));
+        }
+        WebPDecoderConfig config{};
+        if(!WebPInitDecoderConfig(&config))throw std::runtime_error("WebP decoder configuration");
+        struct BufferGuard{WebPDecBuffer* buffer;~BufferGuard(){WebPFreeDecBuffer(buffer);}} guard{&config.output};
+        if(WebPGetFeatures(input,in.size(),&config.input)!=VP8_STATUS_OK||config.input.has_animation||
+            config.input.has_alpha||config.input.width<=0||config.input.height<=0)
+            throw std::runtime_error("Invalid scaled WebP features");
+        const auto source_w=static_cast<unsigned>(config.input.width),source_h=static_cast<unsigned>(config.input.height);
+        if(!media::valid_analysis_geometry(source_w,source_h))throw std::runtime_error("Scaled WebP source geometry");
+        const auto largest=std::max(source_w,source_h);
+        const auto w=std::max(1u,std::min(source_w,192u*source_w/largest));
+        const auto h=std::max(1u,std::min(source_h,192u*source_h/largest));
+        std::vector<std::byte> pixels(static_cast<std::size_t>(w)*h*3);
+        config.options.use_scaling=1;
+        config.options.scaled_width=static_cast<int>(w);config.options.scaled_height=static_cast<int>(h);
+        config.output.colorspace=MODE_RGB;config.output.is_external_memory=1;
+        config.output.u.RGBA.rgba=reinterpret_cast<std::uint8_t*>(pixels.data());
+        config.output.u.RGBA.stride=static_cast<int>(w*3);config.output.u.RGBA.size=pixels.size();
+        if(WebPDecode(input,in.size(),&config)!=VP8_STATUS_OK||
+            config.output.width!=static_cast<int>(w)||config.output.height!=static_cast<int>(h))
+            throw std::runtime_error("Scaled WebP decode failed");
+        emit_rgb(w,h,pixels,sink);return 1;
+    }
     if(codec==20){
         const auto* input=reinterpret_cast<const std::uint8_t*>(in.data());
         WebPBitstreamFeatures features{};
