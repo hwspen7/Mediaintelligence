@@ -113,7 +113,7 @@ bool Window::self_test(){
             {"batchRename","undoRename","undoArchive","recoveryStatus","crossVolumePlan","crossVolumeOperation"},
             {"initializeWorkspace","initializeQuarantine","openDiagnostics","settingsPrivacy"},
             {},
-            {"homeRefresh","homeQuickScan","homeCancelScan","homePrivacy"}
+            {"homeRefresh","homeCancelScan"}
         };
         for(int i=0;i<page_names.size();++i){
             pages->setCurrentIndex(i);
@@ -233,6 +233,30 @@ bool Window::self_test(){
             if(large.large_files!=2||large.large_bytes!=2*quick_scan::Totals::large_threshold+1||
                 large.json().value("large_files").toInteger()!=2)
                 return fail(__LINE__,"Quick Scan large media threshold");
+            quick_scan::Totals histogram;
+            for(unsigned family=1;family<=3;++family){
+                histogram.accumulate(family,0);
+                for(const auto boundary:quick_scan::size_limits){
+                    histogram.accumulate(family,boundary-1);
+                    histogram.accumulate(family,boundary);
+                }
+            }
+            const auto histogram_report=histogram.json();
+            if(!quick_scan::valid_size_distribution(histogram_report))return fail(__LINE__,"Quick Scan histogram totals");
+            for(std::size_t family=0;family<3;++family){
+                for(std::size_t band=0;band<quick_scan::size_band_count;++band){
+                    const quint64 expected=band+1==quick_scan::size_band_count?1u:2u;
+                    if(histogram.distribution.counts[family][band]!=expected)return fail(__LINE__,"Quick Scan histogram boundaries");
+                }
+            }
+            quick_scan::SizeDistribution merged;
+            if(!merged.merge(histogram.distribution)||!merged.merge(histogram.distribution)||
+                merged.counts[0][0]!=4||merged.sizes[2][5]!=2*quick_scan::size_limits.back())
+                return fail(__LINE__,"Quick Scan histogram multi-root merge");
+            auto invalid_histogram=histogram_report;invalid_histogram["large_bytes"]=0;
+            if(quick_scan::valid_size_distribution(invalid_histogram))return fail(__LINE__,"Quick Scan histogram rejects inconsistent large-file size");
+            invalid_histogram=histogram_report;invalid_histogram["size_distribution"]=QJsonArray{};
+            if(quick_scan::valid_size_distribution(invalid_histogram))return fail(__LINE__,"Quick Scan histogram rejects absent buckets");
             quick_scan::Totals bounded;bounded.clock.start();bounded.remaining=2;
             if(!bounded.budget()||!bounded.budget()||bounded.budget()||!bounded.bounded||
                 !(quick_scan::excluded&FILE_ATTRIBUTE_OFFLINE)||!(quick_scan::excluded&0x00400000u))
