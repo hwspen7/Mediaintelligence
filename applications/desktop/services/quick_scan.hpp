@@ -72,7 +72,12 @@ struct Totals{
     qint64 milliseconds{60000},last_check{};
     QString generation,run_id,root_identity;
     bool revoked{},identity_changed{};
-    bool bounded{};
+    bool bounded{},classifier_failed{};
+#ifdef Q_OS_WIN
+    const quick_scan_process::ClassifierPipe* classifier{};
+    media::quick_scan_wire::Request pending{};
+    std::array<quint64,media::quick_scan_wire::batch_limit> pending_sizes{};
+#endif
     QElapsedTimer clock;
     IoAdmission owned_io;
     IoAdmission* io=&owned_io;
@@ -98,15 +103,45 @@ struct Totals{
         if(!checkpoint()||!io->admit(bytes)){bounded=true;return false;}
         ++queries;return checkpoint();
     }
+    void accumulate(unsigned family,quint64 size){
+        if(!family||family>3)return;
+        const auto i=family-1;
+        if(size>static_cast<quint64>(std::numeric_limits<qint64>::max())||
+            bytes[i]>static_cast<quint64>(std::numeric_limits<qint64>::max())-size){bounded=true;return;}
+        ++files[i];bytes[i]+=size;
+    }
+    bool flush(){
+#ifdef Q_OS_WIN
+        if(!classifier||!pending.count)return !classifier_failed;
+        media::quick_scan_wire::Response reply{};
+        if(!classifier->exchange(pending,reply)){classifier_failed=true;bounded=true;return false;}
+        for(std::uint32_t i=0;i<pending.count;++i){
+            if(reply.family[i]>3){classifier_failed=true;bounded=true;return false;}
+            accumulate(reply.family[i],pending_sizes[i]);
+        }
+        pending={};
+#endif
+        return !classifier_failed;
+    }
     void add(const QString& name,quint64 size){
         const auto dot=name.lastIndexOf('.');
         if(dot<0)return;
         const auto utf8=name.mid(dot).toLower().toUtf8();
+#ifdef Q_OS_WIN
+        if(classifier){
+            if(utf8.size()>=media::quick_scan_wire::extension_limit||utf8.contains('\0'))return;
+            pending.signature=media::quick_scan_wire::magic;
+            const auto index=pending.count++;
+            std::memcpy(pending.extensions[index].data(),utf8.constData(),static_cast<std::size_t>(utf8.size()));
+            pending_sizes[index]=size;
+            if(pending.count==media::quick_scan_wire::batch_limit)flush();
+            return;
+        }
+#endif
+        // In-process classification is used only by the synthetic self-test,
+        // never by a real authorized scan request.
         const auto* f=media::find_format(std::u8string_view(reinterpret_cast<const char8_t*>(utf8.constData()),static_cast<std::size_t>(utf8.size())));
-        if(!f)return;
-        const auto i=f->family==media::FormatFamily::image?0u:f->family==media::FormatFamily::video?1u:2u;
-        if(size>static_cast<quint64>(std::numeric_limits<qint64>::max())||bytes[i]>static_cast<quint64>(std::numeric_limits<qint64>::max())-size){bounded=true;return;}
-        ++files[i];bytes[i]+=size;
+        if(f)accumulate(f->family==media::FormatFamily::image?1u:f->family==media::FormatFamily::video?2u:3u,size);
     }
     QJsonObject json()const{
         QJsonArray types;
@@ -332,7 +367,9 @@ inline QJsonArray devices(){
     }
     return result;
 }
-inline QJsonObject scan(const QStringList& roots,const QJsonObject& request={}){
+inline QJsonObject scan(const QStringList& roots,const QJsonObject& request={},
+    const quick_scan_process::ClassifierPipe* classifier=nullptr){
+    if(!classifier||!classifier->valid())return {};
     const auto generation=request.value("generation").toString();
     const auto run_id=request.value("run_id").toString();
     const auto grants=request.value("roots").toObject();
@@ -351,7 +388,7 @@ inline QJsonObject scan(const QStringList& roots,const QJsonObject& request={}){
     Totals overall;overall.clock.start();overall.generation=generation;overall.run_id=run_id;
     for(const auto& root:unique){
         Totals local;local.clock.start();local.generation=generation;local.run_id=run_id;
-        local.root_identity=grants.value(root).toString();local.io=overall.io;
+        local.root_identity=grants.value(root).toString();local.io=overall.io;local.classifier=classifier;
         local.remaining=overall.remaining-overall.visited;
         local.milliseconds=qMax<qint64>(0,overall.milliseconds-overall.clock.elapsed());
         // Bound the whole request as well as each root.
@@ -362,7 +399,7 @@ inline QJsonObject scan(const QStringList& roots,const QJsonObject& request={}){
         if(volume_roots.contains(identity)&&volume_roots.value(identity)!=drive)return {};
         volume_roots.insert(identity,drive);
         lock_ancestors(drive,root.split('/',Qt::SkipEmptyParts),1,local);
-        if(local.revoked||local.identity_changed||volume_key(drive)!=identity||!quick_scan_authority::live(generation,run_id))return {};
+        if(!local.flush()||local.revoked||local.identity_changed||volume_key(drive)!=identity||!quick_scan_authority::live(generation,run_id))return {};
         const auto previous=volumes.value(drive).toObject().value("volume_id").toString();
         if(!previous.isEmpty()&&previous!=identity)return {};
         overall.skipped+=local.skipped;overall.errors+=local.errors;overall.visited+=local.visited;
@@ -380,7 +417,7 @@ inline QJsonObject scan(const QStringList& roots,const QJsonObject& request={}){
         volumes.insert(drive,QJsonObject{{"types",types},{"volume_id",identity}});
         if(overall.bounded)break;
     }
-    if(overall.revoked||!quick_scan_authority::live(generation,run_id))return {};
+    if(overall.revoked||!quick_scan_authority::live(generation,run_id)||!classifier->finish())return {};
     auto result=overall.json();result.insert("volumes",volumes);result.insert("generation",generation);result.insert("run_id",run_id);
     result.insert("metadata_operations",static_cast<qint64>(overall.io->operations));
     result.insert("directory_query_bytes",static_cast<qint64>(overall.io->query_bytes));return result;
@@ -397,12 +434,22 @@ inline int run(const QStringList& args){
 #ifdef Q_OS_WIN
     QJsonObject report;
     if(args.size()==2&&args[1]=="--quick-scan-isolation-probe"){
+        quick_scan_process::Handle mutex(CreateMutexW(nullptr,TRUE,L"Local\\MediaIntelligence.QuickScan"));
+        if(!mutex.h||GetLastError()==ERROR_ALREADY_EXISTS)return 4;
         const auto encrypted=quick_scan_authority::protect(QByteArray("QuickScanIsolationProbe"),true);
         return quick_scan_process::launch(encrypted,true);
-    }else if(args.size()==2&&args[1]=="--quick-scan-probe-worker"){
+    }else if(args.size()==4&&args[1]=="--quick-scan-probe-worker"){
         if(!quick_scan_process::restricted_worker()||
             quick_scan_authority::protect(quick_scan_process::read_request(),false)!="QuickScanIsolationProbe")return 4;
-        report={{"probe","restricted-job-and-dpapi"}};
+        const auto classifier=quick_scan_process::classifier_from_args(args);
+        media::quick_scan_wire::Request request{};request.signature=media::quick_scan_wire::magic;request.count=4;
+        std::memcpy(request.extensions[0].data(),".png",4);std::memcpy(request.extensions[1].data(),".mp4",4);
+        std::memcpy(request.extensions[2].data(),".mp3",4);std::memcpy(request.extensions[3].data(),".txt",4);
+        media::quick_scan_wire::Response reply{};
+        if(!classifier.exchange(request,reply)||reply.family[0]!=1||reply.family[1]!=2||reply.family[2]!=3||reply.family[3]!=0)return 4;
+        request={};request.signature=media::quick_scan_wire::magic;request.count=media::quick_scan_wire::batch_limit+1;
+        if(!classifier.exchange(request,reply)||reply.family[0]!=1||!classifier.finish())return 4;
+        report={{"probe","restricted-job-and-dpapi"},{"network_isolated",true},{"classifier_verified",true}};
     }else if(args.size()==2&&args[1]=="--storage-overview")report={{"devices",devices()}};
     else if(args.size()==2&&args[1]=="--quick-scan"){
         const auto request=quick_scan_process::read_request();
@@ -410,12 +457,13 @@ inline int run(const QStringList& args){
         quick_scan_process::Handle mutex(CreateMutexW(nullptr,TRUE,L"Local\\MediaIntelligence.QuickScan"));
         if(!mutex.h||GetLastError()==ERROR_ALREADY_EXISTS)return 4;
         return quick_scan_process::launch(request);
-    }else if(args.size()==2&&args[1]=="--quick-scan-worker"){
+    }else if(args.size()==4&&args[1]=="--quick-scan-worker"){
         if(!quick_scan_process::restricted_worker())return 4;
         const auto request=QJsonDocument::fromJson(quick_scan_process::read_request()).object();
         if(!quick_scan_authority::authorized(request,quick_scan_authority::load()))return 2;
         if(!SetThreadPriority(GetCurrentThread(),THREAD_MODE_BACKGROUND_BEGIN))return 4;
-        report=scan(request.value("roots").toObject().keys(),request);
+        const auto classifier=quick_scan_process::classifier_from_args(args);
+        report=scan(request.value("roots").toObject().keys(),request,&classifier);
         SetThreadPriority(GetCurrentThread(),THREAD_MODE_BACKGROUND_END);
     }
     if(report.isEmpty())return 2;
