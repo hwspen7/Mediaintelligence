@@ -226,6 +226,13 @@ bool Window::self_test(){
             if(io.admit(0))return fail(__LINE__,"Quick Scan global operation budget");
             quick_scan::IoAdmission byte_limit;byte_limit.query_bytes=quick_scan::IoAdmission::max_query_bytes-1;
             if(byte_limit.admit(2))return fail(__LINE__,"Quick Scan global buffer budget");
+            quick_scan::Totals large;
+            large.accumulate(1,quick_scan::Totals::large_threshold-1);
+            large.accumulate(2,quick_scan::Totals::large_threshold);
+            large.accumulate(3,quick_scan::Totals::large_threshold+1);
+            if(large.large_files!=2||large.large_bytes!=2*quick_scan::Totals::large_threshold+1||
+                large.json().value("large_files").toInteger()!=2)
+                return fail(__LINE__,"Quick Scan large media threshold");
             quick_scan::Totals bounded;bounded.clock.start();bounded.remaining=2;
             if(!bounded.budget()||!bounded.budget()||bounded.budget()||!bounded.bounded||
                 !(quick_scan::excluded&FILE_ATTRIBUTE_OFFLINE)||!(quick_scan::excluded&0x00400000u))
