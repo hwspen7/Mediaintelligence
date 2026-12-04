@@ -122,6 +122,29 @@ inline bool valid_size_distribution(const QJsonObject& report){
     }
     return large_count==report.value("large_files").toInteger(-1)&&large_size==report.value("large_bytes").toInteger(-1);
 }
+// A published all-storage result must equal its individual volume records.
+inline bool valid_volume_distributions(const QJsonObject& report){
+    if(!valid_size_distribution(report)||!report.value("volumes").isObject())return false;
+    const auto volumes=report.value("volumes").toObject();
+    if(volumes.size()>4)return false;
+    SizeDistribution combined;
+    for(auto it=volumes.begin();it!=volumes.end();++it){
+        const auto volume=it.value().toObject();
+        if(!valid_size_distribution(volume))return false;
+        const auto families=volume.value("size_distribution").toArray();
+        SizeDistribution local;
+        for(std::size_t family=0;family<3;++family){
+            const auto bands=families[static_cast<qsizetype>(family)].toArray();
+            for(std::size_t band=0;band<size_band_count;++band){
+                const auto entry=bands[static_cast<qsizetype>(band)].toObject();
+                local.counts[family][band]=static_cast<quint64>(entry.value("files").toInteger());
+                local.sizes[family][band]=static_cast<quint64>(entry.value("bytes").toInteger());
+            }
+        }
+        if(!combined.merge(local))return false;
+    }
+    return combined.json()==report.value("size_distribution").toArray();
+}
 struct Totals{
     std::array<quint64,3> files{},bytes{};
     SizeDistribution distribution;
@@ -498,8 +521,7 @@ inline QJsonObject scan(const QStringList& roots,const QJsonObject& request={},
     auto result=overall.json();result.insert("volumes",volumes);result.insert("generation",generation);result.insert("run_id",run_id);
     result.insert("metadata_operations",static_cast<qint64>(overall.io->operations));
     result.insert("directory_query_bytes",static_cast<qint64>(overall.io->query_bytes));
-    if(!valid_size_distribution(result))return {};
-    for(auto it=volumes.begin();it!=volumes.end();++it)if(!valid_size_distribution(it.value().toObject()))return {};
+    if(!valid_volume_distributions(result))return {};
     return result;
 }
 inline bool self_test(const QString& root){
