@@ -16,6 +16,13 @@
 #include "../../../interfaces/storage_engine/quick_scan_protocol.hpp"
 #ifdef Q_OS_WIN
 namespace quick_scan_process {
+// Diagnostics are deliberately path-free and never print consent or file data.
+inline bool fail(const char* stage,DWORD code=GetLastError()){
+    const auto message=QByteArray("Quick Scan: ")+stage+"; code="+QByteArray::number(static_cast<qulonglong>(code))+"\r\n";
+    const auto stream=GetStdHandle(STD_ERROR_HANDLE);DWORD written{};
+    if(stream&&stream!=INVALID_HANDLE_VALUE)WriteFile(stream,message.constData(),static_cast<DWORD>(message.size()),&written,nullptr);
+    return false;
+}
 struct Handle{
     HANDLE h{};
     ~Handle(){if(h&&h!=INVALID_HANDLE_VALUE)CloseHandle(h);}
@@ -61,29 +68,32 @@ inline bool write_all(HANDLE pipe,const QByteArray& bytes){
 inline bool restricted_worker(){
     Handle token;
     if(!OpenProcessToken(GetCurrentProcess(),TOKEN_QUERY,&token.h))return false;
-    if(!IsTokenRestricted(token.h))return false;
+    if(!IsTokenRestricted(token.h))return fail("broker token is not restricted",ERROR_ACCESS_DENIED);
     DWORD bytes{};
     GetTokenInformation(token.h,TokenIntegrityLevel,nullptr,0,&bytes);
     if(!bytes||bytes>4096)return false;
     std::vector<std::max_align_t> data((bytes+sizeof(std::max_align_t)-1)/sizeof(std::max_align_t));
     if(!GetTokenInformation(token.h,TokenIntegrityLevel,data.data(),bytes,&bytes))return false;
     const auto sid=reinterpret_cast<TOKEN_MANDATORY_LABEL*>(data.data())->Label.Sid;
-    if(!IsValidSid(sid)||*GetSidSubAuthority(sid,*GetSidSubAuthorityCount(sid)-1)>SECURITY_MANDATORY_LOW_RID)return false;
+    if(!IsValidSid(sid)||*GetSidSubAuthority(sid,*GetSidSubAuthorityCount(sid)-1)>SECURITY_MANDATORY_LOW_RID)return fail("broker integrity level",ERROR_ACCESS_DENIED);
     DWORD size{};
     TOKEN_ELEVATION elevation{};
-    if(!GetTokenInformation(token.h,TokenElevation,&elevation,sizeof(elevation),&size)||elevation.TokenIsElevated)return false;
+    if(!GetTokenInformation(token.h,TokenElevation,&elevation,sizeof(elevation),&size)||elevation.TokenIsElevated)return fail("broker token elevation");
     BOOL in_job=FALSE;
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION limit{};
     JOBOBJECT_CPU_RATE_CONTROL_INFORMATION cpu{};
     constexpr DWORD required=JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE|JOB_OBJECT_LIMIT_ACTIVE_PROCESS|
         JOB_OBJECT_LIMIT_PROCESS_MEMORY|JOB_OBJECT_LIMIT_JOB_MEMORY|JOB_OBJECT_LIMIT_PROCESS_TIME;
-    return IsProcessInJob(GetCurrentProcess(),nullptr,&in_job)&&in_job&&
-        QueryInformationJobObject(nullptr,JobObjectExtendedLimitInformation,&limit,static_cast<DWORD>(sizeof(limit)),nullptr)&&
-        (limit.BasicLimitInformation.LimitFlags&required)==required&&limit.BasicLimitInformation.ActiveProcessLimit==1&&
-        limit.ProcessMemoryLimit<=192u*1024u*1024u&&limit.JobMemoryLimit<=192u*1024u*1024u&&
-        QueryInformationJobObject(nullptr,JobObjectCpuRateControlInformation,&cpu,static_cast<DWORD>(sizeof(cpu)),nullptr)&&
-        (cpu.ControlFlags&(JOB_OBJECT_CPU_RATE_CONTROL_ENABLE|JOB_OBJECT_CPU_RATE_CONTROL_HARD_CAP))==
-            (JOB_OBJECT_CPU_RATE_CONTROL_ENABLE|JOB_OBJECT_CPU_RATE_CONTROL_HARD_CAP)&&cpu.CpuRate<=1000;
+    if(!IsProcessInJob(GetCurrentProcess(),nullptr,&in_job)||!in_job)return fail("broker job membership");
+    if(!QueryInformationJobObject(nullptr,JobObjectExtendedLimitInformation,&limit,static_cast<DWORD>(sizeof(limit)),nullptr))return fail("query broker job limits");
+    if((limit.BasicLimitInformation.LimitFlags&required)!=required||limit.BasicLimitInformation.ActiveProcessLimit!=1||
+        limit.ProcessMemoryLimit>192u*1024u*1024u||limit.JobMemoryLimit>192u*1024u*1024u)
+        return fail("broker job limits mismatch",ERROR_INVALID_DATA);
+    if(!QueryInformationJobObject(nullptr,JobObjectCpuRateControlInformation,&cpu,static_cast<DWORD>(sizeof(cpu)),nullptr))return fail("query broker CPU hard cap");
+    if((cpu.ControlFlags&(JOB_OBJECT_CPU_RATE_CONTROL_ENABLE|JOB_OBJECT_CPU_RATE_CONTROL_HARD_CAP))!=
+        (JOB_OBJECT_CPU_RATE_CONTROL_ENABLE|JOB_OBJECT_CPU_RATE_CONTROL_HARD_CAP)||cpu.CpuRate>1000)
+        return fail("broker CPU limit mismatch",ERROR_INVALID_DATA);
+    return true;
 }
 inline bool restricted_token(Handle& restricted){
     Handle source;
@@ -119,8 +129,9 @@ inline bool configure_job(HANDLE job,DWORD cpu_rate=800,SIZE_T memory=192u*1024u
     JOBOBJECT_CPU_RATE_CONTROL_INFORMATION cpu{};
     cpu.ControlFlags=JOB_OBJECT_CPU_RATE_CONTROL_ENABLE|JOB_OBJECT_CPU_RATE_CONTROL_HARD_CAP;
     cpu.CpuRate=cpu_rate; // broker 8% + classifier 2% of total CPU
-    return SetInformationJobObject(job,JobObjectExtendedLimitInformation,&limit,static_cast<DWORD>(sizeof(limit)))&&
-        SetInformationJobObject(job,JobObjectCpuRateControlInformation,&cpu,static_cast<DWORD>(sizeof(cpu)));
+    if(!SetInformationJobObject(job,JobObjectExtendedLimitInformation,&limit,static_cast<DWORD>(sizeof(limit))))return fail("job extended limits");
+    if(!SetInformationJobObject(job,JobObjectCpuRateControlInformation,&cpu,static_cast<DWORD>(sizeof(cpu))))return fail("job CPU hard cap");
+    return true;
 }
 namespace wire=media::quick_scan_wire;
 struct ClassifierPipe{
@@ -174,22 +185,23 @@ inline QByteArray digest_handle(HANDLE handle){
 }
 inline bool container_token(HANDLE process,PSID sid){
     Handle token;
-    if(!OpenProcessToken(process,TOKEN_QUERY,&token.h))return false;
+    if(!OpenProcessToken(process,TOKEN_QUERY,&token.h))return fail("open classifier token");
     DWORD flag{},size{};
-    if(!GetTokenInformation(token.h,TokenIsAppContainer,&flag,sizeof(flag),&size)||!flag)return false;
+    if(!GetTokenInformation(token.h,TokenIsAppContainer,&flag,sizeof(flag),&size)||!flag)return fail("classifier AppContainer flag");
     alignas(TOKEN_GROUPS) std::array<std::byte,4096> data{};
     if(!GetTokenInformation(token.h,TokenAppContainerSid,data.data(),static_cast<DWORD>(data.size()),&size))return false;
     const auto actual=reinterpret_cast<const TOKEN_APPCONTAINER_INFORMATION*>(data.data())->TokenAppContainer;
-    if(!actual||!EqualSid(actual,sid))return false;
+    if(!actual||!EqualSid(actual,sid))return fail("classifier SID mismatch",ERROR_ACCESS_DENIED);
     if(!GetTokenInformation(token.h,TokenCapabilities,data.data(),static_cast<DWORD>(data.size()),&size)||
-        reinterpret_cast<const TOKEN_GROUPS*>(data.data())->GroupCount!=0)return false;
+        reinterpret_cast<const TOKEN_GROUPS*>(data.data())->GroupCount!=0)return fail("classifier capabilities mismatch");
     DWORD count{};PSID_AND_ATTRIBUTES exceptions{};
     const HMODULE firewall=LoadLibraryExW(L"FirewallAPI.dll",nullptr,LOAD_LIBRARY_SEARCH_SYSTEM32);
-    if(!firewall)return false;
+    if(!firewall)return fail("load FirewallAPI");
     using GetConfig=DWORD (WINAPI*)(DWORD*,PSID_AND_ATTRIBUTES*);
     const auto address=GetProcAddress(firewall,"NetworkIsolationGetAppContainerConfig");
     GetConfig get{};static_assert(sizeof(get)==sizeof(address));std::memcpy(&get,&address,sizeof(get));
-    const bool loaded=get&&get(&count,&exceptions)==ERROR_SUCCESS;
+    const DWORD config_status=get?get(&count,&exceptions):ERROR_PROC_NOT_FOUND;
+    const bool loaded=config_status==ERROR_SUCCESS;
     bool exempt=false;
     if(loaded&&exceptions){
         for(DWORD i=0;i<count;++i){
@@ -199,7 +211,9 @@ inline bool container_token(HANDLE process,PSID sid){
         HeapFree(GetProcessHeap(),0,exceptions);
     }
     FreeLibrary(firewall);
-    return loaded&&!exempt;
+    if(!loaded)return fail("loopback exemption query",config_status);
+    if(exempt)return fail("unexpected loopback exemption",ERROR_ACCESS_DENIED);
+    return true;
 }
 inline std::wstring job_name(const QString& run_id){
     if(QUuid(run_id).isNull())return {};
@@ -221,7 +235,7 @@ struct ClassifierContainer{
         }
         if(created){
             const auto result=DeleteAppContainerProfile(name.c_str());
-            if(FAILED(result)&&result!=HRESULT_FROM_WIN32(ERROR_NOT_FOUND))return false;
+            if(FAILED(result)&&result!=HRESULT_FROM_WIN32(ERROR_NOT_FOUND))return fail("DeleteAppContainerProfile",static_cast<DWORD>(result));
             created=false;
             auto prefs=quick_scan_authority::preferences();
             prefs.remove(recovery_key);prefs.sync();
@@ -235,7 +249,7 @@ struct ClassifierContainer{
         if(!pending.isEmpty()){
             if(!QRegularExpression("^MediaIntelligence\\.QuickScan\\.[0-9a-f]{32}$").match(pending).hasMatch())return false;
             const auto old=DeleteAppContainerProfile(pending.toStdWString().c_str());
-            if(FAILED(old)&&old!=HRESULT_FROM_WIN32(ERROR_NOT_FOUND))return false;
+            if(FAILED(old)&&old!=HRESULT_FROM_WIN32(ERROR_NOT_FOUND))return fail("recover previous AppContainer",static_cast<DWORD>(old));
             prefs.remove(recovery_key);prefs.sync();
             if(prefs.status()!=QSettings::NoError)return false;
         }
@@ -245,25 +259,28 @@ struct ClassifierContainer{
         prefs.setValue(recovery_key,profile);prefs.sync();
         if(prefs.status()!=QSettings::NoError)return false;
         const auto result=CreateAppContainerProfile(name.c_str(),name.c_str(),L"Isolated media classification",nullptr,0,&sid);
-        if(FAILED(result)){prefs.remove(recovery_key);prefs.sync();return false;}
+        if(FAILED(result)){prefs.remove(recovery_key);prefs.sync();return fail("CreateAppContainerProfile",static_cast<DWORD>(result));}
         created=true;
         LPWSTR sid_text{};
         if(!ConvertSidToStringSidW(sid,&sid_text))return false;
         LPWSTR folder{};
         const auto located=GetAppContainerFolderPath(sid_text,&folder);
         LocalFree(sid_text);
-        if(FAILED(located)||!folder)return false;
+        if(FAILED(located)||!folder)return fail("GetAppContainerFolderPath",static_cast<DWORD>(located));
         const std::wstring work(folder);CoTaskMemFree(folder);
         const auto staged=work+L"\\media_quick_scan_worker.exe";
         const auto source=QDir::toNativeSeparators(QCoreApplication::applicationDirPath()+"/media_quick_scan_worker.exe").toStdWString();
         Handle source_file(CreateFileW(source.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT,nullptr));
         const auto digest=digest_handle(source_file.h);
-        if(digest.isEmpty()||!CopyFileW(source.c_str(),staged.c_str(),TRUE))return false;
+        if(digest.isEmpty())return fail("read classifier executable");
+        if(!CopyFileW(source.c_str(),staged.c_str(),TRUE))return fail("stage classifier executable");
         Handle staged_file(CreateFileW(staged.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT,nullptr));
-        if(digest_handle(staged_file.h)!=digest)return false;
+        if(digest_handle(staged_file.h)!=digest)return fail("verify staged classifier digest",ERROR_INVALID_DATA);
         const auto job_id=classifier_job_name(run_id);
+        SetLastError(ERROR_SUCCESS);
         job.h=CreateJobObjectW(nullptr,job_id.empty()?nullptr:job_id.c_str());
-        if(!job.h||GetLastError()==ERROR_ALREADY_EXISTS||!configure_job(job.h,200,64u*1024u*1024u))return false;
+        if(!job.h||(!job_id.empty()&&GetLastError()==ERROR_ALREADY_EXISTS))return fail("classifier job creation");
+        if(!configure_job(job.h,200,64u*1024u*1024u))return false;
         SECURITY_ATTRIBUTES inheritable{sizeof(SECURITY_ATTRIBUTES),nullptr,TRUE};
         Handle child_input,child_output;
         if(!CreatePipe(&child_input.h,&request.h,&inheritable,65536)||
@@ -297,16 +314,19 @@ struct ClassifierContainer{
         auto command=L"\""+staged+L"\"";
         if(!CreateProcessW(staged.c_str(),command.data(),nullptr,nullptr,TRUE,
             CREATE_SUSPENDED|CREATE_NO_WINDOW|CREATE_UNICODE_ENVIRONMENT|EXTENDED_STARTUPINFO_PRESENT,
-            environment.data(),work.c_str(),&startup.StartupInfo,&pi))return false;
+            environment.data(),work.c_str(),&startup.StartupInfo,&pi))return fail("CreateProcessW AppContainer");
         process.h=pi.hProcess;Handle thread(pi.hThread);
         BOOL assigned=FALSE;
-        if(!IsProcessInJob(process.h,job.h,&assigned)||!assigned||!container_token(process.h,sid))return false;
+        if(!IsProcessInJob(process.h,job.h,&assigned)||!assigned)return fail("classifier job membership");
+        if(!container_token(process.h,sid))return fail("classifier token verification");
         if(ResumeThread(thread.h)==static_cast<DWORD>(-1))return false;
         return true;
     }
     bool completed(){
-        if(!process.h||WaitForSingleObject(process.h,5000)!=WAIT_OBJECT_0)return false;
-        DWORD code{};return GetExitCodeProcess(process.h,&code)&&code==0&&cleanup();
+        if(!process.h||WaitForSingleObject(process.h,5000)!=WAIT_OBJECT_0)return fail("classifier completion wait");
+        DWORD code{};if(!GetExitCodeProcess(process.h,&code))return fail("read classifier exit status");
+        if(code!=0)return fail("classifier exited",code);
+        return cleanup();
     }
 };
 inline bool drain_job(HANDLE job,DWORD milliseconds){
@@ -327,13 +347,15 @@ inline int launch(const QByteArray& request,bool probe=false){
     if(probe&&request.isEmpty())return 2;
     const auto run_id=probe?QString():QJsonDocument::fromJson(request).object().value("run_id").toString();
     ClassifierContainer classifier;
-    if(!classifier.start(run_id))return 4;
+    if(!classifier.start(run_id)){fail("classifier startup");return 4;}
     Handle restricted;
-    if(!restricted_token(restricted))return 4;
+    if(!restricted_token(restricted)){fail("restricted broker token");return 4;}
     const auto name=probe?std::wstring{}:job_name(QJsonDocument::fromJson(request).object().value("run_id").toString());
     if(!probe&&name.empty())return 2;
+    SetLastError(ERROR_SUCCESS);
     Handle job(CreateJobObjectW(nullptr,name.empty()?nullptr:name.c_str()));
-    if(!job.h||GetLastError()==ERROR_ALREADY_EXISTS||!configure_job(job.h))return 4;
+    if(!job.h||(!name.empty()&&GetLastError()==ERROR_ALREADY_EXISTS)){fail("broker job creation");return 4;}
+    if(!configure_job(job.h))return 4;
     SECURITY_ATTRIBUTES inheritable{sizeof(SECURITY_ATTRIBUTES),nullptr,TRUE};
     Handle input_read,input_write;
     if(!CreatePipe(&input_read.h,&input_write.h,&inheritable,65536)||
@@ -370,7 +392,7 @@ inline int launch(const QByteArray& request,bool probe=false){
         std::to_wstring(reinterpret_cast<std::uintptr_t>(classifier.reply.h));
     if(!CreateProcessAsUserW(restricted.h,executable.c_str(),command.data(),nullptr,nullptr,TRUE,
         CREATE_SUSPENDED|CREATE_NO_WINDOW|EXTENDED_STARTUPINFO_PRESENT|BELOW_NORMAL_PRIORITY_CLASS,
-        nullptr,nullptr,&startup.StartupInfo,&process))return 4;
+        nullptr,nullptr,&startup.StartupInfo,&process)){fail("CreateProcessAsUserW broker");return 4;}
     Handle child(process.hProcess),thread(process.hThread);
     BOOL assigned=FALSE;
     if(!IsProcessInJob(child.h,job.h,&assigned)||!assigned||!write_all(input_write.h,request)){
@@ -383,8 +405,10 @@ inline int launch(const QByteArray& request,bool probe=false){
     const auto wait=WaitForSingleObject(child.h,70000);
     if(wait!=WAIT_OBJECT_0){TerminateJobObject(job.h,4);WaitForSingleObject(child.h,5000);return 4;}
     DWORD code{};
-    if(!GetExitCodeProcess(child.h,&code)||code>4)return 4;
-    if(code==0&&!classifier.completed())return 4;
+    if(!GetExitCodeProcess(child.h,&code)){fail("read broker exit status");return 4;}
+    if(code!=0)fail("broker exited",code);
+    if(code>4)return 4;
+    if(code==0&&!classifier.completed()){fail("classifier completion");return 4;}
     return static_cast<int>(code);
 }
 }
