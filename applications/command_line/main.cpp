@@ -98,7 +98,31 @@ int run(const std::vector<fs::path>& args) {
         args[0]=="image-sequence-analysis-jsonl-appcontainer"||args[0]=="image-sequence-jsonl-appcontainer"||
         args[0]=="image-native-raw-jsonl-appcontainer"||args[0]=="image-native-exr-jsonl-appcontainer"||
         args[0]=="image-native-tiff-jsonl-appcontainer"||args[0]=="image-native-compressed-tiff-jsonl-appcontainer"||
-        args[0]=="image-native-dng-blocks-jsonl-appcontainer"));
+        args[0]=="image-native-dng-blocks-jsonl-appcontainer"||
+        args[0]=="image-native-pfm-jsonl-appcontainer"||args[0]=="image-native-rgbe-jsonl-appcontainer"||
+        args[0]=="image-native-psd-jsonl-appcontainer"||args[0]=="image-native-jxr-jsonl-appcontainer"||
+        args[0]=="audio-fingerprint-appcontainer"||args[0]=="video-inspect-appcontainer"||
+        args[0]=="video-paged-summary-appcontainer"))||
+        (args.size()==7&&(args[0]=="audio-channel-fingerprint-appcontainer"||args[0]=="video-paged-summary-appcontainer"));
+    const bool pair_allowed=(args.size()==7&&(args[0]=="image-sequence-compare-appcontainer"||
+        args[0]=="image-reference-quality-appcontainer"||args[0]=="audio-compare-appcontainer"||
+        args[0]=="image-compare-appcontainer"||args[0]=="video-compare-appcontainer"||
+        args[0]=="video-review-appcontainer"||args[0]=="video-variable-review-appcontainer"||
+        args[0]=="video-review-with-audio-appcontainer"))||
+        (args.size()==9&&(args[0]=="video-cross-rate-review-appcontainer"||args[0]=="video-edit-review-appcontainer"));
+    if(pair_allowed&&(media::ReadOnlyMediaSnapshot::is_exfat(args[5])||media::ReadOnlyMediaSnapshot::is_exfat(args[6]))){
+        std::unique_ptr<media::ReadOnlyMediaSnapshot> left,right;
+        auto staged=args;
+        if(media::ReadOnlyMediaSnapshot::is_exfat(args[5])){
+            left=std::make_unique<media::ReadOnlyMediaSnapshot>(args[5],args[1]);
+            staged[5]=left->path();
+        }
+        if(media::ReadOnlyMediaSnapshot::is_exfat(args[6])){
+            right=std::make_unique<media::ReadOnlyMediaSnapshot>(args[6],args[1]);
+            staged[6]=right->path();
+        }
+        return run(staged);
+    }
     if(snapshot_allowed&&media::ReadOnlyMediaSnapshot::is_exfat(args[5])){
         media::ReadOnlyMediaSnapshot snapshot(args[5],args[1]);
         if(media::ReadOnlyMediaSnapshot::is_exfat(snapshot.path()))
@@ -133,6 +157,36 @@ int run(const std::vector<fs::path>& args) {
 #endif
             std::cout<<",\"sequence_release_accepted\":false}\n";
         }
+        return 0;
+    }
+    if(args.size()==2&&args[0]=="review-inventory-jsonl"){
+        // Stateless inventory: hash locked bytes, not a persistent file identity.
+        // Existing identity-bearing inventory commands retain their strict policy.
+        const auto root=media::checked_absolute_path(args[1]);
+        std::size_t count=0;
+        const auto result=media::scan_stream(root,[&](const media::MediaFile& file){
+            const auto* format=media::find_format(file.path.extension().u8string());
+            if(!format)return true;
+#ifdef _WIN32
+            const auto evidence=media::ReadOnlyMediaSnapshot::hash_source(file.path);
+            if(evidence.size!=file.size)throw std::runtime_error("Review inventory source size changed");
+#else
+            const auto evidence=media::fingerprint(file.path);
+            if(evidence.identity.size!=file.size)throw std::runtime_error("Review inventory source size changed");
+#endif
+            const auto relative=file.path.lexically_relative(root).generic_u8string();
+            std::cout<<"{\"kind\":\"file\",\"path\":";
+            json_string({reinterpret_cast<const char*>(relative.data()),relative.size()});
+            std::cout<<",\"media\":";
+            json_string(format->family==media::FormatFamily::image?"image":format->family==media::FormatFamily::video?"video":"audio");
+            std::cout<<",\"bytes\":"<<file.size<<",\"sha256\":";
+            json_string(evidence.sha256);
+            std::cout<<",\"review_only\":true,\"mutation_authorized\":false}\n";
+            ++count;return true;
+        });
+        if(!result.complete()){issues(result.issues);return 1;}
+        std::cout<<"{\"kind\":\"footer\",\"complete\":true,\"review_only\":true,\"mutation_authorized\":false,\"files\":"<<count
+            <<",\"skipped_links\":"<<result.skipped_links<<"}\n";
         return 0;
     }
     if(args.size()==2&&(args[0]=="inventory-jsonl"||args[0]=="audio-inventory-jsonl")){
