@@ -33,6 +33,27 @@ constexpr ImageRoutePlan image_route(std::u8string_view ext,bool professional) n
     if(ext==u8".svg")return {ImageRoute::legacy,0,false};
     return {};
 }
+// Review mode may assume sRGB where the codec supports that policy.
+// Explicit managed export must never silently return unmanaged samples.
+enum class ImageColorIntent { native, review, explicit_managed };
+struct ImageColorPlan {
+    std::uint32_t codec{};
+    bool managed_transport{};
+    bool available{};
+};
+constexpr ImageColorPlan image_color_plan(std::u8string_view ext,bool professional,ImageColorIntent intent) noexcept{
+    const auto route=image_route(ext,professional);
+    if(route.still==ImageRoute::unavailable)return {};
+    if(intent==ImageColorIntent::native)return {route.typed_codec,false,true};
+    const bool wic=ext==u8".png"||ext==u8".jpg"||ext==u8".jpeg"||ext==u8".jpe"||ext==u8".jfif";
+    const bool tiff=ext==u8".tif"||ext==u8".tiff";
+    if(wic)return {intent==ImageColorIntent::explicit_managed?17u:18u,true,true};
+    if(tiff&&intent==ImageColorIntent::explicit_managed)return {17,true,true};
+    if(ext==u8".webp")return {20,true,true};
+    if(route.typed_codec==14)return {19,true,true};
+    if(intent==ImageColorIntent::explicit_managed)return {};
+    return {route.typed_codec,false,true};
+}
 constexpr std::string_view route_name(ImageRoute r) noexcept{
     switch(r){
     case ImageRoute::legacy:return "still_rgb";
