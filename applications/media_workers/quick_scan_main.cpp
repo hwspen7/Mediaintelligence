@@ -6,6 +6,7 @@
 #include <ws2tcpip.h>
 #include <array>
 #include <cstddef>
+#include <cstring>
 #include <string_view>
 #include "storage_engine/quick_scan_protocol.hpp"
 #include "storage_engine/media_formats.hpp"
@@ -35,16 +36,18 @@ bool isolated(){
     BOOL job=FALSE;
     return container&&empty&&IsProcessInJob(GetCurrentProcess(),nullptr,&job)&&job;
 }
-bool network_probe(){
+bool network_probe(std::array<DWORD,2>& errors){
     // A capability-less AppContainer must not connect even to a local
     // endpoint. No external address, DNS lookup or application data is used.
     WSADATA data{};
-    if(WSAStartup(MAKEWORD(2,2),&data)!=0)return false;
+    const auto startup=WSAStartup(MAKEWORD(2,2),&data);
+    if(startup!=0){errors.fill(static_cast<DWORD>(startup));return false;}
     bool denied=true;
     for(const int family:{AF_INET,AF_INET6}){
+        const std::size_t index=family==AF_INET?0u:1u;
         const SOCKET socket_handle=socket(family,SOCK_STREAM,IPPROTO_TCP);
         if(socket_handle==INVALID_SOCKET){
-            const auto error=WSAGetLastError();
+            const auto error=WSAGetLastError();errors[index]=static_cast<DWORD>(error);
             if(error!=WSAEACCES&&error!=WSAEAFNOSUPPORT&&error!=WSAEPROTONOSUPPORT)denied=false;
             continue;
         }
@@ -57,7 +60,7 @@ bool network_probe(){
             sockaddr_in6 address{};address.sin6_family=AF_INET6;address.sin6_port=htons(9);address.sin6_addr.u.Byte[15]=1;
             result=connect(socket_handle,reinterpret_cast<const sockaddr*>(&address),static_cast<int>(sizeof(address)));
         }
-        const auto error=WSAGetLastError();closesocket(socket_handle);
+        const auto error=result==SOCKET_ERROR?WSAGetLastError():0;errors[index]=static_cast<DWORD>(error);closesocket(socket_handle);
         if(result!=SOCKET_ERROR||error!=WSAEACCES)denied=false;
     }
     WSACleanup();return denied;
@@ -73,7 +76,10 @@ int main(){
         if(request.signature!=magic||request.count>batch_limit+1)return 2;
         Response response{};response.signature=magic;response.count=request.count;
         if(request.count==batch_limit+1){
-            response.family[0]=network_probe()?1u:0u;
+            std::array<DWORD,2> errors{};
+            response.family[0]=network_probe(errors)?1u:0u;
+            std::memcpy(response.family.data()+4,&errors[0],sizeof(DWORD));
+            std::memcpy(response.family.data()+8,&errors[1],sizeof(DWORD));
             if(!transfer(output,&response,static_cast<DWORD>(sizeof(response)),true))return 3;
             continue;
         }
