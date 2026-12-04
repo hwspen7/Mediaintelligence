@@ -41,6 +41,7 @@ void Window::build_ribbon(QHBoxLayout* ribbon_layout){
         connect(library_command,&QToolButton::clicked,this,[this]{choose_library_source();});
         auto* scan_menu=popup(command("Scan","commandScan",DesktopGlyph::Scan,"Start a media analysis"));
         entry(scan_menu,"Library scan...",1,"scanLibrary");
+        connect(scan_menu->addAction("Exact duplicate scan..."),&QAction::triggered,this,[this]{inspect_exact_duplicates();});
         connect(scan_menu->addAction("Read-only media inventory..."),&QAction::triggered,this,[this]{inspect_read_only_inventory();});
         entry(scan_menu,"Audio similarity scan...",3,"scanAudioLibrary");
         auto* review_menu=popup(command("Review","commandReview",DesktopGlyph::Review,"Review analysis evidence"));
@@ -64,10 +65,12 @@ void Window::build_ribbon(QHBoxLayout* ribbon_layout){
         connect(image_menu->addAction("Native sequence frames..."),&QAction::triggered,this,[this]{inspect_sequence(false);});
         connect(image_menu->addAction("Sequence semantic comparison..."),&QAction::triggered,this,[this]{inspect_sequence(true);});
         connect(image_menu->addAction("More image analysis..."),&QAction::triggered,this,[this]{open_advanced_analysis(0);});
+        connect(image_menu->addAction("Export native image evidence..."),&QAction::triggered,this,[this]{export_native_evidence(0);});
         auto* video_menu=popup(command("Video","commandVideo",DesktopGlyph::Video,"Native video analysis"));
         connect(video_menu->addAction("Video quality..."),&QAction::triggered,this,[this]{inspect_quality(true);});
         connect(video_menu->addAction("Video contact sheet..."),&QAction::triggered,this,[this]{inspect_video_contact();});
         connect(video_menu->addAction("Timeline and edit analysis..."),&QAction::triggered,this,[this]{open_advanced_analysis(1);});
+        connect(video_menu->addAction("Export video frame signatures..."),&QAction::triggered,this,[this]{export_native_evidence(1);});
         entry(video_menu,"Compare selected video frames",1,"comparePreviews","commandVideoCompare")->setEnabled(false);
         auto* audio_menu=popup(command("Audio","commandAudio",DesktopGlyph::Audio,"Audio analysis and evidence"));
         entry(audio_menu,"Audio workspace",3,QString());
@@ -75,6 +78,7 @@ void Window::build_ribbon(QHBoxLayout* ribbon_layout){
         entry(audio_menu,"Open audio review...",3,"openAudioEvidence");
         entry(audio_menu,"Audio quality...",3,"audioQuality");
         entry(audio_menu,"More audio analysis...",3,"advancedAudio");
+        connect(audio_menu->addAction("Export audio fingerprint..."),&QAction::triggered,this,[this]{export_native_evidence(2);});
 #ifdef MEDIA_AUDIO_PLAYBACK
         entry(audio_menu,"A/B audition...",3,"audioAudition");
 #endif
