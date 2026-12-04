@@ -82,12 +82,21 @@ void Window::connect_navigation(QListWidget* folders,QLabel* folder_title){
             add("Recovery",DesktopGlyph::Recovery,"recoveryStatus");
             add("Cross-volume transfer",DesktopGlyph::Archive,"crossVolumePlan");
             break;
-        case 7:
+        case 7: {
             folder_title->setText("Home");
-            add("Storage",DesktopGlyph::Home,"homeRefresh");
-            add("Quick Scan",DesktopGlyph::Scan,"homeQuickScan");
-            add("Privacy & Access",DesktopGlyph::Settings,"homePrivacy");
+            add("All Storage",DesktopGlyph::Home,QString());
+            for(const auto& entry:home_->volumes()){
+                const auto volume=entry.toObject();
+                const auto root=volume.value("root").toString();
+                auto name=volume.value("label").toString();if(name.isEmpty())name="Local disk";
+                add(name+" ("+root.left(2)+")",DesktopGlyph::Archive,root);
+            }
+            int selected=0;
+            for(int row=1;row<folders->count();++row)
+                if(folders->item(row)->data(Qt::UserRole).toString()==home_->selected_volume())selected=row;
+            folders->setCurrentRow(selected);
             break;
+        }
         case 5:
             folder_title->setText("Settings");
             add("Privacy & Access",DesktopGlyph::Settings,"settingsPrivacy");
@@ -101,8 +110,9 @@ void Window::connect_navigation(QListWidget* folders,QLabel* folder_title){
             folder_title->clear();
             break;
         }
-        if(index!=0&&index!=6&&folders->count()>0)folders->setCurrentRow(0);
+        if(index!=0&&index!=6&&index!=7&&folders->count()>0)folders->setCurrentRow(0);
     };
+    home_->bind_navigation([this,rebuild]{if(pages_->currentIndex()==7)rebuild(7);});
     connect(pages_,&QStackedWidget::currentChanged,this,[this,rebuild](int index){
         if(index==0)refresh_overview_rows();
         if(index==6)refresh_library_index();
@@ -114,11 +124,12 @@ void Window::connect_navigation(QListWidget* folders,QLabel* folder_title){
         if(pages_->currentIndex()==6){
             library_view_->select_mode(static_cast<LibraryView::Mode>(filter));return;
         }
+        if(pages_->currentIndex()==7){home_->select_volume(folders->item(row)->data(Qt::UserRole).toString());return;}
         if(pages_->currentIndex()!=0)return;
         if(filter>=0&&filter<overview_filter_->count())overview_filter_->setCurrentIndex(filter);
     });
     const auto focus_section=[this](QListWidgetItem* item){
-        if(!item||pages_->currentIndex()==0||pages_->currentIndex()==6)return;
+        if(!item||pages_->currentIndex()==0||pages_->currentIndex()==6||pages_->currentIndex()==7)return;
         const auto key=item->data(Qt::UserRole).toString();
         auto* target=pages_->currentWidget()->findChild<QWidget*>(key);
         if(!target)return;
@@ -127,7 +138,7 @@ void Window::connect_navigation(QListWidget* folders,QLabel* folder_title){
         }
         if(target->isEnabled()){
             target->setFocus(Qt::OtherFocusReason);
-            if(pages_->currentIndex()==7)if(auto* button=qobject_cast<QPushButton*>(target))button->click();
+
         }
     };
     connect(folders,&QListWidget::itemClicked,this,focus_section);
