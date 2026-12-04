@@ -603,6 +603,10 @@ void HomePage::render(){
     const auto types=observed.value("types").toArray();
     const bool scanned=valid_types(types);
     const bool complete=scanned&&observed.value("complete").toBool();
+    const auto has_grant=[this](const QString& drive){
+        for(const auto& root:approved_)if(root.left(3).compare(drive,Qt::CaseInsensitive)==0)return true;
+        return false;
+    };
     std::array<double,3> category_sizes{};
     qint64 file_count=0,logical_bytes=0;bool size_overflow=false;
     if(scanned)for(int i=0;i<3;++i){
@@ -629,8 +633,27 @@ void HomePage::render(){
     metric("Capacity",capacity_sum?bytes_text(capacity_sum):"—","Identified volumes",DesktopGlyph::Archive);
     metric("Used",capacity_sum?bytes_text(used):"—",capacity_sum?QString::number(100.0*static_cast<double>(used)/static_cast<double>(capacity_sum),'f',1)+"% used":QString(),DesktopGlyph::Files);
     metric("Free",capacity_sum?bytes_text(free_sum):"—",capacity_sum?QString::number(100.0*static_cast<double>(free_sum)/static_cast<double>(capacity_sum),'f',1)+"% free":QString(),DesktopGlyph::Archive);
-    metric("Scanned media",scanned?size_text:"—",scanned?count_text(file_count)+" files · "+(complete?"Complete":"Partial"):"Approved folders only; not scanned",DesktopGlyph::Image);
+    metric("Scanned media",scanned?size_text:QString("—"),scanned?count_text(file_count)+" files · "+(complete?"Complete":"Partial"):"Approved locations only; not scanned",DesktopGlyph::Image);
     metric_layout->addLayout(metric_row);devices_layout_->addWidget(metrics,0);
+    if(!all&&!scanned){
+        auto* row=new QHBoxLayout;row->setSpacing(8);
+        QVBoxLayout* usage_layout{};auto* usage_panel=dashboard_card("storagePanel",usage_layout);
+        section_heading(usage_layout,"Disk utilization",DesktopGlyph::Archive);
+        auto* usage_line=new QHBoxLayout;
+        auto* capacity_ring=new storage_charts::CapacityRing(capacity_sum,free_sum,capacity_sum?bytes_text(used):QString("—"));
+        capacity_ring->setMaximumSize(160,160);usage_line->addWidget(capacity_ring,0,Qt::AlignVCenter);
+        auto* facts=new QFormLayout;facts->setVerticalSpacing(7);
+        facts->addRow(plain_label("Used"),plain_label(capacity_sum?bytes_text(used):QString("—"),"storageLegendValue"));
+        facts->addRow(plain_label("Free"),plain_label(capacity_sum?bytes_text(free_sum):QString("—"),"storageLegendValue"));
+        if(!visible_volumes.isEmpty())facts->addRow(plain_label("File system"),plain_label(visible_volumes.first().toObject().value("filesystem").toString(),"storageLegendValue"));
+        usage_line->addLayout(facts,1);usage_layout->addLayout(usage_line);row->addWidget(usage_panel,1);
+        QVBoxLayout* state_layout{};auto* state_panel=dashboard_card("storagePanel",state_layout);state_panel->setObjectName("storageUnavailablePanel");
+        section_heading(state_layout,"Media analysis",DesktopGlyph::Image);
+        const bool authorized=has_grant(selected_volume_);
+        auto* state=plain_label(authorized?"Waiting for scan":"Not authorized","storageValue");state_layout->addWidget(state);
+        auto* instruction=plain_label(authorized?"No verified results for this volume yet.":"Settings → Privacy & Access","storageSubtle");instruction->setWordWrap(true);state_layout->addWidget(instruction);state_layout->addStretch();
+        row->addWidget(state_panel,1);devices_layout_->addLayout(row);devices_layout_->addStretch();return;
+    }
     auto* middle=new QHBoxLayout;middle->setSpacing(7);
     QVBoxLayout* distribution_layout{};
     auto* distribution=dashboard_card("storagePanel",distribution_layout);
@@ -801,7 +824,7 @@ void HomePage::render(){
             const auto amount=entry.toObject().value("bytes").toInteger();
             if(amount>std::numeric_limits<qint64>::max()-media_bytes)overflow=true;else media_bytes+=amount;
         }
-        auto* status=plain_label(!known?"—":overflow?"Over limit":bytes_text(media_bytes)+(result.value("complete").toBool()?"":" *"),"storageScanState");
+        auto* status=plain_label(!known?(has_grant(root)?QString("Pending"):QString("No access")):overflow?"Over limit":bytes_text(media_bytes)+(result.value("complete").toBool()?"":" *"),"storageScanState");
         status->setToolTip(!known?"Not scanned":result.value("complete").toBool()?"Approved folders scanned":"Partial scan of approved folders");
         status->setProperty("scanned",known);table->addWidget(status,row,5);
     }
@@ -840,7 +863,7 @@ bool HomePage::storage_dashboard_self_test(){
     next->click();QCoreApplication::processEvents();
     if(page.volume_page_!=1||page.findChildren<QProgressBar*>("homeCapacityBar").size()!=3)return false;
     page.select_volume("E:/");
-    if(page.heading_->text()!="Fixture (E:)"||!page.findChild<QWidget*>("storageSizePanel")||page.findChildren<QProgressBar*>("storageSizeBar").size()!=6||!page.findChildren<QProgressBar*>("homeCapacityBar").isEmpty())return false;
+    if(page.heading_->text()!="Fixture (E:)"||!page.findChild<QWidget*>("storageUnavailablePanel")||page.findChild<QWidget*>("storageSizePanel")||!page.findChildren<QProgressBar*>("homeCapacityBar").isEmpty())return false;
     page.select_volume("X:/");if(page.selected_volume_!="E:/")return false;
     page.select_volume({});if(page.heading_->text()!="All Storage"||page.volume_page_!=0||
         page.findChildren<QWidget*>("storageDistributionChart").size()!=1)return false;
