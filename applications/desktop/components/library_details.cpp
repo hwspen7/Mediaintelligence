@@ -177,7 +177,7 @@ QString LibraryDetails::exact_report() const{
 void LibraryDetails::showEvent(QShowEvent* event){
     QFrame::showEvent(event);
     if(!selected_.isEmpty()&&analysis_command_)analysis_debounce_.start();
-    if(!selected_.isEmpty()&&(media_kind(selected_)=="image"||media_kind(selected_)=="video"))debounce_.start();
+    if(!selected_.isEmpty()&&!media_kind(selected_).isEmpty())debounce_.start();
 }
 void LibraryDetails::hideEvent(QHideEvent* event){
     analysis_debounce_.stop();debounce_.stop();QFrame::hideEvent(event);
@@ -203,16 +203,16 @@ void LibraryDetails::select_file(const QString& source){
     const auto full_path=QDir::toNativeSeparators(info.absoluteFilePath());path_->setPlainText(full_path);path_->setToolTip(full_path);
     modified_->setText(QLocale().toString(info.lastModified(),QLocale::ShortFormat));
     const auto kind=media_kind(selected_);
-    if(reserve_)reserve_(kind=="image"||kind=="video"?selected_:QString());
+    if(reserve_)reserve_(kind.isEmpty()?QString():selected_);
     page_keys_=QStringList{"properties"};
     if(!kind.isEmpty())page_keys_<<kind;
     if(kind=="video")page_keys_<<"video-dense";
     update_categories();
     preview_->clear();
     const auto audio_cover=LibraryThumbnails::audio_cover(info);
-    preview_->setPixmap(audio_cover.isNull()?desktop_icon(DesktopGlyph::Files,QColor("#771719")).pixmap(48,48):audio_cover.pixmap(64,64));
+    preview_->setPixmap(audio_cover.isNull()?desktop_icon(DesktopGlyph::Files,QColor("#771719")).pixmap(48,48):audio_cover.pixmap(88,88));
     show_page(0);show();
-    if(kind=="image"||kind=="video"){
+    if(!kind.isEmpty()){
         const auto cached=lookup_?lookup_(selected_):QPixmap();
         if(!cached.isNull())preview_->setPixmap(cached.scaled(268,122,Qt::KeepAspectRatio,Qt::SmoothTransformation));
         else debounce_.start();
@@ -445,12 +445,12 @@ void LibraryDetails::finish_analysis(int code,QProcess::ExitStatus status){
 void LibraryDetails::request_preview(){
     if(!isVisible()||selected_.isEmpty()||!command_||process_.state()!=QProcess::NotRunning)return;
     const auto kind=media_kind(selected_);
-    if(kind!="image"&&kind!="video")return;
+    if(kind!="image"&&kind!="video"&&kind!="audio")return;
     const auto cached=lookup_?lookup_(selected_):QPixmap();
     if(!cached.isNull()){preview_->setPixmap(cached.scaled(268,122,Qt::KeepAspectRatio,Qt::SmoothTransformation));return;}
     if(busy_&&busy_(selected_)){debounce_.start();return;}
     const auto invocation=command_(selected_);
-    if(invocation.size()<2){preview_->setText("Preview unavailable");return;}
+    if(invocation.size()<2){if(kind!="audio")preview_->setText("Preview unavailable");return;}
     const QFileInfo info(selected_);
     if(!info.isFile()||info.isSymLink())return;
     running_=selected_;running_size_=info.size();running_mtime_=info.lastModified().toMSecsSinceEpoch();
@@ -467,7 +467,7 @@ void LibraryDetails::finish_preview(int code,QProcess::ExitStatus status){
     if(!image.isNull()){
         const auto pixmap=QPixmap::fromImage(image);if(store_)store_(running_,pixmap);
         if(selected_==running_)preview_->setPixmap(pixmap.scaled(268,122,Qt::KeepAspectRatio,Qt::SmoothTransformation));
-    }else if(selected_==running_)preview_->setText("Preview unavailable");
+    }else if(selected_==running_&&media_kind(selected_)!="audio")preview_->setText("Preview unavailable");
     const bool pending=!selected_.isEmpty()&&selected_!=running_;
     running_.clear();output_.clear();if(pending&&isVisible())debounce_.start();
 }
