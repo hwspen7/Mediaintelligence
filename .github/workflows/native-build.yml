@@ -283,6 +283,16 @@ jobs:
         run: |
           python validation/media_precision/verify_extended_stills.py --cli build/professional/Release/media_cli.exe --worker build/professional/Release/media_bmp_worker.exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Qualify canonical stateless storage review on NTFS
+        if: ${{ !cancelled() && steps.professional_build.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          python validation/storage_engine/verify_cross_filesystem_review.py `
+            --cli build/professional/Release/media_cli.exe `
+            --worker build/professional/Release/media_bmp_worker.exe `
+            --workspace-parent "$env:RUNNER_TEMP" `
+            --output "$env:RUNNER_TEMP/storage-review.json"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Qualify native AVIF and JPEG XL still pixels
         if: ${{ !cancelled() && steps.professional_build.outcome == 'success' }}
         shell: pwsh
