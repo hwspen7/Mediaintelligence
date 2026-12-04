@@ -165,12 +165,15 @@ bool HomePage::stop_scan(){
 #ifdef Q_OS_WIN
     const auto name=quick_scan_process::job_name(scan_run_);
     quick_scan_process::Handle job(name.empty()?nullptr:OpenJobObjectW(JOB_OBJECT_TERMINATE|JOB_OBJECT_QUERY,FALSE,name.c_str()));
+    const auto classifier_name=quick_scan_process::classifier_job_name(scan_run_);
+    quick_scan_process::Handle classifier(classifier_name.empty()?nullptr:OpenJobObjectW(JOB_OBJECT_TERMINATE|JOB_OBJECT_QUERY,FALSE,classifier_name.c_str()));
     if(job.h)TerminateJobObject(job.h,4);
+    if(classifier.h)TerminateJobObject(classifier.h,4);
 #endif
     task_.kill();
     if(!task_.waitForFinished(3000)
 #ifdef Q_OS_WIN
-        ||!quick_scan_process::drain_job(job.h,1000)
+        ||!quick_scan_process::drain_job(job.h,1000)||!quick_scan_process::drain_job(classifier.h,1000)
 #endif
         ){
         scan_status_->setText("Stopping scan; termination not confirmed");return false;
