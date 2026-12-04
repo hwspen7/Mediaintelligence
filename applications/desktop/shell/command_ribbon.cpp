@@ -41,6 +41,9 @@ void Window::build_ribbon(QHBoxLayout* ribbon_layout){
         connect(library_command,&QToolButton::clicked,this,[this]{choose_library_source();});
         auto* scan_menu=popup(command("Scan","commandScan",DesktopGlyph::Scan,"Start a media analysis"));
         entry(scan_menu,"Library scan...",1,"scanLibrary");
+        connect(scan_menu->addAction("Advanced library scan..."),&QAction::triggered,this,[this]{scan_library(true);});
+        connect(scan_menu->addAction("Refresh native index..."),&QAction::triggered,this,[this]{refresh_native_index(false);});
+        connect(scan_menu->addAction("Rebuild native index..."),&QAction::triggered,this,[this]{refresh_native_index(true);});
         connect(scan_menu->addAction("Exact duplicate scan..."),&QAction::triggered,this,[this]{inspect_exact_duplicates();});
         connect(scan_menu->addAction("Read-only media inventory..."),&QAction::triggered,this,[this]{inspect_read_only_inventory();});
         entry(scan_menu,"Audio similarity scan...",3,"scanAudioLibrary");
@@ -75,6 +78,8 @@ void Window::build_ribbon(QHBoxLayout* ribbon_layout){
         auto* audio_menu=popup(command("Audio","commandAudio",DesktopGlyph::Audio,"Audio analysis and evidence"));
         entry(audio_menu,"Audio workspace",3,QString());
         entry(audio_menu,"Audio similarity scan...",3,"scanAudioLibrary");
+        connect(audio_menu->addAction("Advanced audio scan..."),&QAction::triggered,this,[this]{scan_audio_library(true);});
+        connect(audio_menu->addAction("Native audio library review..."),&QAction::triggered,this,[this]{inspect_native_audio_library();});
         entry(audio_menu,"Open audio review...",3,"openAudioEvidence");
         entry(audio_menu,"Audio quality...",3,"audioQuality");
         entry(audio_menu,"More audio analysis...",3,"advancedAudio");
