@@ -30,7 +30,7 @@ import time
 import traceback
 import wave
 from infrastructure.system_services.system_job import run_job
-from infrastructure.system_services.release_package import REQUIRED,REQUIRED_LICENSES,install,activate,digest,require
+from infrastructure.system_services.release_package import REQUIRED,DESKTOP_REQUIRED,REQUIRED_LICENSES,install,activate,digest,require
 
 def sparse_mp4(source,target,free_bytes):
     import msvcrt
@@ -357,7 +357,7 @@ def main():
             verify_tree(stage,m)
             require((stage/"media_desktop.exe").is_file(),"Desktop executable missing")
             signatures={}
-            for name in sorted(REQUIRED|{"media_desktop.exe"}):
+            for name in sorted(REQUIRED|DESKTOP_REQUIRED):
                 env=os.environ.copy();env["MEDIA_SIGNATURE_PATH"]=str(stage/name)
                 script="$s=Get-AuthenticodeSignature -LiteralPath $env:MEDIA_SIGNATURE_PATH; if($s.Status -ne 'Valid' -or $null -eq $s.SignerCertificate){exit 1}; $s.SignerCertificate.Thumbprint"
                 proc=subprocess.run(["powershell.exe","-NoProfile","-NonInteractive","-Command",script],
