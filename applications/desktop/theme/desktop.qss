@@ -161,3 +161,19 @@ QDialog#accessDialog QCheckBox#accessFolderChoice::indicator:unchecked:disabled 
 QDialog#accessDialog QPushButton { min-height: 22px; padding: 5px 13px; border-radius: 7px; }
 QDialog#accessDialog QPushButton#accessRevoke { color: #771719; border-color: #ddcccc; }
 QDialog#accessDialog QPushButton#accessAllow { min-width: 106px; }
+
+
+/* Storage intelligence: flat panels and native charts. */
+QFrame#storageMetrics { background: #faf6f6; border: 1px solid #e7dfdf; border-radius: 10px; }
+QFrame#storagePanel { background: #ffffff; border: 1px solid #e7e1e1; border-radius: 9px; }
+QFrame#storagePanel QLabel, QFrame#storageMetrics QLabel { background: transparent; }
+QLabel#storageSection { font-size: 15px; font-weight: 600; color: #30292a; }
+QLabel#storageMetricLabel { font-size: 12px; color: #514849; }
+QLabel#storageValue { font-size: 20px; font-weight: 600; color: #30292a; }
+QLabel#storageSubtle { font-size: 11px; color: #655b5c; }
+QLabel#storageLegendValue, QLabel#storageInsightValue, QLabel#storageVolumeName { font-weight: 600; color: #30292a; }
+QLabel#storageFilesystem { background: #f5f3f3; border: 1px solid #ebe6e6; border-radius: 5px; padding: 3px 7px; color: #514849; }
+QFrame#storageDivider { background: #eee9e9; border: 0; }
+QPushButton[storageAction="true"] { background: #faf7f7; border: 1px solid #e8dfdf; border-radius: 7px; font-weight: 500; padding: 6px; }
+QPushButton[storageAction="true"]:hover { background: #f5eaea; border-color: #cdaaaa; }
+QPushButton[storageAction="true"]:disabled { background: #f6f6f6; color: #aaa; border-color: #e9e9e9; }
