@@ -29,6 +29,8 @@ void Window::build_settings(){
         field(assets,"Media library",library_,true);
         field(assets,"Primary ONNX model",model_,false);
         assets->addRow("Trusted model SHA-256",sha_);
+        model_dimensions_->addItems({"512","576","768","960"});model_dimensions_->setCurrentText("576");
+        assets->addRow("Model output dimensions",model_dimensions_);
         auto* storage=make_form("Private storage");
         field(storage,"Private workspace",workspace_,true);
         field(storage,"Private quarantine",quarantine_,true);

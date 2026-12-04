@@ -47,6 +47,7 @@ void Window::build_ribbon(QHBoxLayout* ribbon_layout){
         entry(review_menu,"Match overview",0,QString());
         entry(review_menu,"Open library review...",1,"openReview");
         entry(review_menu,"Open audio review...",3,"openAudioEvidence");
+        connect(review_menu->addAction("Match evidence..."),&QAction::triggered,this,[this]{show_matches();});
         review_menu->addSeparator();
         entry(review_menu,"Keeper recommendations...",1,"keeperRecommendations","commandKeeperAdvice")->setEnabled(false);
         divider();
@@ -59,6 +60,8 @@ void Window::build_ribbon(QHBoxLayout* ribbon_layout){
         entry(image_menu,"Evidence heatmaps...",2,"imageHeatmaps");
         entry(image_menu,"Native pixel precision...",2,"imagePrecision");
         connect(image_menu->addAction("Image quality..."),&QAction::triggered,this,[this]{inspect_quality(false);});
+        connect(image_menu->addAction("Native sequence frames..."),&QAction::triggered,this,[this]{inspect_sequence(false);});
+        connect(image_menu->addAction("Sequence semantic comparison..."),&QAction::triggered,this,[this]{inspect_sequence(true);});
         connect(image_menu->addAction("More image analysis..."),&QAction::triggered,this,[this]{open_advanced_analysis(0);});
         auto* video_menu=popup(command("Video","commandVideo",DesktopGlyph::Video,"Native video analysis"));
         connect(video_menu->addAction("Video quality..."),&QAction::triggered,this,[this]{inspect_quality(true);});

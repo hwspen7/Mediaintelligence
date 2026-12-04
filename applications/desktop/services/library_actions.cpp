@@ -10,7 +10,7 @@ void Window::bind_library_actions(){
             start(path(python_),{script,"--cli",exe("media_cli"),"--review",exe("media_library_review"),
                 "--image-worker",exe("media_bmp_worker"),"--video-worker",exe("media_video_worker"),
                 "--workspace",path(workspace_),"--library",path(library_),"--model",path(model_),
-                "--model-sha256",sha_->text(),"--output",out,"--mode","sparse"},
+                "--model-sha256",sha_->text(),"--dimensions",model_dimensions_->currentText(),"--output",out,"--mode","sparse"},
                 [this](const QByteArray& b){if(json(b).value("complete").toBool())load_groups();});
         });
         connect(required_control("openReview"),&QPushButton::clicked,this,[this]{
@@ -29,10 +29,7 @@ void Window::bind_library_actions(){
         });
         connect(required_control("selectedQuality"),&QPushButton::clicked,this,[this]{
             const auto* item=groups_->currentItem();if(!item)return;
-            auto args=worker_args(item->data(0,Qt::UserRole).toString());
-            if(args.isEmpty())return;
-            args[0]+="-quality-appcontainer";
-            start(exe("media_cli"),args,{});
+            inspect_native_report(item->data(0,Qt::UserRole).toString(),item->data(2,Qt::UserRole).toString());
         });
         connect(required_control("keeperRecommendations"),&QPushButton::clicked,this,[this]{
             if(database_.isEmpty()||!config())return;

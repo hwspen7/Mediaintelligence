@@ -33,6 +33,7 @@ class Window final : public QMainWindow {
         *workspace_=new QLineEdit,*library_=new QLineEdit,*model_=new QLineEdit,
         *sha_=new QLineEdit,*quarantine_=new QLineEdit,*count_=new QLineEdit("0"),
         *tip_=new QLineEdit(QString(64,'0'));
+    QComboBox* model_dimensions_=new QComboBox;
     QTreeWidget* groups_=new QTreeWidget;
     QPlainTextEdit* log_=new QPlainTextEdit;
     QProcess process_;
@@ -111,6 +112,11 @@ class Window final : public QMainWindow {
     static bool is_video(const QString& source);
     QStringList worker_args(const QString& source)const;
     void inspect_quality(bool video);
+    void inspect_native_report(QString source,QString expected={},bool audio=false,bool all_frames=false);
+    void inspect_sequence(bool semantic);
+    struct MatchRow {QString kind,left,right;double score{};QJsonObject evidence;};
+    static bool match_page(const QString& database,const QString& library,qint64 offset,QList<MatchRow>& rows,bool& more,QString& error);
+    void show_matches();
     void inspect_image_precision();
     void inspect_video_contact(const QString& selected=QString(),int first=0);
     void open_advanced_analysis(int medium);
