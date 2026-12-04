@@ -78,6 +78,10 @@ private:
 class ReadOnlyMediaSnapshot {
 public:
     static bool is_exfat(const std::filesystem::path& path);
+    // Content-only observation under a locked source handle. No reusable file
+    // identity is exposed; never use this evidence to authorize mutation.
+    struct ContentEvidence { std::uint64_t size{}; std::string sha256; };
+    [[nodiscard]] static ContentEvidence hash_source(const std::filesystem::path& source,std::stop_token stop={});
     ReadOnlyMediaSnapshot(const std::filesystem::path& source,const std::filesystem::path& workspace);
     ~ReadOnlyMediaSnapshot();
     ReadOnlyMediaSnapshot(const ReadOnlyMediaSnapshot&)=delete;
