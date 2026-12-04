@@ -228,7 +228,7 @@ void HomePage::finish(bool success){
     timeout_.stop();
     const auto tail=task_.readAllStandardOutput();
     if(output_.size()+tail.size()>256*1024)discarded_=true;else output_+=tail;
-    const auto data=std::exchange(output_,QByteArray{});
+    const auto response_payload=std::exchange(output_,QByteArray{});
     request_.fill(0);request_.clear();
     scan_->setEnabled(true);refresh_->setEnabled(true);cancel_->hide();
     const bool live=mode_!="scan"||quick_scan_authority::live(scan_generation_,scan_run_);
@@ -237,8 +237,8 @@ void HomePage::finish(bool success){
     if(!live){
         scan_result_={};render();scan_status_->setText("Scan access revoked");return;
     }
-    const auto report=QJsonDocument::fromJson(data).object();
-    if(!success||data.size()>256*1024||report.isEmpty()){
+    const auto report=QJsonDocument::fromJson(response_payload).object();
+    if(!success||response_payload.size()>256*1024||report.isEmpty()){
         if(mode_=="scan")scan_status_->setText("Quick Scan failed; no results published");
         else summary_->setText("Storage refresh failed; displayed values may be stale");
         return;
