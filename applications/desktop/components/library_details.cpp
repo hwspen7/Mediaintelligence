@@ -208,7 +208,9 @@ void LibraryDetails::select_file(const QString& source){
     if(!kind.isEmpty())page_keys_<<kind;
     if(kind=="video")page_keys_<<"video-dense";
     update_categories();
-    preview_->clear();preview_->setPixmap(desktop_icon(DesktopGlyph::Files,QColor("#771719")).pixmap(48,48));
+    preview_->clear();
+    const auto audio_cover=LibraryThumbnails::audio_cover(info);
+    preview_->setPixmap(audio_cover.isNull()?desktop_icon(DesktopGlyph::Files,QColor("#771719")).pixmap(48,48):audio_cover.pixmap(64,64));
     show_page(0);show();
     if(kind=="image"||kind=="video"){
         const auto cached=lookup_?lookup_(selected_):QPixmap();
