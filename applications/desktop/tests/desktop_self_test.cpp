@@ -42,13 +42,12 @@ bool Window::self_test(){
             {"channel_quality",QJsonObject{{"cancellation_ratio",.9868346},{"channels",QJsonArray{
                 QJsonObject{{"index",0},{"dc",6.490465e-6},{"block_rms_max",.271175},{"crest_factor",5.70327}},
                 QJsonObject{{"index",1},{"dc",0.0}}}}}}};
-        const auto shown=library_report_format::display(audio);
-        for(const auto& expected:QStringList{"Audio properties:","Decoded duration: 47.42 s","Sample rate: 44.1 kHz",
+        const auto shown=library_report_format::display(audio,"audio");
+        for(const auto& expected:QStringList{"Audio properties:","Duration: 47.42 s","Sample rate: 44.1 kHz",
             "Channels: 2","Signal level:","Peak amplitude: 0.795194","Clipped samples: 0%",
-            "Informative audio: 100%","Channel 1:","Channel 2:",
-            "Sample representation: 64-bit float (bounded)"})
+            "Channel 1:","Channel 2:","RMS amplitude: 0.133653"})
             if(!shown.contains(expected))return fail(__LINE__,"audio report readability",shown);
-        for(const auto& unwanted:QStringList{"bounded_float64","Source SHA-256","Review only","Mutation authorized","Index:"})
+        for(const auto& unwanted:QStringList{"bounded_float64","Sample representation","Informative audio","Block RMS","Source SHA-256","Review only","Mutation authorized","Index:","Yes","No:"})
             if(shown.contains(unwanted))return fail(__LINE__,"internal audio fields in presentation",shown);
         bool dc_ok=false;
         const auto dc=library_report_format::scalar("dc",QJsonValue(6.490465e-6)).toDouble(&dc_ok);
@@ -58,19 +57,19 @@ bool Window::self_test(){
             {"quality_scope","sampled_full_visible_frames"},{"complete",false},
             {"duration_estimate_seconds",60.123},{"container_bitrate_estimate_bps",1800000},
             {"temporal_quality",QJsonObject{{"sample_period_ms",1000},{"scope","sample_domain_not_frame_cadence"}}}};
-        const auto video_text=library_report_format::display(video);
-        for(const auto& expected:QStringList{"Width: 1920 px","Estimated duration: 60.12 s","Estimated container bitrate: 1800 kb/s",
-            "Sampling interval: 1000 ms","Sampled full visible frames","Coverage: Incomplete"})
+        const auto video_text=library_report_format::display(video,"video");
+        for(const auto& expected:QStringList{"Resolution: 1920 x 1080 px","Estimated duration: 60.12 s","Estimated container bitrate: 1800 kb/s",
+            "Sampling interval: 1,000 ms","Coverage: Sampled frames","Analysis: Incomplete"})
             if(!video_text.contains(expected))return fail(__LINE__,"video report readability",video_text);
         const QJsonObject sample_page{{"index",0},{"bits",16},{"sample_format",1},
             {"statistics",QJsonArray{QJsonObject{{"mean",65534.5}}}}};
         const QJsonObject native_precision{{"pages",QJsonArray{sample_page}}};
-        const auto precision=library_report_format::display(QJsonObject{{"native_precision",native_precision}});
+        const auto precision=library_report_format::display(QJsonObject{{"native_precision",native_precision}},"precision");
         if(!precision.contains("Sample depth: 16 bit")||!precision.contains("Mean: 65534.5"))
             return fail(__LINE__,"native precision presentation",precision);
         const auto color=library_report_format::display(QJsonObject{{"sample_domain","icc_srgb_prequantization"},
-            {"color_managed",true},{"frames",QJsonArray{QJsonObject{{"index",0},{"color_domain",2},{"mean_alpha",.5}}}}});
-        if(!color.contains("ICC to sRGB")||!color.contains("Mean opacity: 50%")||!color.contains("Color managed: Yes"))
+            {"color_managed",true},{"frames",QJsonArray{QJsonObject{{"index",0},{"color_domain",2},{"mean_alpha",.5}}}}},"color");
+        if(!color.contains("ICC to sRGB")||!color.contains("Mean opacity: 50%")||color.contains("Color managed"))
             return fail(__LINE__,"color report readability",color);
     }
     {
@@ -496,9 +495,12 @@ bool Window::self_test(){
             if(!file_tab||!quality_tab||!frames_tab||!file_tab->isChecked()||frames_tab->isVisible())return fail(__LINE__,"image inspector categories");
             quality_tab->click();
             if(!quality_tab->isChecked()||report_number->text()!="1 / 1")return fail(__LINE__,"direct quality category");
-            QJsonObject quality;
+            QJsonObject quality{{"mean_luma",.45},{"luma_stddev",.15},{"clipped_fraction",.01},
+                {"laplacian_energy",.02},{"edge_energy",.03},{"flat_noise_proxy",.04},{"block_ratio_proxy",1.2},
+                {"perceptual",QJsonObject{{"blur_reblur",.25},{"haar_noise_mad",.01},{"weak_grid",.1},{"ringing_proxy",.05}}},
+                {"internal_flag",true}};
             for(int i=0;i<40;++i)quality.insert(QString("metric_%1").arg(i,2,10,QChar('0')),i);
-            report_fixture.show_analysis(temp.filePath("sample.png"),"image",QJsonObject{{"review_only",true},{"width",32},{"height",24},{"quality",quality},{"nested",QJsonArray{true,false,QJsonObject{{"last_field","complete"}}}}});
+            report_fixture.show_analysis(temp.filePath("sample.png"),"image",QJsonObject{{"review_only",true},{"width",32},{"height",24},{"quality",quality},{"frames",QJsonArray{QJsonObject{{"width",32},{"height",24},{"white_background",quality}}}},{"nested",QJsonArray{true,false,QJsonObject{{"last_field","complete"}}}}});
             QApplication::processEvents();
             if(!scope->isHidden()||report_metrics->isHidden())return fail(__LINE__,"completed report status");
             QStringList forward;
@@ -521,14 +523,11 @@ bool Window::self_test(){
                 rendered<<document.toPlainText();
             }
             const auto all=compact(rendered.join('\n'));
-            if(!all.contains("Width32pxHeight24px")||!all.contains("Imagequalitymetrics")||
-                !all.contains("Component1Yes")||!all.contains("Component2No")||
-                !all.contains("Lastfieldcomplete")||all.contains("Reviewonly"))
-                return fail(__LINE__,"readable grouped report",all);
-            for(int i=0;i<40;++i){
-                const auto expected=QString("Metric%1%2").arg(i,2,10,QChar('0')).arg(i);
-                if(!all.contains(expected))return fail(__LINE__,"all quality metrics remain available",expected);
-            }
+            for(const auto& expected:QStringList{"Resolution32x24px","Exposureandcontrast","Meanluminance0.45",
+                "Detailandartifacts","Blurestimate0.25","Clippedpixels1%","Firstframe/page"})
+                if(!all.contains(expected))return fail(__LINE__,"curated grouped report",all);
+            for(const auto& unwanted:QStringList{"Metric","Internalflag","Component1","Lastfield","Reviewonly","Yes","No:"})
+                if(all.contains(unwanted))return fail(__LINE__,"unlisted evidence leaked into inspector",all);
             const auto raw=QJsonDocument::fromJson(report_fixture.raw_report().toUtf8()).object();
             if(raw.value("quality").toObject()!=quality||!raw.value("review_only").toBool()||
                 raw.value("nested").toArray().size()!=3)
@@ -539,7 +538,7 @@ bool Window::self_test(){
                 if(report_metrics->text()!=forward.at(i))return fail(__LINE__,"reverse report page contents");
             }
             if(report_previous->isEnabled()||!quality_tab->isChecked())return fail(__LINE__,"pagination cannot cross categories");
-            report_fixture.show_analysis(temp.filePath("sample.png"),"image",QJsonObject{{"review_only",true},{"noise",0.0965945521600657}});
+            report_fixture.show_analysis(temp.filePath("sample.png"),"image",QJsonObject{{"review_only",true},{"mean_luma",0.0965945521600657}});
             QApplication::processEvents();
             QString numeric_text;
             for(int page=0;;++page){
@@ -554,10 +553,10 @@ bool Window::self_test(){
                 report_next->click();
             }
             const auto normalized=compact(numeric_text);
-            if(normalized!="Noise0.0965946")
+            if(normalized!="ExposureandcontrastMeanluminance0.0965946")
                 return fail(__LINE__,"compact floating point display",normalized);
             const auto exact=report_fixture.exact_report();
-            if(compact(exact)!="Noise:0.0965945521600657Reviewonly:true")
+            if(compact(exact)!="Meanluma:0.0965945521600657Reviewonly:true")
                 return fail(__LINE__,"exact floating point preservation",exact);
             report_fixture.show_analysis(temp.filePath("sample.png"),"image",QJsonObject{{"review_only",true},{"natural_statistics",QJsonArray{0.11,0.22,0.33,0.44,0.55,0.66}}});
             QApplication::processEvents();
@@ -569,8 +568,9 @@ bool Window::self_test(){
                 report_next->click();
             }
             const auto normalized_labels=compact(labels);
-            for(const auto& label:QStringList{"Variance(32px,/8)0.11","Kurtosis(32px,/32)0.22","Neighborcorrelation(32px,mapped)0.33","Variance(16px,/8)0.44","Kurtosis(16px,/32)0.55","Neighborcorrelation(16px,mapped)0.66"})
-                if(!normalized_labels.contains(label))return fail(__LINE__,"named natural statistics",labels);
+            if(normalized_labels.contains("Variance")||normalized_labels.contains("Kurtosis")||
+                QJsonDocument::fromJson(report_fixture.raw_report().toUtf8()).object().value("natural_statistics").toArray().size()!=6)
+                return fail(__LINE__,"technical statistics only in complete evidence",labels);
             report_fixture.show_analysis_error(temp.filePath("sample.png"),"Read file identity failed");
             if(!report_metrics->isHidden()||!scope->text().contains("Read file identity"))return fail(__LINE__,"inline analysis error");
             if(report_number->text()!="1 / 1"||report_next->isEnabled()||report_previous->isEnabled())return fail(__LINE__,"single category pagination");
