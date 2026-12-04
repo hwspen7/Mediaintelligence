@@ -10,7 +10,7 @@ struct ImageRoutePlan {
     bool sequence_capable{};
 };
 constexpr ImageRoutePlan image_route(std::u8string_view ext,bool professional) noexcept{
-    if(ext==u8".jpg"||ext==u8".jpeg")return {ImageRoute::scanlines,5,false};
+    if(ext==u8".jpg"||ext==u8".jpeg"||ext==u8".jpe"||ext==u8".jfif")return {ImageRoute::scanlines,5,false};
     if(ext==u8".jxr"||ext==u8".wdp"||ext==u8".hdp")return {ImageRoute::typed,13,false};
     if(ext==u8".png")return {ImageRoute::typed,16,true};
     if(ext==u8".psd"||ext==u8".psb")return {ImageRoute::typed,6,false};
@@ -27,6 +27,9 @@ constexpr ImageRoutePlan image_route(std::u8string_view ext,bool professional) n
     if(ext==u8".exr")return {professional?ImageRoute::exr:ImageRoute::unavailable,0,false};
     if(professional_raw_extension(ext))return {professional?ImageRoute::typed:ImageRoute::unavailable,15,false};
     if(ext==u8".bmp")return {ImageRoute::scanlines,9,false};
+    if(ext==u8".jp2"||ext==u8".j2k"||ext==u8".tga"||ext==u8".ico"||
+       ext==u8".ppm"||ext==u8".pgm"||ext==u8".pbm"||ext==u8".pam")
+        return {professional?ImageRoute::typed:ImageRoute::unavailable,21,false};
     if(ext==u8".svg")return {ImageRoute::legacy,0,false};
     return {};
 }

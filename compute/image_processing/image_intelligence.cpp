@@ -74,8 +74,9 @@ void visit_image_pixels(const std::filesystem::path& workspace,
     const auto ext=format->extension;
     const bool managed_wic=color_managed&&(ext==u8".png"||ext==u8".jpg"||ext==u8".jpeg"||ext==u8".tif"||ext==u8".tiff");
     const bool raw_projection=route.typed_codec==15;
+    const bool extended_projection=route.typed_codec==21;
     const bool auto_wic=analysis_color&&limits.isolation==WorkerIsolation::app_container&&
-        (ext==u8".png"||ext==u8".jpg"||ext==u8".jpeg");
+        (ext==u8".png"||ext==u8".jpg"||ext==u8".jpeg"||ext==u8".jpe"||ext==u8".jfif");
     const bool auto_professional=analysis_color&&professional_still&&limits.isolation==WorkerIsolation::app_container;
     const bool auto_webp=analysis_color&&ext==u8".webp"&&limits.isolation==WorkerIsolation::app_container;
     const bool managed_transport=managed_wic||auto_wic||auto_webp||auto_professional||(color_managed&&professional_still);
@@ -125,7 +126,7 @@ void visit_image_pixels(const std::filesystem::path& workspace,
                     lease=image_buffers().acquire_now(bytes+16u*1024u*1024u);
                     streamed.dimensions={w,h,bytes};streamed.rgb.resize(bytes);
                     if(route.still==ImageRoute::typed||managed_transport){
-                        domain=raw_projection?"raw_demosaiced_rgb16_review":professional_still?
+                        domain=extended_projection?"extended_decoded_rgba16_unmanaged_review":raw_projection?"raw_demosaiced_rgb16_review":professional_still?
                             (p.sample_format==3?"decoded_rgba_float32_review":"decoded_rgba16_review"):
                             route.typed_codec==16&&p.bits==8?"native_rgb8":
                             p.sample_format==3?"floating_linear_review_rgb8":"integer_sample_space_rgb8";

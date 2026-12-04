@@ -720,7 +720,7 @@ int run(const std::vector<fs::path>& args) {
                     }else{
                         const auto codec=jxr?13u:route.typed_codec;
                         native_domain=codec==13?"wic_jxr_decoded_native_codes":codec==6?"psd_merged_native":
-                            codec==4?"rgbe_stored_linear_midpoint":codec==3?"pfm_scaled_float64":codec==14?"sdk_decoded_rgba_sample_space":codec==16?"wic_png_decoded_codes":"native_tiff";
+                            codec==4?"rgbe_stored_linear_midpoint":codec==3?"pfm_scaled_float64":codec==14?"sdk_decoded_rgba_sample_space":codec==16?"wic_png_decoded_codes":codec==21?"extended_decoded_rgba16_projection":"native_tiff";
                         const auto count=tiff::visit_in_worker(args[2],expected,layout.temporary,args[5],
                             [&](const tiff::BlockView& block){
                                 if(!current||block.page.index!=native_pages.size()){

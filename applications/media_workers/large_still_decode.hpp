@@ -9,6 +9,7 @@
 #ifdef MEDIA_PROFESSIONAL_CODECS
 #include "professional_still_decode.hpp"
 #include "raw_native_decode.hpp"
+#include "extended_image.hpp"
 #endif
 
 namespace media_worker::large_still {
@@ -119,6 +120,20 @@ std::uint32_t decode(HANDLE handle,std::uint64_t length,unsigned codec,Sink&& si
     };
     media::DecodedDimensions result{};
 #ifdef MEDIA_PROFESSIONAL_CODECS
+    if(codec==21){
+        decode_extended_image(in,[&](unsigned w,unsigned h,std::span<const std::byte> pixels){
+            const typed::Page page{0,w,h,4,16,1,2,1,true,{2},1};
+            const auto stride=static_cast<std::size_t>(w)*8;
+            const auto rows=static_cast<unsigned>(typed::Limits{}.chunk_bytes/stride);
+            if(!rows||pixels.size()!=stride*h)throw std::runtime_error("Extended RGBA16 extent");
+            for(unsigned y=0;y<h;){
+                const auto n=std::min(rows,h-y);
+                sink(page,typed::Region{0,y,w,n},pixels.subspan(static_cast<std::size_t>(y)*stride,n*stride));
+                y+=n;
+            }
+        });
+        return 1;
+    }
     if(codec==14||codec==19){
         // The SDK produces normalized RGB(A)16, not original compressed YUV
         // or codestream coefficients. Keep alpha and label that domain.
