@@ -46,6 +46,11 @@ void write(const fs::path& path, const char* content) {
 int main() {
     try {
         require(media::valid_format_registry(),"Unique discovery registry");
+        require(media::image_format_registry.size()==media::format_count(media::FormatFamily::image),"Image registry coverage");
+        require(media::audio_extensions.size()==media::format_count(media::FormatFamily::audio),"Audio registry coverage");
+        for(const auto ext:media::audio_extensions)require(media::audio_extension(ext),"Derived audio registry membership");
+        require(media::find_image_format(u8".JPEG")==media::find_image_format(u8".jpeg"),"Case-insensitive image metadata");
+        require(media::professional_raw_extension(u8".NEF")&&!media::professional_raw_extension(u8".png"),"Canonical RAW metadata");
         for(const auto& entry:media::media_formats){
             std::u8string name=u8"fixture";
             for(auto c:entry.extension)name+=c>=u8'a'&&c<=u8'z'?static_cast<char8_t>(c-u8'a'+u8'A'):c;
@@ -113,6 +118,12 @@ int main() {
         const auto workspace=media::create_workspace_layout(sandbox.path/"snapshot-workspace");
         const auto original=root/"PHOTO.JPG";
         const auto expected=media::fingerprint(original);
+        const auto evidence=media::ReadOnlyMediaSnapshot::hash_source(original);
+        require(evidence.size==expected.identity.size&&evidence.sha256==expected.sha256,"Read-only content evidence");
+        bool cancelled=false;
+        try{static_cast<void>(media::ReadOnlyMediaSnapshot::hash_source(original,source.get_token()));}
+        catch(const media::Cancelled&){cancelled=true;}
+        require(cancelled,"Read-only evidence cancellation");
         fs::path staged;
         {
             media::ReadOnlyMediaSnapshot snapshot(original,workspace.root);
