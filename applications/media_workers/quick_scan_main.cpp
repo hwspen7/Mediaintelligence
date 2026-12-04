@@ -44,16 +44,17 @@ bool network_probe(){
     for(const int family:{AF_INET,AF_INET6}){
         const SOCKET socket_handle=socket(family,SOCK_STREAM,IPPROTO_TCP);
         if(socket_handle==INVALID_SOCKET){
-            if(WSAGetLastError()!=WSAEACCES)denied=false;
+            const auto error=WSAGetLastError();
+            if(error!=WSAEACCES&&error!=WSAEAFNOSUPPORT&&error!=WSAEPROTONOSUPPORT)denied=false;
             continue;
         }
         int result{};
         if(family==AF_INET){
             sockaddr_in address{};address.sin_family=AF_INET;address.sin_port=htons(9);
             address.sin_addr.s_addr=htonl(INADDR_LOOPBACK);
-            result=connect(socket_handle,reinterpret_cast<const sockaddr*>(&address),sizeof(address));
+            result=connect(socket_handle,reinterpret_cast<const sockaddr*>(&address),static_cast<int>(sizeof(address)));
         }else{
-            sockaddr_in6 address{};address.sin6_family=AF_INET6;address.sin6_port=htons(9);address.sin6_addr=in6addr_loopback;
+            sockaddr_in6 address{};address.sin6_family=AF_INET6;address.sin6_port=htons(9);address.sin6_addr.u.Byte[15]=1;
             result=connect(socket_handle,reinterpret_cast<const sockaddr*>(&address),sizeof(address));
         }
         const auto error=WSAGetLastError();closesocket(socket_handle);
@@ -62,17 +63,20 @@ bool network_probe(){
     WSACleanup();return denied;
 }
 }
-int main(int argc,char**){
+int main(){
     if(!isolated())return 4;
-    if(argc==2)return network_probe()?0:4;
-    if(argc!=1)return 2;
     const HANDLE input=GetStdHandle(STD_INPUT_HANDLE),output=GetStdHandle(STD_OUTPUT_HANDLE);
     if(GetFileType(input)!=FILE_TYPE_PIPE||GetFileType(output)!=FILE_TYPE_PIPE)return 4;
     for(;;){
         Request request{};
         if(!transfer(input,&request,static_cast<DWORD>(sizeof(request)),false))return 2;
-        if(request.signature!=magic||request.count>batch_limit)return 2;
+        if(request.signature!=magic||request.count>batch_limit+1)return 2;
         Response response{};response.signature=magic;response.count=request.count;
+        if(request.count==batch_limit+1){
+            response.family[0]=network_probe()?1u:0u;
+            if(!transfer(output,&response,static_cast<DWORD>(sizeof(response)),true))return 3;
+            continue;
+        }
         if(!request.count){
             // Zero records is an explicit termination, not an incomplete read.
             return transfer(output,&response,static_cast<DWORD>(sizeof(response)),true)?0:3;
