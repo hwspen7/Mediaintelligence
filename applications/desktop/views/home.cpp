@@ -622,6 +622,10 @@ void HomePage::render(){
     QVBoxLayout* metric_layout{};
     auto* metrics=dashboard_card("storageMetrics",metric_layout);
     auto* metric_row=new QHBoxLayout;metric_row->setSpacing(10);
+    if(all){
+        auto* art=new QLabel;art->setPixmap(desktop_icon(DesktopGlyph::Image,QColor("#771719"),QColor("#f1dddd")).pixmap(52,52));
+        art->setFixedWidth(58);art->setAlignment(Qt::AlignCenter);metric_row->addWidget(art,0,Qt::AlignVCenter);
+    }
     const auto metric=[&](const QString& title,const QString& value,const QString& tooltip,DesktopGlyph symbol){
         auto* column=new QVBoxLayout;column->setSpacing(3);
         auto* line=new QHBoxLayout;line->setSpacing(5);
@@ -676,19 +680,6 @@ void HomePage::render(){
     dist_content->addWidget(legend_holder,2,Qt::AlignVCenter);distribution_layout->addLayout(dist_content,1);
     middle->addWidget(distribution,6);
     if(all){
-        QVBoxLayout* capacity_layout{};
-        auto* capacity_panel=dashboard_card("storagePanel",capacity_layout);
-        capacity_panel->setObjectName("storageCapacityPanel");
-        section_heading(capacity_layout,"Disk utilization",DesktopGlyph::Archive);
-        auto* usage_row=new QHBoxLayout;usage_row->setSpacing(8);
-        auto* capacity_ring=new storage_charts::CapacityRing(capacity_sum,free_sum,capacity_sum?bytes_text(used):QString("—"));
-        capacity_ring->setMaximumSize(150,150);usage_row->addWidget(capacity_ring,1,Qt::AlignVCenter);
-        auto* capacity_legend=new QFormLayout;capacity_legend->setVerticalSpacing(7);
-        capacity_legend->addRow(plain_label("Used"),plain_label(capacity_sum?bytes_text(used):QString("—"),"storageLegendValue"));
-        capacity_legend->addRow(plain_label("Free"),plain_label(capacity_sum?bytes_text(free_sum):QString("—"),"storageLegendValue"));
-        capacity_legend->addRow(plain_label("Volumes"),plain_label(count_text(static_cast<qint64>(counted.size())),"storageLegendValue"));
-        usage_row->addLayout(capacity_legend,1);capacity_layout->addLayout(usage_row,1);
-        middle->insertWidget(0,capacity_panel,4);
         QVBoxLayout* insight_layout{};
         auto* insights=dashboard_card("storagePanel",insight_layout);insights->setObjectName("storageInsightsPanel");
         section_heading(insight_layout,"Media insights",DesktopGlyph::Review);
@@ -697,10 +688,23 @@ void HomePage::render(){
         const auto largest=std::max_element(category_sizes.begin(),category_sizes.end())-category_sizes.begin();
         insight("Top category",scanned&&distribution_total>0?category_names[static_cast<qsizetype>(largest)]:QString("—"));
         insight("Files",scanned?count_text(file_count):QString("—"));
-        insight("Large files",scanned?count_text(observed.value("large_files").toInteger()):QString("—"));
+        insight("Large files",scanned?count_text(observed.value("large_files").toInteger())+" · "+bytes_text(observed.value("large_bytes").toInteger()):QString("—"));
         insight("Last scan",scanned?last_scan_time_.right(5):QString("—"));
         if(review_candidate_bytes_>=0)insight("Duplicate candidates",bytes_text(review_candidate_bytes_));
-        insight_layout->addLayout(insight_form);insight_layout->addStretch();middle->addWidget(insights,3);
+        insight_layout->addLayout(insight_form);insight_layout->addStretch();middle->addWidget(insights,4);
+        QVBoxLayout* actions_layout{};auto* actions=dashboard_card("storagePanel",actions_layout);actions->setObjectName("storageActionsPanel");
+        section_heading(actions_layout,"Quick actions",DesktopGlyph::Scan);
+        const auto add_action=[&](const QString& title,const QString& name,DesktopGlyph glyph,const std::function<void()>& handler){
+            auto* button=new QPushButton(desktop_icon(glyph,QColor("#771719")),title);
+            button->setObjectName(name);button->setProperty("storageAction",true);button->setMinimumHeight(30);
+            button->setEnabled(static_cast<bool>(handler));
+            connect(button,&QPushButton::clicked,this,[this,handler]{if(handler)QTimer::singleShot(0,this,handler);});
+            actions_layout->addWidget(button);
+        };
+        add_action("Open Library","homeOpenLibrary",DesktopGlyph::Folder,open_library_);
+        add_action("View Duplicates","homeOpenReview",DesktopGlyph::Duplicate,open_review_);
+        add_action("Large Files","homeLargeFiles",DesktopGlyph::Files,scanned?std::function<void()>([this]{show_large_files();}):std::function<void()>{});
+        actions_layout->addStretch();middle->addWidget(actions,3);
         devices_layout_->addLayout(middle,0);
     }else{
         QVBoxLayout* size_layout{};
@@ -857,13 +861,13 @@ bool HomePage::storage_dashboard_self_test(){
     page.render();
     if(page.heading_->text()!="All Storage"||!page.findChild<QWidget*>("storageDistributionChart")||
         page.findChild<QScrollArea*>("homeStorageScroll")||page.findChild<QWidget*>("storageActivityChart")||
-        page.findChild<QPushButton*>("homeQuickScan")||page.findChild<QPushButton*>("homePrivacy")||!page.findChild<QWidget*>("storageCapacityChart")||page.findChild<QWidget*>("storageSizePanel")||page.findChildren<QProgressBar*>("homeCapacityBar").size()!=5)return false;
+        page.findChild<QPushButton*>("homeQuickScan")||page.findChild<QPushButton*>("homePrivacy")||!page.findChild<QWidget*>("storageInsightsPanel")||!page.findChild<QWidget*>("storageActionsPanel")||!page.findChild<QWidget*>("storageAggregateSizes")||page.findChild<QWidget*>("storageSizePanel")||page.findChildren<QProgressBar*>("homeCapacityBar").size()!=5)return false;
     auto* next=page.findChild<QPushButton*>("storageNext");
     if(!next||!next->isEnabled())return false;
     next->click();QCoreApplication::processEvents();
     if(page.volume_page_!=1||page.findChildren<QProgressBar*>("homeCapacityBar").size()!=3)return false;
     page.select_volume("E:/");
-    if(page.heading_->text()!="Fixture (E:)"||!page.findChild<QWidget*>("storageUnavailablePanel")||page.findChild<QWidget*>("storageSizePanel")||!page.findChildren<QProgressBar*>("homeCapacityBar").isEmpty())return false;
+    if(page.heading_->text()!="Fixture (E:)"||!page.findChild<QWidget*>("storageUnavailablePanel")||page.findChild<QWidget*>("storageSizePanel")||!page.findChild<QWidget*>("storageCapacityChart")||!page.findChildren<QProgressBar*>("homeCapacityBar").isEmpty())return false;
     page.select_volume("X:/");if(page.selected_volume_!="E:/")return false;
     page.select_volume({});if(page.heading_->text()!="All Storage"||page.volume_page_!=0||
         page.findChildren<QWidget*>("storageDistributionChart").size()!=1)return false;
