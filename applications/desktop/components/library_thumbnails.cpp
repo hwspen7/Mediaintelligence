@@ -1,4 +1,5 @@
 #include "library_thumbnails.hpp"
+#include "icons.hpp"
 #include <QListView>
 #include <QAbstractItemView>
 #include <QDir>
@@ -258,6 +259,13 @@ void LibraryThumbnails::repaint_file(const QString& source){
     if(index.isValid()&&index.parent()==visible_view_->rootIndex())visible_view_->viewport()->update(visible_view_->visualRect(index));
 }
 
+QIcon LibraryThumbnails::audio_cover(const QFileInfo& info){
+    static const auto patterns=LibraryView::patterns(LibraryView::Mode::Audio);
+    if(!info.isFile()||!patterns.contains("*."+info.suffix().toLower()))return {};
+    static const auto icon=desktop_icon(DesktopGlyph::AudioCover,QColor("#771719"));
+    return icon;
+}
+
 QPixmap LibraryThumbnails::visible_thumbnail(const QModelIndex& index)const{
     if(!active_||!command_||!allow_||index.column()!=0||!index.isValid())return {};
     // QFileSystemModel already owns this metadata. Do not resolve filesystem
@@ -328,6 +336,10 @@ void LibraryThumbnails::paint(QPainter* painter,const QStyleOptionViewItem& opti
     if(!cached.isNull()){
         const auto scaled=cached.scaled(picture.size(),Qt::KeepAspectRatio,Qt::SmoothTransformation);
         painter->drawPixmap(QRect(QPoint(picture.center().x()-scaled.width()/2,picture.center().y()-scaled.height()/2),scaled.size()),scaled);
+    }else if(const auto cover=audio_cover(model_->fileInfo(index));!cover.isNull()){
+        const auto size=qMin(64,qMin(picture.width(),picture.height()));
+        const QRect target(picture.center().x()-size/2,picture.center().y()-size/2,size,size);
+        cover.paint(painter,target,Qt::AlignCenter);
     }else{
         const auto fallback=item.icon.pixmap(QSize(48,48));
         if(!fallback.isNull()){
@@ -469,7 +481,11 @@ void LibraryDetailsRows::paint(QPainter* painter,const QStyleOptionViewItem& opt
     QStyleOptionViewItem item(option);initStyleOption(&item,index);
     const auto preview=thumbnails_->visible_thumbnail(index);
     if(!preview.isNull())item.icon=QIcon(preview.scaled(32,32,Qt::KeepAspectRatio,Qt::SmoothTransformation));
-    else if(!item.icon.isNull()){
+    else if(const auto* model=qobject_cast<const QFileSystemModel*>(index.model());model){
+        const auto cover=LibraryThumbnails::audio_cover(model->fileInfo(index));
+        if(!cover.isNull())item.icon=cover;
+    }
+    if(preview.isNull()&&!item.icon.isNull()){
         const auto icon=item.icon.pixmap(QSize(32,32));
         if(!icon.isNull())item.icon=QIcon(icon.scaled(32,32,Qt::KeepAspectRatio,Qt::SmoothTransformation));
     }
