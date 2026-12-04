@@ -97,7 +97,7 @@ inline bool configure_job(HANDLE job){
 }
 inline int launch(const QByteArray& request){
     // No unrestricted fallback: the worker is suspended until its job is set.
-    if(!quick_scan_authority::authorized(QJsonDocument::fromJson(request).object(),quick_scan_authority::load()))return 2;
+    if(!quick_scan_authority::claim(QJsonDocument::fromJson(request).object()))return 2;
     Handle restricted;
     if(!restricted_token(restricted))return 4;
     Handle job(CreateJobObjectW(nullptr,nullptr));
@@ -113,14 +113,16 @@ inline int launch(const QByteArray& request){
     };
     if(!duplicate(STD_OUTPUT_HANDLE,output)||!duplicate(STD_ERROR_HANDLE,error))return 4;
     SIZE_T bytes{};
-    InitializeProcThreadAttributeList(nullptr,1,0,&bytes);
+    InitializeProcThreadAttributeList(nullptr,2,0,&bytes);
     if(!bytes)return 4;
     std::vector<std::max_align_t> storage((bytes+sizeof(std::max_align_t)-1)/sizeof(std::max_align_t));
     auto* attributes=reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(storage.data());
-    if(!InitializeProcThreadAttributeList(attributes,1,0,&bytes))return 4;
+    if(!InitializeProcThreadAttributeList(attributes,2,0,&bytes))return 4;
     struct Attributes{LPPROC_THREAD_ATTRIBUTE_LIST p;~Attributes(){DeleteProcThreadAttributeList(p);}} cleanup{attributes};
     HANDLE handles[]{input_read.h,output.h,error.h};
     if(!UpdateProcThreadAttribute(attributes,0,PROC_THREAD_ATTRIBUTE_HANDLE_LIST,handles,sizeof(handles),nullptr,nullptr))return 4;
+    HANDLE jobs[]{job.h};
+    if(!UpdateProcThreadAttribute(attributes,0,PROC_THREAD_ATTRIBUTE_JOB_LIST,jobs,sizeof(jobs),nullptr,nullptr))return 4;
     STARTUPINFOEXW startup{};
     startup.StartupInfo.cb=sizeof(startup);
     startup.StartupInfo.dwFlags=STARTF_USESTDHANDLES;
@@ -133,7 +135,8 @@ inline int launch(const QByteArray& request){
         CREATE_SUSPENDED|CREATE_NO_WINDOW|EXTENDED_STARTUPINFO_PRESENT|BELOW_NORMAL_PRIORITY_CLASS,
         nullptr,nullptr,&startup.StartupInfo,&process))return 4;
     Handle child(process.hProcess),thread(process.hThread);
-    if(!AssignProcessToJobObject(job.h,child.h)||!write_all(input_write.h,request)){
+    BOOL assigned=FALSE;
+    if(!IsProcessInJob(child.h,job.h,&assigned)||!assigned||!write_all(input_write.h,request)){
         TerminateProcess(child.h,4);WaitForSingleObject(child.h,5000);return 4;
     }
     CloseHandle(input_write.h);input_write.h=nullptr;
