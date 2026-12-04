@@ -102,8 +102,13 @@ int main() {
             require(media::classify(candidate)==media::MediaKind::image,
                     "Registered image extension missing from inventory");
         }
-        require(media::find_image_format(u8".heic")&&!media::find_image_format(u8".heic")->native_rgb8_single_frame,
-                "Discovery must not imply HEIF decoding");
+        for(const auto ext:{u8".heic",u8".heif",u8".avif",u8".jxl"}){
+            const auto* format=media::find_image_format(ext);
+            require(format&&format->native_rgb8_single_frame==media::professional_raw_available,
+                    "Professional still capability must match configured SDK");
+        }
+        require(media::find_image_format(u8".heics")&&!media::find_image_format(u8".heics")->native_rgb8_single_frame,
+                "Sequence discovery must not imply single-frame decoding");
 #ifdef _WIN32
         const auto workspace=media::create_workspace_layout(sandbox.path/"snapshot-workspace");
         const auto original=root/"PHOTO.JPG";
