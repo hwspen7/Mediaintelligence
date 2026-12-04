@@ -1,6 +1,6 @@
 #pragma once
 #include "../analysis_review.hpp"
-#include <QHash>
+#include <initializer_list>
 #include <QLocale>
 #include <cmath>
 
@@ -20,7 +20,7 @@ inline QString scalar(const QString& key,const QJsonValue& value){
     if(!std::isfinite(n))return {};
     if(key=="rate"&&n>0)return number(n/1000.,7)+" kHz";
     if(key=="decoded_seconds"||key=="duration_estimate_seconds")return QString::number(n,'f',2)+" s";
-    if(key=="container_bitrate_estimate_bps")return number(n/1000.)+" kb/s";
+    if(key=="container_bitrate_estimate_bps")return QString::number(n/1000.,'g',6)+" kb/s";
     if(key=="width"||key=="height")return QString::number(n,'f',0)+" px";
     if(key=="bits"||key=="sample_bits")return number(n)+" bit";
     if(key=="nominal_fps")return number(n)+" fps";
@@ -135,7 +135,7 @@ class Formatter {
         });
         group("Signal level",[&]{
             fields(a,{{"pcm_peak","Peak amplitude"},{"pcm_rms","RMS amplitude"},{"rms","RMS amplitude"},
-                {"pcm_clipped_fraction","Clipped samples"},{"informative_fraction","Informative audio"}});
+                {"pcm_clipped_fraction","Clipped samples"}});
         });
         const auto cq=e.value("channel_quality").toObject();
         const auto channels=cq.value("channels").toArray();
@@ -148,7 +148,7 @@ class Formatter {
         }
         if(channels.size()>1){
             group("Channel balance",[&]{
-                fields(cq,{{"cancellation_ratio","Cancellation ratio"}});
+                fields(cq,{{"cancellation_ratio","Downmix cancellation ratio"}});
                 const auto correlations=cq.value("correlation").toArray();
                 // Show each unique cross-channel pair once, not the symmetric matrix or self-correlations.
                 for(qsizetype i=0;i<correlations.size();++i){
