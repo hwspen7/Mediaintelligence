@@ -145,6 +145,13 @@ QString drive_name(const QJsonObject& volume){
     if(name.isEmpty())name="Local disk";
     return name+" ("+volume.value("root").toString().left(2)+")";
 }
+void clear_layout(QLayout* target){
+    while(auto* item=target->takeAt(0)){
+        if(auto* child_layout=item->layout())clear_layout(child_layout);
+        if(auto* widget=item->widget())delete widget;
+        delete item;
+    }
+}
 QFrame* dashboard_card(const QString& name,QVBoxLayout*& content_layout){
     auto* card=new QFrame;card->setObjectName(name);
     card->setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Preferred);
@@ -216,7 +223,7 @@ HomePage::HomePage(QWidget* parent):QWidget(parent){
     });
     access_monitor_.setInterval(1000);
     connect(&access_monitor_,&QTimer::timeout,this,[this]{
-        if(scan_generation_.isEmpty()||(!busy()&&scan_result_.isEmpty()))return;
+        if(scan_generation_.isEmpty()||(!busy()&&scan_result_.isEmpty()&&scan_history_.isEmpty()))return;
         if(!quick_scan_authority::active(scan_generation_)){
             const bool stopped=stop_scan();
             clear_scan_results();approved_.clear();scan_generation_.clear();scan_run_.clear();render();
@@ -393,6 +400,8 @@ void HomePage::finish(bool success){
             checked.append(d);
         }
         const auto prior_devices=devices_;
+        const auto prior_selection=selected_volume_;
+        bool results_invalidated=false;
         devices_=checked;
         if(!selected_volume_.isEmpty()){
             bool remains=false;
@@ -404,9 +413,9 @@ void HomePage::finish(bool success){
             bool same=false;
             for(const auto& item:devices_){const auto d=item.toObject();
                 if(d.value("root").toString()==it.key()&&d.value("volume_id")==it.value().toObject().value("volume_id")){same=true;break;}}
-            if(!same){clear_scan_results();scan_status_->setText("Storage changed; run Quick Scan again");break;}
+            if(!same){clear_scan_results();results_invalidated=true;scan_status_->setText("Storage changed; run Quick Scan again");break;}
         }
-        render();
+        if(prior_devices!=devices_||results_invalidated||prior_selection!=selected_volume_||summary_->text()=="Reading storage information...")render();
         if(prior_devices!=devices_&&navigation_changed_)navigation_changed_();
     }else{
         const auto volumes=report.value("volumes").toObject();
@@ -445,9 +454,9 @@ void HomePage::clear_scan_results(){
 void HomePage::bind_actions(std::function<void()> library,std::function<void()> review,std::function<void()> access){
     open_library_=std::move(library);open_review_=std::move(review);open_access_=std::move(access);render();
 }
-void HomePage::set_review_summary(qint64 exact_groups){
-    if(exact_groups_==exact_groups)return;
-    exact_groups_=exact_groups;render();
+void HomePage::set_review_summary(qint64 exact_groups,qint64 candidates,qint64 candidate_bytes){
+    if(exact_groups_==exact_groups&&review_candidates_==candidates&&review_candidate_bytes_==candidate_bytes)return;
+    exact_groups_=exact_groups;review_candidates_=candidates;review_candidate_bytes_=candidate_bytes;render();
 }
 void HomePage::select_volume(const QString& root){
     if(root==selected_volume_)return;
@@ -479,7 +488,7 @@ void HomePage::show_large_files(){
     connect(close,&QPushButton::clicked,&dialog,&QDialog::accept);dialog.exec();
 }
 void HomePage::render(){
-    while(auto* item=devices_layout_->takeAt(0)){delete item->widget();delete item;}
+    clear_layout(devices_layout_);
     QJsonArray visible_volumes;
     qint64 capacity_sum=0,free_sum=0;
     QSet<QString> counted;
@@ -497,9 +506,10 @@ void HomePage::render(){
     }
     const bool all=selected_volume_.isEmpty();
     heading_->setText(all?"All Storage":visible_volumes.isEmpty()?"Storage":drive_name(visible_volumes.first().toObject()));
+    scan_->setToolTip("Scan all approved folders. The sidebar changes the view, not the approved scope.");
     summary_->setText(devices_.isEmpty()?"No accessible local volumes":
         all?QString::number(devices_.size())+" accessible drives  |  "+QString::number(counted.size())+" identified volumes":
-        visible_volumes.first().toObject().value("filesystem").toString());
+        visible_volumes.isEmpty()?QString("Volume unavailable"):visible_volumes.first().toObject().value("filesystem").toString());
     const auto observed=all?scan_result_:scan_result_.value("volumes").toObject().value(selected_volume_).toObject();
     const auto types=observed.value("types").toArray();
     const bool scanned=valid_types(types);
@@ -531,7 +541,8 @@ void HomePage::render(){
     metric("Used",capacity_sum?bytes_text(used):"Unavailable",capacity_sum?QString::number(100.0*static_cast<double>(used)/static_cast<double>(capacity_sum),'f',1)+"% used":QString(),DesktopGlyph::Files);
     metric("Free",capacity_sum?bytes_text(free_sum):"Unavailable",capacity_sum?QString::number(100.0*static_cast<double>(free_sum)/static_cast<double>(capacity_sum),'f',1)+"% free":QString(),DesktopGlyph::Archive);
     metric("Media scanned",scanned?count_text(file_count):missing,scanned?size_text+"  |  "+(complete?"Complete":"Partial"):"Approved folders only",DesktopGlyph::Image);
-    metric("Potential savings","Review required","Exact duplicate review",DesktopGlyph::Duplicate);
+    metric("Potential savings",!all?"See All Storage":review_candidate_bytes_>=0?bytes_text(review_candidate_bytes_):exact_groups_>=0?"Not estimated":"Review required",
+        all&&review_candidate_bytes_>=0?"Library review · logical estimate":"Exact duplicate review",DesktopGlyph::Duplicate);
     metric_layout->addLayout(metric_row);devices_layout_->addWidget(metrics);
     auto* top_row=new QHBoxLayout;top_row->setSpacing(10);
     QVBoxLayout* distribution_layout{};
@@ -557,7 +568,8 @@ void HomePage::render(){
     const auto insight=[&](const QString& name,const QString& value){auto* field=plain_label(value,"storageInsightValue");field->setWordWrap(true);insight_form->addRow(plain_label(name),field);};
     const auto largest=std::max_element(category_sizes.begin(),category_sizes.end())-category_sizes.begin();
     insight("Top category",scanned&&logical_bytes>0?category_names[static_cast<int>(largest)]:scanned?"No media":missing);
-    insight("Exact groups",exact_groups_>=0?count_text(exact_groups_)+" (library review)":"Review required");
+    insight("Exact groups",all&&exact_groups_>=0?count_text(exact_groups_)+" (library review)":all?"Review required":"See All Storage");
+    if(all&&review_candidates_>=0)insight("Duplicate candidates",count_text(review_candidates_));
     insight("Large files",scanned?count_text(observed.value("large_files").toInteger())+"  |  "+bytes_text(observed.value("large_bytes").toInteger()):missing);
     insight("Last scan",scanned?last_scan_time_:missing);
     insight("Scope",scanned?(complete?"Approved folders":"Partial results"):"Approved folders only");
@@ -570,7 +582,7 @@ void HomePage::render(){
         auto* button=new QPushButton(name);button->setObjectName(key);button->setProperty("storageAction",true);
         button->setIcon(desktop_icon(symbol,QColor("#771719")));button->setMinimumHeight(46);
         button->setCursor(Qt::PointingHandCursor);button->setEnabled(static_cast<bool>(handler));
-        connect(button,&QPushButton::clicked,this,[handler]{if(handler)handler();});buttons->addWidget(button,row,column);
+        connect(button,&QPushButton::clicked,this,[this,handler]{if(handler)QTimer::singleShot(0,this,handler);});buttons->addWidget(button,row,column);
     };
     action("Open Library","homeOpenLibrary",DesktopGlyph::Folder,0,0,open_library_);
     action("View Duplicates","homeOpenReview",DesktopGlyph::Duplicate,0,1,open_review_);
@@ -631,7 +643,10 @@ bool HomePage::storage_dashboard_self_test(){
     page.select_volume("E:/");
     if(page.heading_->text()!="Second (E:)"||page.findChildren<QProgressBar*>("homeCapacityBar").size()!=1)return false;
     page.select_volume("X:/");if(page.selected_volume_!="E:/")return false;
-    page.select_volume({});if(page.heading_->text()!="All Storage")return false;
+    page.select_volume({});if(page.heading_->text()!="All Storage"||page.findChildren<QWidget*>("storageDistributionChart").size()!=1||
+        page.findChildren<QPushButton*>("homeOpenLibrary").size()!=1)return false;
+    page.set_review_summary(2,3,1234);
+    if(page.review_candidate_bytes_!=1234||page.findChildren<QWidget*>("storageActivityChart").size()!=1)return false;
     page.scan_history_.append(QJsonObject{{"files",7},{"time","2026-01-01 12:00"}});
     page.clear_scan_results();return page.scan_history_.isEmpty()&&page.scan_result_.isEmpty();
 }
