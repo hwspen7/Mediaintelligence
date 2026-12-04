@@ -51,16 +51,16 @@ std::vector<VideoSample> parse_video_samples(std::span<const std::byte> payload,
                 throw std::invalid_argument("Inconsistent high-depth visual grid");
             if(sample.color_profile)sample.frame.grid.values[k]=v/65535.f;
         }
-        if(sample.color_profile)for(std::size_t i=0;i<sample.detail.luma.size();++i){
-            const auto at=i*3;
-            sample.detail.luma[i]=static_cast<float>((77.*sample.precise_rgb16[at]+150.*sample.precise_rgb16[at+1]+29.*sample.precise_rgb16[at+2])/(256.*65535.));
+        if(sample.color_profile)for(std::size_t pixel=0;pixel<sample.detail.luma.size();++pixel){
+            const auto at=pixel*3;
+            sample.detail.luma[pixel]=static_cast<float>((77.*sample.precise_rgb16[at]+150.*sample.precise_rgb16[at+1]+29.*sample.precise_rgb16[at+2])/(256.*65535.));
         }
         const auto quality=wire_read(item,video_quality_offset);
         if(quality>1)throw std::invalid_argument("Invalid video quality flag");
         if(quality){
-            const auto field=[&](unsigned i){return wire_read(item,video_quality_offset+4+i*4);};
-            const auto unit=[&](unsigned i,double maximum){
-                const auto value=field(i)/1000000.;
+            const auto field=[&](unsigned metric){return wire_read(item,video_quality_offset+4+metric*4);};
+            const auto unit=[&](unsigned metric,double maximum){
+                const auto value=field(metric)/1000000.;
                 if(value>maximum)throw std::invalid_argument("Invalid video quality metric");
                 return value;
             };
