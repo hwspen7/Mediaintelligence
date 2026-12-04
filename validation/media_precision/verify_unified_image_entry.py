@@ -126,7 +126,7 @@ def main():
             require(db.execute("SELECT value FROM metadata WHERE key='status'").fetchone()==("complete",),
                     "Scalable mixed review not complete")
             require(db.execute("SELECT count(*) FROM file").fetchone()[0]==len(before),"Scalable inventory lost files")
-            require(db.execute("SELECT count(*) FROM edge WHERE kind='sequence_candidate'").fetchone()[0]>=1,
+            require(db.execute("SELECT count(*) FROM edge WHERE kind='sequence_full_review'").fetchone()[0]>=1,
                     "Scalable sequence candidate lost")
             if a.exr_generator:
                 require(db.execute("SELECT count(*) FROM edge WHERE kind='exr_structured_candidate'").fetchone()[0]>=1,

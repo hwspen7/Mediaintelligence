@@ -244,6 +244,7 @@ jobs:
         if: ${{ !cancelled() && steps.professional_build.outcome == 'success' }}
         shell: pwsh
         run: |
+          $env:MEDIA_CI_WORKSPACE_PARENT = $env:RUNNER_TEMP
           python tests/video_processing/test_video_contact_command.py build/professional/Release/media_cli.exe build/professional/Release/media_video_worker.exe datasets/video_fixtures/colors.mp4
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Verify native multipart deep and multilevel EXR pixels
@@ -275,6 +276,12 @@ jobs:
             --cli build/professional/Release/media_cli.exe `
             --worker build/professional/Release/media_bmp_worker.exe `
             --output "$env:RUNNER_TEMP/professional-icc.json"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Qualify extended still typed projection and source preservation
+        if: ${{ !cancelled() && steps.professional_build.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          python validation/media_precision/verify_extended_stills.py --cli build/professional/Release/media_cli.exe --worker build/professional/Release/media_bmp_worker.exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Qualify native AVIF and JPEG XL still pixels
         if: ${{ !cancelled() && steps.professional_build.outcome == 'success' }}
