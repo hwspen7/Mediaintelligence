@@ -82,6 +82,16 @@ HomePage::HomePage(QWidget* parent):QWidget(parent){
     connect(&task_,&QProcess::errorOccurred,this,[this](QProcess::ProcessError error){
         if(error==QProcess::FailedToStart)finish(false);
     });
+    access_monitor_.setInterval(1000);
+    connect(&access_monitor_,&QTimer::timeout,this,[this]{
+        if(scan_generation_.isEmpty()||(!busy()&&scan_result_.isEmpty()))return;
+        if(!quick_scan_authority::active(scan_generation_)){
+            const bool stopped=stop_scan();
+            scan_result_={};approved_.clear();scan_generation_.clear();scan_run_.clear();render();
+            scan_status_->setText(stopped?"Scan access revoked":"Stopping scan; termination not confirmed");
+        }
+    });
+    access_monitor_.start();
     render();summary_->setText("Storage information not loaded");
 }
 HomePage::~HomePage(){
@@ -151,8 +161,18 @@ void HomePage::configure(bool first){
 }
 bool HomePage::stop_scan(){
     if(!busy()||mode_!="scan")return true;
-    discarded_=true;quick_scan_authority::release(scan_run_);request_.fill(0);request_.clear();task_.kill();
-    if(!task_.waitForFinished(3000)){
+    discarded_=true;quick_scan_authority::release(scan_run_);request_.fill(0);request_.clear();
+#ifdef Q_OS_WIN
+    const auto name=quick_scan_process::job_name(scan_run_);
+    quick_scan_process::Handle job(name.empty()?nullptr:OpenJobObjectW(JOB_OBJECT_TERMINATE|JOB_OBJECT_QUERY,FALSE,name.c_str()));
+    if(job.h)TerminateJobObject(job.h,4);
+#endif
+    task_.kill();
+    if(!task_.waitForFinished(3000)
+#ifdef Q_OS_WIN
+        ||!quick_scan_process::drain_job(job.h,1000)
+#endif
+        ){
         scan_status_->setText("Stopping scan; termination not confirmed");return false;
     }
     return true;
