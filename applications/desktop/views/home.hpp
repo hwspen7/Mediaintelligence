@@ -1,0 +1,32 @@
+#pragma once
+#include <QtWidgets>
+#include <QProcess>
+#include <QJsonArray>
+#include <QJsonObject>
+#include <QTimer>
+
+class HomePage final : public QWidget{
+    QProcess task_;
+    QTimer timeout_;
+    QVBoxLayout* devices_layout_{};
+    QLabel* summary_{};
+    QLabel* scan_status_{};
+    QPushButton *scan_{},*refresh_{},*cancel_{};
+    QJsonArray devices_;
+    QJsonObject scan_result_;
+    QStringList approved_;
+    QString mode_;
+    bool discarded_{};
+    void launch(const QString& mode,const QStringList& arguments);
+    void render();
+    void finish(bool success);
+public:
+    explicit HomePage(QWidget* parent=nullptr);
+    ~HomePage() override;
+    void refresh();
+    void configure(bool first=false);
+    void first_launch();
+    void scan();
+    void revoke();
+    bool busy()const;
+};
