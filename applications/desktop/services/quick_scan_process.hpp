@@ -97,7 +97,7 @@ inline bool restricted_worker(){
 }
 inline bool restricted_token(Handle& restricted){
     Handle source;
-    if(!OpenProcessToken(GetCurrentProcess(),TOKEN_QUERY|TOKEN_DUPLICATE|TOKEN_ASSIGN_PRIMARY|TOKEN_ADJUST_DEFAULT,&source.h))return false;
+    if(!OpenProcessToken(GetCurrentProcess(),TOKEN_QUERY|TOKEN_DUPLICATE|TOKEN_ASSIGN_PRIMARY|TOKEN_ADJUST_DEFAULT,&source.h))return fail("open original broker token");
     // Disable the Administrators group explicitly, even if launched elevated.
     BYTE admin[SECURITY_MAX_SID_SIZE]{};
     DWORD admin_size=sizeof(admin);
@@ -108,14 +108,15 @@ inline bool restricted_token(Handle& restricted){
     if(!CreateWellKnownSid(WinWorldSid,nullptr,world,&world_size))return false;
     SID_AND_ATTRIBUTES restricting{world,0};
     if(!CreateRestrictedToken(source.h,DISABLE_MAX_PRIVILEGE|LUA_TOKEN|WRITE_RESTRICTED,1,&disabled,0,nullptr,
-        1,&restricting,&restricted.h))return false;
+        1,&restricting,&restricted.h))return fail("CreateRestrictedToken");
     PSID low{};
     if(!ConvertStringSidToSidW(L"S-1-16-4096",&low))return false;
     TOKEN_MANDATORY_LABEL label{{low,SE_GROUP_INTEGRITY}};
     const BOOL ok=SetTokenInformation(restricted.h,TokenIntegrityLevel,&label,
         static_cast<DWORD>(sizeof(label)+GetLengthSid(low)));
+    const DWORD integrity_error=ok?ERROR_SUCCESS:GetLastError();
     LocalFree(low);
-    return ok!=FALSE;
+    return ok!=FALSE||fail("set low integrity",integrity_error);
 }
 inline bool configure_job(HANDLE job,DWORD cpu_rate=800,SIZE_T memory=192u*1024u*1024u){
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION limit{};
@@ -138,19 +139,21 @@ struct ClassifierPipe{
     HANDLE input{},output{};
     bool valid()const{return input&&output&&GetFileType(input)==FILE_TYPE_PIPE&&GetFileType(output)==FILE_TYPE_PIPE;}
     bool exchange(const wire::Request& request,wire::Response& response)const{
-        if(!valid()||!write_all(input,QByteArray(reinterpret_cast<const char*>(&request),static_cast<qsizetype>(sizeof(request)))))return false;
+        if(!valid())return fail("classifier pipe handles",ERROR_INVALID_HANDLE);
+        if(!write_all(input,QByteArray(reinterpret_cast<const char*>(&request),static_cast<qsizetype>(sizeof(request)))))return fail("classifier request write");
         auto* cursor=reinterpret_cast<char*>(&response);DWORD left=static_cast<DWORD>(sizeof(response));
         const auto started=GetTickCount64();
         while(left){
-            if(GetTickCount64()-started>5000)return false;
+            if(GetTickCount64()-started>5000)return fail("classifier response timeout",WAIT_TIMEOUT);
             DWORD available{};
-            if(!PeekNamedPipe(output,nullptr,0,nullptr,&available,nullptr))return false;
+            if(!PeekNamedPipe(output,nullptr,0,nullptr,&available,nullptr))return fail("classifier response pipe");
             if(!available){Sleep(2);continue;}
             DWORD done{};
-            if(!ReadFile(output,cursor,qMin(left,available),&done,nullptr)||!done)return false;
+            if(!ReadFile(output,cursor,qMin(left,available),&done,nullptr)||!done)return fail("classifier response read");
             cursor+=done;left-=done;
         }
-        return response.signature==wire::magic&&response.count==request.count;
+        if(response.signature!=wire::magic||response.count!=request.count)return fail("classifier response framing",ERROR_INVALID_DATA);
+        return true;
     }
     bool finish()const{
         wire::Request request{};request.signature=wire::magic;
@@ -284,12 +287,12 @@ struct ClassifierContainer{
         SECURITY_ATTRIBUTES inheritable{sizeof(SECURITY_ATTRIBUTES),nullptr,TRUE};
         Handle child_input,child_output;
         if(!CreatePipe(&child_input.h,&request.h,&inheritable,65536)||
-            !CreatePipe(&reply.h,&child_output.h,&inheritable,65536))return false;
+            !CreatePipe(&reply.h,&child_output.h,&inheritable,65536))return fail("classifier anonymous pipes");
         SIZE_T bytes{};InitializeProcThreadAttributeList(nullptr,4,0,&bytes);
         if(!bytes)return false;
         std::vector<std::max_align_t> storage((bytes+sizeof(std::max_align_t)-1)/sizeof(std::max_align_t));
         auto* attributes=reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(storage.data());
-        if(!InitializeProcThreadAttributeList(attributes,4,0,&bytes))return false;
+        if(!InitializeProcThreadAttributeList(attributes,4,0,&bytes))return fail("classifier process attributes");
         struct Cleanup{LPPROC_THREAD_ATTRIBUTE_LIST value;~Cleanup(){DeleteProcThreadAttributeList(value);}} guard{attributes};
         HANDLE handles[]{child_input.h,child_output.h};
         HANDLE jobs[]{job.h};
@@ -299,7 +302,7 @@ struct ClassifierContainer{
         if(!UpdateProcThreadAttribute(attributes,0,PROC_THREAD_ATTRIBUTE_HANDLE_LIST,handles,sizeof(handles),nullptr,nullptr)||
             !UpdateProcThreadAttribute(attributes,0,PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES,&capabilities,sizeof(capabilities),nullptr,nullptr)||
             !UpdateProcThreadAttribute(attributes,0,PROC_THREAD_ATTRIBUTE_JOB_LIST,jobs,sizeof(jobs),nullptr,nullptr)||
-            !UpdateProcThreadAttribute(attributes,0,PROC_THREAD_ATTRIBUTE_MITIGATION_POLICY,&mitigation,sizeof(mitigation),nullptr,nullptr))return false;
+            !UpdateProcThreadAttribute(attributes,0,PROC_THREAD_ATTRIBUTE_MITIGATION_POLICY,&mitigation,sizeof(mitigation),nullptr,nullptr))return fail("configure classifier process attributes");
         STARTUPINFOEXW startup{};startup.StartupInfo.cb=sizeof(startup);
         startup.StartupInfo.dwFlags=STARTF_USESTDHANDLES;
         startup.StartupInfo.hStdInput=child_input.h;startup.StartupInfo.hStdOutput=child_output.h;startup.StartupInfo.hStdError=child_output.h;
@@ -319,7 +322,7 @@ struct ClassifierContainer{
         BOOL assigned=FALSE;
         if(!IsProcessInJob(process.h,job.h,&assigned)||!assigned)return fail("classifier job membership");
         if(!container_token(process.h,sid))return fail("classifier token verification");
-        if(ResumeThread(thread.h)==static_cast<DWORD>(-1))return false;
+        if(ResumeThread(thread.h)==static_cast<DWORD>(-1))return fail("resume classifier");
         return true;
     }
     bool completed(){
@@ -365,21 +368,21 @@ inline int launch(const QByteArray& request,bool probe=false){
         return DuplicateHandle(GetCurrentProcess(),GetStdHandle(which),GetCurrentProcess(),
             &target.h,0,TRUE,DUPLICATE_SAME_ACCESS)!=FALSE;
     };
-    if(!duplicate(STD_OUTPUT_HANDLE,output)||!duplicate(STD_ERROR_HANDLE,error))return 4;
+    if(!duplicate(STD_OUTPUT_HANDLE,output)||!duplicate(STD_ERROR_HANDLE,error)){fail("duplicate broker output handles");return 4;}
     SIZE_T bytes{};
     InitializeProcThreadAttributeList(nullptr,3,0,&bytes);
     if(!bytes)return 4;
     std::vector<std::max_align_t> storage((bytes+sizeof(std::max_align_t)-1)/sizeof(std::max_align_t));
     auto* attributes=reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(storage.data());
-    if(!InitializeProcThreadAttributeList(attributes,3,0,&bytes))return 4;
+    if(!InitializeProcThreadAttributeList(attributes,3,0,&bytes)){fail("broker process attributes");return 4;}
     struct Attributes{LPPROC_THREAD_ATTRIBUTE_LIST p;~Attributes(){DeleteProcThreadAttributeList(p);}} cleanup{attributes};
     HANDLE handles[]{input_read.h,output.h,error.h,classifier.request.h,classifier.reply.h};
-    if(!UpdateProcThreadAttribute(attributes,0,PROC_THREAD_ATTRIBUTE_HANDLE_LIST,handles,sizeof(handles),nullptr,nullptr))return 4;
+    if(!UpdateProcThreadAttribute(attributes,0,PROC_THREAD_ATTRIBUTE_HANDLE_LIST,handles,sizeof(handles),nullptr,nullptr)){fail("broker handle list");return 4;}
     HANDLE jobs[]{job.h};
-    if(!UpdateProcThreadAttribute(attributes,0,PROC_THREAD_ATTRIBUTE_JOB_LIST,jobs,sizeof(jobs),nullptr,nullptr))return 4;
+    if(!UpdateProcThreadAttribute(attributes,0,PROC_THREAD_ATTRIBUTE_JOB_LIST,jobs,sizeof(jobs),nullptr,nullptr)){fail("broker job list");return 4;}
     DWORD64 mitigation=PROCESS_CREATION_MITIGATION_POLICY_IMAGE_LOAD_NO_REMOTE_ALWAYS_ON|
         PROCESS_CREATION_MITIGATION_POLICY_EXTENSION_POINT_DISABLE_ALWAYS_ON;
-    if(!UpdateProcThreadAttribute(attributes,0,PROC_THREAD_ATTRIBUTE_MITIGATION_POLICY,&mitigation,sizeof(mitigation),nullptr,nullptr))return 4;
+    if(!UpdateProcThreadAttribute(attributes,0,PROC_THREAD_ATTRIBUTE_MITIGATION_POLICY,&mitigation,sizeof(mitigation),nullptr,nullptr)){fail("broker mitigation policy");return 4;}
     STARTUPINFOEXW startup{};
     startup.StartupInfo.cb=sizeof(startup);
     startup.StartupInfo.dwFlags=STARTF_USESTDHANDLES;
@@ -396,14 +399,16 @@ inline int launch(const QByteArray& request,bool probe=false){
     Handle child(process.hProcess),thread(process.hThread);
     BOOL assigned=FALSE;
     if(!IsProcessInJob(child.h,job.h,&assigned)||!assigned||!write_all(input_write.h,request)){
+        fail("broker job assignment or request delivery");
         TerminateProcess(child.h,4);WaitForSingleObject(child.h,5000);return 4;
     }
     CloseHandle(input_write.h);input_write.h=nullptr;
     if(ResumeThread(thread.h)==static_cast<DWORD>(-1)){
+        fail("resume broker");
         TerminateJobObject(job.h,4);WaitForSingleObject(child.h,5000);return 4;
     }
     const auto wait=WaitForSingleObject(child.h,70000);
-    if(wait!=WAIT_OBJECT_0){TerminateJobObject(job.h,4);WaitForSingleObject(child.h,5000);return 4;}
+    if(wait!=WAIT_OBJECT_0){fail("broker completion wait",wait);TerminateJobObject(job.h,4);WaitForSingleObject(child.h,5000);return 4;}
     DWORD code{};
     if(!GetExitCodeProcess(child.h,&code)){fail("read broker exit status");return 4;}
     if(code!=0)fail("broker exited",code);
