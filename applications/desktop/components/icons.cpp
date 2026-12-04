@@ -30,25 +30,21 @@ QIcon desktop_icon(DesktopGlyph glyph,const QColor& ink){
     case DesktopGlyph::Audio:
         line(3,10,3,14);line(7.5,6,7.5,18);line(12,3,12,21);line(16.5,7,16.5,17);line(21,10,21,14);break;
     case DesktopGlyph::AudioCover:{
-        // Dedicated browser speaker cover, matching the burgundy line icon
-        // family. No raster assets, OS icon lookup or media decode needed.
-        painter.setPen(QPen(ink,.72,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
-        painter.drawRoundedRect(QRectF(6.2,3.2,11.6,17.6),1.05,1.05);
-        painter.drawEllipse(QPointF(12,8.4),2.3,2.3);
-        painter.drawEllipse(QPointF(12,8.4),.85,.85);
-        painter.drawEllipse(QPointF(12,15.4),3.5,3.5);
-        painter.drawEllipse(QPointF(12,15.4),1.4,1.4);
-        for(const qreal x:{7.7,16.3})for(const qreal y:{4.7,19.3})
-            painter.drawEllipse(QPointF(x,y),.38,.38);
-        for(int wave=0;wave<3;++wave){
-            const qreal offset=1.35*wave,top=8.8-offset,bottom=15.2+offset;
-            QPainterPath left;left.moveTo(4.9-offset,top);
-            left.quadTo(3.2-offset,12,4.9-offset,bottom);
-            painter.drawPath(left);
-            QPainterPath right;right.moveTo(19.1+offset,top);
-            right.quadTo(20.8+offset,12,19.1+offset,bottom);
-            painter.drawPath(right);
-        }
+        // Quiet square audio tile with a small speaker glyph. The surrounding
+        // space is intentional; the toolbar audio waveform is unchanged.
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(QColor("#f6f1f1"));
+        painter.drawRoundedRect(QRectF(.4,.4,23.2,23.2),2.2,2.2);
+        painter.setBrush(Qt::NoBrush);
+        painter.setPen(QPen(ink,.67,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
+        painter.drawRoundedRect(QRectF(8,5.4,8,13.2),.95,.95);
+        painter.drawEllipse(QPointF(12,9.1),1.55,1.55);
+        painter.drawEllipse(QPointF(12,9.1),.53,.53);
+        painter.drawEllipse(QPointF(12,14.35),2.45,2.45);
+        painter.drawEllipse(QPointF(12,14.35),.91,.91);
+        QPainterPath left;left.moveTo(6.5,8.9);left.quadTo(4.4,12,6.5,15.1);
+        QPainterPath right;right.moveTo(17.5,8.9);right.quadTo(19.6,12,17.5,15.1);
+        painter.drawPath(left);painter.drawPath(right);
         break;
     }
     case DesktopGlyph::Files:
