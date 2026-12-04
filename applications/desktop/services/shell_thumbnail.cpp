@@ -153,6 +153,25 @@ int run_library_thumbnail(const QStringList& arguments){
     if(!source.isFile()||source.isSymLink()||canonical.isEmpty())return 2;
     const bool video=arguments[3]=="video";
     if(!video&&arguments[3]!="image")return 2;
+    // Image previews should use the same color policy as native analysis.
+    // OS thumbnails remain an explicitly labeled compatibility fallback.
+    if(!video){
+        LibraryPreviewRuntime native_runtime;
+        const auto command=native_runtime.command(canonical,false,arguments[4]);
+        if(command.size()>=2){
+            QProcess native;
+            native.start(command.first(),command.mid(1));
+            if(native.waitForStarted(1000)&&native.waitForFinished(12000)){
+                const auto bytes=native.readAllStandardOutput();
+                const auto evidence=QJsonDocument::fromJson(bytes).object();
+                const QFileInfo after(canonical);
+                if(native.exitStatus()==QProcess::NormalExit&&native.exitCode()==0&&bytes.size()<=1024*1024&&
+                    evidence.value("review_only").toBool()&&!evidence.value("sample_domain").toString().isEmpty()&&
+                    after.isFile()&&!after.isSymLink()&&after.size()==before_size&&after.lastModified()==before_modified)
+                    return emit_bytes(bytes)?0:3;
+            }else{native.kill();native.waitForFinished(1000);}
+        }
+    }
 #ifdef Q_OS_WIN
     QImage image=shell_thumbnail(canonical,true);
     if(image.isNull()&&video)image=ffmpeg_thumbnail(canonical);
