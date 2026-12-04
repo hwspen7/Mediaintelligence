@@ -8,6 +8,7 @@
 #include <QFileInfo>
 #include <QDateTime>
 #include <QPainter>
+#include <QPainterPath>
 #include <QApplication>
 #include <QStyle>
 #include <QStyleOptionViewItem>
