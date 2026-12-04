@@ -6,6 +6,7 @@
 #include <QJsonDocument>
 #include <QLocale>
 #include <QRegularExpression>
+#include <QSet>
 #include <limits>
 
 namespace {
@@ -187,7 +188,8 @@ void HomePage::finish(bool success){
         for(auto it=volumes.begin();it!=volumes.end();++it){
             bool authorized=false;
             for(const auto& path:approved_)if(path.left(3).compare(it.key(),Qt::CaseInsensitive)==0){authorized=true;break;}
-            valid=valid&&authorized&&valid_types(it.value().toObject().value("types").toArray());
+            valid=valid&&authorized&&!it.value().toObject().value("volume_id").toString().isEmpty()&&
+                valid_types(it.value().toObject().value("types").toArray());
         }
         if(!valid){scan_status_->setText("Invalid scan result; no results published");return;}
         scan_result_=report;render();
@@ -199,13 +201,16 @@ void HomePage::finish(bool success){
 void HomePage::render(){
     while(auto* item=devices_layout_->takeAt(0)){delete item->widget();delete item;}
     qint64 capacity_sum=0,free_sum=0;
+    QSet<QString> counted_volumes;
     for(const auto& item:devices_){
         const auto d=item.toObject();
         const auto root=d.value("root").toString();
         const auto capacity=d.value("capacity").toInteger(),free=d.value("free").toInteger();
         const auto used=capacity-free;
-        if(capacity_sum<=std::numeric_limits<qint64>::max()-capacity&&free_sum<=std::numeric_limits<qint64>::max()-free){
-            capacity_sum+=capacity;free_sum+=free;
+        const auto identity=d.value("volume_id").toString();
+        if(!identity.isEmpty()&&!counted_volumes.contains(identity)&&capacity_sum<=std::numeric_limits<qint64>::max()-capacity&&
+            free_sum<=std::numeric_limits<qint64>::max()-free){
+            counted_volumes.insert(identity);capacity_sum+=capacity;free_sum+=free;
         }
         auto* card=new QFrame;card->setObjectName("homeDrive");
         auto* box=new QVBoxLayout(card);box->setContentsMargins(13,10,13,10);box->setSpacing(6);
@@ -222,7 +227,8 @@ void HomePage::render(){
         auto* stats=new QHBoxLayout;stats->addWidget(plain_label(bytes_text(used)+" used"));stats->addStretch();
         stats->addWidget(plain_label(bytes_text(free)+" free of "+bytes_text(capacity)));box->addLayout(stats);
         const auto types=scan_result_.value("volumes").toObject().value(root).toObject().value("types").toArray();
-        if(valid_types(types)){
+        if(valid_types(types)&&!d.value("volume_id").toString().isEmpty()&&
+            scan_result_.value("volumes").toObject().value(root).toObject().value("volume_id")==d.value("volume_id")){
             auto* media=new QHBoxLayout;
             const QStringList names{"Images","Videos","Audio"};
             for(int i=0;i<3;++i){
@@ -235,8 +241,9 @@ void HomePage::render(){
         }
         devices_layout_->addWidget(card);
     }
-    summary_->setText(devices_.isEmpty()?"No accessible local volumes":QString::number(devices_.size())+
-        " volumes  |  "+bytes_text(capacity_sum-free_sum)+" used  |  "+bytes_text(free_sum)+" free");
+    summary_->setText(devices_.isEmpty()?"No accessible local volumes":counted_volumes.isEmpty()?
+        QString::number(devices_.size())+" accessible drives":QString::number(counted_volumes.size())+
+        " identified volumes  |  "+bytes_text(capacity_sum-free_sum)+" used  |  "+bytes_text(free_sum)+" free");
     if(!scan_result_.isEmpty()){
         const auto types=scan_result_.value("types").toArray();
         if(valid_types(types)){
