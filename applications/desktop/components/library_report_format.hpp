@@ -52,6 +52,9 @@ inline QString enum_text(const QString& value){
         {"decoded_alpha_including_implicit_opaque","Decoded alpha, including implicit opacity"},
         {"native_raw_single_plane","Native RAW sensor plane"},{"native_exr_structured","Native EXR structure"},
         {"native_openexr","Native OpenEXR samples"},{"native_tiff","Native TIFF samples"},
+        {"exif_srgb_prequantization","EXIF sRGB before quantization"},{"native_rgb8","Native 8-bit RGB"},
+        {"nclx_sdr_prequantization","NCLX SDR before quantization"},{"nclx_pq_prequantization","NCLX PQ before quantization"},
+        {"nclx_hlg_prequantization","NCLX HLG before quantization"},
         {"native_dng_cfa_blocks","Native DNG CFA blocks"},{"wic_jxr_decoded_native_codes","Native JPEG XR codes"},
         {"psd_merged_native","Native PSD composite"},{"pfm_scaled_float64","Scaled 64-bit PFM samples"},
         {"rgbe_stored_linear_midpoint","RGBE linear midpoint"},{"rgba16_color_review","16-bit RGBA"},
@@ -84,7 +87,7 @@ inline QString scalar(const QString& key,const QJsonValue& value){
     if(!std::isfinite(n))return "Unavailable";
     if(key=="color_domain")return analysis_review::color_domain(value.toInt(-1));
     if(key=="rate")return number(n/1000.,7)+" kHz";
-    if(key=="decoded_seconds"||key=="duration_estimate_seconds")return number(n,7)+" s";
+    if(key=="decoded_seconds"||key=="duration_estimate_seconds")return QString::number(n,'f',2)+" s";
     if(key=="container_bitrate_estimate_bps")return number(n/1000.)+" kb/s";
     if(key=="width"||key=="height")return number(n,12)+" px";
     if(key=="bits"||key=="sample_bits")return number(n)+" bit";
@@ -92,6 +95,7 @@ inline QString scalar(const QString& key,const QJsonValue& value){
     if(key=="psnr_db")return number(n)+" dB";
     if(key.endsWith("_ms"))return number(n)+" ms";
     if(key.endsWith("_fraction")&&n>=0&&n<=1)return number(n*100.,5)+"%";
+    if(key=="mean_alpha"&&n>=0&&n<=1)return number(n*100.,5)+"%";
     // Keep even very small nonzero readings nonzero; never round them to zero.
     if(std::floor(n)==n&&std::abs(n)<=9007199254740991.)return QLocale(QLocale::English,QLocale::UnitedStates).toString(value.toInteger());
     return number(n);
@@ -150,7 +154,14 @@ class Formatter {
         }
         if(!scalars.isEmpty()){
             if(!group.isEmpty())heading(group);
-            for(const auto& key:scalars)row(label(key),scalar(key,data.value(key)));
+            bool signal_heading=false;
+            for(const auto& key:scalars){
+                if(group=="Audio properties"&&!signal_heading&&
+                    (key=="pcm_peak"||key=="pcm_rms"||key=="pcm_clipped_fraction"||key=="informative_fraction")){
+                    heading("Signal level");signal_heading=true;
+                }
+                row(label(key),scalar(key,data.value(key)));
+            }
         }
         for(const auto& key:children){
             const auto value=data.value(key);
