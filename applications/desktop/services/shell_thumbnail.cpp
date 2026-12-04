@@ -8,6 +8,13 @@
 #include <QDateTime>
 #include <QDir>
 #include <QElapsedTimer>
+#include <QFile>
+#include <QSaveFile>
+#include <QStandardPaths>
+#include <QCryptographicHash>
+#include <QLockFile>
+#include <QCoreApplication>
+#include <QRegularExpression>
 #ifdef MEDIA_AUDIO_PLAYBACK
 #include <QMediaPlayer>
 #include <QVideoSink>
@@ -144,68 +151,169 @@ bool emit_bytes(const QByteArray& bytes){
 }
 }
 
-int run_library_thumbnail(const QStringList& arguments){
-    if(arguments.size()!=5)return 2;
-    const QFileInfo source(arguments[2]);
+namespace {
+constexpr qsizetype preview_limit=1024*1024;
+bool valid_preview(const QByteArray& bytes){
+    if(bytes.isEmpty()||bytes.size()>preview_limit)return false;
+    const auto e=QJsonDocument::fromJson(bytes).object();
+    const int w=e.value("width").toInt(),h=e.value("height").toInt();
+    if(w<1||h<1||w>192||h>192)return false;
+    const auto rgb=e.value("rgb_hex").toString().toLatin1();
+    if(rgb.size()!=w*h*6)return false;
+    static const QRegularExpression hex("^[0-9a-fA-F]+$"),sha("^[0-9a-f]{64}$");
+    return hex.match(QString::fromLatin1(rgb)).hasMatch()&&
+        (e.value("encoding").toString()=="shell_rgb8"||
+        (e.value("review_only").toBool()&&sha.match(e.value("source_sha256").toString()).hasMatch()));
+}
+QByteArray shell_payload(const QImage& image){
+    if(image.isNull())return {};
+    const auto pixels=image.convertToFormat(QImage::Format_RGB888);
+    QByteArray rgb;
+    for(int row=0;row<pixels.height();++row)rgb.append(reinterpret_cast<const char*>(pixels.constScanLine(row)),pixels.width()*3);
+    return QJsonDocument(QJsonObject{{"encoding","shell_rgb8"},{"sample_domain","shell_display_preview"},
+        {"review_only",true},{"width",pixels.width()},{"height",pixels.height()},
+        {"rgb_hex",QString::fromLatin1(rgb.toHex())}}).toJson(QJsonDocument::Compact);
+}
+bool unchanged(const QFileInfo& original,const QString& canonical){
+    const QFileInfo after(canonical);
+    return after.isFile()&&!after.isSymLink()&&after.canonicalFilePath()==canonical&&
+        after.size()==original.size()&&after.lastModified()==original.lastModified()&&after.birthTime()==original.birthTime();
+}
+QByteArray native_payload(LibraryPreviewRuntime& runtime,const QString& source,bool video,const QString& bin){
+    const auto command=runtime.command(source,video,bin);
+    if(command.size()!=7)return {};
+    QProcess process;
+    process.setStandardErrorFile(QProcess::nullDevice());
+    process.start(command.first(),command.mid(1));
+    QByteArray bytes;
+    if(!process.waitForStarted(1000))return {};
+    QElapsedTimer elapsed;elapsed.start();
+    while(process.state()!=QProcess::NotRunning&&elapsed.elapsed()<12000){
+        process.waitForFinished(50);bytes+=process.readAllStandardOutput();
+        if(bytes.size()>preview_limit){process.kill();process.waitForFinished(1000);return {};}
+    }
+    if(process.state()!=QProcess::NotRunning){process.kill();process.waitForFinished(1000);return {};}
+    bytes+=process.readAllStandardOutput();
+    if(process.exitStatus()!=QProcess::NormalExit||process.exitCode()!=0||!valid_preview(bytes))return {};
+    const auto e=QJsonDocument::fromJson(bytes).object();
+    if(!video&&e.value("sample_domain").toString().isEmpty())return {};
+    return QJsonDocument(e).toJson(QJsonDocument::Compact);
+}
+QByteArray thumbnail_payload(const QString& path,const QString& kind,const QString& bin,LibraryPreviewRuntime& runtime,bool grid){
+    const QFileInfo source(path);
     const auto canonical=source.canonicalFilePath();
-    const auto before_size=source.size();
-    const auto before_modified=source.lastModified();
-    if(!source.isFile()||source.isSymLink()||canonical.isEmpty())return 2;
-    const bool video=arguments[3]=="video";
-    if(!video&&arguments[3]!="image")return 2;
-    // Image previews should use the same color policy as native analysis.
-    // OS thumbnails remain an explicitly labeled compatibility fallback.
-    if(!video){
-        LibraryPreviewRuntime native_runtime;
-        const auto command=native_runtime.command(canonical,false,arguments[4]);
-        if(command.size()>=2){
-            QProcess native;
-            native.start(command.first(),command.mid(1));
-            if(native.waitForStarted(1000)&&native.waitForFinished(12000)){
-                const auto bytes=native.readAllStandardOutput();
-                const auto evidence=QJsonDocument::fromJson(bytes).object();
-                const QFileInfo after(canonical);
-                if(native.exitStatus()==QProcess::NormalExit&&native.exitCode()==0&&bytes.size()<=1024*1024&&
-                    evidence.value("review_only").toBool()&&!evidence.value("sample_domain").toString().isEmpty()&&
-                    after.isFile()&&!after.isSymLink()&&after.size()==before_size&&after.lastModified()==before_modified)
-                    return emit_bytes(bytes)?0:3;
-            }else{native.kill();native.waitForFinished(1000);}
+    if(!source.isFile()||source.isSymLink()||canonical.isEmpty()||(kind!="image"&&kind!="video"))return {};
+    const bool video=kind=="video";
+    QByteArray bytes;
+#ifdef Q_OS_WIN
+    // Browser thumbnails are display previews only. Prefer the existing OS
+    // thumbnail cache, and request the bounded OS surrogate for grid misses.
+    // The strict one-shot details/analysis path retains native image priority.
+    if(grid||video)bytes=shell_payload(shell_thumbnail(canonical,true));
+    if(bytes.isEmpty()&&grid&&!video)bytes=shell_payload(shell_thumbnail(canonical,false));
+#endif
+    if(bytes.isEmpty()&&!video)bytes=native_payload(runtime,canonical,false,bin);
+#ifdef Q_OS_WIN
+    if(bytes.isEmpty()&&video)bytes=shell_payload(ffmpeg_thumbnail(canonical));
+#ifdef MEDIA_AUDIO_PLAYBACK
+    if(bytes.isEmpty()&&video)bytes=shell_payload(video_thumbnail(canonical));
+#endif
+    if(bytes.isEmpty()&&(!grid||video))bytes=shell_payload(shell_thumbnail(canonical,false));
+#endif
+    if(bytes.isEmpty()&&video)bytes=native_payload(runtime,canonical,true,bin);
+    if(!unchanged(source,canonical)||!valid_preview(bytes))return {};
+    return bytes;
+}
+
+// Non-authoritative display cache. Never use this data for fingerprints,
+// analysis, or mutation authorization. Decode only validated bounded RGB.
+class PreviewDiskCache {
+    QString root_;
+    unsigned writes_{};
+    static constexpr qint64 maximum_bytes=2ll*1024*1024*1024;
+    static constexpr int maximum_entries=16384;
+public:
+    PreviewDiskCache(){
+        const auto parent=qEnvironmentVariable("MEDIA_DESKTOP_THUMBNAIL_CACHE",QStandardPaths::writableLocation(QStandardPaths::CacheLocation));
+        if(parent.isEmpty())return;
+        const auto candidate=QDir(parent).filePath("thumbnail-display");
+        if(QDir().mkpath(candidate)&&QFileInfo(candidate).isDir()&&!QFileInfo(candidate).isSymLink())root_=candidate;
+    }
+    QString key(const QFileInfo& source,const QString& kind,const QString& bin)const{
+        if(root_.isEmpty()||!source.isFile()||source.isSymLink())return {};
+        const QFileInfo build(QCoreApplication::applicationFilePath());
+        const auto material=QString("display-preview-2\n")+source.canonicalFilePath()+'\n'+
+            QString::number(source.size())+'\n'+QString::number(source.lastModified().toMSecsSinceEpoch())+'\n'+
+            QString::number(source.birthTime().toMSecsSinceEpoch())+'\n'+kind+'\n'+bin+'\n'+
+            QString::number(build.size())+'\n'+QString::number(build.lastModified().toMSecsSinceEpoch());
+        return QDir(root_).filePath(QString::fromLatin1(QCryptographicHash::hash(material.toUtf8(),QCryptographicHash::Sha256).toHex())+".json");
+    }
+    QByteArray load(const QString& path)const{
+        if(path.isEmpty())return {};
+        const QFileInfo info(path);
+        if(!info.isFile()||info.isSymLink()||info.size()<=0||info.size()>preview_limit)return {};
+        QFile file(path);if(!file.open(QIODevice::ReadOnly))return {};
+        const auto bytes=file.read(preview_limit+1);
+        if(!valid_preview(bytes))return {};
+        return QJsonDocument(QJsonDocument::fromJson(bytes).object()).toJson(QJsonDocument::Compact);
+    }
+    void store(const QString& path,const QByteArray& bytes){
+        if(path.isEmpty()||!valid_preview(bytes)||QFileInfo(path).isSymLink())return;
+        QSaveFile file(path);file.setDirectWriteFallback(false);
+        if(file.open(QIODevice::WriteOnly)&&file.write(bytes)==bytes.size()&&file.commit()){
+            if(++writes_==1||writes_%64==0)prune();
         }
     }
-#ifdef Q_OS_WIN
-    QImage image=shell_thumbnail(canonical,true);
-    if(image.isNull()&&video)image=ffmpeg_thumbnail(canonical);
-#ifdef MEDIA_AUDIO_PLAYBACK
-    if(image.isNull()&&video)image=video_thumbnail(canonical);
-#endif
-    if(image.isNull())image=shell_thumbnail(canonical,false);
-    if(!image.isNull()){
-        const QFileInfo after(canonical);
-        if(!after.isFile()||after.isSymLink()||after.size()!=before_size||after.lastModified()!=before_modified)return 3;
-        QByteArray rgb;
-        for(int row=0;row<image.height();++row)rgb.append(reinterpret_cast<const char*>(image.constScanLine(row)),image.width()*3);
-        const QJsonObject object{{"encoding","shell_rgb8"},{"width",image.width()},{"height",image.height()},
-            {"rgb_hex",QString::fromLatin1(rgb.toHex())}};
-        return emit_bytes(QJsonDocument(object).toJson(QJsonDocument::Compact))?0:3;
+private:
+    void prune(){
+        QLockFile lock(QDir(root_).filePath("eviction.lock"));
+        if(!lock.tryLock(0))return;
+        const auto entries=QDir(root_).entryInfoList({"*.json"},QDir::Files|QDir::NoSymLinks,QDir::Time);
+        qint64 total=0;int retained=0;
+        for(const auto& entry:entries){
+            const auto size=entry.size();
+            if(size<=0||size>preview_limit||retained>=maximum_entries||total+size>maximum_bytes)
+                QFile::remove(entry.absoluteFilePath());
+            else{total+=size;++retained;}
+        }
     }
-#endif
-    // Fall back to the existing AppContainer path if the OS provider has no
-    // thumbnail. This is still outside the GUI process.
+};
+}
+
+int run_library_thumbnail(const QStringList& arguments){
+    if(arguments.size()!=5)return 2;
     LibraryPreviewRuntime runtime;
-    const auto command=runtime.command(canonical,video,arguments[4]);
-    if(command.size()<2){
-        std::fprintf(stderr,"%s\n",qPrintable(runtime.error()));return 4;
+    const auto bytes=thumbnail_payload(arguments[2],arguments[3],arguments[4],runtime,false);
+    return bytes.isEmpty()?3:emit_bytes(bytes)?0:4;
+}
+
+int run_library_thumbnail_server(){
+    LibraryPreviewRuntime runtime;
+    PreviewDiskCache cache;
+    QFile input;
+    if(!input.open(stdin,QIODevice::ReadOnly,QFileDevice::DontCloseHandle))return 2;
+    for(unsigned request=0;request<64;++request){
+        const auto line=input.readLine(256*1024+1);
+        if(line.isEmpty())return 0;
+        if(!line.endsWith('\n')||line.size()>256*1024)return 2;
+        const auto message=QJsonDocument::fromJson(line).object();
+        const auto path=message.value("source").toString(),kind=message.value("kind").toString(),bin=message.value("bin").toString();
+        const QFileInfo source(path);
+        const auto canonical=source.canonicalFilePath();
+        QByteArray bytes;
+        if(!canonical.isEmpty()&&source.isFile()&&!source.isSymLink()&&(kind=="image"||kind=="video")){
+            const auto key=cache.key(source,kind,bin);
+            bytes=cache.load(key);
+            if(bytes.isEmpty()){
+                bytes=thumbnail_payload(canonical,kind,bin,runtime,true);
+                if(!bytes.isEmpty()&&unchanged(source,canonical))cache.store(key,bytes);
+            }
+            if(!unchanged(source,canonical))bytes.clear();
+        }
+        if(bytes.isEmpty())bytes="{}";
+        if(!emit_bytes(bytes+'\n'))return 3;
     }
-    QProcess process;
-    process.start(command.first(),command.mid(1));
-    if(!process.waitForStarted(1000)||!process.waitForFinished(12000)){
-        process.kill();process.waitForFinished(1000);return 5;
-    }
-    const auto bytes=process.readAllStandardOutput();
-    if(process.exitStatus()!=QProcess::NormalExit||process.exitCode()!=0||bytes.size()>1024*1024){
-        std::fprintf(stderr,"%s\n",qPrintable(QString::fromUtf8(process.readAllStandardError().left(512))));return 6;
-    }
-    return emit_bytes(bytes)?0:7;
+    return 0;
 }
 
 int run_library_analysis(const QStringList& arguments){
