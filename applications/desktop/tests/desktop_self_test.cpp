@@ -313,18 +313,30 @@ bool Window::self_test(){
         if(!pages->widget(3)->findChild<QPushButton*>("audioAudition"))return fail(__LINE__, "optional audio audition control");
 #endif
         if(pages->widget(6)->findChild<QLabel*>("pageTitle")||pages->widget(6)->findChild<QPushButton*>("libraryUp"))return fail(__LINE__,"clean library workspace");
-        auto* diagnostics=findChild<QDialog*>("diagnosticsDialog");
+        auto* diagnostics=pages->widget(5)->findChild<QWidget*>("settingsDiagnosticsPage");
         auto* queue=findChild<QListWidget*>("overviewQueue");
         auto* folders=findChild<QListWidget*>("folderNavigation");
-        if(!pages->widget(1)->isAncestorOf(groups_)||!log_->isReadOnly()||panel_->isAncestorOf(log_)||
-            !diagnostics||!diagnostics->isAncestorOf(log_)||diagnostics->isVisible()||
+        if(!pages->widget(1)->isAncestorOf(groups_)||!log_->isReadOnly()||!panel_->isAncestorOf(log_)||
+            !diagnostics||!diagnostics->isAncestorOf(log_)||diagnostics->isVisible()||findChild<QDialog*>("diagnosticsDialog")||
             !task_state_->isHidden()||findChild<QStatusBar*>()||!queue||!folders||!folders->isVisible()||
             folders->count()!=11||findChildren<QListWidget*>("folderNavigation").size()!=1||
             !(windowFlags()&Qt::FramelessWindowHint)||!findChild<QFrame*>("appHeader")||
             !findChild<QToolButton*>("windowMinimize")||!findChild<QToolButton*>("windowMaximize")||
             !findChild<QToolButton*>("windowClose")||findChild<QLineEdit*>("overviewSearch")||
             !findChild<QToolButton*>("commandCompare"))return fail(__LINE__, "desktop shell invariants");
-        if(!library_view_||library_view_->mode()!=LibraryView::Mode::All||folders->currentRow()!=1||
+        show_diagnostics();
+        if(pages->currentIndex()!=5||
+            setting_sections->currentWidget()!=diagnostics||
+            !diagnostics->isVisible()||
+            folders->currentRow()!=8||
+            !log_->isVisible())
+            return fail(__LINE__,"Inline diagnostics navigation");
+
+        pages->setCurrentIndex(6);
+        if(diagnostics->isVisible())
+            return fail(__LINE__,"Diagnostics workspace visibility");
+
+if(!library_view_||library_view_->mode()!=LibraryView::Mode::All||folders->currentRow()!=1||
             folders->item(9)->flags().testFlag(Qt::ItemIsEnabled))return fail(__LINE__,"library sidebar structure");
         const QStringList library_labels{"COLLECTION","All media","Images","Videos","Audio","LOCATIONS","Folders","Indexed locations","FILTERS","Recently added","File types"};
         for(int row=0;row<library_labels.size();++row){
