@@ -61,14 +61,15 @@ HomePage::HomePage(QWidget* parent):QWidget(parent){
     });
     timeout_.setSingleShot(true);
     connect(&timeout_,&QTimer::timeout,this,[this]{discarded_=true;task_.kill();
-        scan_status_->setText(mode_=="scan"?"Quick Scan reached its time limit":"Storage information request timed out");});
+        if(mode_=="scan")scan_status_->setText("Quick Scan reached its time limit");
+        else summary_->setText("Storage request timed out; displayed values may be stale");});
     connect(&task_,qOverload<int,QProcess::ExitStatus>(&QProcess::finished),this,[this](int code,QProcess::ExitStatus status){
         finish(code==0&&status==QProcess::NormalExit);
     });
     connect(&task_,&QProcess::errorOccurred,this,[this](QProcess::ProcessError error){
         if(error==QProcess::FailedToStart)finish(false);
     });
-    render();
+    render();summary_->setText("Storage information not loaded");
 }
 HomePage::~HomePage(){
     QObject::disconnect(&task_,nullptr,this,nullptr);
@@ -84,7 +85,7 @@ void HomePage::launch(const QString& mode,const QStringList& arguments){
 }
 void HomePage::refresh(){
     if(busy())return;
-    scan_result_={};scan_status_->setText("Media usage not scanned");render();
+    summary_->setText("Reading storage information...");
     launch("storage",{"--storage-overview"});
 }
 void HomePage::first_launch(){
@@ -167,7 +168,9 @@ void HomePage::finish(bool success){
     if(discarded_)return;
     const auto report=QJsonDocument::fromJson(data).object();
     if(!success||data.size()>256*1024||report.isEmpty()){
-        scan_status_->setText(mode_=="scan"?"Quick Scan failed; no results published":"Storage information unavailable");return;
+        if(mode_=="scan")scan_status_->setText("Quick Scan failed; no results published");
+        else summary_->setText("Storage refresh failed; displayed values may be stale");
+        return;
     }
     if(mode_=="storage"){
         const auto list=report.value("devices").toArray();
@@ -180,7 +183,15 @@ void HomePage::finish(bool success){
             }
             checked.append(d);
         }
-        devices_=checked;render();
+        devices_=checked;
+        const auto previous=scan_result_.value("volumes").toObject();
+        for(auto it=previous.begin();it!=previous.end();++it){
+            bool same=false;
+            for(const auto& item:devices_){const auto d=item.toObject();
+                if(d.value("root").toString()==it.key()&&d.value("volume_id")==it.value().toObject().value("volume_id")){same=true;break;}}
+            if(!same){scan_result_={};scan_status_->setText("Storage changed; run Quick Scan again");break;}
+        }
+        render();
     }else{
         const auto volumes=report.value("volumes").toObject();
         bool valid=valid_types(report.value("types").toArray())&&report.value("complete").isBool()&&
