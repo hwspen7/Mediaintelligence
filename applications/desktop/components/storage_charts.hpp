@@ -12,7 +12,7 @@
 #include <cmath>
 
 namespace storage_charts {
-inline const std::array<QColor,3> palette{QColor("#771719"),QColor("#bc7779"),QColor("#d5a34e")};
+inline const std::array<QColor,3> media_category_colors{QColor("#771719"),QColor("#bc7779"),QColor("#d5a34e")};
 class Distribution final:public QWidget{
     std::array<double,3> values_{};
     QString center_,caption_;
@@ -36,7 +36,7 @@ protected:
             int consumed=0;
             for(std::size_t i=0;i<values_.size();++i){
                 const auto angle=i+1==values_.size()?5760-consumed:qBound(0,qRound(5760.0*values_[i]/total),5760-consumed);
-                if(angle>0){pen.setColor(palette[i]);painter.setPen(pen);painter.drawArc(ring,1440-consumed,-angle);}
+                if(angle>0){pen.setColor(storage_charts::media_category_colors[i]);painter.setPen(pen);painter.drawArc(ring,1440-consumed,-angle);}
                 consumed+=angle;
             }
         }
