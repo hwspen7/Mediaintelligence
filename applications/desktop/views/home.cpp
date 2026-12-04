@@ -36,6 +36,7 @@ QString access_folder_name(const QString& folder){
         const auto path=QDir::cleanPath(QDir::fromNativeSeparators(QStandardPaths::writableLocation(kind)));
         if(path.compare(folder,Qt::CaseInsensitive)==0)matches<<QString::fromLatin1(label);
     }
+    if(folder.size()==3)return "Local volume ("+folder.left(2)+")";
     return matches.isEmpty()?QFileInfo(folder).fileName():matches.join(" / ");
 }
 class AccessFolderChoice final:public QCheckBox{
@@ -72,7 +73,7 @@ public:
 #endif
         if(!isEnabled()){
             choice_->setChecked(false);setCursor(Qt::ArrowCursor);
-            setToolTip("This folder is unavailable or cannot be safely verified on a local fixed drive.");
+            setToolTip("This location is unavailable or cannot be safely verified on a supported local volume.");
         }
     }
     QCheckBox* choice()const{return choice_;}
@@ -87,6 +88,7 @@ protected:
 class AccessDialog final:public QDialog{
 public:
     QList<QCheckBox*> checks;
+    QStringList paths;
     QCheckBox* automatic_choice{};
     QPushButton* revoke_button{};
     QPushButton* allow_button{};
@@ -100,17 +102,43 @@ public:
         auto* glyph=new QLabel;
         glyph->setPixmap(desktop_icon(DesktopGlyph::Folder,QColor("#771719")).pixmap(30,30));
         heading->addWidget(glyph);
-        heading->addWidget(plain_label("Choose folders","accessHeading"),1);
+        heading->addWidget(plain_label("Choose scan locations","accessHeading"),1);
         content_layout->addLayout(heading);
-        auto* intro=plain_label("Quick Scan reads file names and sizes in the folders you allow. It does not open, modify or upload media contents.","accessIntro");
+        auto* intro=plain_label("Scan approved local folders or non-system volumes. Files are not opened, modified or uploaded.","accessIntro");
         intro->setWordWrap(true);content_layout->addWidget(intro);
-        auto* folders=new QVBoxLayout;folders->setSpacing(6);
-        for(const auto& folder:candidates){
-            auto* card=new AccessFolderCard(folder,approved.contains(folder,Qt::CaseInsensitive),this);
-            folders->addWidget(card);checks<<card->choice();
-        }
-        if(candidates.isEmpty())folders->addWidget(plain_label("No eligible folders are available.","accessIntro"));
-        content_layout->addLayout(folders);
+        auto* scroll=new QScrollArea;scroll->setWidgetResizable(true);scroll->setFrameShape(QFrame::NoFrame);scroll->setMinimumHeight(190);scroll->setMaximumHeight(330);
+        auto* folder_content=new QWidget;auto* folders=new QVBoxLayout(folder_content);folders->setContentsMargins(0,0,4,0);folders->setSpacing(5);
+        folders->addStretch();
+        const auto append=[this,folders,folder_content](const QString& folder,bool selected){
+            if(paths.contains(folder,Qt::CaseInsensitive))return;
+            auto* card=new AccessFolderCard(folder,selected,folder_content);
+            folders->insertWidget(folders->count()-1,card);checks<<card->choice();paths<<folder;
+            connect(card->choice(),&QCheckBox::toggled,this,[this]{
+                if(!allow_button)return;
+                qsizetype count=0;
+                for(const auto* check:checks)if(check->isEnabled()&&check->isChecked())++count;
+                allow_button->setEnabled((count>0&&count<=quick_scan_authority::max_roots)||(!count&&revoke_button));
+            });
+        };
+        for(const auto& folder:candidates)append(folder,approved.contains(folder,Qt::CaseInsensitive));
+        scroll->setWidget(folder_content);content_layout->addWidget(scroll);
+        auto* add_folder=new QPushButton("Add Folder");add_folder->setObjectName("accessAddFolder");
+        content_layout->addWidget(add_folder,0,Qt::AlignLeft);
+        connect(add_folder,&QPushButton::clicked,this,[this,append]{
+            const auto selected=QFileDialog::getExistingDirectory(this,"Choose local folder");
+            if(selected.isEmpty())return;
+            const auto folder=QDir::cleanPath(QDir::fromNativeSeparators(selected));
+#ifdef Q_OS_WIN
+            if(quick_scan::root_identity(folder).isEmpty()){
+                QMessageBox::warning(this,"Privacy & Access","This location cannot be safely verified.");return;
+            }
+#endif
+            if(paths.contains(folder,Qt::CaseInsensitive)){
+                for(qsizetype i=0;i<paths.size();++i)if(paths[i].compare(folder,Qt::CaseInsensitive)==0)checks[i]->setChecked(true);
+                return;
+            }
+            append(folder,false);checks.last()->setChecked(true);
+        });
         automatic_choice=new QCheckBox("Scan approved folders when MediaIntelligence opens",this);
         automatic_choice->setObjectName("automaticScanConsent");
         automatic_choice->setChecked(automatic_enabled);
@@ -139,9 +167,9 @@ public:
         update_label();
         dismiss_button->setFocus(Qt::OtherFocusReason);
     }
-    QStringList selected_folders(const QStringList& candidates)const{
+    QStringList selected_folders(const QStringList&)const{
         QStringList selected;
-        for(qsizetype i=0;i<checks.size();++i)if(checks[i]->isEnabled()&&checks[i]->isChecked())selected<<candidates[i];
+        for(qsizetype i=0;i<checks.size();++i)if(checks[i]->isEnabled()&&checks[i]->isChecked())selected<<paths[i];
         return selected;
     }
 };
@@ -182,10 +210,9 @@ bool valid_types(const QJsonArray& types){
 }
 HomePage::HomePage(QWidget* parent):QWidget(parent){
     setObjectName("homePage");
-    const auto available=quick_scan::locations();
     const auto saved=quick_scan_authority::load().value("roots").toObject();
     for(const auto& path:saved.keys())
-        if(available.contains(path,Qt::CaseInsensitive)&&!approved_.contains(path,Qt::CaseInsensitive))approved_<<path;
+        if(!approved_.contains(path,Qt::CaseInsensitive))approved_<<path;
     auto* layout=new QVBoxLayout(this);layout->setContentsMargins(14,10,14,8);layout->setSpacing(7);
     auto* top=new QHBoxLayout;
     heading_=plain_label("All Storage","pageTitle");top->addWidget(heading_);top->addStretch();
@@ -280,11 +307,19 @@ void HomePage::first_launch(){
 }
 void HomePage::configure(bool first){
     startup_scan_.stop();
-    const auto candidates=quick_scan::locations();
+    auto candidates=quick_scan::locations();
+    const auto recommended=candidates;
+    for(const auto& path:approved_)if(!candidates.contains(path,Qt::CaseInsensitive))candidates<<path;
+#ifdef Q_OS_WIN
+    for(const auto& item:quick_scan::devices()){
+        const auto root=item.toObject().value("root").toString();
+        if(quick_scan::fixed_path(root)&&!candidates.contains(root,Qt::CaseInsensitive))candidates<<root;
+    }
+#endif
     const auto current_grant=quick_scan_authority::load();
     // First-run recommendations are selected, but no grant is written until
     // the user explicitly presses Allow Access. Skip preserves default deny.
-    AccessDialog dialog(candidates,first?candidates:approved_,first,
+    AccessDialog dialog(candidates,first?recommended:approved_,first,
         first||(!current_grant.isEmpty()&&!current_grant.contains("automatic"))||quick_scan_authority::automatic(current_grant),this);
     if(dialog.revoke_button)connect(dialog.revoke_button,&QPushButton::clicked,&dialog,[this,&dialog]{revoke();dialog.reject();});
     if(dialog.exec()!=QDialog::Accepted){
@@ -292,6 +327,7 @@ void HomePage::configure(bool first){
         return;
     }
     const auto selected=dialog.selected_folders(candidates);
+    if(selected.size()>quick_scan_authority::max_roots){scan_status_->setText("Too many scan locations");return;}
     QJsonObject bound;
 #ifdef Q_OS_WIN
     for(const auto& path:selected){
@@ -387,31 +423,33 @@ void HomePage::scan_authorized(bool automatic){
     if(grant.isEmpty()){approved_.clear();clear_scan_results();render();return;}
     const auto bound=grant.value("roots").toObject();
     QStringList roots;
+    bool unavailable=false;
     for(const auto& root:approved_){
 #ifdef Q_OS_WIN
         if(!quick_scan::allowed(root,bound.keys())||!quick_scan::fixed_path(root)||
             bound.value(root).toString()!=quick_scan::root_identity(root)){
-            revoke();scan_status_->setText("Location changed. Select scan access again.");return;
+            unavailable=true;continue;
         }
 #else
         Q_UNUSED(root);return;
 #endif
         roots<<root;
     }
+    if(roots.isEmpty()){clear_scan_results();render();scan_status_->setText("Approved locations unavailable");return;}
     // Collapse nested selected folders so a file is not counted twice.
     QStringList distinct;
     for(const auto& root:roots){
         bool nested=false;
         for(const auto& other:roots)
-            if(root.compare(other,Qt::CaseInsensitive)!=0&&root.startsWith(other+"/",Qt::CaseInsensitive)){nested=true;break;}
+            if(root.compare(other,Qt::CaseInsensitive)!=0&&root.startsWith(other+(other.endsWith('/')?QString():QString("/")),Qt::CaseInsensitive)){nested=true;break;}
         if(!nested)distinct<<root;
     }
-    if(busy()||approved_!=roots||quick_scan_authority::load()!=grant)return;
+    if(busy()||quick_scan_authority::load()!=grant)return;
     const auto request=quick_scan_authority::request(grant,distinct);
     if(request.isEmpty()||!quick_scan_authority::issue(request)){scan_status_->setText("Could not issue scan permission");return;}
     scan_generation_=request.value("generation").toString();scan_run_=request.value("run_id").toString();
     request_=QJsonDocument(request).toJson(QJsonDocument::Compact);
-    scan_result_={};last_scan_time_.clear();render();scan_status_->setText("Scanning approved folders...");
+    scan_result_={};last_scan_time_.clear();render();scan_status_->setText(unavailable?"Scanning available locations...":"Scanning approved locations...");
     launch("scan",{"--quick-scan"});
 }
 void HomePage::finish(bool success){
@@ -507,9 +545,15 @@ void HomePage::finish(bool success){
                 it.value().toObject().value("large_bytes").toInteger(-1)>=0&&it.value().toObject().value("complete").isBool()&&quick_scan::valid_size_distribution(it.value().toObject());
         }
         if(!valid){scan_status_->setText("Invalid scan result; no results published");return;}
-        scan_result_=report;last_scan_time_=QDateTime::currentDateTime().toString("yyyy-MM-dd HH:mm");
+        scan_result_=report;
+#ifdef Q_OS_WIN
+        for(const auto& root:approved_)if(quick_scan_authority::load().value("roots").toObject().value(root).toString()!=quick_scan::root_identity(root)){
+            scan_result_["complete"]=false;break;
+        }
+#endif
+        last_scan_time_=QDateTime::currentDateTime().toString("yyyy-MM-dd HH:mm");
         render();
-        const auto state=report.value("complete").toBool()?QString("Scan completed"):QString("Partial scan");
+        const auto state=scan_result_.value("complete").toBool()?QString("Scan completed"):QString("Partial scan");
         scan_status_->setText(state+"  ·  "+count_text(report.value("skipped").toInteger())+" excluded  ·  "+count_text(report.value("errors").toInteger())+" unavailable");
     }
 }
