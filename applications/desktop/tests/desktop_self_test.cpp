@@ -123,6 +123,7 @@ bool Window::self_test(){
                 if(!current->findChild<QPushButton*>(name))return fail(__LINE__, "required page control");
         }
         if(!HomePage::access_dialog_self_test())return fail(__LINE__,"Quick Scan privacy consent dialog and default-deny controls");
+        if(!HomePage::storage_dashboard_self_test())return fail(__LINE__,"Storage dashboard charts, volume selection and privacy reset");
 #ifdef Q_OS_WIN
         {
             const QJsonObject grant{{"schema",1},{"generation",QUuid::createUuid().toString(QUuid::WithoutBraces)},
@@ -317,7 +318,7 @@ bool Window::self_test(){
             if((i==0||i==1||i==4||i==9)&&button->menu())return fail(__LINE__,"direct command behavior");
         }
         findChild<QToolButton*>("commandHome")->click();
-        if(pages->currentIndex()!=7||folders->count()!=3||folders->item(0)->text()!="Storage")
+        if(pages->currentIndex()!=7||folders->count()!=1||folders->item(0)->text()!="All Storage")
             return fail(__LINE__,"home storage navigation");
         pages->setCurrentIndex(6);
         auto* hover_button=dynamic_cast<RibbonButton*>(commands.first());
