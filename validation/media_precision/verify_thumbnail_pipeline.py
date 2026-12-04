@@ -102,6 +102,34 @@ def main():
                 report["source_sha256"] == original[sources[0]] and report["review_only"],
                 "Scaled native WebP identity or sample domain")
         pixels(report, colors[sources[0]], (192, 120))
+        native_formats = {}
+        for suffix, fmt in (("jpg", "JPEG"), ("png", "PNG"), ("bmp", "BMP"), ("tiff", "TIFF")):
+            source = library / ("scaled." + suffix)
+            color = (24, 80, 160)
+            Image.new("RGB", (640, 400), color).save(source, format=fmt)
+            result = subprocess.run([str(cli), "image-thumbnail-appcontainer", *common, str(source)],
+                                    capture_output=True, timeout=30)
+            require(result.returncode == 0, f"Scaled {fmt}: {result.stderr!r}")
+            record = json.loads(result.stdout)
+            require(record["source_sha256"] == sha(source), f"Scaled {fmt} identity")
+            pixels(record, color, (192, 120))
+            native_formats[fmt] = True
+        # Reuse the trusted broker, including after a rejected request.
+        # Each successful request still launches a fresh isolated decoder.
+        broker_sources = [sources[0], library / "scaled.png", library / "missing.webp", sources[-1]]
+        modes = ["scaled", "stream", "scaled", "stream"]
+        request = b"".join((mode + " " + str(source).encode("utf-8").hex() + "\n").encode("ascii")
+                           for mode, source in zip(modes, broker_sources))
+        broker = subprocess.run([str(cli), "thumbnail-broker", *common, "image"],
+                                input=request, capture_output=True, timeout=90)
+        require(broker.returncode == 0, f"Native broker exit: {broker.stderr!r}")
+        replies = [json.loads(line) for line in broker.stdout.splitlines()]
+        require(len(replies) == 4 and replies[2] == {}, "Native broker failure isolation")
+        for i, color in ((0, colors[sources[0]]), (1, (24, 80, 160)), (3, colors[sources[-1]])):
+            require(replies[i]["source_sha256"] == sha(broker_sources[i]), "Native broker source binding")
+            pixels(replies[i], color, (192, 120))
+        require(replies[1]["sample_domain"] == "streamed_display_projection" and
+                replies[3]["sample_domain"] == "streamed_display_projection", "Native stream projection domain")
         tagged = library / "tagged.webp"
         profile = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
         Image.new("RGB", (96, 64), (24, 80, 160)).save(tagged, lossless=True, icc_profile=profile)
@@ -134,7 +162,8 @@ def main():
             "cold_thumbnails_per_second": a.count / cold_seconds,
             "warm_thumbnails_per_second": a.count / warm_seconds,
             "persistent_cache_hits_verified": a.count,
-            "scaled_native_webp": True, "tagged_and_alpha_rejected_by_fast_path": True,
+            "scaled_native_webp": True, "scaled_native_formats": native_formats,
+            "native_broker_reuse_and_failure_recovery": True, "tagged_and_alpha_rejected_by_fast_path": True,
             "source_preserved": True, "source_change_invalidation": True,
             "desktop_sha256": sha(desktop), "worker_sha256": sha(worker),
         }
