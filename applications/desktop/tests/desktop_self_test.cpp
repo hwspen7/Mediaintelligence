@@ -8,6 +8,7 @@
 #include "../components/ribbon_button.hpp"
 #include "../components/library_thumbnails.hpp"
 #include "../components/library_report_format.hpp"
+#include "../services/quick_scan.hpp"
 #include "../video_contact.hpp"
 #include "../analysis_review.hpp"
 #include <QEnterEvent>
@@ -102,16 +103,17 @@ bool Window::self_test(){
                 return fail(__LINE__,"rounded window fallback geometry");
         }
         auto* pages=findChild<QStackedWidget*>("desktopPages");
-        if(!pages||pages->count()!=7||pages->currentIndex()!=6||findChild<QListWidget*>("desktopNavigation")||findChild<QWidget*>("rail"))return fail(__LINE__, "single sidebar startup");
-        const QStringList page_names{"overviewPage","duplicateReviewPage","imageAnalysisPage","audioAnalysisPage","fileOperationsPage","workspacePage","libraryPage"};
+        if(!pages||pages->count()!=8||pages->currentIndex()!=7||findChild<QListWidget*>("desktopNavigation")||findChild<QWidget*>("rail"))return fail(__LINE__, "single sidebar startup");
+        const QStringList page_names{"overviewPage","duplicateReviewPage","imageAnalysisPage","audioAnalysisPage","fileOperationsPage","workspacePage","libraryPage","homePage"};
         const QList<QStringList> action_names{
             {"chooseLibrary","openSettings","startDashboardReview","openDashboardReview","overviewArchive"},
             {"scanLibrary","openReview","comparePreviews","selectedQuality","keeperRecommendations","archiveSelected","archiveExactGroup"},
             {"imageHeatmaps","imagePrecision","advancedImage"},
             {"scanAudioLibrary","openAudioEvidence","audioQuality","advancedAudio"},
             {"batchRename","undoRename","undoArchive","recoveryStatus","crossVolumePlan","crossVolumeOperation"},
-            {"initializeWorkspace","initializeQuarantine","openDiagnostics"},
-            {}
+            {"initializeWorkspace","initializeQuarantine","openDiagnostics","settingsPrivacy"},
+            {},
+            {"homeRefresh","homeQuickScan","homeCancelScan","homePrivacy"}
         };
         for(int i=0;i<page_names.size();++i){
             pages->setCurrentIndex(i);
@@ -120,6 +122,7 @@ bool Window::self_test(){
             for(const auto& name:action_names[i])
                 if(!current->findChild<QPushButton*>(name))return fail(__LINE__, "required page control");
         }
+        pages->setCurrentIndex(6);
         {
             QTemporaryDir inputs;
             if(!inputs.isValid())return fail(__LINE__,"advanced analysis fixture");
@@ -179,7 +182,7 @@ bool Window::self_test(){
         if(!findChild<QFrame*>("workspaceSurface")||!findChild<QWidget*>("workspaceBand"))return fail(__LINE__,"rounded workspace surface");
         auto* ribbon=findChild<QFrame*>("commandRibbon");
         if(!ribbon||findChild<QFrame*>("menuRow"))return fail(__LINE__, "single ribbon");
-        const QStringList command_names{"Library","Scan","Review","Compare","Image","Video","Audio","Archive","Rename","Recovery","Settings"};
+        const QStringList command_names{"Home","Library","Scan","Review","Compare","Image","Video","Audio","Archive","Rename","Recovery","Settings"};
         QList<QToolButton*> commands;
         if(!ribbon->layout())return fail(__LINE__,"ribbon layout");
         for(int index=0;index<ribbon->layout()->count();++index){
@@ -191,8 +194,8 @@ bool Window::self_test(){
             auto* button=commands[i];
             if(button->text()!=command_names[i]||button->icon().isNull()||button->iconSize()!=QSize(26,26))return fail(__LINE__, "ribbon label and icon");
             if(!dynamic_cast<RibbonButton*>(button)||button->size()!=QSize(80,66)||button->focusPolicy()!=Qt::StrongFocus)return fail(__LINE__,"rounded ribbon component");
-            if(i!=0&&i!=3&&i!=8&&(!button->menu()||button->menu()->actions().isEmpty()||button->popupMode()!=QToolButton::InstantPopup))return fail(__LINE__, "ribbon popup contents");
-            if((i==0||i==3||i==8)&&button->menu())return fail(__LINE__,"direct command behavior");
+            if(i!=0&&i!=1&&i!=4&&i!=9&&(!button->menu()||button->menu()->actions().isEmpty()||button->popupMode()!=QToolButton::InstantPopup))return fail(__LINE__, "ribbon popup contents");
+            if((i==0||i==1||i==4||i==9)&&button->menu())return fail(__LINE__,"direct command behavior");
         }
         auto* hover_button=dynamic_cast<RibbonButton*>(commands.first());
         const auto settle_hover=[]{
@@ -276,7 +279,7 @@ bool Window::self_test(){
         pages->widget(0)->findChild<QPushButton*>("openSettings")->click();
         if(pages->currentIndex()!=5)return fail(__LINE__, "dashboard settings navigation");
         const auto* sidebar_title=findChild<QLabel*>("folderTitle");
-        if(!sidebar_title||sidebar_title->text()!="Settings"||folders->count()!=5)return fail(__LINE__,"settings sidebar");
+        if(!sidebar_title||sidebar_title->text()!="Settings"||folders->count()!=6)return fail(__LINE__,"settings sidebar");
         pages->setCurrentIndex(2);
         if(sidebar_title->text()!="Image"||folders->count()!=1||folders->item(0)->text()!="Evidence heatmaps")return fail(__LINE__,"image sidebar");
         pages->setCurrentIndex(0);
