@@ -26,6 +26,7 @@
 #include "../components/icons.hpp"
 #include "../components/match_chart.hpp"
 #include "../views/library.hpp"
+#include "../views/home.hpp"
 
 class Window final : public QMainWindow {
     QWidget* panel_=new QWidget;
@@ -69,6 +70,7 @@ class Window final : public QMainWindow {
 
     QStackedWidget* pages_=nullptr;
     LibraryView* library_view_=nullptr;
+    HomePage* home_=nullptr;
     void build_library();
     void choose_library_source();
     void refresh_library_index();
