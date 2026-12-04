@@ -136,7 +136,7 @@ inline QString directory_identity(HANDLE handle,const QString& path){
     if(volume.isEmpty())return {};
     const auto index=(static_cast<quint64>(info.nFileIndexHigh)<<32)|info.nFileIndexLow;
     if(!index)return {};
-    return volume+"|"+QString::number(info.dwVolumeSerialNumber,16)+"|"+QString::number(index,16);
+    return volume+"|"+QString::number(static_cast<quint32>(info.dwVolumeSerialNumber),16)+"|"+QString::number(index,16);
 }
 inline QString identity_volume(const QString& identity){return identity.section('|',0,0);}
 inline bool excluded_name(const QString& name){
@@ -313,7 +313,14 @@ inline bool self_test(const QString& root){
 inline int run(const QStringList& args){
 #ifdef Q_OS_WIN
     QJsonObject report;
-    if(args.size()==2&&args[1]=="--storage-overview")report={{"devices",devices()}};
+    if(args.size()==2&&args[1]=="--quick-scan-isolation-probe"){
+        const auto encrypted=quick_scan_authority::protect(QByteArray("QuickScanIsolationProbe"),true);
+        return quick_scan_process::launch(encrypted,true);
+    }else if(args.size()==2&&args[1]=="--quick-scan-probe-worker"){
+        if(!quick_scan_process::restricted_worker()||
+            quick_scan_authority::protect(quick_scan_process::read_request(),false)!="QuickScanIsolationProbe")return 4;
+        report={{"probe","restricted-job-and-dpapi"}};
+    }else if(args.size()==2&&args[1]=="--storage-overview")report={{"devices",devices()}};
     else if(args.size()==2&&args[1]=="--quick-scan"){
         const auto request=quick_scan_process::read_request();
         // One scan per interactive session; no shared mutation or decoder job.
