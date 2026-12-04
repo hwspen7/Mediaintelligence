@@ -1,5 +1,7 @@
 #include "storage_engine/inventory.hpp"
 #include "storage_engine/image_format_registry.hpp"
+#include "storage_engine/file_reader.hpp"
+#include "system_security/private_workspace.hpp"
 #include <algorithm>
 #include <chrono>
 #include <fstream>
@@ -90,6 +92,22 @@ int main() {
         }
         require(media::find_image_format(u8".heic")&&!media::find_image_format(u8".heic")->native_rgb8_single_frame,
                 "Discovery must not imply HEIF decoding");
+#ifdef _WIN32
+        const auto workspace=media::create_workspace_layout(sandbox.path/"snapshot-workspace");
+        const auto original=root/"PHOTO.JPG";
+        const auto expected=media::fingerprint(original);
+        fs::path staged;
+        {
+            media::ReadOnlyMediaSnapshot snapshot(original,workspace.root);
+            staged=snapshot.path();
+            require(staged!=original&&media::fingerprint(staged).sha256==expected.sha256,"Read-only snapshot content");
+            require(media::fingerprint(original).identity==expected.identity,"Read-only snapshot source identity");
+            std::ofstream blocked(original,std::ios::binary|std::ios::app);
+            require(!blocked.is_open(),"Snapshot must hold source against writes");
+        }
+        require(!fs::exists(staged)&&!fs::exists(staged.parent_path()),"Snapshot cleanup");
+        require(media::fingerprint(original).sha256==expected.sha256,"Snapshot source preservation");
+#endif
         std::cout << "Inventory tests passed.\n";
         return 0;
     } catch (const std::exception& e) {

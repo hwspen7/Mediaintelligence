@@ -20,6 +20,7 @@
 #include "system_security/path_policy.hpp"
 #include "storage_engine/image_format_registry.hpp"
 #include "storage_engine/audio_format_registry.hpp"
+#include "storage_engine/file_reader.hpp"
 #include "image_processing/image_sequence_ipc.hpp"
 #include "image_processing/image_sequence_analysis.hpp"
 #include "perceptual_quality/native_tiff_statistics.hpp"
@@ -84,6 +85,28 @@ void json_string(std::string_view value){
     std::cout<<'"';
 }
 int run(const std::vector<fs::path>& args) {
+#ifdef _WIN32
+    // Stage only explicitly read-only, single-source commands. Never use
+    // legacy exFAT identity for inventory, persistent indexing or mutation.
+    const bool snapshot_allowed=(args.size()==9&&args[0]=="video-contact-page-appcontainer")||
+        (args.size()==6&&(args[0]=="image-preview-appcontainer"||args[0]=="video-preview-appcontainer"||
+        args[0]=="image-rgb-appcontainer"||args[0]=="image-color-managed-rgb-appcontainer"||
+        args[0]=="image-quality-appcontainer"||args[0]=="video-quality-appcontainer"||
+        args[0]=="video-quality-dense-appcontainer"||args[0]=="video-quality-with-audio-appcontainer"||
+        args[0]=="audio-quality-appcontainer"||args[0]=="video-quality-all-frames-appcontainer"||
+        args[0]=="video-quality-all-frames-stream-appcontainer"||
+        args[0]=="image-sequence-analysis-jsonl-appcontainer"||args[0]=="image-sequence-jsonl-appcontainer"||
+        args[0]=="image-native-raw-jsonl-appcontainer"||args[0]=="image-native-exr-jsonl-appcontainer"||
+        args[0]=="image-native-tiff-jsonl-appcontainer"||args[0]=="image-native-compressed-tiff-jsonl-appcontainer"||
+        args[0]=="image-native-dng-blocks-jsonl-appcontainer"));
+    if(snapshot_allowed&&media::ReadOnlyMediaSnapshot::is_exfat(args[5])){
+        media::ReadOnlyMediaSnapshot snapshot(args[5],args[1]);
+        if(media::ReadOnlyMediaSnapshot::is_exfat(snapshot.path()))
+            throw std::runtime_error("Snapshot requires a workspace with native file identity");
+        auto staged=args;staged[5]=snapshot.path();
+        return run(staged);
+    }
+#endif
     if(args.size()==1&&args[0]=="image-capabilities-json"){
         for(const auto& item:media::image_format_registry){
             std::cout<<"{\"extension\":\"";
