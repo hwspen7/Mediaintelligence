@@ -474,7 +474,11 @@ void LibraryDetails::show_analysis(const QString& source,const QString& kind,con
         }
         if(!page_keys_.contains(kind)){page_keys_<<kind;update_categories();}
     }
-    if((kind=="precision"||kind=="color")&&media_kind(selected_)=="image"){
+    if((kind=="precision"||kind=="color")&&media_kind(selected_)=="image"&&result.contains("source_sha256")){
+        const bool provided=kind=="precision"?(result.contains("native_precision")||result.value("quality_scope").toString()=="native_samples_only"||result.contains("native_layout_sha256")):(result.contains("sample_domain")||result.contains("color_policy"));
+        if(!provided){set_result(kind,{"","Requested evidence unavailable"});return;}
+        if(!page_keys_.contains(kind)){page_keys_<<kind;update_categories();}
+    }else if((kind=="precision"||kind=="color")&&media_kind(selected_)=="image"){
         const auto domain=result.value("pixel_domain").toString();
         const auto bits=result.value("sample_bits").toInt();
         const auto channels=result.value("channel_count").toInt();

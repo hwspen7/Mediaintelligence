@@ -118,68 +118,14 @@ QStringList Window::worker_args(const QString& source)const{
     }
 
 void Window::inspect_quality(bool video){
-        if(process_.state()!=QProcess::NotRunning)return;
-        if(workspace_->text().trimmed().isEmpty()||bin_->text().trimmed().isEmpty()||
-            !QFileInfo(path(workspace_)).isDir()||!QFileInfo(exe("media_cli")).isFile()){
-            QMessageBox::warning(this,"Configuration","Configure the native runtime and private workspace first.");return;
-        }
-        const auto source=QFileDialog::getOpenFileName(this,video?"Video quality":"Image quality",path(library_),
-            video?"Video (*.mp4 *.mkv *.mov *.m4v *.webm *.avi *.wmv *.mpeg *.mpg *.mts *.m2ts *.3gp)":
-                "Images (*.png *.jpg *.jpeg *.bmp *.tif *.tiff *.webp)");
-        if(source.isEmpty())return;
-        if(is_video(source)!=video){QMessageBox::warning(this,"Media type","Select a supported media file.");return;}
-        auto args=worker_args(source);
-        if(args.isEmpty()){QMessageBox::warning(this,"Native runtime","The decoder worker is unavailable.");return;}
-        args[0]+="-quality-appcontainer";
-        start(exe("media_cli"),args,[this,video](const QByteArray& bytes){
-            QDialog dialog(this);
-            dialog.setWindowTitle(video?"Video quality":"Image quality");
-            dialog.resize(740,560);
-            auto* layout=new QVBoxLayout(&dialog);
-            auto* evidence=new QPlainTextEdit;
-            evidence->setReadOnly(true);
-            evidence->setPlainText(QString::fromUtf8(QJsonDocument(json(bytes)).toJson(QJsonDocument::Indented)));
-            layout->addWidget(evidence);
-            auto* buttons=new QDialogButtonBox(QDialogButtonBox::Close);
-            layout->addWidget(buttons);
-            connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
-            dialog.exec();
-        });
-    }
-
-void Window::inspect_image_precision(){
     if(process_.state()!=QProcess::NotRunning)return;
-    const auto source=QFileDialog::getOpenFileName(this,"Native pixel precision",path(library_),
-        "Images (*.png *.jpg *.jpeg *.bmp *.tif *.tiff *.dng *.exr *.webp *.avif *.heic *.jxl)");
-    if(source.isEmpty())return;
-    auto args=worker_args(source);
-    if(args.size()!=6||args[0]!="image"){
-        QMessageBox::warning(this,"Native pixel precision","The isolated image decoder is unavailable.");return;
-    }
-    const QFileInfo original(source);
-    const auto size=original.size(),modified=original.lastModified().toMSecsSinceEpoch();
-    const auto sha=evidence_hash(source,4ll*1024*1024*1024);
-    if(sha.isEmpty())return;
-    args[0]="image-precision-appcontainer";
-    start(exe("media_cli"),args,[this,source,size,modified,sha](const QByteArray& bytes){
-        const QFileInfo current(source);
-        if(!current.isFile()||current.size()!=size||current.lastModified().toMSecsSinceEpoch()!=modified||
-            evidence_hash(source,4ll*1024*1024*1024)!=sha){
-            QMessageBox::warning(this,"Native pixel precision","The source changed during analysis.");return;
-        }
-        const auto report=json(bytes);
-        if(!report.value("review_only").toBool()||report.value("pixel_domain").toString().isEmpty()||
-            report.value("sample_statistics").toArray().isEmpty()){
-            QMessageBox::warning(this,"Native pixel precision","Invalid pixel evidence.");return;
-        }
-        QDialog dialog(this);dialog.setWindowTitle("Native pixel precision");dialog.resize(740,560);
-        auto* layout=new QVBoxLayout(&dialog);
-        auto* scope=new QLabel("Native sample statistics and color domain. Spatial heatmaps remain RGB8 previews.");
-        scope->setWordWrap(true);layout->addWidget(scope);
-        auto* detail=new QPlainTextEdit;detail->setReadOnly(true);
-        detail->setPlainText(QString::fromUtf8(QJsonDocument(report).toJson(QJsonDocument::Indented)));
-        layout->addWidget(detail);dialog.exec();
-    });
+    const auto source=QFileDialog::getOpenFileName(this,video?"Video quality":"Image quality",path(library_));
+    if(source.isEmpty()||is_video(source)!=video)return;
+    inspect_native_report(source);
+}
+void Window::inspect_image_precision(){
+    const auto source=QFileDialog::getOpenFileName(this,"Native image analysis",path(library_));
+    if(!source.isEmpty()&&!is_video(source))inspect_native_report(source);
 }
 
 void Window::inspect_video_contact(const QString& selected,int first){
@@ -344,13 +290,7 @@ void Window::bind_media_actions(){
             if(workspace_->text().trimmed().isEmpty())return;
             const auto source=QFileDialog::getOpenFileName(this,"Audio quality review",path(library_),"Audio (*.wav *.mp3 *.m4a);;Video (*.mp4 *.mov *.m4v)");
             if(source.isEmpty())return;
-            auto args=worker_args("audio.mp4");if(args.isEmpty())return;
-            args[0]="audio-quality-appcontainer";args[5]=source;
-            start(exe("media_cli"),args,[this](const QByteArray& b){
-                QDialog dialog(this);dialog.setWindowTitle("Native audio quality diagnostics");dialog.resize(740,560);
-                auto* layout=new QVBoxLayout(&dialog);auto* output=new QPlainTextEdit;output->setReadOnly(true);
-                output->setPlainText(QString::fromUtf8(QJsonDocument(json(b)).toJson(QJsonDocument::Indented)));layout->addWidget(output);dialog.exec();
-            });
+            inspect_native_report(source,{},true);
         });
 }
 

@@ -193,7 +193,7 @@ void Window::bind_transaction_actions(){
         });
         connect(required_control("archiveSelected"),&QPushButton::clicked,this,[this]{
             auto* item=groups_->currentItem();
-            if(!item||!anchor()||quarantine_->text().trimmed().isEmpty()||
+            if(!item||(item->text(0)!="exact"&&item->text(0)!="near")||!anchor()||quarantine_->text().trimmed().isEmpty()||
                 QFileInfo(path(library_)).canonicalFilePath()!=QFileInfo(review_root_).canonicalFilePath())return;
             const auto src=item->data(0,Qt::UserRole).toString(),keep=item->data(1,Qt::UserRole).toString();
             const auto source_sha=item->data(2,Qt::UserRole).toString(),keeper_sha=item->data(3,Qt::UserRole).toString();

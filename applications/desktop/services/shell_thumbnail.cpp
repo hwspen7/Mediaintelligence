@@ -197,7 +197,7 @@ int run_library_analysis(const QStringList& arguments){
     auto command=runtime.command(arguments[2],kind!="image"&&kind!="precision"&&kind!="color",arguments[4]);
     if(command.size()!=7){std::fprintf(stderr,"%s\n",qPrintable(runtime.error()));return 3;}
     const auto program=command.takeFirst();
-    command[0]=kind=="color"?"image-color-appcontainer":kind=="precision"?"image-precision-appcontainer":kind=="video-dense"?"video-quality-dense-appcontainer":kind+"-quality-appcontainer";
+    command[0]=(kind=="color"||kind=="precision")?"image-quality-appcontainer":kind=="video-dense"?"video-quality-dense-appcontainer":kind+"-quality-appcontainer";
     QProcess process;
     QByteArray output,error;
     bool overflow=false;
