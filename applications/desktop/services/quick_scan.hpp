@@ -99,8 +99,8 @@ struct Totals{
         }
         return true;
     }
-    bool query(quint64 bytes=0){
-        if(!checkpoint()||!io->admit(bytes)){bounded=true;return false;}
+    bool query(quint64 requested_bytes=0){
+        if(!checkpoint()||!io->admit(requested_bytes)){bounded=true;return false;}
         ++queries;return checkpoint();
     }
     void accumulate(unsigned family,quint64 size){
