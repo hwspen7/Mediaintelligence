@@ -155,12 +155,12 @@ void clear_layout(QLayout* target){
 QFrame* dashboard_card(const QString& name,QVBoxLayout*& content_layout){
     auto* card=new QFrame;card->setObjectName(name);
     card->setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Preferred);
-    content_layout=new QVBoxLayout(card);content_layout->setContentsMargins(13,11,13,11);content_layout->setSpacing(8);
+    content_layout=new QVBoxLayout(card);content_layout->setContentsMargins(10,7,10,7);content_layout->setSpacing(5);
     return card;
 }
 void section_heading(QVBoxLayout* content_layout,const QString& title,DesktopGlyph icon){
     auto* line=new QHBoxLayout;line->setSpacing(8);
-    auto* glyph=new QLabel;glyph->setPixmap(desktop_icon(icon,QColor("#771719")).pixmap(21,21));
+    auto* glyph=new QLabel;glyph->setPixmap(desktop_icon(icon,QColor("#771719")).pixmap(17,17));
     line->addWidget(glyph);line->addWidget(plain_label(title,"storageSection"),1);content_layout->addLayout(line);
 }
 bool valid_types(const QJsonArray& types){
@@ -639,14 +639,14 @@ void HomePage::render(){
     if(!all&&scanned){
         auto* large_button=new QPushButton("Large Files");large_button->setObjectName("homeLargeFiles");
         connect(large_button,&QPushButton::clicked,this,[this]{QTimer::singleShot(0,this,[this]{show_large_files();});});
-        volume_layout->addWidget(large_button,0,Qt::AlignRight);
+        volume_header->insertWidget(1,large_button);
     }
     devices_layout_->addWidget(volume_panel,0);
 }
 bool HomePage::storage_dashboard_self_test(){
     HomePage page;
     for(int index=0;index<8;++index){
-        const auto root=QString(QChar('C'+index))+":/";
+        const auto root=QString(QChar(static_cast<ushort>('C'+index)))+":/";
         page.devices_.append(QJsonObject{{"root",root},{"label","Fixture"},{"capacity",1000},{"free",250},
             {"volume_id",QString("fixture-%1").arg(index)},{"filesystem","NTFS"}});
     }
