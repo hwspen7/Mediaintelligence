@@ -5,6 +5,9 @@
 #include "execution_runtime/binary_protocol.hpp"
 #include <windows.h>
 #include <webp/decode.h>
+#include "color_managed_decode.hpp"
+#include <optional>
+#include <limits>
 #include "image_processing/high_precision_color.hpp"
 #ifdef MEDIA_PROFESSIONAL_CODECS
 #include "professional_still_decode.hpp"
@@ -81,7 +84,36 @@ std::uint32_t decode(HANDLE handle,std::uint64_t length,unsigned codec,Sink&& si
         if(!WebPDecodeRGBAInto(input,in.size(),rgba.data(),rgba.size(),features.width*4))
             throw std::runtime_error("WebP RGBA decode failed");
 #ifndef MEDIA_PROFESSIONAL_CODECS
-        if(!icc.empty())throw std::runtime_error("WebP embedded ICC requires professional color engine");
+        // Use the Windows color engine with the actual embedded RGB profile.
+        // Keep the decoded straight alpha independently of WIC color conversion.
+        struct ComScope {
+            ComScope(){managed::check(CoInitializeEx(nullptr,COINIT_MULTITHREADED),"Initialize WebP color COM");}
+            ~ComScope(){CoUninitialize();}
+        };
+        std::optional<ComScope> com;
+        managed::ComPtr<IWICImagingFactory> factory;
+        managed::ComPtr<IWICBitmap> bitmap;
+        managed::ComPtr<IWICColorContext> source_context,destination_context;
+        managed::ComPtr<IWICColorTransform> transform;
+        if(!icc.empty()){
+            const auto info=media::color::validate_icc(icc);
+            if(!media::color::signature_is(info.color_space,"RGB "))
+                throw std::runtime_error("WebP ICC requires RGB device samples");
+            if(rgba.size()>std::numeric_limits<UINT>::max())throw std::runtime_error("WebP color bitmap extent");
+            com.emplace();
+            managed::check(CoCreateInstance(CLSID_WICImagingFactory,nullptr,CLSCTX_INPROC_SERVER,
+                IID_PPV_ARGS(factory.GetAddressOf())),"Create WebP color factory");
+            managed::check(factory->CreateBitmapFromMemory(w,h,GUID_WICPixelFormat32bppRGBA,
+                w*4,static_cast<UINT>(rgba.size()),rgba.data(),bitmap.GetAddressOf()),"Create WebP color source");
+            managed::check(factory->CreateColorContext(source_context.GetAddressOf()),"Create WebP ICC context");
+            managed::check(source_context->InitializeFromMemory(reinterpret_cast<const BYTE*>(icc.data()),
+                static_cast<UINT>(icc.size())),"Read embedded WebP ICC");
+            managed::check(factory->CreateColorContext(destination_context.GetAddressOf()),"Create WebP sRGB context");
+            managed::check(destination_context->InitializeFromExifColorSpace(1),"Initialize WebP sRGB");
+            managed::check(factory->CreateColorTransformer(transform.GetAddressOf()),"Create WebP ICC transform");
+            managed::check(transform->Initialize(bitmap.Get(),source_context.Get(),destination_context.Get(),
+                GUID_WICPixelFormat64bppRGBA),"Initialize WebP ICC transform");
+        }
 #endif
         const auto stride=static_cast<std::size_t>(w)*4;
         const auto rows=std::min(h,std::max(1u,static_cast<unsigned>(typed::Limits{}.chunk_bytes/(stride*sizeof(double)))));
@@ -105,6 +137,17 @@ std::uint32_t decode(HANDLE handle,std::uint64_t length,unsigned codec,Sink&& si
                         static_cast<std::uint16_t>(rgba[at+2]*257u),static_cast<std::uint16_t>(rgba[at+3]*257u)};
                 }
                 professional_still::project_icc(p,icc,{},precise);
+            }
+#else
+            else{
+                std::vector<std::uint16_t> converted(n*4);
+                const WICRect rect{0,static_cast<INT>(y),static_cast<INT>(w),static_cast<INT>(take)};
+                managed::check(transform->CopyPixels(&rect,w*8,static_cast<UINT>(converted.size()*sizeof(std::uint16_t)),
+                    reinterpret_cast<BYTE*>(converted.data())),"Transform WebP ICC rows");
+                for(std::size_t i=0;i<n;++i){
+                    for(unsigned c=0;c<3;++c)precise[i*4+c]=converted[i*4+c]/65535.;
+                    precise[i*4+3]=rgba[(static_cast<std::size_t>(y)*w+i)*4+3]/255.;
+                }
             }
 #endif
             sink(page,typed::Region{0,y,w,take},std::as_bytes(std::span<const double>(precise)));
