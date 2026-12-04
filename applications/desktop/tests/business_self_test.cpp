@@ -127,7 +127,7 @@ bool Window::thumbnail_self_test(){
     const auto pass=[&]{
         Result result;
         QFileSystemModel model;
-        model.setFilter(QDir::Files|QDir::NoDotAndDotDot);
+        model.setFilter(QDir::Files|QDir::AllDirs|QDir::NoDotAndDotDot);
         model.setNameFilters({"*.bmp"});model.setNameFilterDisables(false);
         QListView view;
         view.setModel(&model);view.setViewMode(QListView::IconMode);
