@@ -186,3 +186,8 @@ QWidget#homePage QLabel#storageScanState { color: #958b8b; font-size: 11px; }
 QWidget#homePage QLabel#storageScanState[scanned="true"] { color: #771719; }
 QWidget#homePage QPushButton#storagePrevious, QWidget#homePage QPushButton#storageNext { padding: 0; font-size: 16px; }
 QWidget#homePage QLabel#homeScanStatus { font-size: 11px; }
+
+/* Per-volume size distribution. */
+QWidget#homePage QProgressBar#storageSizeBar { background: #eee8e8; border: 0; border-radius: 3px; }
+QWidget#homePage QProgressBar#storageSizeBar::chunk { background: #771719; border-radius: 3px; }
+QWidget#homePage QComboBox#storageSizeFilter { min-width: 86px; padding: 3px 8px; }
