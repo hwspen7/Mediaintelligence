@@ -190,13 +190,14 @@ HomePage::HomePage(QWidget* parent):QWidget(parent){
     auto* top=new QHBoxLayout;
     heading_=plain_label("All Storage","pageTitle");top->addWidget(heading_);top->addStretch();
     refresh_=new QPushButton("Refresh");refresh_->setObjectName("homeRefresh");
+    refresh_->setToolTip("Refresh disk capacity and automatically authorized media statistics");
     cancel_=new QPushButton("Cancel");cancel_->setObjectName("homeCancelScan");cancel_->hide();
     top->addWidget(refresh_);top->addWidget(cancel_);layout->addLayout(top);
     auto* content=new QWidget;content->setObjectName("homeStorageContent");
     devices_layout_=new QVBoxLayout(content);devices_layout_->setContentsMargins(0,0,0,0);devices_layout_->setSpacing(7);
     layout->addWidget(content,1);
     scan_status_=plain_label(QString(),"homeScanStatus");scan_status_->setFixedHeight(18);layout->addWidget(scan_status_);
-    connect(refresh_,&QPushButton::clicked,this,[this]{refresh();});
+    connect(refresh_,&QPushButton::clicked,this,[this]{if(!busy()){refresh();queue_automatic_scan();}});
     connect(cancel_,&QPushButton::clicked,this,[this]{
         startup_scan_.stop();
         if(stop_scan())scan_status_->setText("Quick Scan cancelled");
@@ -492,7 +493,7 @@ void HomePage::finish(bool success){
         const auto volumes=report.value("volumes").toObject();
         bool valid=report.value("run_id").toString()==scan_run_&&report.value("generation").toString()==scan_generation_&&valid_types(report.value("types").toArray())&&report.value("complete").isBool()&&
             report.value("errors").toInteger(-1)>=0&&report.value("skipped").toInteger(-1)>=0&&
-            report.value("large_files").toInteger(-1)>=0&&report.value("large_bytes").toInteger(-1)>=0&&quick_scan::valid_size_distribution(report);
+            report.value("large_files").toInteger(-1)>=0&&report.value("large_bytes").toInteger(-1)>=0&&quick_scan::valid_volume_distributions(report);
         for(auto it=volumes.begin();it!=volumes.end();++it){
             bool authorized=false;
             for(const auto& path:approved_)if(path.left(3).compare(it.key(),Qt::CaseInsensitive)==0){authorized=true;break;}
@@ -607,7 +608,8 @@ void HomePage::render(){
     auto* middle=new QHBoxLayout;middle->setSpacing(7);
     QVBoxLayout* distribution_layout{};
     auto* distribution=dashboard_card("storagePanel",distribution_layout);
-    section_heading(distribution_layout,"Media distribution",DesktopGlyph::Image);
+    distribution->setToolTip("Media from approved folders only; logical sizes are not allocated disk usage.");
+    section_heading(distribution_layout,"Scanned media",DesktopGlyph::Image);
     auto* dist_content=new QHBoxLayout;dist_content->setSpacing(8);
     auto* ring=new storage_charts::Distribution(category_sizes,scanned?size_text:"—",scanned?(complete?"Scanned":"Partial"):QString(),scanned);
     dist_content->addWidget(ring,1);
@@ -641,6 +643,7 @@ void HomePage::render(){
     }else{
         QVBoxLayout* size_layout{};
         auto* size_panel=dashboard_card("storagePanel",size_layout);size_panel->setObjectName("storageSizePanel");
+        size_panel->setToolTip("File sizes and shares within scanned, approved folders; not whole-drive usage.");
         auto* size_header=new QHBoxLayout;size_header->addWidget(plain_label("File size distribution","storageSection"),1);
         auto* filter=new QComboBox;filter->setObjectName("storageSizeFilter");filter->addItems(QStringList{"All media","Images","Videos","Audio"});
         filter->setCurrentIndex(size_family_);filter->setToolTip("Filter size distribution by media type");
@@ -648,7 +651,7 @@ void HomePage::render(){
         auto* histogram=new QGridLayout;histogram->setHorizontalSpacing(8);histogram->setVerticalSpacing(3);
         histogram->setColumnStretch(1,1);
         histogram->addWidget(plain_label("Size","storageSubtle"),0,0);
-        histogram->addWidget(plain_label("Capacity share","storageSubtle"),0,1);
+        histogram->addWidget(plain_label("Media share","storageSubtle"),0,1);
         histogram->addWidget(plain_label("Files","storageSubtle"),0,2,Qt::AlignRight);
         histogram->addWidget(plain_label("Size","storageSubtle"),0,3,Qt::AlignRight);
         const QStringList bands{"< 1 MiB","1–10 MiB","10–100 MiB","100 MiB–1 GiB","1–10 GiB","≥ 10 GiB"};
@@ -800,8 +803,11 @@ bool HomePage::storage_dashboard_self_test(){
     if(!content||content->geometry().bottom()>page.height()||page.height()>490)return false;
     quick_scan::Totals fixture;
     fixture.accumulate(1,100);fixture.accumulate(2,quick_scan::gib);fixture.accumulate(3,10*quick_scan::gib);
-    page.scan_result_=fixture.json();auto volume_result=fixture.json();
+    page.scan_result_=fixture.json();const auto volume_result=fixture.json();
     page.scan_result_.insert("volumes",QJsonObject{{"E:/",volume_result}});
+    if(!quick_scan::valid_volume_distributions(page.scan_result_))return false;
+    auto mismatched=page.scan_result_;mismatched["volumes"]=QJsonObject{};
+    if(quick_scan::valid_volume_distributions(mismatched))return false;
     page.select_volume("E:/");
     auto* combo=page.findChild<QComboBox*>("storageSizeFilter");
     if(!combo||!page.findChild<QWidget*>("storageMediaDetails")||page.findChild<QWidget*>("storageCapacityChart"))return false;
