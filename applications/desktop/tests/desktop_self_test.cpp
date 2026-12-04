@@ -13,6 +13,7 @@
 #include <QEventLoop>
 #include <QKeyEvent>
 #include <QImage>
+#include <QSet>
 
 #include <cstdio>
 
@@ -363,14 +364,29 @@ bool Window::self_test(){
         {
             QTemporaryDir cover_fixtures;
             if(!cover_fixtures.isValid())return fail(__LINE__,"audio cover fixture");
+            QSet<qint64> distinct_colors;
             for(const auto& pattern:LibraryView::patterns(LibraryView::Mode::Audio)){
                 const auto filename=cover_fixtures.filePath("audio"+pattern.mid(1).toUpper());
                 QFile file(filename);
                 if(!file.open(QIODevice::WriteOnly))return fail(__LINE__,"audio cover fixture creation");
                 file.close();
                 const auto icon=LibraryThumbnails::audio_cover(QFileInfo(filename));
-                if(icon.isNull()||icon.cacheKey()!=cover.cacheKey())return fail(__LINE__,"canonical audio cover coverage");
+                if(icon.isNull()||icon.cacheKey()!=LibraryThumbnails::audio_cover(QFileInfo(filename)).cacheKey())
+                    return fail(__LINE__,"canonical audio cover coverage and stable color");
+                distinct_colors.insert(icon.cacheKey());
             }
+            for(int i=0;i<64;++i){
+                const auto filename=cover_fixtures.filePath(QString("track-%1.mp3").arg(i));
+                QFile file(filename);
+                if(!file.open(QIODevice::WriteOnly))return fail(__LINE__,"audio palette fixture");
+                file.close();
+                const auto icon=LibraryThumbnails::audio_cover(QFileInfo(filename));
+                if(icon.isNull()||icon.cacheKey()!=LibraryThumbnails::audio_cover(QFileInfo(filename)).cacheKey())
+                    return fail(__LINE__,"stable per-file audio palette");
+                distinct_colors.insert(icon.cacheKey());
+            }
+            if(distinct_colors.size()<6||distinct_colors.size()>12)
+                return fail(__LINE__,"audio palette diversity");
         }
         items->selectionModel()->setCurrentIndex(audio_entry,QItemSelectionModel::ClearAndSelect);
         if(details->isHidden()||library_view_->findChild<QLabel*>("libraryDetailName")->text()!="sample.wav")return fail(__LINE__,"icon view selection details");
