@@ -44,8 +44,15 @@ LibraryThumbnails::LibraryThumbnails(QListView* view,QFileSystemModel* model)
     dispatch_.setSingleShot(true);
     dispatch_.setInterval(5);
     clock_.start();
-    retry_timer_.setSingleShot(true);retry_timer_.setInterval(30000);
-    connect(&retry_timer_,&QTimer::timeout,this,[this]{if(active_&&visible_view_)visible_view_->viewport()->update();});
+    retry_timer_.setInterval(1000);
+    connect(&retry_timer_,&QTimer::timeout,this,[this]{
+        bool expired=false;const auto now=clock_.elapsed();
+        for(auto it=retry_after_.begin();it!=retry_after_.end();){
+            if(it.value()<=now){it=retry_after_.erase(it);expired=true;}else ++it;
+        }
+        if(retry_after_.isEmpty())retry_timer_.stop();
+        if(expired&&active_&&visible_view_)visible_view_->viewport()->update();
+    });
     storage_deadline_.setSingleShot(true);storage_deadline_.setInterval(2500);
     connect(&storage_deadline_,&QTimer::timeout,this,[this]{storage_probe_.kill();});
     connect(&storage_probe_,qOverload<int,QProcess::ExitStatus>(&QProcess::finished),this,[this](int code,QProcess::ExitStatus status){
@@ -109,14 +116,10 @@ int LibraryThumbnails::parallelism()const{
         // Native fallback can require substantial private working memory.
         count=std::min(count,static_cast<int>(std::min<ULONGLONG>(6,memory.ullAvailPhys/(2ull*1024*1024*1024))));
     }
-    if(visible_view_){
-        const auto path=QDir::fromNativeSeparators(model_->filePath(visible_view_->rootIndex()));
-        const auto parts=path.split('/',Qt::SkipEmptyParts);
-        const auto root=path.startsWith("//")&&parts.size()>=2?"//"+parts[0]+"/"+parts[1]+"/":path.left(3);
-        const auto drive=QDir::toNativeSeparators(root).toStdWString();
-        const auto type=GetDriveTypeW(drive.c_str());
-        if(type==DRIVE_REMOTE||type==DRIVE_REMOVABLE||type==DRIVE_CDROM)count=std::min(count,2);
-    }
+    // Avoid device queries on the GUI thread; the asynchronous native
+    // topology probe owns storage detection. UNC paths stay conservative.
+    if(visible_view_&&QDir::fromNativeSeparators(model_->filePath(visible_view_->rootIndex())).startsWith("//"))
+        count=std::min(count,2);
 #endif
     return std::clamp(std::min(count,storage_limit_),1,6);
 }
