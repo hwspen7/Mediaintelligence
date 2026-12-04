@@ -353,8 +353,26 @@ bool Window::self_test(){
             if(candidate_entry.data().toString()=="sample.wav")audio_entry=candidate_entry;
         }
         if(!audio_entry.isValid())return fail(__LINE__,"audio listing index");
+        const auto cover=LibraryThumbnails::audio_cover(QFileInfo(temp.filePath("sample.wav")));
+        if(cover.isNull()||!LibraryThumbnails::audio_cover(QFileInfo(temp.filePath("sample.png"))).isNull())
+            return fail(__LINE__,"audio-only cover");
+        {
+            QTemporaryDir cover_fixtures;
+            if(!cover_fixtures.isValid())return fail(__LINE__,"audio cover fixture");
+            for(const auto& pattern:LibraryView::patterns(LibraryView::Mode::Audio)){
+                const auto filename=cover_fixtures.filePath("audio"+pattern.mid(1).toUpper());
+                QFile file(filename);
+                if(!file.open(QIODevice::WriteOnly))return fail(__LINE__,"audio cover fixture creation");
+                file.close();
+                const auto icon=LibraryThumbnails::audio_cover(QFileInfo(filename));
+                if(icon.isNull()||icon.cacheKey()!=cover.cacheKey())return fail(__LINE__,"canonical audio cover coverage");
+            }
+        }
         items->selectionModel()->setCurrentIndex(audio_entry,QItemSelectionModel::ClearAndSelect);
         if(details->isHidden()||library_view_->findChild<QLabel*>("libraryDetailName")->text()!="sample.wav")return fail(__LINE__,"icon view selection details");
+        const auto* audio_preview=details->findChild<QLabel*>("libraryPreview");
+        if(!audio_preview||audio_preview->pixmap().toImage()!=cover.pixmap(64,64).toImage())
+            return fail(__LINE__,"audio details uses shared speaker cover");
         arrangement->click();
         if(listing->currentIndex()!=0||items->viewMode()!=QListView::IconMode||browser->iconSize()!=QSize(32,32)||
             !dynamic_cast<LibraryDetailsRows*>(browser->itemDelegate()))return fail(__LINE__,"details arrangement and thumbnail delegate");
