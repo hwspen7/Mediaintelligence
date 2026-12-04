@@ -1,6 +1,7 @@
 #pragma once
 #include "quick_scan_authority.hpp"
 #include "quick_scan_process.hpp"
+#include "quick_scan_network.hpp"
 #include <QCoreApplication>
 #include <QThread>
 #include <QStandardPaths>
@@ -466,16 +467,24 @@ inline int run(const QStringList& args){
             if(request.count==media::quick_scan_wire::batch_limit&&!verify_batch())return 4;
         }
         if(!verify_batch())return 4;
-        request={};request.signature=media::quick_scan_wire::magic;request.count=media::quick_scan_wire::batch_limit+1;
-        if(!classifier.exchange(request,reply)){quick_scan_process::fail("network probe exchange");return 4;}
-        if(reply.family[0]!=1){
-            DWORD ipv4{},ipv6{};
+        DWORD ipv4{},ipv6{};
+        const bool network_verified=quick_scan_network::verify_loopback([&](const quick_scan_network::Ports& ports){
+            request={};request.signature=media::quick_scan_wire::magic;request.count=media::quick_scan_wire::batch_limit+1;
+            std::memcpy(request.extensions[0].data(),ports.data(),sizeof(ports));
+            if(!classifier.exchange(request,reply))return quick_scan_process::fail("network probe exchange");
             std::memcpy(&ipv4,reply.family.data()+4,sizeof(ipv4));
             std::memcpy(&ipv6,reply.family.data()+8,sizeof(ipv6));
-            quick_scan_process::fail("IPv4 loopback probe",ipv4);quick_scan_process::fail("IPv6 loopback probe",ipv6);return 4;
-        }
+            if(reply.family[0]!=1){
+                quick_scan_process::fail("IPv4 loopback probe",ipv4);
+                return quick_scan_process::fail("IPv6 loopback probe",ipv6);
+            }
+            const auto denied=[](DWORD code){return code==10013u||code==10061u||code==10060u;};
+            return (denied(ipv4)&&denied(ipv6))||quick_scan_process::fail("network denial evidence invalid",ERROR_INVALID_DATA);
+        });
+        if(!network_verified){quick_scan_process::fail("live loopback isolation qualification",ERROR_ACCESS_DENIED);return 4;}
         if(!classifier.finish()){quick_scan_process::fail("classifier shutdown exchange");return 4;}
-        report={{"probe","restricted-job-and-dpapi"},{"network_isolated",true},{"classifier_verified",true}};
+        report={{"probe","restricted-job-and-dpapi"},{"network_isolated",true},{"classifier_verified",true},
+            {"live_loopback_control",true},{"ipv4_denial_code",static_cast<qint64>(ipv4)},{"ipv6_denial_code",static_cast<qint64>(ipv6)}};
     }else if(args.size()==2&&args[1]=="--storage-overview")report={{"devices",devices()}};
     else if(args.size()==2&&args[1]=="--quick-scan"){
         const auto request=quick_scan_process::read_request();
