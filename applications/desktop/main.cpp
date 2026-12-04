@@ -5,7 +5,7 @@
 #include <cstring>
 
 int main(int argc,char** argv){
-    if(argc>1&&(std::strcmp(argv[1],"--storage-overview")==0||std::strcmp(argv[1],"--quick-scan")==0)){
+    if(argc>1&&(std::strcmp(argv[1],"--storage-overview")==0||std::strcmp(argv[1],"--quick-scan")==0||std::strcmp(argv[1],"--quick-scan-worker")==0)){
         QCoreApplication helper(argc,argv);return quick_scan::run(helper.arguments());
     }
     if(argc>1&&std::strcmp(argv[1],"--library-thumbnail-server")==0){
