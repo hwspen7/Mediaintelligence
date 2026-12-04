@@ -11,7 +11,7 @@
 #include <utility>
 
 namespace {
-QSettings preferences(){return QSettings("MediaIntelligence","MediaIntelligence");}
+
 QString bytes_text(qint64 bytes){
     if(bytes<0)return QStringLiteral("Unavailable");
     double value=static_cast<double>(bytes);
@@ -35,7 +35,6 @@ bool valid_types(const QJsonArray& types){
 }
 HomePage::HomePage(QWidget* parent):QWidget(parent){
     setObjectName("homePage");
-    auto prefs=preferences();
     const auto available=quick_scan::locations();
     const auto saved=quick_scan_authority::load().value("roots").toObject();
     for(const auto& path:saved.keys())
@@ -104,7 +103,7 @@ void HomePage::refresh(){
     launch("storage",{"--storage-overview"});
 }
 void HomePage::first_launch(){
-    const auto prefs=preferences();
+    const auto prefs=quick_scan_authority::preferences();
     if(!prefs.value("quickScan/configured",false).toBool()||prefs.contains("quickScan/locations"))configure(true);
 }
 void HomePage::configure(bool first){
@@ -140,7 +139,7 @@ void HomePage::configure(bool first){
     QJsonObject bound;
 #ifdef Q_OS_WIN
     for(const auto& path:selected){
-        const auto identity=quick_scan::volume_key(path.left(3).toUpper());
+        const auto identity=quick_scan::root_identity(path);
         if(identity.isEmpty()){scan_status_->setText("Could not verify selected volume");return;}
         bound.insert(path,identity);
     }
@@ -176,7 +175,7 @@ void HomePage::scan(){
     for(const auto& root:approved_){
 #ifdef Q_OS_WIN
         if(!quick_scan::allowed(root,bound.keys())||!quick_scan::fixed_path(root)||
-            bound.value(root).toString()!=quick_scan::volume_key(root.left(3).toUpper())){
+            bound.value(root).toString()!=quick_scan::root_identity(root)){
             revoke();scan_status_->setText("Location changed. Select scan access again.");return;
         }
 #else
