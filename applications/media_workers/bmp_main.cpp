@@ -1,3 +1,7 @@
+// Windows SDK configuration must precede all transitive Windows includes.
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
 #include "image_processing/bmp_decode.hpp"
 #ifdef MEDIA_VIDEO_WORKER
 #include "video_decode.hpp"
@@ -20,9 +24,6 @@
 #include <algorithm>
 #include <stdexcept>
 #include <string_view>
-#define WIN32_LEAN_AND_MEAN
-#define NOMINMAX
-#include <windows.h>
 namespace {
 std::uintptr_t number(const char* arg){
     const std::string_view text(arg);
