@@ -60,16 +60,41 @@ function Invoke-ProfessionalDesktopStage {
         foreach ($mode in @("smoke","self-test")) {
             $stdout = Join-Path $StageDirectory "$mode.stdout.log"
             $stderr = Join-Path $StageDirectory "$mode.stderr.log"
-            $p = Start-Process -FilePath $desktopExe -ArgumentList "--$mode" -WorkingDirectory $StageDirectory -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
-            $finished = $p.WaitForExit(60000)
-            if (-not $finished) {
-                & "$env:SystemRoot\System32\taskkill.exe" /PID $p.Id /T /F | Out-Host
-                $p.WaitForExit()
+            # Retain the actual process handle, including for short-lived GUI
+            # applications. Start-Process -PassThru can lose the exit status.
+            $start = New-Object System.Diagnostics.ProcessStartInfo
+            $start.FileName = $desktopExe
+            $start.Arguments = "--$mode"
+            $start.WorkingDirectory = $StageDirectory
+            $start.UseShellExecute = $false
+            $start.RedirectStandardOutput = $true
+            $start.RedirectStandardError = $true
+            $p = New-Object System.Diagnostics.Process
+            $p.StartInfo = $start
+            try {
+                if (-not $p.Start()) { throw "Staged desktop $mode did not start" }
+                $handle = $p.Handle
+                $outTask = $p.StandardOutput.ReadToEndAsync()
+                $errTask = $p.StandardError.ReadToEndAsync()
+                $finished = $p.WaitForExit(60000)
+                if (-not $finished) {
+                    & "$env:SystemRoot\System32\taskkill.exe" /PID $p.Id /T /F | Out-Host
+                    if (-not $p.WaitForExit(5000)) { throw "Staged desktop $mode termination failed" }
+                }
+                $code = $p.ExitCode
+                if (-not [System.Threading.Tasks.Task]::WaitAll([System.Threading.Tasks.Task[]]@($outTask,$errTask),5000)) {
+                    throw "Staged desktop $mode output drain timeout"
+                }
+                [IO.File]::WriteAllText($stdout,$outTask.Result)
+                [IO.File]::WriteAllText($stderr,$errTask.Result)
+                Get-Content -LiteralPath $stdout,$stderr
+                if (Test-Path $env:MEDIA_DESKTOP_TEST_REPORT) { Get-Content -LiteralPath $env:MEDIA_DESKTOP_TEST_REPORT }
+                if (-not $finished) { throw "Staged desktop $mode timeout" }
+                if ($code -ne 0) { throw "Staged desktop $mode failed: $code" }
+                Write-Host "Staged desktop ${mode}: exit=$code"
+            } finally {
+                $p.Dispose()
             }
-            Get-Content -LiteralPath $stdout,$stderr
-            if (Test-Path $env:MEDIA_DESKTOP_TEST_REPORT) { Get-Content -LiteralPath $env:MEDIA_DESKTOP_TEST_REPORT }
-            if (-not $finished) { throw "Staged desktop $mode timeout" }
-            if ($p.ExitCode -ne 0) { throw "Staged desktop $mode failed: $($p.ExitCode)" }
         }
         if (-not (Test-Path $env:MEDIA_DESKTOP_TEST_REPORT)) { throw "Staged desktop self-test evidence missing" }
         Write-Host "STAGED PROFESSIONAL DESKTOP: PASS"
