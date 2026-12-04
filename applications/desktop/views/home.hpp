@@ -26,6 +26,7 @@ class HomePage final : public QWidget{
     void clear_scan_results();
     void show_large_files();
     QStringList approved_;
+    QPointer<QWidget> access_panel_;
     QString mode_,scan_generation_,scan_run_;
     QByteArray request_,output_;
     bool stop_scan();
@@ -35,11 +36,13 @@ class HomePage final : public QWidget{
     void launch(const QString& mode,const QStringList& arguments);
     void render();
     void finish(bool success);
+    void save_access(const QStringList& selected,bool automatic);
 public:
     explicit HomePage(QWidget* parent=nullptr);
     ~HomePage() override;
     void refresh();
     void configure(bool first=false);
+    QWidget* create_access_panel(QWidget* parent=nullptr);
     void first_launch();
     static bool access_dialog_self_test();
     static bool storage_dashboard_self_test();

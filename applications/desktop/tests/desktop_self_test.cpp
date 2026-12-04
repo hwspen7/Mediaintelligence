@@ -111,7 +111,7 @@ bool Window::self_test(){
             {"imageHeatmaps","imagePrecision","advancedImage"},
             {"scanAudioLibrary","openAudioEvidence","audioQuality","advancedAudio"},
             {"batchRename","undoRename","undoArchive","recoveryStatus","crossVolumePlan","crossVolumeOperation"},
-            {"initializeWorkspace","initializeQuarantine","openDiagnostics","settingsPrivacy"},
+            {"initializeWorkspace","initializeQuarantine","openDiagnostics"},
             {},
             {"homeRefresh","homeCancelScan"}
         };
@@ -122,7 +122,11 @@ bool Window::self_test(){
             for(const auto& name:action_names[i])
                 if(!current->findChild<QPushButton*>(name))return fail(__LINE__, "required page control");
         }
-        if(!HomePage::access_dialog_self_test())return fail(__LINE__,"Quick Scan privacy consent dialog and default-deny controls");
+        if(!pages->widget(5)->findChild<QWidget*>("settingsPrivacy")||
+            !pages->widget(5)->findChild<QPushButton*>("accessAllow")||
+            !pages->widget(5)->findChild<QPushButton*>("accessRevoke"))
+            return fail(__LINE__,"Inline privacy controls");
+        if(!HomePage::access_dialog_self_test())return fail(__LINE__,"Quick Scan inline consent and default-deny controls");
         if(!HomePage::storage_dashboard_self_test())return fail(__LINE__,"Storage dashboard charts, volume selection and privacy reset");
 #ifdef Q_OS_WIN
         {
@@ -346,8 +350,8 @@ bool Window::self_test(){
             auto* button=commands[i];
             if(button->text()!=command_names[i]||button->icon().isNull()||button->iconSize()!=QSize(26,26))return fail(__LINE__, "ribbon label and icon");
             if(!dynamic_cast<RibbonButton*>(button)||button->size()!=QSize(76,66)||button->focusPolicy()!=Qt::StrongFocus)return fail(__LINE__,"rounded ribbon component");
-            if(i!=0&&i!=1&&i!=4&&i!=9&&(!button->menu()||button->menu()->actions().isEmpty()||button->popupMode()!=QToolButton::InstantPopup))return fail(__LINE__, "ribbon popup contents");
-            if((i==0||i==1||i==4||i==9)&&button->menu())return fail(__LINE__,"direct command behavior");
+            if(i!=0&&i!=1&&i!=4&&i!=9&&i!=11&&(!button->menu()||button->menu()->actions().isEmpty()||button->popupMode()!=QToolButton::InstantPopup))return fail(__LINE__, "ribbon popup contents");
+            if((i==0||i==1||i==4||i==9||i==11)&&button->menu())return fail(__LINE__,"direct command behavior");
         }
         findChild<QToolButton*>("commandHome")->click();
         if(pages->currentIndex()!=7||folders->count()!=1||folders->item(0)->text()!="All Storage")
@@ -427,7 +431,7 @@ bool Window::self_test(){
         if(pages->currentIndex()!=1)return fail(__LINE__, "review navigation");
         findChild<QToolButton*>("commandImage")->menu()->actions().first()->trigger();
         if(pages->currentIndex()!=2)return fail(__LINE__, "image navigation");
-        findChild<QToolButton*>("commandSettings")->menu()->actions().first()->trigger();
+        findChild<QToolButton*>("commandSettings")->click();
         if(pages->currentIndex()!=5)return fail(__LINE__, "settings navigation");
         pages->setCurrentIndex(0);
         if(!pages->widget(0)->findChild<QPushButton*>("startDashboardReview")||

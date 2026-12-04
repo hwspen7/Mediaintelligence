@@ -147,11 +147,16 @@ Window::Window(){
         build_image();
         build_audio();
         build_file_operations();
+        home_=new HomePage;
         build_settings();
         build_library();
-        home_=new HomePage;pages->addWidget(home_);
+        pages->addWidget(home_);
         home_->bind_actions([this]{choose_library_source();},[this]{pages_->setCurrentIndex(0);},
-            [this]{pages_->setCurrentIndex(5);home_->configure();});
+            [this]{pages_->setCurrentIndex(5);
+                if(auto* target=pages_->widget(5)->findChild<QWidget*>("settingsPrivacy"))
+                    for(auto* ancestor=target->parentWidget();ancestor;ancestor=ancestor->parentWidget())
+                        if(auto* scroll=qobject_cast<QScrollArea*>(ancestor)){scroll->ensureWidgetVisible(target);break;}
+            });
         connect(pages,&QStackedWidget::currentChanged,this,[this](int index){if(index==7)refresh_dashboard();});
         folder_layout->addWidget(library_view_->footer());
         connect(pages,&QStackedWidget::currentChanged,this,[this](int index){library_view_->footer()->setVisible(index==6);});

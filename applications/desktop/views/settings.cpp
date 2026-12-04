@@ -26,12 +26,8 @@ void Window::build_settings(){
         workspace_->setObjectName("settingsStorage");
         python_->setObjectName("settingsRuntime");
         count_->setObjectName("settingsHistory");
-        auto* privacy=make_form("Privacy & Access");
-        auto* access=new QPushButton("Quick Scan permissions");access->setObjectName("settingsPrivacy");
-        connect(access,&QPushButton::clicked,this,[this]{home_->configure();});
-        privacy->addRow(access);
-        auto* revoke=new QPushButton("Revoke access and clear results");
-        connect(revoke,&QPushButton::clicked,this,[this]{home_->revoke();});privacy->addRow(revoke);
+        auto* privacy=create_surface(setup_layout,"Privacy & Access");
+        privacy->addWidget(home_->create_access_panel(setup_content));
         auto* assets=make_form("Library and analysis");
         field(assets,"Media library",library_,true);
         field(assets,"Primary ONNX model",model_,false);
