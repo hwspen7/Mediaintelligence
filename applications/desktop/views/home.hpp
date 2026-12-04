@@ -5,6 +5,7 @@
 #include <QJsonObject>
 #include <QTimer>
 #include <functional>
+#include <utility>
 
 class HomePage final : public QWidget{
     QProcess task_;
@@ -19,7 +20,7 @@ class HomePage final : public QWidget{
     QJsonArray scan_history_;
     QString selected_volume_;
     QString last_scan_time_;
-    qint64 exact_groups_=-1;
+    qint64 exact_groups_=-1,review_candidates_=-1,review_candidate_bytes_=-1;
     std::function<void()> navigation_changed_,open_library_,open_review_,open_access_;
     void clear_scan_results();
     void show_large_files();
@@ -44,7 +45,7 @@ public:
     void select_volume(const QString& root);
     void bind_navigation(std::function<void()> callback){navigation_changed_=std::move(callback);}
     void bind_actions(std::function<void()> library,std::function<void()> review,std::function<void()> access);
-    void set_review_summary(qint64 exact_groups);
+    void set_review_summary(qint64 exact_groups,qint64 candidates=-1,qint64 candidate_bytes=-1);
     void scan();
     void revoke();
     bool busy()const;
