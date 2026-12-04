@@ -37,7 +37,7 @@ bool isolated(){
 }
 bool network_probe(){
     // A capability-less AppContainer must not connect even to a local
-    // listener. No external address, DNS lookup or application data is used.
+    // endpoint. No external address, DNS lookup or application data is used.
     WSADATA data{};
     if(WSAStartup(MAKEWORD(2,2),&data)!=0)return false;
     bool denied=true;
@@ -55,7 +55,7 @@ bool network_probe(){
             result=connect(socket_handle,reinterpret_cast<const sockaddr*>(&address),static_cast<int>(sizeof(address)));
         }else{
             sockaddr_in6 address{};address.sin6_family=AF_INET6;address.sin6_port=htons(9);address.sin6_addr.u.Byte[15]=1;
-            result=connect(socket_handle,reinterpret_cast<const sockaddr*>(&address),sizeof(address));
+            result=connect(socket_handle,reinterpret_cast<const sockaddr*>(&address),static_cast<int>(sizeof(address)));
         }
         const auto error=WSAGetLastError();closesocket(socket_handle);
         if(result!=SOCKET_ERROR||error!=WSAEACCES)denied=false;
