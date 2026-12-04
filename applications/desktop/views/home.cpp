@@ -682,10 +682,15 @@ void HomePage::render(){
         }else{
             QVBoxLayout* state_layout{};auto* state=dashboard_card("storagePanel",state_layout);
             state->setObjectName("storageUnavailablePanel");
-            section_heading(state_layout,"Media analysis",DesktopGlyph::Image);
-            state_layout->addWidget(plain_label("No scan results yet","storageValue"));
-            state_layout->addWidget(plain_label("Choose the folders you want to scan, then start a scan.","storageMetricLabel"));
-            state_layout->addStretch();middle->addWidget(state,6);
+            section_heading(state_layout,"Storage usage",DesktopGlyph::Archive);
+            auto* usage_row=new QHBoxLayout;usage_row->setSpacing(20);
+            auto* ring=new storage_charts::CapacityRing(capacity_sum,free_sum,capacity_sum?bytes_text(used):QString("—"));
+            ring->setFixedSize(130,130);usage_row->addWidget(ring);
+            auto* usage_facts=new QVBoxLayout;usage_facts->setSpacing(6);
+            usage_facts->addWidget(plain_label(capacity_sum?QString::number(100.0*static_cast<double>(used)/static_cast<double>(capacity_sum),'f',1)+"% used":QString("Storage unavailable"),"storageValue"));
+            usage_facts->addWidget(plain_label("Across available volumes","storageMetricLabel"));
+            usage_facts->addStretch();usage_row->addLayout(usage_facts,1);
+            state_layout->addLayout(usage_row);middle->addWidget(state,6);
         }
         QVBoxLayout* actions_layout{};auto* actions=dashboard_card("storagePanel",actions_layout);actions->setObjectName("storageActionsPanel");
         section_heading(actions_layout,"Quick actions",DesktopGlyph::Scan);
