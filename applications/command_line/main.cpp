@@ -561,8 +561,13 @@ int run(const std::vector<fs::path>& args) {
         return 0;
     }
     if(args.size()==6&&args[0]=="image-thumbnail-appcontainer"){
-        if(args[5].extension()!=u8".webp"&&args[5].extension()!=u8".WEBP")
-            throw std::invalid_argument("Scaled thumbnail supports static WebP");
+        auto extension=args[5].extension().u8string();
+        for(auto& c:extension)if(c>=u8'A'&&c<=u8'Z')c=static_cast<char8_t>(c-u8'A'+u8'a');
+        const bool webp=extension==u8".webp";
+        if(!webp&&extension!=u8".jpg"&&extension!=u8".jpeg"&&extension!=u8".jpe"&&extension!=u8".jfif"&&
+            extension!=u8".png"&&extension!=u8".bmp"&&extension!=u8".tif"&&extension!=u8".tiff"&&
+            extension!=u8".jxr"&&extension!=u8".wdp"&&extension!=u8".hdp")
+            throw std::invalid_argument("Scaled thumbnail codec unavailable");
         const auto layout=media::open_workspace_layout(args[1]);
         const media::ArtifactExpectation expected{unsigned_value(args[3]),args[4].string()};
         const auto before=media::fingerprint(args[5]);
@@ -578,7 +583,7 @@ int run(const std::vector<fs::path>& args) {
                 if(!w){w=p.width;h=p.height;}
                 if(w!=p.width||h!=p.height)throw std::runtime_error("Scaled thumbnail geometry changed");
                 rgb.insert(rgb.end(),block.samples.begin(),block.samples.end());
-            },{256*1024*1024,12000,media::WorkerIsolation::app_container},{},22);
+            },{256*1024*1024,12000,media::WorkerIsolation::app_container},{},webp?22u:23u);
         if(pages!=1||!w||!h||rgb.size()!=static_cast<std::size_t>(w)*h*3||
             !media::audit_unchanged(args[5],before))throw std::runtime_error("Scaled thumbnail incomplete");
         std::cout<<"{\"review_only\":true,\"width\":"<<w<<",\"height\":"<<h
