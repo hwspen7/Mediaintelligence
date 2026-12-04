@@ -23,6 +23,7 @@ namespace quick_scan_authority {
 inline QSettings preferences(){return QSettings("MediaIntelligence","MediaIntelligence");}
 inline constexpr qsizetype max_request=32768;
 inline const QString grant_key="quickScan/protectedGrant";
+inline const QString lease_key="quickScan/activeLease";
 inline QByteArray protect(const QByteArray& input,bool encrypt){
 #ifdef Q_OS_WIN
     if(input.isEmpty()||input.size()>max_request)return {};
@@ -56,9 +57,9 @@ inline QJsonObject load(){
     return grant;
 }
 inline bool clear(){
-    auto prefs=preferences();prefs.remove(grant_key);prefs.remove("quickScan/locations");
+    auto prefs=preferences();prefs.remove(grant_key);prefs.remove(lease_key);prefs.remove("quickScan/locations");
     prefs.setValue("quickScan/configured",true);prefs.sync();
-    return prefs.status()==QSettings::NoError&&!prefs.contains(grant_key);
+    return prefs.status()==QSettings::NoError&&!prefs.contains(grant_key)&&!prefs.contains(lease_key);
 }
 inline bool save(const QJsonObject& roots){
     if(roots.isEmpty())return clear();
@@ -67,7 +68,7 @@ inline bool save(const QJsonObject& roots){
     const QJsonObject grant{{"schema",1},{"generation",QUuid::createUuid().toString(QUuid::WithoutBraces)},{"roots",roots}};
     const auto blob=protect(QJsonDocument(grant).toJson(QJsonDocument::Compact),true);
     if(blob.isEmpty())return false;
-    auto prefs=preferences();prefs.remove("quickScan/locations");prefs.setValue(grant_key,blob);
+    auto prefs=preferences();prefs.remove("quickScan/locations");prefs.remove(lease_key);prefs.setValue(grant_key,blob);
     prefs.setValue("quickScan/configured",true);prefs.sync();
     return prefs.status()==QSettings::NoError&&load()==grant;
 }
@@ -83,10 +84,10 @@ inline QJsonObject request(const QJsonObject& grant,const QStringList& roots){
     }
     if(selected.isEmpty())return {};
     return {{"schema",1},{"generation",grant.value("generation")},{"roots",selected},
-        {"issued",QDateTime::currentMSecsSinceEpoch()}};
+        {"issued",QDateTime::currentMSecsSinceEpoch()},{"run_id",QUuid::createUuid().toString(QUuid::WithoutBraces)}};
 }
 inline bool authorized(const QJsonObject& request,const QJsonObject& grant){
-    if(request.value("schema").toInt()!=1||grant.isEmpty()||
+    if(request.value("schema").toInt()!=1||grant.isEmpty()||QUuid(request.value("run_id").toString()).isNull()||
         request.value("generation").toString()!=grant.value("generation").toString()||
         !request.value("roots").isObject())return false;
     const auto issued=request.value("issued").toInteger(-1),now=QDateTime::currentMSecsSinceEpoch();
@@ -96,5 +97,38 @@ inline bool authorized(const QJsonObject& request,const QJsonObject& grant){
     for(auto it=selected.begin();it!=selected.end();++it)
         if(!it.value().isString()||it.value().toString().isEmpty()||allowed.value(it.key())!=it.value())return false;
     return true;
+}
+inline QJsonObject lease(){
+    auto prefs=preferences();prefs.sync();
+    if(prefs.status()!=QSettings::NoError)return {};
+    return QJsonDocument::fromJson(protect(prefs.value(lease_key).toByteArray(),false)).object();
+}
+inline bool write_lease(const QJsonObject& record){
+    const auto blob=protect(QJsonDocument(record).toJson(QJsonDocument::Compact),true);
+    if(blob.isEmpty())return false;
+    auto prefs=preferences();prefs.setValue(lease_key,blob);prefs.sync();
+    return prefs.status()==QSettings::NoError&&lease()==record;
+}
+inline bool issue(const QJsonObject& request){
+    if(!authorized(request,load()))return false;
+    return write_lease(QJsonObject{{"request",request},{"claimed",false}});
+}
+inline bool claim(const QJsonObject& request){
+    // Caller holds the session-wide scanner mutex. Only a fresh, unclaimed
+    // request issued by the consent UI may launch a scan.
+    const auto record=lease();
+    if(!authorized(request,load())||record.value("request").toObject()!=request||
+        !record.value("claimed").isBool()||record.value("claimed").toBool())return false;
+    return write_lease(QJsonObject{{"request",request},{"claimed",true}});
+}
+inline bool live(const QString& generation,const QString& run_id){
+    const auto record=lease();
+    const auto request=record.value("request").toObject();
+    return !run_id.isEmpty()&&record.value("claimed").toBool()&&
+        request.value("generation").toString()==generation&&request.value("run_id").toString()==run_id&&active(generation);
+}
+inline void release(const QString& run_id){
+    if(run_id.isEmpty()||lease().value("request").toObject().value("run_id").toString()!=run_id)return;
+    auto prefs=preferences();prefs.remove(lease_key);prefs.sync();
 }
 }
