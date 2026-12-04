@@ -36,6 +36,7 @@ public:
     void set_visible_view(QAbstractItemView* view);
     QPixmap visible_thumbnail(const QModelIndex& index) const;
     static QImage parse_preview(const QByteArray& bytes);
+    static QIcon audio_cover(const QFileInfo& info);
     bool has_thumbnail(const QString& source)const;
     QPixmap thumbnail(const QString& source)const;
     void remember(const QString& source,const QPixmap& pixmap);
