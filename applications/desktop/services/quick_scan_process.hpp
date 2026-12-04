@@ -5,6 +5,15 @@
 #include <vector>
 #include <cstddef>
 #include <string>
+#include <QCryptographicHash>
+#include <QFileInfo>
+#include <QRegularExpression>
+#include <cstdint>
+#include <array>
+#include <userenv.h>
+#include <objbase.h>
+#include <netfw.h>
+#include "../../../interfaces/storage_engine/quick_scan_protocol.hpp"
 #ifdef Q_OS_WIN
 namespace quick_scan_process {
 struct Handle{
@@ -113,6 +122,174 @@ inline bool configure_job(HANDLE job){
     return SetInformationJobObject(job,JobObjectExtendedLimitInformation,&limit,static_cast<DWORD>(sizeof(limit)))&&
         SetInformationJobObject(job,JobObjectCpuRateControlInformation,&cpu,static_cast<DWORD>(sizeof(cpu)));
 }
+namespace wire=media::quick_scan_wire;
+struct ClassifierPipe{
+    HANDLE input{},output{};
+    bool valid()const{return input&&output&&GetFileType(input)==FILE_TYPE_PIPE&&GetFileType(output)==FILE_TYPE_PIPE;}
+    bool exchange(const wire::Request& request,wire::Response& response)const{
+        if(!valid()||!write_all(input,QByteArray(reinterpret_cast<const char*>(&request),sizeof(request))))return false;
+        auto* cursor=reinterpret_cast<char*>(&response);DWORD left=static_cast<DWORD>(sizeof(response));
+        const auto started=GetTickCount64();
+        while(left){
+            if(GetTickCount64()-started>5000)return false;
+            DWORD available{};
+            if(!PeekNamedPipe(output,nullptr,0,nullptr,&available,nullptr))return false;
+            if(!available){Sleep(2);continue;}
+            DWORD done{};
+            if(!ReadFile(output,cursor,qMin(left,available),&done,nullptr)||!done)return false;
+            cursor+=done;left-=done;
+        }
+        return response.signature==wire::magic&&response.count==request.count;
+    }
+    bool finish()const{
+        wire::Request request{};request.signature=wire::magic;
+        wire::Response response{};
+        return exchange(request,response);
+    }
+};
+inline ClassifierPipe classifier_from_args(const QStringList& args){
+    if(args.size()!=4)return {};
+    bool first=false,second=false;
+    const auto a=args[2].toULongLong(&first),b=args[3].toULongLong(&second);
+    if(!first||!second||!a||!b||a==b||a>UINTPTR_MAX||b>UINTPTR_MAX)return {};
+    return {reinterpret_cast<HANDLE>(static_cast<std::uintptr_t>(a)),reinterpret_cast<HANDLE>(static_cast<std::uintptr_t>(b))};
+}
+inline QByteArray digest_handle(HANDLE handle){
+    if(handle==INVALID_HANDLE_VALUE)return {};
+    BY_HANDLE_FILE_INFORMATION info{};
+    LARGE_INTEGER size{},zero{};
+    if(!GetFileInformationByHandle(handle,&info)||(info.dwFileAttributes&(FILE_ATTRIBUTE_REPARSE_POINT|FILE_ATTRIBUTE_DIRECTORY))||
+        !GetFileSizeEx(handle,&size)||size.QuadPart<=0||size.QuadPart>16*1024*1024||
+        !SetFilePointerEx(handle,zero,nullptr,FILE_BEGIN))return {};
+    QCryptographicHash hash(QCryptographicHash::Sha256);
+    char buffer[65536];qint64 total=0;
+    for(;;){
+        DWORD n{};
+        if(!ReadFile(handle,buffer,static_cast<DWORD>(sizeof(buffer)),&n,nullptr))return {};
+        if(!n)break;
+        total+=n;if(total>size.QuadPart)return {};
+        hash.addData(QByteArrayView(buffer,static_cast<qsizetype>(n)));
+    }
+    return total==size.QuadPart?hash.result():QByteArray{};
+}
+inline bool container_token(HANDLE process,PSID sid){
+    Handle token;
+    if(!OpenProcessToken(process,TOKEN_QUERY,&token.h))return false;
+    DWORD flag{},size{};
+    if(!GetTokenInformation(token.h,TokenIsAppContainer,&flag,sizeof(flag),&size)||!flag)return false;
+    alignas(TOKEN_GROUPS) std::array<std::byte,4096> data{};
+    if(!GetTokenInformation(token.h,TokenAppContainerSid,data.data(),static_cast<DWORD>(data.size()),&size))return false;
+    const auto actual=reinterpret_cast<const TOKEN_APPCONTAINER_INFORMATION*>(data.data())->TokenAppContainer;
+    if(!actual||!EqualSid(actual,sid))return false;
+    if(!GetTokenInformation(token.h,TokenCapabilities,data.data(),static_cast<DWORD>(data.size()),&size)||
+        reinterpret_cast<const TOKEN_GROUPS*>(data.data())->GroupCount!=0)return false;
+    DWORD count{};PSID_AND_ATTRIBUTES exceptions{};
+    if(NetworkIsolationGetAppContainerConfig(&count,&exceptions)!=ERROR_SUCCESS)return false;
+    bool exempt=false;
+    for(DWORD i=0;i<count;++i)if(EqualSid(exceptions[i].Sid,sid)){exempt=true;break;}
+    if(exceptions)LocalFree(exceptions);
+    return !exempt;
+}
+struct ClassifierContainer{
+    PSID sid{};
+    std::wstring name;
+    Handle job,process,request,reply;
+    bool created{};
+    static constexpr auto recovery_key="quickScan/containerPending";
+    bool cleanup(){
+        if(process.h&&WaitForSingleObject(process.h,0)!=WAIT_OBJECT_0){
+            if(job.h)TerminateJobObject(job.h,4);
+            if(WaitForSingleObject(process.h,5000)!=WAIT_OBJECT_0)return false;
+        }
+        if(created){
+            const auto result=DeleteAppContainerProfile(name.c_str());
+            if(FAILED(result)&&result!=HRESULT_FROM_WIN32(ERROR_NOT_FOUND))return false;
+            created=false;
+            auto prefs=quick_scan_authority::preferences();
+            prefs.remove(recovery_key);prefs.sync();
+        }
+        return true;
+    }
+    ~ClassifierContainer(){cleanup();if(sid)FreeSid(sid);}
+    bool start(){
+        auto prefs=quick_scan_authority::preferences();prefs.sync();
+        const auto pending=prefs.value(recovery_key).toString();
+        if(!pending.isEmpty()){
+            if(!QRegularExpression("^MediaIntelligence\\.QuickScan\\.[0-9a-f]{32}$").match(pending).hasMatch())return false;
+            const auto old=DeleteAppContainerProfile(pending.toStdWString().c_str());
+            if(FAILED(old)&&old!=HRESULT_FROM_WIN32(ERROR_NOT_FOUND))return false;
+            prefs.remove(recovery_key);prefs.sync();
+            if(prefs.status()!=QSettings::NoError)return false;
+        }
+        auto nonce=QUuid::createUuid().toString(QUuid::WithoutBraces);nonce.remove('-');
+        const auto profile=QString("MediaIntelligence.QuickScan.")+nonce;
+        name=profile.toStdWString();
+        prefs.setValue(recovery_key,profile);prefs.sync();
+        if(prefs.status()!=QSettings::NoError)return false;
+        const auto result=CreateAppContainerProfile(name.c_str(),name.c_str(),L"Isolated media classification",nullptr,0,&sid);
+        if(FAILED(result)){prefs.remove(recovery_key);prefs.sync();return false;}
+        created=true;
+        LPWSTR sid_text{};
+        if(!ConvertSidToStringSidW(sid,&sid_text))return false;
+        LPWSTR folder{};
+        const auto located=GetAppContainerFolderPath(sid_text,&folder);
+        LocalFree(sid_text);
+        if(FAILED(located)||!folder)return false;
+        const std::wstring work(folder);CoTaskMemFree(folder);
+        const auto staged=work+L"\\media_quick_scan_worker.exe";
+        const auto source=QDir::toNativeSeparators(QCoreApplication::applicationDirPath()+"/media_quick_scan_worker.exe").toStdWString();
+        Handle source_file(CreateFileW(source.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT,nullptr));
+        const auto digest=digest_handle(source_file.h);
+        if(digest.isEmpty()||!CopyFileW(source.c_str(),staged.c_str(),TRUE))return false;
+        Handle staged_file(CreateFileW(staged.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT,nullptr));
+        if(digest_handle(staged_file.h)!=digest)return false;
+        job.h=CreateJobObjectW(nullptr,nullptr);
+        if(!job.h||!configure_job(job.h))return false;
+        SECURITY_ATTRIBUTES inheritable{sizeof(SECURITY_ATTRIBUTES),nullptr,TRUE};
+        Handle child_input,child_output;
+        if(!CreatePipe(&child_input.h,&request.h,&inheritable,65536)||
+            !CreatePipe(&reply.h,&child_output.h,&inheritable,65536))return false;
+        SIZE_T bytes{};InitializeProcThreadAttributeList(nullptr,4,0,&bytes);
+        if(!bytes)return false;
+        std::vector<std::max_align_t> storage((bytes+sizeof(std::max_align_t)-1)/sizeof(std::max_align_t));
+        auto* attributes=reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(storage.data());
+        if(!InitializeProcThreadAttributeList(attributes,4,0,&bytes))return false;
+        struct Cleanup{LPPROC_THREAD_ATTRIBUTE_LIST value;~Cleanup(){DeleteProcThreadAttributeList(value);}} guard{attributes};
+        HANDLE handles[]{child_input.h,child_output.h};
+        HANDLE jobs[]{job.h};
+        SECURITY_CAPABILITIES capabilities{};capabilities.AppContainerSid=sid;
+        DWORD64 mitigation=PROCESS_CREATION_MITIGATION_POLICY_IMAGE_LOAD_NO_REMOTE_ALWAYS_ON|
+            PROCESS_CREATION_MITIGATION_POLICY_EXTENSION_POINT_DISABLE_ALWAYS_ON;
+        if(!UpdateProcThreadAttribute(attributes,0,PROC_THREAD_ATTRIBUTE_HANDLE_LIST,handles,sizeof(handles),nullptr,nullptr)||
+            !UpdateProcThreadAttribute(attributes,0,PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES,&capabilities,sizeof(capabilities),nullptr,nullptr)||
+            !UpdateProcThreadAttribute(attributes,0,PROC_THREAD_ATTRIBUTE_JOB_LIST,jobs,sizeof(jobs),nullptr,nullptr)||
+            !UpdateProcThreadAttribute(attributes,0,PROC_THREAD_ATTRIBUTE_MITIGATION_POLICY,&mitigation,sizeof(mitigation),nullptr,nullptr))return false;
+        STARTUPINFOEXW startup{};startup.StartupInfo.cb=sizeof(startup);
+        startup.StartupInfo.dwFlags=STARTF_USESTDHANDLES;
+        startup.StartupInfo.hStdInput=child_input.h;startup.StartupInfo.hStdOutput=child_output.h;startup.StartupInfo.hStdError=child_output.h;
+        startup.lpAttributeList=attributes;
+        PROCESS_INFORMATION pi{};
+        wchar_t windows[MAX_PATH]{};
+        const auto length=GetWindowsDirectoryW(windows,MAX_PATH);
+        if(!length||length>=MAX_PATH)return false;
+        std::wstring environment=L"SystemRoot="+std::wstring(windows);
+        environment.push_back(L'\0');environment+=L"PATH="+std::wstring(windows)+L"\\System32";
+        environment.push_back(L'\0');environment.push_back(L'\0');
+        auto command=L"\""+staged+L"\"";
+        if(!CreateProcessW(staged.c_str(),command.data(),nullptr,nullptr,TRUE,
+            CREATE_SUSPENDED|CREATE_NO_WINDOW|CREATE_UNICODE_ENVIRONMENT|EXTENDED_STARTUPINFO_PRESENT,
+            environment.data(),work.c_str(),&startup.StartupInfo,&pi))return false;
+        process.h=pi.hProcess;Handle thread(pi.hThread);
+        BOOL assigned=FALSE;
+        if(!IsProcessInJob(process.h,job.h,&assigned)||!assigned||!container_token(process.h,sid))return false;
+        if(ResumeThread(thread.h)==static_cast<DWORD>(-1))return false;
+        return true;
+    }
+    bool completed(){
+        if(!process.h||WaitForSingleObject(process.h,5000)!=WAIT_OBJECT_0)return false;
+        DWORD code{};return GetExitCodeProcess(process.h,&code)&&code==0&&cleanup();
+    }
+};
 inline std::wstring job_name(const QString& run_id){
     if(QUuid(run_id).isNull())return {};
     return (QStringLiteral("Local\\MediaIntelligence.QuickScan.")+run_id).toStdWString();
@@ -133,6 +310,8 @@ inline int launch(const QByteArray& request,bool probe=false){
     // No unrestricted fallback: the worker is suspended until its job is set.
     if(!probe&&!quick_scan_authority::claim(QJsonDocument::fromJson(request).object()))return 2;
     if(probe&&request.isEmpty())return 2;
+    ClassifierContainer classifier;
+    if(!classifier.start())return 4;
     Handle restricted;
     if(!restricted_token(restricted))return 4;
     const auto name=probe?std::wstring{}:job_name(QJsonDocument::fromJson(request).object().value("run_id").toString());
@@ -156,7 +335,7 @@ inline int launch(const QByteArray& request,bool probe=false){
     auto* attributes=reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(storage.data());
     if(!InitializeProcThreadAttributeList(attributes,3,0,&bytes))return 4;
     struct Attributes{LPPROC_THREAD_ATTRIBUTE_LIST p;~Attributes(){DeleteProcThreadAttributeList(p);}} cleanup{attributes};
-    HANDLE handles[]{input_read.h,output.h,error.h};
+    HANDLE handles[]{input_read.h,output.h,error.h,classifier.request.h,classifier.reply.h};
     if(!UpdateProcThreadAttribute(attributes,0,PROC_THREAD_ATTRIBUTE_HANDLE_LIST,handles,sizeof(handles),nullptr,nullptr))return 4;
     HANDLE jobs[]{job.h};
     if(!UpdateProcThreadAttribute(attributes,0,PROC_THREAD_ATTRIBUTE_JOB_LIST,jobs,sizeof(jobs),nullptr,nullptr))return 4;
@@ -171,6 +350,8 @@ inline int launch(const QByteArray& request,bool probe=false){
     PROCESS_INFORMATION process{};
     const auto executable=QDir::toNativeSeparators(QCoreApplication::applicationFilePath()).toStdWString();
     auto command=std::wstring(L"\"")+executable+(probe?L"\" --quick-scan-probe-worker":L"\" --quick-scan-worker");
+    command+=L" "+std::to_wstring(reinterpret_cast<std::uintptr_t>(classifier.request.h))+L" "+
+        std::to_wstring(reinterpret_cast<std::uintptr_t>(classifier.reply.h));
     if(!CreateProcessAsUserW(restricted.h,executable.c_str(),command.data(),nullptr,nullptr,TRUE,
         CREATE_SUSPENDED|CREATE_NO_WINDOW|EXTENDED_STARTUPINFO_PRESENT|BELOW_NORMAL_PRIORITY_CLASS,
         nullptr,nullptr,&startup.StartupInfo,&process))return 4;
@@ -186,7 +367,9 @@ inline int launch(const QByteArray& request,bool probe=false){
     const auto wait=WaitForSingleObject(child.h,70000);
     if(wait!=WAIT_OBJECT_0){TerminateJobObject(job.h,4);WaitForSingleObject(child.h,5000);return 4;}
     DWORD code{};
-    return GetExitCodeProcess(child.h,&code)&&code<=4?static_cast<int>(code):4;
+    if(!GetExitCodeProcess(child.h,&code)||code>4)return 4;
+    if(code==0&&!classifier.completed())return 4;
+    return static_cast<int>(code);
 }
 }
 #endif
