@@ -43,8 +43,7 @@ inline QStringList locations(){
     return result;
 }
 inline bool allowed(const QString& root,const QStringList& approved){
-    return !root.isEmpty()&&approved.contains(root,Qt::CaseInsensitive)&&
-        locations().contains(root,Qt::CaseInsensitive);
+    return !root.isEmpty()&&approved.contains(root,Qt::CaseInsensitive);
 }
 // Strict application-side admission for issued metadata operations. One
 // shared clock spans the whole scan; no per-root burst or accumulated credit.
@@ -126,7 +125,7 @@ inline bool valid_size_distribution(const QJsonObject& report){
 inline bool valid_volume_distributions(const QJsonObject& report){
     if(!valid_size_distribution(report)||!report.value("volumes").isObject())return false;
     const auto volumes=report.value("volumes").toObject();
-    if(volumes.size()>4)return false;
+    if(volumes.size()>quick_scan_authority::max_roots)return false;
     SizeDistribution combined;
     for(auto it=volumes.begin();it!=volumes.end();++it){
         const auto volume=it.value().toObject();
@@ -310,7 +309,7 @@ inline QString directory_identity(HANDLE handle,const QString& path){
     const auto volume=volume_key(path.left(3).toUpper());
     if(volume.isEmpty())return {};
     const auto index=(static_cast<quint64>(info.nFileIndexHigh)<<32)|info.nFileIndexLow;
-    if(!index)return {};
+    if(!index&&path.size()!=3)return {};
     return volume+"|"+QString::number(static_cast<quint32>(info.dwVolumeSerialNumber),16)+"|"+QString::number(index,16);
 }
 inline QString identity_volume(const QString& identity){return identity.section('|',0,0);}
@@ -365,7 +364,7 @@ inline void enumerate_handle(HANDLE handle,const QString& path,Totals& totals,un
                         if(entry->FileId.QuadPart&&id!=static_cast<quint64>(entry->FileId.QuadPart)){
                             ++totals.errors;totals.identity_changed=true;return;
                         }
-                        enumerate_handle(child.value,path+"/"+name,totals,depth+1);
+                        enumerate_handle(child.value,path+(path.endsWith('/')?QString():QString("/"))+name,totals,depth+1);
                     }
                 }
                 else if(entry->EndOfFile.QuadPart<0){++totals.errors;}
@@ -406,7 +405,8 @@ inline void walk_ancestors(HANDLE parent,const QString& path,const QStringList& 
 }
 inline void lock_ancestors(const QString& path,const QStringList& parts,qsizetype index,Totals& totals){
     if(!totals.query())return;
-    const Handle volume(CreateFileW(extended(path).toStdWString().c_str(),FILE_READ_ATTRIBUTES|FILE_TRAVERSE,
+    const ACCESS_MASK access=parts.size()==index?FILE_LIST_DIRECTORY|FILE_READ_ATTRIBUTES:FILE_READ_ATTRIBUTES|FILE_TRAVERSE;
+    const Handle volume(CreateFileW(extended(path).toStdWString().c_str(),access,
         directory_sharing,nullptr,OPEN_EXISTING,FILE_FLAG_BACKUP_SEMANTICS|FILE_FLAG_OPEN_REPARSE_POINT,nullptr));
     walk_ancestors(volume.value,path,parts,index,totals);
 }
@@ -425,9 +425,36 @@ inline QString root_identity_at(const QString& path,const QStringList& parts,qsi
     return identity_walk(volume.value,path,parts,index);
 }
 inline bool fixed_path(const QString& path){
-    return path.size()>3&&path[0].isLetter()&&path[1]==':'&&path[2]=='/'&&
-        path==QDir::cleanPath(path)&&!path.mid(2).contains(':')&&!path.contains('\\')&&
-        GetDriveTypeW(QDir::toNativeSeparators(path.left(3)).toStdWString().c_str())==DRIVE_FIXED;
+    if(path.size()<3||path.size()>1024||!path[0].isLetter()||path[1]!=':'||path[2]!='/'||
+        path!=QDir::cleanPath(path)||path.mid(2).contains(':')||path.contains('\\')||path.contains(QChar(0)))return false;
+    const auto root=path.left(3).toUpper();
+    const auto native=QDir::toNativeSeparators(root).toStdWString();
+    const auto kind=GetDriveTypeW(native.c_str());
+    if(kind!=DRIVE_FIXED&&kind!=DRIVE_REMOVABLE)return false;
+    if(volume_key(root).isEmpty())return false;
+    wchar_t target[1024]{};
+    if(!QueryDosDeviceW(native.substr(0,2).c_str(),target,1024))return false;
+    // Reject mapped network drives, SUBST aliases and cloud redirectors.
+    const auto device=QString::fromWCharArray(target);
+    if(!device.startsWith(QStringLiteral("\\Device\\HarddiskVolume"),Qt::CaseInsensitive))return false;
+    wchar_t fs[32]{};
+    if(!GetVolumeInformationW(native.c_str(),nullptr,0,nullptr,nullptr,nullptr,fs,32))return false;
+    const QString format=QString::fromWCharArray(fs);
+    if(format.compare("NTFS",Qt::CaseInsensitive)&&format.compare("exFAT",Qt::CaseInsensitive)&&
+        format.compare("FAT32",Qt::CaseInsensitive))return false;
+    wchar_t windows[32768]{};
+    const auto length=GetWindowsDirectoryW(windows,32768);
+    if(!length||length>=32768)return false;
+    const auto system_drive=QString::fromWCharArray(windows,static_cast<int>(length)).left(2);
+    // System-volume root is never offered: scan selected user folders instead.
+    if(path.size()==3&&root.left(2).compare(system_drive,Qt::CaseInsensitive)==0)return false;
+    for(const auto& part:path.mid(3).split('/',Qt::SkipEmptyParts))
+        if(!component_name(part)||excluded_name(part)||part.endsWith('.')||part.endsWith(' '))return false;
+    return true;
+}
+inline bool contains_path(const QString& parent,const QString& child){
+    return parent.compare(child,Qt::CaseInsensitive)==0||
+        child.startsWith(parent+(parent.endsWith('/')?QString():QString("/")),Qt::CaseInsensitive);
 }
 inline QString root_identity(const QString& path){
     if(!fixed_path(path))return {};
@@ -461,26 +488,28 @@ inline QJsonObject scan(const QStringList& roots,const QJsonObject& request={},
     const auto run_id=request.value("run_id").toString();
     const auto grants=request.value("roots").toObject();
     if(!quick_scan_authority::authorized(request,quick_scan_authority::load())||!quick_scan_authority::live(generation,run_id))return {};
-    if(roots.isEmpty()||roots.size()>4)return {};
+    if(roots.isEmpty()||roots.size()>quick_scan_authority::max_roots)return {};
     QStringList unique;
     for(const auto& root:roots){
         if(!allowed(root,grants.keys())||!fixed_path(root)||grants.value(root).toString()!=root_identity(root))return {};
         for(const auto& prior:unique)
-            if(root.compare(prior,Qt::CaseInsensitive)==0||root.startsWith(prior+"/",Qt::CaseInsensitive)||
-                prior.startsWith(root+"/",Qt::CaseInsensitive))return {};
+            if(contains_path(prior,root)||contains_path(root,prior))return {};
         unique<<root;
     }
     QJsonObject volumes;
     QHash<QString,QString> volume_roots;
     QHash<QString,SizeDistribution> volume_distributions;
     Totals overall;overall.clock.start();overall.generation=generation;overall.run_id=run_id;
+    qsizetype roots_remaining=unique.size();
     for(const auto& root:unique){
         Totals local;local.clock.start();local.generation=generation;local.run_id=run_id;
         local.root_identity=grants.value(root).toString();local.io=overall.io;local.classifier=classifier;
-        local.remaining=overall.remaining-overall.visited;
-        local.milliseconds=qMax<qint64>(0,overall.milliseconds-overall.clock.elapsed());
-        // Bound the whole request as well as each root.
-        if(overall.visited>=overall.remaining||!overall.checkpoint()){overall.bounded=true;break;}
+        local.remaining=(overall.remaining-overall.visited)/static_cast<quint64>(roots_remaining);
+        local.milliseconds=qMax<qint64>(0,overall.milliseconds-overall.clock.elapsed())/roots_remaining;
+        --roots_remaining;
+        // Split the remaining global budget across roots so one disk cannot starve all others.
+        if(overall.visited>=overall.remaining||overall.clock.elapsed()>=overall.milliseconds){overall.bounded=true;break;}
+        if(!quick_scan_authority::live(generation,run_id))return {};
         const auto drive=root.left(3).toUpper();
         const auto identity=volume_key(drive);
         if(identity.isEmpty()||identity!=identity_volume(grants.value(root).toString()))return {};
@@ -512,7 +541,7 @@ inline QJsonObject scan(const QStringList& roots,const QJsonObject& request={},
             {"large_files",volume.value("large_files").toInteger()+static_cast<qint64>(local.large_files)},
             {"large_bytes",prior_large+static_cast<qint64>(local.large_bytes)},
             {"complete",local.errors==0&&!local.bounded&&(volume.isEmpty()||volume.value("complete").toBool())}});
-        if(overall.bounded)break;
+        if(overall.visited>=overall.remaining||overall.clock.elapsed()>=overall.milliseconds){overall.bounded=true;break;}
     }
     if(overall.revoked||!quick_scan_authority::live(generation,run_id)||!classifier->finish())return {};
     // A shared budget may stop before later approved roots on the same volume.
