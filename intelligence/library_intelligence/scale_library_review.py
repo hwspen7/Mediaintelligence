@@ -104,6 +104,37 @@ def groups(db, category, types):
                        ((category,x,representative) for x in left+right))
     return db.execute("SELECT count(DISTINCT representative) FROM grouped WHERE category=?",(category,)).fetchone()[0]
 
+def exact_candidate_summary(db):
+    """Logical sizes of non-keeper exact candidates, not reclaimed disk bytes.
+
+    The source inventory is the already verified review snapshot. A hard link
+    or shared allocation may not release any space, and current source
+    identities must still be checked by the existing transaction workflow.
+    Never include near-match groups or use this estimate as mutation authority.
+    """
+    count=0
+    logical_bytes=0
+    for identity,keeper,sha,keeper_sha in db.execute("""
+        SELECT f.identity,k.identity,f.sha,k.sha
+        FROM grouped g JOIN file f ON f.id=g.member
+        JOIN file k ON k.id=g.representative
+        WHERE g.category='exact' AND g.member<>g.representative
+        ORDER BY g.representative,g.member
+    """):
+        member_parts=identity.split(":")
+        keeper_parts=keeper.split(":")
+        require(len(member_parts)==7 and len(keeper_parts)==7 and
+                len(member_parts[1])==32 and len(keeper_parts[1])==32 and
+                member_parts[2].isdigit() and keeper_parts[2].isdigit(),
+                "Invalid exact review inventory identity")
+        size=int(member_parts[2])
+        require(sha==keeper_sha and size==int(keeper_parts[2]) and 0<=size<2**63,
+                "Exact candidate evidence mismatch")
+        count+=1
+        logical_bytes+=size
+        require(logical_bytes<2**63,"Exact candidate logical size overflow")
+    return {"exact_candidate_count":count,"exact_candidate_logical_bytes":logical_bytes}
+
 def ingest(db, report, expected, root, tile_i, tile_j, block, sparse=False):
     require(report["complete"] and report["subset_only"] and report["review_only"] and
             not report["mutation_authorized"],"Native subset is incomplete or unsafe")
@@ -412,6 +443,7 @@ def main():
                 "edges":db.execute("SELECT count(*) FROM edge").fetchone()[0],"sequence_review_groups":sequence_groups,
                 "adaptive_cadence_unavailable":adaptive_cadence_unavailable,
                 "adaptive_cross_rate_count":adaptive_cross_rate_count}
+        result.update(exact_candidate_summary(db))
         result["image_precision"]=precision
         edit=db.execute("SELECT value FROM metadata WHERE key='edit_retrieval'").fetchone()
         result["edit_retrieval"]=json.loads(edit[0]) if edit else None
