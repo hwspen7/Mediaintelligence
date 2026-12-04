@@ -1,5 +1,6 @@
 #include "../../../interfaces/storage_engine/media_formats.hpp"
 #include "../shell/main_window.hpp"
+#include "../analysis_review.hpp"
 #include "library_preview_runtime.hpp"
 #include "../video_contact.hpp"
 
@@ -243,15 +244,7 @@ void Window::show_pair(const QImage& source,const QImage& keeper){
     }
 
 void Window::bind_media_actions(){
-        connect(required_control("scanAudioLibrary"),&QPushButton::clicked,this,[this]{
-            const auto args=worker_args("audio.mp4");
-            if(args.isEmpty()||library_->text().trimmed().isEmpty()||repo_->text().trimmed().isEmpty()||python_->text().trimmed().isEmpty())return;
-            const auto out=QFileDialog::getSaveFileName(this,"New audio review database",{},"SQLite (*.sqlite)");
-            if(out.isEmpty()||QFileInfo::exists(out))return;
-            start(path(python_),{QDir(path(repo_)).filePath("intelligence/audio_intelligence/scale_audio_review.py"),"--cli",exe("media_cli"),
-                "--worker",args[2],"--worker-sha256",args[4],"--workspace",path(workspace_),"--library",path(library_),"--output",out,"--complex-edits"},
-                [this,out](const QByteArray&){show_audio_database(out);});
-        });
+        connect(required_control("scanAudioLibrary"),&QPushButton::clicked,this,[this]{scan_audio_library(false);});
         connect(required_control("openAudioEvidence"),&QPushButton::clicked,this,[this]{
             if(library_->text().trimmed().isEmpty())return;
             const auto db=QFileDialog::getOpenFileName(this,"Open completed audio evidence",{},"SQLite (*.sqlite)");
@@ -368,5 +361,61 @@ void Window::analyze_library_file(const QString& source,const QString& kind){
         if(auto* panel=dynamic_cast<LibraryDetails*>(library_view_->findChild<QFrame*>("libraryDetails")))panel->show_analysis(source,kind,result);
     },[this,source](const QString& error){
         if(auto* panel=dynamic_cast<LibraryDetails*>(library_view_->findChild<QFrame*>("libraryDetails")))panel->show_analysis_error(source,error);
+    });
+}
+
+void Window::scan_audio_library(bool advanced){
+    if(process_.state()!=QProcess::NotRunning||!review_runtime())return;
+    const auto runtime=worker_args("audio.mp4");
+    if(runtime.size()!=6)return;
+    QStringList options{"--complex-edits"};
+    if(advanced){
+        bool ok=false;
+        const auto reuse=QMessageBox::question(this,"Incremental audio review","Reuse a verified completed audio review database?",
+            QMessageBox::Yes|QMessageBox::No|QMessageBox::Cancel,QMessageBox::No);
+        if(reuse==QMessageBox::Cancel)return;
+        if(reuse==QMessageBox::Yes){
+            const auto prior=QFileDialog::getOpenFileName(this,"Trusted prior audio database",{},"SQLite (*.sqlite)");
+            if(prior.isEmpty())return;
+            const auto digest=QInputDialog::getText(this,"Prior audio database","Expected SHA-256",QLineEdit::Normal,{},&ok);
+            if(!ok||!analysis_review::digest(digest)||evidence_hash(prior,8ll*1024*1024*1024)!=digest){
+                append("Prior audio database identity mismatch");return;
+            }
+            options<<"--reuse-from"<<prior<<"--reuse-sha256"<<digest;
+        }
+        const auto poly=QMessageBox::question(this,"Polyphonic index","Also build the trusted PCM WAV polyphonic evidence index?",
+            QMessageBox::Yes|QMessageBox::No|QMessageBox::Cancel,QMessageBox::No);
+        if(poly==QMessageBox::Cancel)return;
+        if(poly==QMessageBox::Yes)options<<"--trusted-polyphonic-pcm";
+    }
+    const auto out=QFileDialog::getSaveFileName(this,"New audio review database",{},"SQLite (*.sqlite)");
+    if(out.isEmpty()||QFileInfo::exists(out))return;
+    const QStringList args{QDir(path(repo_)).filePath("intelligence/audio_intelligence/scale_audio_review.py"),
+        "--cli",exe("media_cli"),"--worker",runtime[2],"--worker-sha256",runtime[4],
+        "--workspace",path(workspace_),"--library",path(library_),"--output",out};
+    start(path(python_),args+options,[this,out](const QByteArray& bytes){
+        const auto e=json(bytes);
+        if(e.value("complete").toBool()&&e.value("review_only").toBool()&&!e.value("mutation_authorized").toBool(true))show_audio_database(out);
+        else append("Audio review report incomplete or invalid");
+    });
+}
+
+void Window::inspect_native_audio_library(){
+    if(process_.state()!=QProcess::NotRunning||workspace_->text().trimmed().isEmpty()||library_->text().trimmed().isEmpty())return;
+    bool ok=false;
+    const auto mode=QInputDialog::getItem(this,"Native audio library review","Source family",
+        {"Audio files","Audio and supported video soundtracks"},0,false,&ok);
+    if(!ok)return;
+    auto args=worker_args("audio.mp4");
+    if(args.size()!=6)return;
+    args[0]=mode=="Audio files"?"audio-library-review-appcontainer":"audio-library-with-video-appcontainer";
+    args[5]=path(library_);
+    start(exe("media_cli"),args,[this](const QByteArray& bytes){
+        const auto e=json(bytes);
+        if(!e.value("review_only").toBool()||e.value("mutation_authorized").toBool(true)||
+            !e.value("complete").isBool()||!e.value("files").isArray()||!e.value("pairs").isArray()){
+            append("Invalid native audio library evidence");return;
+        }
+        analysis_review::show(this,"Native audio library review",e);
     });
 }
