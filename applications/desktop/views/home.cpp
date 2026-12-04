@@ -66,13 +66,13 @@ public:
         });
         setProperty("selected",selected);
 #ifdef Q_OS_WIN
-        setEnabled(quick_scan::fixed_path(folder));
+        setEnabled(quick_scan::fixed_path(folder)&&!quick_scan::root_identity(folder).isEmpty());
 #else
         setEnabled(false);
 #endif
         if(!isEnabled()){
             choice_->setChecked(false);setCursor(Qt::ArrowCursor);
-            setToolTip("This location is not on a supported local fixed drive.");
+            setToolTip("This folder is unavailable or cannot be safely verified on a local fixed drive.");
         }
     }
     QCheckBox* choice()const{return choice_;}
@@ -283,6 +283,7 @@ void HomePage::first_launch(){
     queue_automatic_scan();
 }
 void HomePage::configure(bool first){
+    startup_scan_.stop();
     const auto candidates=quick_scan::locations();
     const auto current_grant=quick_scan_authority::load();
     // First-run recommendations are selected, but no grant is written until
@@ -387,6 +388,7 @@ void HomePage::scan_authorized(bool automatic){
     // Automatic execution additionally requires explicit stored startup consent.
     const auto grant=quick_scan_authority::load();
     if(automatic&&!quick_scan_authority::automatic(grant))return;
+    if(grant.isEmpty()){approved_.clear();clear_scan_results();render();return;}
     const auto bound=grant.value("roots").toObject();
     QStringList roots;
     for(const auto& root:approved_){
