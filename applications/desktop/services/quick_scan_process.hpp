@@ -108,7 +108,7 @@ inline bool restricted_token(Handle& restricted){
     LocalFree(low);
     return ok!=FALSE;
 }
-inline bool configure_job(HANDLE job){
+inline bool configure_job(HANDLE job,DWORD cpu_rate=800,SIZE_T memory=192u*1024u*1024u){
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION limit{};
     limit.BasicLimitInformation.LimitFlags=JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE|
         JOB_OBJECT_LIMIT_ACTIVE_PROCESS|JOB_OBJECT_LIMIT_PROCESS_MEMORY|JOB_OBJECT_LIMIT_JOB_MEMORY|
@@ -116,10 +116,10 @@ inline bool configure_job(HANDLE job){
     limit.BasicLimitInformation.ActiveProcessLimit=1;
     limit.BasicLimitInformation.PriorityClass=BELOW_NORMAL_PRIORITY_CLASS;
     limit.BasicLimitInformation.PerProcessUserTimeLimit.QuadPart=30LL*10000000;
-    limit.ProcessMemoryLimit=192u*1024u*1024u;limit.JobMemoryLimit=192u*1024u*1024u;
+    limit.ProcessMemoryLimit=memory;limit.JobMemoryLimit=memory;
     JOBOBJECT_CPU_RATE_CONTROL_INFORMATION cpu{};
     cpu.ControlFlags=JOB_OBJECT_CPU_RATE_CONTROL_ENABLE|JOB_OBJECT_CPU_RATE_CONTROL_HARD_CAP;
-    cpu.CpuRate=1000; // 10% of total machine CPU capacity
+    cpu.CpuRate=cpu_rate; // broker 8% + classifier 2% of total CPU
     return SetInformationJobObject(job,JobObjectExtendedLimitInformation,&limit,static_cast<DWORD>(sizeof(limit)))&&
         SetInformationJobObject(job,JobObjectCpuRateControlInformation,&cpu,static_cast<DWORD>(sizeof(cpu)));
 }
@@ -256,7 +256,7 @@ struct ClassifierContainer{
         Handle staged_file(CreateFileW(staged.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT,nullptr));
         if(digest_handle(staged_file.h)!=digest)return false;
         job.h=CreateJobObjectW(nullptr,nullptr);
-        if(!job.h||!configure_job(job.h))return false;
+        if(!job.h||!configure_job(job.h,200,64u*1024u*1024u))return false;
         SECURITY_ATTRIBUTES inheritable{sizeof(SECURITY_ATTRIBUTES),nullptr,TRUE};
         Handle child_input,child_output;
         if(!CreatePipe(&child_input.h,&request.h,&inheritable,65536)||
@@ -284,8 +284,8 @@ struct ClassifierContainer{
         wchar_t windows[MAX_PATH]{};
         const auto length=GetWindowsDirectoryW(windows,MAX_PATH);
         if(!length||length>=MAX_PATH)return false;
-        std::wstring environment=L"SystemRoot="+std::wstring(windows);
-        environment.push_back(L'\0');environment+=L"PATH="+std::wstring(windows)+L"\\System32";
+        std::wstring environment=L"PATH="+std::wstring(windows)+L"\\System32";
+        environment.push_back(L'\0');environment+=L"SystemRoot="+std::wstring(windows);
         environment.push_back(L'\0');environment.push_back(L'\0');
         auto command=L"\""+staged+L"\"";
         if(!CreateProcessW(staged.c_str(),command.data(),nullptr,nullptr,TRUE,
