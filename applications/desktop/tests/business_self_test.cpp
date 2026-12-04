@@ -1,6 +1,9 @@
 #include "../shell/main_window.hpp"
 #include "../analysis_review.hpp"
 #include <QEventLoop>
+#include <QFileSystemModel>
+#include <QListView>
+#include "../components/library_thumbnails.hpp"
 #include <cstdio>
 
 bool Window::business_self_test(){
@@ -94,4 +97,79 @@ bool Window::business_self_test(){
         return fail("source preservation or unpublished evidence");
     std::fprintf(stdout,"Desktop business integration: PASS (inventory, exact duplicates, capabilities, native raster)\n");
     std::fflush(stdout);return true;
+}
+
+bool Window::thumbnail_self_test(){
+    const auto fail=[](const QString& reason){
+        std::fprintf(stderr,"Thumbnail viewport qualification failed: %s\n",qPrintable(reason));return false;
+    };
+    QTemporaryDir fixture(QDir(qEnvironmentVariable("MEDIA_CI_WORKSPACE_PARENT",QDir::tempPath())).filePath("qt-thumbnails-XXXXXX"));
+    if(!fixture.isValid())return fail("fixture directory");
+    const auto library=fixture.filePath("library"),cache=fixture.filePath("cache"),preview=fixture.filePath("preview");
+    if(!QDir().mkpath(library)||!QDir().mkpath(cache)||!QDir().mkpath(preview))return fail("fixture layout");
+    struct Environment {
+        QByteArray cache=qgetenv("MEDIA_DESKTOP_THUMBNAIL_CACHE"),preview=qgetenv("MEDIA_DESKTOP_PREVIEW_PARENT");
+        ~Environment(){
+            if(cache.isNull())qunsetenv("MEDIA_DESKTOP_THUMBNAIL_CACHE");else qputenv("MEDIA_DESKTOP_THUMBNAIL_CACHE",cache);
+            if(preview.isNull())qunsetenv("MEDIA_DESKTOP_PREVIEW_PARENT");else qputenv("MEDIA_DESKTOP_PREVIEW_PARENT",preview);
+        }
+    } environment;
+    qputenv("MEDIA_DESKTOP_THUMBNAIL_CACHE",cache.toUtf8());
+    qputenv("MEDIA_DESKTOP_PREVIEW_PARENT",preview.toUtf8());
+    QStringList sources,digests;
+    for(int i=0;i<32;++i){
+        const auto path=QDir(library).filePath(QString("fixture-%1.bmp").arg(i,3,10,QChar('0')));
+        QImage image(320,240,QImage::Format_RGB888);image.fill(QColor(24+i,80,160));
+        if(!image.save(path,"BMP"))return fail("write source fixture");
+        sources<<path;digests<<evidence_hash(path);
+    }
+    struct Result {qint64 first{-1},complete{-1},max_gap{};int loaded{};};
+    const auto pass=[&]{
+        Result result;
+        QFileSystemModel model;
+        model.setFilter(QDir::Files|QDir::NoDotAndDotDot);
+        model.setNameFilters({"*.bmp"});model.setNameFilterDisables(false);
+        QListView view;
+        view.setModel(&model);view.setViewMode(QListView::IconMode);
+        view.setFlow(QListView::LeftToRight);view.setWrapping(true);
+        view.setResizeMode(QListView::Adjust);view.setMovement(QListView::Static);
+        view.setGridSize(QSize(108,100));view.setIconSize(QSize(64,64));
+        view.resize(1200,550);
+        auto* thumbnails=new LibraryThumbnails(&view,&model);view.setItemDelegate(thumbnails);
+        thumbnails->configure([](const QString& source){
+            return QStringList{QCoreApplication::applicationFilePath(),"--library-thumbnail",source,"image",QCoreApplication::applicationDirPath()};
+        },[&](const QString& source){return LibraryView::within_root(library,source);});
+        view.setRootIndex(model.setRootPath(library));view.show();
+        thumbnails->set_active(true);
+        QEventLoop loop;QTimer timer;timer.setInterval(15);
+        QElapsedTimer elapsed;elapsed.start();qint64 last=0;
+        connect(&timer,&QTimer::timeout,&loop,[&]{
+            const auto now=elapsed.elapsed();result.max_gap=qMax(result.max_gap,now-last);last=now;
+            int count=0;
+            for(qsizetype i=0;i<sources.size();++i){
+                const auto picture=thumbnails->thumbnail(sources[i]);
+                if(picture.isNull())continue;
+                const auto pixel=picture.toImage().pixelColor(picture.width()/2,picture.height()/2);
+                if(qAbs(pixel.red()-(24+static_cast<int>(i)))<=5&&qAbs(pixel.green()-80)<=5&&qAbs(pixel.blue()-160)<=5)++count;
+            }
+            result.loaded=count;
+            if(count&&result.first<0)result.first=now;
+            if(count==sources.size()){result.complete=now;loop.quit();}
+            else if(now>=40000)loop.quit();
+        });
+        timer.start();loop.exec();timer.stop();
+        thumbnails->set_active(false);
+        return result;
+    };
+    const auto cold=pass(),warm=pass();
+    for(qsizetype i=0;i<sources.size();++i)if(evidence_hash(sources[i])!=digests[i])return fail("source changed");
+    const QJsonObject result{{"cold_first_ms",cold.first},{"cold_complete_ms",cold.complete},
+        {"warm_first_ms",warm.first},{"warm_complete_ms",warm.complete},
+        {"cold_max_event_gap_ms",cold.max_gap},{"warm_max_event_gap_ms",warm.max_gap},
+        {"cold_loaded",cold.loaded},{"warm_loaded",warm.loaded},{"source_preserved",true}};
+    const auto report=QJsonDocument(result).toJson(QJsonDocument::Compact);
+    std::fprintf(stdout,"%s\n",report.constData());std::fflush(stdout);
+    if(cold.loaded!=32||warm.loaded!=32||cold.complete<0||warm.complete<0||
+        cold.max_gap>1000||warm.max_gap>1000)return fail("viewport coverage or GUI responsiveness");
+    return true;
 }
