@@ -7,6 +7,7 @@
 #include "../shell/window_frame.hpp"
 #include "../components/ribbon_button.hpp"
 #include "../components/library_thumbnails.hpp"
+#include "../components/library_report_format.hpp"
 #include "../video_contact.hpp"
 #include "../analysis_review.hpp"
 #include <QEnterEvent>
@@ -34,6 +35,39 @@ bool Window::self_test(){
         return false;
     };
         {
+        const QJsonObject audio{{"review_only",true},{"complete",true},{"mutation_authorized",false},
+            {"source_sha256",QString(64,'a')},{"audio_sample_domain","bounded_float64"},
+            {"audio",QJsonObject{{"channels",2},{"decoded_seconds",47.41515},{"informative_fraction",1.0},
+                {"pcm_clipped_fraction",0.0},{"pcm_peak",.7951939},{"pcm_rms",.133653},{"rate",44100}}},
+            {"channel_quality",QJsonObject{{"cancellation_ratio",.9868346},{"channels",QJsonArray{
+                QJsonObject{{"index",0},{"dc",6.490465e-6},{"block_rms_max",.271175},{"crest_factor",5.70327}},
+                QJsonObject{{"index",1},{"dc",0.0}}}}}}};
+        const auto shown=library_report_format::display(audio);
+        for(const auto& expected:QStringList{"Audio properties:","Decoded duration: 47.42 s","Sample rate: 44.1 kHz",
+            "Channels: 2","Signal level:","Peak amplitude: 0.795194","Clipped samples: 0%",
+            "Informative audio: 100%","Channel 1:","Channel 2:","DC offset: 6.49047e-06",
+            "Sample representation: 64-bit float (bounded)"})
+            if(!shown.contains(expected))return fail(__LINE__,"audio report readability",shown);
+        for(const auto& unwanted:QStringList{"bounded_float64","Source SHA-256","Review only","Mutation authorized","Index:"})
+            if(shown.contains(unwanted))return fail(__LINE__,"internal audio fields in presentation",shown);
+        const QJsonObject video{{"width",1920},{"height",1080},{"sample_count",60},
+            {"quality_scope","sampled_full_visible_frames"},{"complete",false},
+            {"duration_estimate_seconds",60.123},{"container_bitrate_estimate_bps",1800000},
+            {"temporal_quality",QJsonObject{{"sample_period_ms",1000},{"scope","sample_domain_not_frame_cadence"}}}};
+        const auto video_text=library_report_format::display(video);
+        for(const auto& expected:QStringList{"Width: 1920 px","Estimated duration: 60.12 s","Estimated container bitrate: 1800 kb/s",
+            "Sampling interval: 1000 ms","Sampled full visible frames","Coverage: Incomplete"})
+            if(!video_text.contains(expected))return fail(__LINE__,"video report readability",video_text);
+        const auto precision=library_report_format::display(QJsonObject{{"native_precision",QJsonObject{{"pages",QJsonArray{
+            QJsonObject{{"index",0},{"bits",16},{"statistics",QJsonArray{QJsonObject{{"mean",65534.5}}}}}}}}}});
+        if(!precision.contains("Sample depth: 16 bit")||!precision.contains("Mean: 65534.5"))
+            return fail(__LINE__,"native precision presentation",precision);
+        const auto color=library_report_format::display(QJsonObject{{"sample_domain","icc_srgb_prequantization"},
+            {"color_managed",true},{"frames",QJsonArray{QJsonObject{{"index",0},{"color_domain",2},{"mean_alpha",.5}}}}});
+        if(!color.contains("ICC to sRGB")||!color.contains("Mean opacity: 50%")||!color.contains("Color managed: Yes"))
+            return fail(__LINE__,"color report readability",color);
+    }
+    {
             const QString digest(64,'a');
             const QJsonObject native{{"review_only",true},{"complete",false},{"mutation_authorized",false},{"source_sha256",digest}};
             if(!analysis_review::accepted(native,digest)||analysis_review::accepted(native,QString(64,'b'))||analysis_review::archive_category("sequence"))return fail(__LINE__,"native evidence policy");
