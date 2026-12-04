@@ -7,6 +7,7 @@
 #include "../components/ribbon_button.hpp"
 #include "../components/library_thumbnails.hpp"
 #include "../video_contact.hpp"
+#include "../analysis_review.hpp"
 #include <QEnterEvent>
 #include <QEventLoop>
 #include <QKeyEvent>
@@ -32,6 +33,8 @@ bool Window::self_test(){
     };
         {
             const QString digest(64,'a');
+            const QJsonObject native{{"review_only",true},{"complete",false},{"mutation_authorized",false},{"source_sha256",digest}};
+            if(!analysis_review::accepted(native,digest)||analysis_review::accepted(native,QString(64,'b'))||analysis_review::archive_category("sequence"))return fail(__LINE__,"native evidence policy");
             const QJsonObject frame{{"sample",0},{"time_ms",120},{"rgb_hex",QString(32*32*3*2,'a')}};
             const QJsonObject evidence{{"review_only",true},{"period_ms",1000},{"first",0},
                 {"more",false},{"width",32},{"height",32},{"source_sha256",digest},
@@ -615,6 +618,8 @@ bool Window::self_test(){
                     exec("INSERT INTO metadata VALUES(?,?)",{"status","complete"})&&
                     exec("CREATE TABLE file(id INTEGER PRIMARY KEY,path TEXT,sha TEXT)")&&
                     exec("CREATE TABLE grouped(category TEXT,representative INTEGER,member INTEGER)")&&
+                    exec("CREATE TABLE edge(a INTEGER,b INTEGER,kind TEXT,score REAL,evidence TEXT)")&&
+                    exec("INSERT INTO edge VALUES(?,?,?,?,?)",{1,2,"still_sequence_frame_candidate",0.95,QString::fromLatin1(R"json({"catalog_left":1,"catalog_right":2,"still_sequence":{"full_file_match":false}})json")})&&
                     exec("INSERT INTO metadata VALUES(?,?)",{"summary",QString::fromLatin1(R"json({"complete":true,"review_only":true,"mutation_authorized":false,"files":202,"exact_groups":1,"review_groups":0,"edges":201})json")})&&
                     exec("INSERT INTO metadata VALUES(?,?)",{"library",temp.path()});
                 for(int i=1;built&&i<=202;++i){
@@ -631,6 +636,10 @@ bool Window::self_test(){
         QSqlDatabase::removeDatabase(connection);
         if(!built)return fail(__LINE__,qPrintable("review fixture creation: "+fixture_error));
         database_=fixture_path;review_root_=temp.path();library_->setText(review_root_);page_offset_=0;
+        QList<MatchRow> matches;bool more_matches{};QString match_error;
+        if(!match_page(database_,review_root_,0,matches,more_matches,match_error)||matches.size()!=1||more_matches||
+            matches.front().kind!="still_sequence_frame_candidate"||matches.front().evidence.value("still_sequence").toObject().value("full_file_match").toBool(true))return fail(__LINE__,"partial frame evidence",match_error);
+        if(match_page(database_,temp.filePath("missing"),0,matches,more_matches,match_error))return fail(__LINE__,"match database identity");
         load_groups();
         if(groups_->topLevelItemCount()!=200||!next_->isEnabled()||previous_->isEnabled()||
             queue->count()!=200||!overview_next_->isEnabled()||overview_previous_->isEnabled()||
@@ -640,6 +649,11 @@ bool Window::self_test(){
             dashboard_values_.size()!=4||dashboard_values_[0]->text()!=QLocale().toString(202)||
             dashboard_values_[1]->text()!=QLocale().toString(1)||!dashboard_chart_->available()||
             dashboard_chart_->exact()!=1||dashboard_chart_->similar()!=0)return fail(__LINE__, "review counts and selected actions");
+        auto* selected_row=groups_->currentItem();
+        if(!selected_row)return fail(__LINE__,"selected row");
+        selected_row->setText(0,"sequence");update_overview_detail();
+        if(overview_archive_->isEnabled()||archive_selected_action->isEnabled()||archive_exact_action->isEnabled())return fail(__LINE__,"sequence archive isolation");
+        selected_row->setText(0,"exact");update_overview_detail();
         const auto* indexed_count=library_view_->findChild<QLabel*>("libraryIndexedCount");
         if(!indexed_count||!indexed_count->text().contains(QLocale().toString(202)))return fail(__LINE__,"indexed library count");
         const auto snapshot=qEnvironmentVariable("MEDIA_DESKTOP_SNAPSHOT");
