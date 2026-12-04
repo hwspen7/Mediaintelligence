@@ -4,6 +4,7 @@
 #include <QDir>
 #include <vector>
 #include <cstddef>
+#include <string>
 #ifdef Q_OS_WIN
 namespace quick_scan_process {
 struct Handle{
@@ -44,6 +45,13 @@ inline bool restricted_worker(){
     Handle token;
     if(!OpenProcessToken(GetCurrentProcess(),TOKEN_QUERY,&token.h))return false;
     if(!IsTokenRestricted(token.h))return false;
+    DWORD bytes{};
+    GetTokenInformation(token.h,TokenIntegrityLevel,nullptr,0,&bytes);
+    if(!bytes||bytes>4096)return false;
+    std::vector<std::max_align_t> data((bytes+sizeof(std::max_align_t)-1)/sizeof(std::max_align_t));
+    if(!GetTokenInformation(token.h,TokenIntegrityLevel,data.data(),bytes,&bytes))return false;
+    const auto sid=reinterpret_cast<TOKEN_MANDATORY_LABEL*>(data.data())->Label.Sid;
+    if(!IsValidSid(sid)||*GetSidSubAuthority(sid,*GetSidSubAuthorityCount(sid)-1)>SECURITY_MANDATORY_LOW_RID)return false;
     DWORD size{};
     TOKEN_ELEVATION elevation{};
     if(!GetTokenInformation(token.h,TokenElevation,&elevation,sizeof(elevation),&size)||elevation.TokenIsElevated)return false;
@@ -58,7 +66,12 @@ inline bool restricted_token(Handle& restricted){
     DWORD admin_size=sizeof(admin);
     if(!CreateWellKnownSid(WinBuiltinAdministratorsSid,nullptr,admin,&admin_size))return false;
     SID_AND_ATTRIBUTES disabled{admin,0};
-    if(!CreateRestrictedToken(source.h,DISABLE_MAX_PRIVILEGE|LUA_TOKEN,1,&disabled,0,nullptr,0,nullptr,&restricted.h))return false;
+    BYTE world[SECURITY_MAX_SID_SIZE]{};
+    DWORD world_size=sizeof(world);
+    if(!CreateWellKnownSid(WinWorldSid,nullptr,world,&world_size))return false;
+    SID_AND_ATTRIBUTES restricting{world,0};
+    if(!CreateRestrictedToken(source.h,DISABLE_MAX_PRIVILEGE|LUA_TOKEN|WRITE_RESTRICTED,1,&disabled,0,nullptr,
+        1,&restricting,&restricted.h))return false;
     PSID low{};
     if(!ConvertStringSidToSidW(L"S-1-16-4096",&low))return false;
     TOKEN_MANDATORY_LABEL label{{low,SE_GROUP_INTEGRITY}};
@@ -79,8 +92,8 @@ inline bool configure_job(HANDLE job){
     JOBOBJECT_CPU_RATE_CONTROL_INFORMATION cpu{};
     cpu.ControlFlags=JOB_OBJECT_CPU_RATE_CONTROL_ENABLE|JOB_OBJECT_CPU_RATE_CONTROL_HARD_CAP;
     cpu.CpuRate=1000; // 10% of total machine CPU capacity
-    return SetInformationJobObject(job,JobObjectExtendedLimitInformation,&limit,sizeof(limit))&&
-        SetInformationJobObject(job,JobObjectCpuRateControlInformation,&cpu,sizeof(cpu));
+    return SetInformationJobObject(job,JobObjectExtendedLimitInformation,&limit,static_cast<DWORD>(sizeof(limit)))&&
+        SetInformationJobObject(job,JobObjectCpuRateControlInformation,&cpu,static_cast<DWORD>(sizeof(cpu)));
 }
 inline int launch(const QByteArray& request){
     // No unrestricted fallback: the worker is suspended until its job is set.
