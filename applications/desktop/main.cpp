@@ -4,6 +4,9 @@
 #include <cstring>
 
 int main(int argc,char** argv){
+    if(argc>1&&std::strcmp(argv[1],"--library-thumbnail-server")==0){
+        QGuiApplication helper(argc,argv);return run_library_thumbnail_server();
+    }
     if(argc>1&&std::strcmp(argv[1],"--library-thumbnail")==0){
         QGuiApplication helper(argc,argv);
         return run_library_thumbnail(helper.arguments());
