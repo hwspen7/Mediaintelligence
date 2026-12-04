@@ -9,7 +9,7 @@
 
 class HomePage final : public QWidget{
     QProcess task_;
-    QTimer timeout_,access_monitor_,device_monitor_;
+    QTimer timeout_,access_monitor_,device_monitor_,startup_scan_;
     QVBoxLayout* devices_layout_{};
     QLabel* heading_{};
     QLabel* scan_status_{};
@@ -28,6 +28,8 @@ class HomePage final : public QWidget{
     QString mode_,scan_generation_,scan_run_;
     QByteArray request_,output_;
     bool stop_scan();
+    void queue_automatic_scan();
+    void scan_authorized(bool automatic);
     bool discarded_{};
     void launch(const QString& mode,const QStringList& arguments);
     void render();
