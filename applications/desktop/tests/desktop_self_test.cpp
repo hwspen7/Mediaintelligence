@@ -146,9 +146,11 @@ bool Window::self_test(){
                 return fail(__LINE__,"Quick Scan rejects altered grant");
             QProcess isolated;
             isolated.start(QCoreApplication::applicationFilePath(),{"--quick-scan-isolation-probe"});
-            if(!isolated.waitForStarted(3000)||!isolated.waitForFinished(15000)||isolated.exitStatus()!=QProcess::NormalExit||
-                isolated.exitCode()!=0||QJsonDocument::fromJson(isolated.readAllStandardOutput()).object().value("probe")!="restricted-job-and-dpapi")
+            if(!isolated.waitForStarted(3000)||!isolated.waitForFinished(20000)||isolated.exitStatus()!=QProcess::NormalExit||isolated.exitCode()!=0)
                 return fail(__LINE__,"Quick Scan restricted worker and job qualification",QString::number(isolated.exitCode()));
+            const auto isolation=QJsonDocument::fromJson(isolated.readAllStandardOutput()).object();
+            if(isolation.value("probe")!="restricted-job-and-dpapi"||!isolation.value("network_isolated").toBool()||
+                !isolation.value("classifier_verified").toBool())return fail(__LINE__,"Quick Scan AppContainer and network denial");
             QTemporaryDir scan_fixture;
             if(!scan_fixture.isValid())return fail(__LINE__,"quick scan fixture");
             const auto root=QDir::cleanPath(QDir::fromNativeSeparators(scan_fixture.path()));
@@ -181,6 +183,38 @@ bool Window::self_test(){
                 !quick_scan::scan({root}).isEmpty()||quick_scan::allowed(root,{root})||
                 quick_scan::fixed_path("C:/")||quick_scan::fixed_path("//server/share/folder"))
                 return fail(__LINE__,"quick scan counts, exclusions, source preservation and scope denial");
+            // A scanner handle must not block ordinary rename or attribute
+            // access; the same old handle must not acquire a replacement tree.
+            {
+                const auto original=root+"/nested",moved=root+"/renamed";
+                const auto original_native=quick_scan::extended(original).toStdWString();
+                const auto moved_native=quick_scan::extended(moved).toStdWString();
+                const quick_scan::Handle held(CreateFileW(original_native.c_str(),FILE_LIST_DIRECTORY|FILE_READ_ATTRIBUTES,
+                    quick_scan::directory_sharing,nullptr,OPEN_EXISTING,FILE_FLAG_BACKUP_SEMANTICS|FILE_FLAG_OPEN_REPARSE_POINT,nullptr));
+                const auto identity=quick_scan::directory_identity(held.value,original);
+                if(identity.isEmpty()||!MoveFileExW(original_native.c_str(),moved_native.c_str(),0))
+                    return fail(__LINE__,"Quick Scan shared directory rename");
+                if(quick_scan::same_path(held.value,original)||!QDir(root).mkdir("nested"))
+                    return fail(__LINE__,"Quick Scan renamed handle retains identity");
+                const auto replacement=quick_scan::root_identity(original);
+                quick_scan::Totals changed;changed.clock.start();changed.root_identity=identity;
+                quick_scan::enumerate(original,changed,0);
+                const bool safe=!replacement.isEmpty()&&replacement!=identity&&changed.identity_changed&&changed.files[1]==0;
+                if(!QDir(root).rmdir("nested")||!MoveFileExW(moved_native.c_str(),original_native.c_str(),0)||!safe)
+                    return fail(__LINE__,"Quick Scan concurrent replacement denied");
+                const quick_scan::Handle writer(CreateFileW(original_native.c_str(),FILE_WRITE_ATTRIBUTES,
+                    quick_scan::directory_sharing,nullptr,OPEN_EXISTING,FILE_FLAG_BACKUP_SEMANTICS,nullptr));
+                if(writer.value==INVALID_HANDLE_VALUE)return fail(__LINE__,"Quick Scan concurrent directory access");
+            }
+            quick_scan::IoAdmission io;
+            QElapsedTimer pace;pace.start();
+            for(int i=0;i<6;++i)if(!io.admit(65536))return fail(__LINE__,"Quick Scan I/O admission");
+            if(pace.nsecsElapsed()<5*quick_scan::IoAdmission::interval_ns||io.operations!=6||io.query_bytes!=6*65536)
+                return fail(__LINE__,"Quick Scan request pacing");
+            io.operations=quick_scan::IoAdmission::max_operations;
+            if(io.admit(0))return fail(__LINE__,"Quick Scan global operation budget");
+            quick_scan::IoAdmission byte_limit;byte_limit.query_bytes=quick_scan::IoAdmission::max_query_bytes-1;
+            if(byte_limit.admit(2))return fail(__LINE__,"Quick Scan global buffer budget");
             quick_scan::Totals bounded;bounded.clock.start();bounded.remaining=2;
             if(!bounded.budget()||!bounded.budget()||bounded.budget()||!bounded.bounded||
                 !(quick_scan::excluded&FILE_ATTRIBUTE_OFFLINE)||!(quick_scan::excluded&0x00400000u))
