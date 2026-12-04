@@ -1,4 +1,5 @@
 #include "../shell/main_window.hpp"
+#include "../analysis_review.hpp"
 
 void Window::build_settings(){
         auto* setup=create_page("Settings","workspacePage",DesktopGlyph::Settings);
@@ -95,3 +96,103 @@ bool Window::config()const{
             QRegularExpression("^[0-9a-f]{64}$").match(sha_->text()).hasMatch();
     }
 
+
+void Window::inspect_engine_settings(){
+    if(process_.state()!=QProcess::NotRunning||workspace_->text().trimmed().isEmpty())return;
+    const auto workspace=path(workspace_);
+    start(exe("media_cli"),{"workspace-settings",workspace},[this,workspace](const QByteArray& raw){
+        const auto match=QRegularExpression(
+            "^Generation: ([0-9]+)\\r?\\nWorkers: ([0-9]+)\\r?\\nGlobal I/O: ([0-9]+)\\r?\\nPer-volume I/O: ([0-9]+)\\r?\\nDatabase pages: ([0-9]+)\\s*$")
+            .match(QString::fromUtf8(raw));
+        if(!match.hasMatch()){append("Invalid engine settings evidence");return;}
+        QDialog dialog(this);dialog.setWindowTitle("Engine resource settings");
+        auto* form=new QFormLayout(&dialog);
+        form->addRow("Generation",new QLabel(match.captured(1)));
+        QList<QLineEdit*> inputs;
+        const QStringList labels{"Workers","Global I/O","Per-volume I/O","Database pages"};
+        for(int i=0;i<labels.size();++i){
+            auto* edit=new QLineEdit(match.captured(i+2));inputs<<edit;form->addRow(labels[i],edit);
+        }
+        auto* buttons=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel);
+        form->addRow(buttons);
+        connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
+        connect(buttons,&QDialogButtonBox::accepted,&dialog,[&]{
+            for(int i=0;i<inputs.size();++i){
+                bool ok=false;const auto value=inputs[i]->text().toULongLong(&ok);
+                if(!ok||!value||(i<3&&value>64)){
+                    QMessageBox::warning(&dialog,"Engine settings","Enter valid positive resource limits.");return;
+                }
+            }
+            dialog.accept();
+        });
+        if(dialog.exec()!=QDialog::Accepted)return;
+        QStringList args{"workspace-settings-set",workspace,match.captured(1)};
+        for(auto* input:inputs)args<<input->text();
+        start(exe("media_cli"),args,[this](const QByteArray& result){
+            QMessageBox::information(this,"Engine resource settings",QString::fromUtf8(result).trimmed());
+        });
+    });
+}
+
+void Window::inspect_storage(){
+    if(process_.state()!=QProcess::NotRunning)return;
+    const auto root=QFileDialog::getExistingDirectory(this,"Inspect storage",path(library_));
+    if(root.isEmpty())return;
+    start(exe("media_cli"),{"storage-probe",root},[this,root](const QByteArray& raw){
+        auto report=json(raw);
+        if(!report.value("capacity_bytes").isDouble()||!report.value("available_bytes").isDouble()||
+            !report.value("topology_complete").isBool()||!report.value("disks").isArray()){
+            append("Invalid storage evidence");return;
+        }
+        report.insert("directory",root);report.insert("review_only",true);report.insert("mutation_authorized",false);
+        analysis_review::show(this,"Storage properties",report);
+    });
+}
+
+void Window::inspect_format_capabilities(){
+    if(process_.state()!=QProcess::NotRunning)return;
+    start(exe("media_cli"),{"image-capabilities-json"},[this](const QByteArray& raw){
+        QJsonArray formats;QStringList seen;
+        for(const auto& line:raw.split('\n')){
+            if(line.trimmed().isEmpty())continue;
+            const auto row=json(line);const auto extension=row.value("extension").toString();
+            if(!extension.startsWith('.')||seen.contains(extension)||!row.value("format").isString()||
+                !row.value("normal_route").isString()||!row.value("sequence_backend_implemented").isBool()){
+                append("Invalid image capability evidence");return;
+            }
+            seen<<extension;formats.append(row);
+        }
+        if(formats.size()!=LibraryView::patterns(LibraryView::Mode::Images).size()){
+            append("Image capability inventory does not match the media registry");return;
+        }
+        analysis_review::show(this,"Installed image capabilities",QJsonObject{{"formats",formats},
+            {"review_only",true},{"mutation_authorized",false}});
+    });
+}
+
+void Window::verify_model_identity(){
+    if(process_.state()!=QProcess::NotRunning||model_->text().trimmed().isEmpty())return;
+    const auto model=path(model_);
+    const QFileInfo before(model);
+    if(!before.isFile()||before.isSymLink()||before.size()<=0||before.size()>128ll*1024*1024){
+        QMessageBox::warning(this,"Model identity","Select a bounded local ONNX model.");return;
+    }
+    const auto actual=evidence_hash(model,128ll*1024*1024);
+    const QFileInfo after(model);
+    if(!analysis_review::digest(actual)||before.size()!=after.size()||before.lastModified()!=after.lastModified()){
+        append("Model changed or could not be read");return;
+    }
+    const auto expected=sha_->text().trimmed();
+    if(!expected.isEmpty()&&expected!=actual){
+        QMessageBox::warning(this,"Model identity","The configured trusted digest does not match. No configuration was changed.");return;
+    }
+    if(expected.isEmpty()){
+        if(QMessageBox::question(this,"Approve local model",
+            "Verify this model against your independent trusted source before approving its SHA-256:\n"+actual,
+            QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes)return;
+        sha_->setText(actual);
+    }
+    analysis_review::show(this,"Model identity",QJsonObject{{"path",model},{"sha256",actual},
+        {"bytes",before.size()},{"configured_dimensions",model_dimensions_->currentText()},
+        {"digest_verified",true},{"inference_accuracy_verified",false}});
+}
