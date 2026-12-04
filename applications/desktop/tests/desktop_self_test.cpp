@@ -186,7 +186,8 @@ bool Window::self_test(){
             SetFileAttributesW(hidden.c_str(),FILE_ATTRIBUTE_NORMAL);
             if(!removed||!QFileInfo::exists(outside.filePath("outside.png")))return fail(__LINE__,"junction target preserved");
             if(!correct||preserved!=evidence_hash(scan_fixture.filePath("first.PNG"))||
-                !quick_scan::scan({root}).isEmpty()||quick_scan::allowed(root,{root})||
+                !quick_scan::scan({root}).isEmpty()||quick_scan::allowed(root,{})||!quick_scan::allowed(root,{root})||
+                !quick_scan::contains_path("E:/","E:/Media")||quick_scan::contains_path("E:/Media","E:/MediaBackup")||
                 quick_scan::fixed_path("C:/")||quick_scan::fixed_path("//server/share/folder"))
                 return fail(__LINE__,"quick scan counts, exclusions, source preservation and scope denial");
             // A scanner handle must not block ordinary rename or attribute
