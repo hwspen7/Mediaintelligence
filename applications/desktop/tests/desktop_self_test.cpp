@@ -93,8 +93,12 @@ bool Window::self_test(){
                         if(!dialog||!dialog->isVisible())continue;
                         auto* choices=dialog->findChild<QComboBox*>("analysisWorkflow");
                         if(!choices)continue;
-                        observed=choices->count()==(medium==0?13:medium==1?8:12)&&
+                        const QStringList required=medium==0?QStringList{"native-reference","native-sequence","native-image-match"}:
+                            medium==1?QStringList{"native-video-match","native-av-quality","native-video-summary","stream"}:
+                            QStringList{"native-audio-match"};
+                        observed=choices->count()==(medium==0?16:medium==1?11:13)&&
                             dialog->findChild<QCheckBox*>()!=nullptr;
+                        for(const auto& key:required)observed=observed&&choices->findData(key)>=0;
                         dialog->reject();
                     }
                 });
