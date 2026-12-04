@@ -1,5 +1,4 @@
 #include "storage_engine/inventory.hpp"
-#include "storage_engine/image_format_registry.hpp"
 #include "storage_engine/media_formats.hpp"
 #include "system_security/path_policy.hpp"
 #include <algorithm>
@@ -23,7 +22,7 @@ bool is_link(const fs::path& path, const fs::file_status status,
     ec.clear();
     if (fs::is_symlink(status)) return true;
 #ifdef _WIN32
-    const auto attributes = GetFileAttributesW(path.c_str());
+    const auto attributes = GetFileAttributesW(win32_file_path(path).c_str());
     if (attributes == INVALID_FILE_ATTRIBUTES) {
         ec = std::error_code(static_cast<int>(GetLastError()), std::system_category());
         return false;
@@ -44,8 +43,8 @@ void issue(ScanSummary& summary, const fs::path& path, std::string message,
 }
 
 MediaKind classify(const fs::path& path) {
-    if (image_format_for_path(path)) return MediaKind::image;
     const auto* entry=find_format(path.extension().u8string());
+    if(entry&&entry->family==FormatFamily::image)return MediaKind::image;
     if(entry&&entry->family==FormatFamily::video)return MediaKind::video;
     return MediaKind::other;
 }
