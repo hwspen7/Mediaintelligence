@@ -57,8 +57,8 @@ struct IoAdmission{
     bool admit(quint64 bytes){
         if(!clock.isValid())clock.start();
         if(operations>=max_operations||bytes>max_query_bytes-query_bytes||clock.elapsed()>=60000)return false;
-        const auto remaining=next-clock.nsecsElapsed();
-        if(remaining>0)QThread::usleep(static_cast<unsigned long>((remaining+999)/1000));
+        for(auto remaining=next-clock.nsecsElapsed();remaining>0;remaining=next-clock.nsecsElapsed())
+            QThread::usleep(static_cast<unsigned long>((remaining+999)/1000));
         if(clock.elapsed()>=60000)return false;
         next=clock.nsecsElapsed()+interval_ns;
         ++operations;query_bytes+=bytes;
@@ -188,7 +188,7 @@ inline HANDLE relative_directory(HANDLE parent,const QString& name,ACCESS_MASK a
     unicode.Length=static_cast<USHORT>(wide.size()*sizeof(wchar_t));
     unicode.MaximumLength=unicode.Length;unicode.Buffer=wide.data();
     OBJECT_ATTRIBUTES object{};
-    object.Length=sizeof(object);object.RootDirectory=parent;object.ObjectName=&unicode;
+    object.Length=static_cast<ULONG>(sizeof(object));object.RootDirectory=parent;object.ObjectName=&unicode;
     // OBJ_DONT_REPARSE + OBJ_CASE_INSENSITIVE. Reject reparse traversal even
     // if the entry changes between enumeration and this single-component open.
     object.Attributes=0x00001000u|0x00000040u;
@@ -311,7 +311,7 @@ inline void walk_ancestors(HANDLE parent,const QString& path,const QStringList& 
     if(index==parts.size()){enumerate_handle(parent,path,totals,0);return;}
     const auto name=parts[index];
     if(excluded_name(name)||!component_name(name)){++totals.errors;return;}
-    const auto access=index+1==parts.size()?FILE_LIST_DIRECTORY|FILE_READ_ATTRIBUTES:FILE_READ_ATTRIBUTES|FILE_TRAVERSE;
+    const ACCESS_MASK access=index+1==parts.size()?FILE_LIST_DIRECTORY|FILE_READ_ATTRIBUTES:FILE_READ_ATTRIBUTES|FILE_TRAVERSE;
     if(!totals.query())return;
     const Handle child(relative_directory(parent,name,access));
     walk_ancestors(child.value,path+(path.endsWith('/')?QString():QString("/"))+name,parts,index+1,totals);
