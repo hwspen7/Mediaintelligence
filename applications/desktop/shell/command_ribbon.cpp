@@ -11,6 +11,7 @@ void Window::build_ribbon(QHBoxLayout* ribbon_layout){
         const auto command=[ribbon_layout](const QString& label,const QString& object,DesktopGlyph glyph,const QString& description){
             auto* button=new RibbonButton;
             button->setObjectName(object);
+            button->setFixedWidth(76);
             button->setText(label);
             button->setToolTip(description);
             button->setAccessibleName(label);
