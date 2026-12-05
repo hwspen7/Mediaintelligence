@@ -18,6 +18,8 @@
 #include <QImage>
 #include <QSet>
 #include <QScrollBar>
+#include <QRawFont>
+#include <QFontDatabase>
 
 #include <cstdio>
 
@@ -418,6 +420,17 @@ bool Window::self_test(){
             if(item){if(auto* command=qobject_cast<QToolButton*>(item->widget()))commands.push_back(command);}
         }
         if(commands.size()!=command_names.size()||ribbon->findChildren<QFrame*>("ribbonDivider",Qt::FindDirectChildrenOnly).size()!=3)return fail(__LINE__, "ribbon command and divider counts");
+        // Validate the actual platform font before testing fitted labels.
+        // A dummy box font can return plausible advances yet invalid ink bounds.
+        const auto* firstCommand=dynamic_cast<RibbonButton*>(commands.first());
+        if(!firstCommand)return fail(__LINE__,"ribbon font probe component");
+        const auto font=firstCommand->command_label_font();
+        const auto rawFont=QRawFont::fromFont(font);
+        const auto glyphs=rawFont.isValid()?rawFont.glyphIndexesForString("Home Library Settings"):QList<quint32>{};
+        bool glyphsValid=!glyphs.isEmpty();for(const auto glyph:glyphs)if(glyph==0)glyphsValid=false;
+        const QFontMetricsF fontMetrics(font,firstCommand);
+        if(!rawFont.isValid()||!glyphsValid||fontMetrics.height()<8||fontMetrics.height()>18||fontMetrics.horizontalAdvance("Home")<12||fontMetrics.horizontalAdvance("Home")>64)
+            return fail(__LINE__,"real platform UI font",QString("platform=%1 fontdir=%2 family=%3 resolved=%4 families=%5 height=%6 homeWidth=%7 glyphs=%8").arg(QGuiApplication::platformName()).arg(qEnvironmentVariable("QT_QPA_FONTDIR")).arg(font.family()).arg(rawFont.familyName()).arg(QFontDatabase::families().size()).arg(fontMetrics.height()).arg(fontMetrics.horizontalAdvance("Home")).arg(glyphs.size()));
         for(auto* button:commands)button->ensurePolished();
         ribbon->layout()->activate();QCoreApplication::processEvents();
         for(int i=0;i<command_names.size();++i){
@@ -432,7 +445,7 @@ bool Window::self_test(){
             const auto scale=component->command_label_scale();
             const auto actualWidth=bounds.width()*scale;
             if(component->command_label_font().pixelSize()!=12||!component->command_label_fits()||
-                scale<=0||scale>1||actualWidth>button->width()-12+0.01||
+                scale<0.85||scale>1||actualWidth>button->width()-12+0.01||
                 (bounds.width()<=button->width()-12&&scale!=1.0)||
                 (bounds.width()>button->width()-12&&qAbs(actualWidth-(button->width()-12))>0.01))
                 return fail(__LINE__,"full ribbon label fits actual paint rectangle",diagnostic+QString(" rawWidth=%1 fittedWidth=%2 textHeight=%3 scale=%4 available=%5x%6").arg(bounds.width()).arg(actualWidth).arg(bounds.height()).arg(scale).arg(button->width()-12).arg(button->height()-button->iconSize().height()-22));

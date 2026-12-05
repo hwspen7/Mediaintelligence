@@ -3,8 +3,55 @@
 #include "services/shell_thumbnail.hpp"
 #include "services/quick_scan.hpp"
 #include <cstring>
+#include <QStandardPaths>
+#include <QFontDatabase>
+#include <QRawFont>
+#include <QFontMetricsF>
+
+namespace {
+void configure_offscreen_fonts(){
+#ifdef Q_OS_WIN
+    // Windows offscreen QPA uses QFreeTypeFontDatabase, not the native
+    // Windows font database. Point it at the installed fonts before
+    // creating any QGuiApplication (including thumbnail helpers).
+    if(!qEnvironmentVariable("QT_QPA_PLATFORM").startsWith("offscreen",Qt::CaseInsensitive))return;
+    if(!qEnvironmentVariableIsEmpty("QT_QPA_FONTDIR"))return;
+    const auto directories=QStandardPaths::standardLocations(QStandardPaths::FontsLocation);
+    for(const auto& path:directories){
+        if(QFileInfo(QDir(path).filePath("segoeui.ttf")).isFile()){
+            qputenv("QT_QPA_FONTDIR",QFile::encodeName(path));return;
+        }
+    }
+    const auto windows=qEnvironmentVariable("SystemRoot",qEnvironmentVariable("WINDIR"));
+    if(!windows.isEmpty()){
+        const auto fonts=QDir(windows).filePath("Fonts");
+        if(QFileInfo(fonts).isDir())qputenv("QT_QPA_FONTDIR",QFile::encodeName(fonts));
+    }
+#endif
+}
+
+void initialize_offscreen_font(){
+#ifdef Q_OS_WIN
+    if(QGuiApplication::platformName()!="offscreen")return;
+    // Register the real Windows UI face explicitly if the platform's
+    // directory scan did not resolve it. No font files are redistributed.
+    QFont probe("Segoe UI");probe.setPixelSize(12);
+    if(!QRawFont::fromFont(probe).isValid()||!QFontDatabase::families().contains("Segoe UI",Qt::CaseInsensitive)){
+        QStringList directories=QStandardPaths::standardLocations(QStandardPaths::FontsLocation);
+        const auto configured=qEnvironmentVariable("QT_QPA_FONTDIR");
+        if(!configured.isEmpty())directories.prepend(configured);
+        for(const auto& directory:directories){
+            const auto path=QDir(directory).filePath("segoeui.ttf");
+            if(QFileInfo(path).isFile()&&QFontDatabase::addApplicationFont(path)>=0)break;
+        }
+    }
+    QFont ui("Segoe UI",9);QApplication::setFont(ui);
+#endif
+}
+}
 
 int main(int argc,char** argv){
+    configure_offscreen_fonts();
     if(argc>1&&(std::strcmp(argv[1],"--storage-overview")==0||std::strcmp(argv[1],"--quick-scan")==0||std::strcmp(argv[1],"--quick-scan-worker")==0||std::strcmp(argv[1],"--quick-scan-isolation-probe")==0||
         std::strcmp(argv[1],"--quick-scan-probe-worker")==0)){
         QCoreApplication helper(argc,argv);return quick_scan::run(helper.arguments());
@@ -20,6 +67,7 @@ int main(int argc,char** argv){
         QCoreApplication helper(argc,argv);return run_library_analysis(helper.arguments());
     }
     QApplication app(argc,argv);
+    initialize_offscreen_font();
 #ifdef MEDIA_DASHBOARD_QUALIFICATION
     if(app.arguments().contains("--dashboard-e2e"))qputenv("MEDIA_DASHBOARD_TEST_PROFILE",QUuid::createUuid().toString(QUuid::WithoutBraces).toUtf8());
 #endif

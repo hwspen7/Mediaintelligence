@@ -35,7 +35,11 @@ void RibbonButton::set_compact(){
 QFont RibbonButton::command_label_font() const{
     // Use logical pixels, not inherited point sizes that vary with DPI
     // and offscreen platform font defaults. Keep a single readable size.
+#ifdef Q_OS_WIN
+    QFont result("Segoe UI");
+#else
     QFont result=font();
+#endif
     result.setPixelSize(12);
     result.setWeight(QFont::Normal);
     return result;
@@ -44,7 +48,12 @@ QFont RibbonButton::command_label_font() const{
 QRectF RibbonButton::command_label_bounds() const{
     const QFontMetricsF metrics(command_label_font(),this);
     const QRectF logical(0,-metrics.ascent(),metrics.horizontalAdvance(text()),metrics.height());
-    return logical.united(metrics.boundingRect(text()));
+    const auto ink=metrics.boundingRect(text());
+    // Do not merge an empty ink rectangle (e.g. a missing-glyph sentinel)
+    // with logical bounds. The qualification checks real glyph availability
+    // separately; a valid ink box must be finite and geometrically sensible.
+    if(ink.isEmpty())return logical;
+    return logical.united(ink);
 }
 
 qreal RibbonButton::command_label_scale() const{
@@ -54,6 +63,7 @@ qreal RibbonButton::command_label_scale() const{
     // glyph advances. Fit the complete run without resizing the button,
     // changing its font height, or dropping characters.
     const qreal available=qMax(0,width()-12);
+    if(!qIsFinite(bounds.width())||!qIsFinite(bounds.height())||bounds.height()<=0||bounds.height()>height()-iconSize().height()-22)return 0;
     return bounds.width()>0?qMin(qreal(1),available/bounds.width()):qreal(1);
 }
 
@@ -157,6 +167,7 @@ void RibbonButton::paintEvent(QPaintEvent*){
     const QRectF text_rect=face.adjusted(3.0,static_cast<qreal>(icon_height)+9.0,-3.0,-3.0);
     const auto bounds=command_label_bounds();
     const auto scale=command_label_scale();
+    if(scale<=0)return; // Invalid font geometry is rejected by qualification.
     // Position the actual ink/logical bounds, including negative bearings.
     // The horizontal transform is a fallback only, never a layout resize.
     painter.save();
