@@ -154,6 +154,7 @@ int run(const std::vector<fs::path>& args) {
         args[0]=="image-rgb-appcontainer"||args[0]=="image-color-managed-rgb-appcontainer"||
         args[0]=="image-quality-appcontainer"||args[0]=="video-quality-appcontainer"||
         args[0]=="video-quality-dense-appcontainer"||args[0]=="video-quality-with-audio-appcontainer"||
+        args[0]=="dashboard-image-signature-appcontainer"||args[0]=="dashboard-video-signature-appcontainer"||args[0]=="dashboard-audio-signature-appcontainer"||
         args[0]=="av-audit-appcontainer"||args[0]=="audio-quality-appcontainer"||args[0]=="video-quality-all-frames-appcontainer"||
         args[0]=="video-quality-all-frames-stream-appcontainer"||
         args[0]=="image-sequence-analysis-jsonl-appcontainer"||args[0]=="image-sequence-jsonl-appcontainer"||
@@ -816,6 +817,37 @@ int run(const std::vector<fs::path>& args) {
         if(q.ms_ssim)std::cout<<*q.ms_ssim;else std::cout<<"null";
         std::cout<<",\"ssim_windows\":"<<q.ssim_windows<<",\"gradient_windows\":"<<q.gradient_windows
             <<",\"identical_luma\":"<<(q.mse==0?"true":"false")<<"}\n";return 0;
+    }
+    if(args.size()==6&&(args[0]=="dashboard-image-signature-appcontainer"||args[0]=="dashboard-video-signature-appcontainer"||args[0]=="dashboard-audio-signature-appcontainer")){
+        const auto layout=media::open_workspace_layout(args[1]);
+        const media::ArtifactExpectation expected{unsigned_value(args[3]),args[4].string()};
+        const auto before=media::fingerprint(args[5]);
+        const media::WorkerLimits limits{256*1024*1024,120000,media::WorkerIsolation::app_container};
+        std::ostringstream evidence;evidence<<std::setprecision(17);
+        if(args[0]=="dashboard-image-signature-appcontainer"){
+            const auto observation=media::observe_image(args[1],args[5],args[2],expected,{},media::large_image_limits());
+            if(observation.source_sha256!=before.sha256)throw std::runtime_error("Image signature identity changed");
+            evidence<<"\"means\":[";
+            bool first=true;for(const auto& region:observation.signature.regions){
+                if(!first)evidence<<',';first=false;
+                std::array<double,3> mean{};
+                for(std::size_t i=0;i<region.values.size();++i)mean[i%3]+=region.values[i];
+                constexpr auto n=media::visual_grid_side*media::visual_grid_side;
+                evidence<<'['<<mean[0]/n<<','<<mean[1]/n<<','<<mean[2]/n<<']';
+            }
+            evidence<<']';
+        }else if(args[0]=="dashboard-video-signature-appcontainer"){
+            const auto observation=media::observe_video(args[2],expected,layout.temporary,args[5],1000,limits);
+            if(observation.identity!=before.identity)throw std::runtime_error("Video signature identity changed");
+            evidence<<"\"count\":"<<observation.samples.size();
+        }else{
+            const auto observation=media::observe_audio(args[2],expected,layout.temporary,args[5],limits);
+            if(observation.identity!=before.identity)throw std::runtime_error("Audio signature identity changed");
+            evidence<<"\"count\":"<<observation.frames.size();
+        }
+        if(!media::audit_unchanged(args[5],before))throw std::runtime_error("Signature source changed");
+        std::cout<<"{\"schema\":1,\"review_only\":true,\"mutation_authorized\":false,\"source_sha256\":\""<<before.sha256<<"\","<<evidence.str()<<"}\n";
+        return 0;
     }
     if(args.size()==6&&args[0]=="av-audit-appcontainer"){
         const auto layout=media::open_workspace_layout(args[1]);

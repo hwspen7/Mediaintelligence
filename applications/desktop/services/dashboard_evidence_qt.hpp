@@ -37,7 +37,7 @@ struct State{
     Summary overall;QMap<QString,Summary> volumes;
     QString stage,error;bool running{},inventory_complete{},analysis_complete{},similarity_complete{},index_published{};
     QStringList scanned_drives;
-    Count hash_reused{};
+    Count hash_reused{},pairs_filtered{};
     Count excluded{},errors{},added{},changed{},unchanged{},removed{},pairs_total{},pairs_checked{},pairs_unavailable{};
 };
 inline QString count_text(Count n){return QLocale().toString(static_cast<qulonglong>(n));}
@@ -639,15 +639,55 @@ class Runner{
         calculate(state_.overall,{});
         for(auto it=state_.volumes.begin();it!=state_.volumes.end();++it)calculate(it.value(),it.key());
     }
+    struct SignatureSummary{
+        bool known{};Count count{};
+        std::array<std::array<double,3>,6> means{};
+    };
+    SignatureSummary signature(const Entry& e){
+        SignatureSummary result;
+        auto cmd=command(e,e.family==0?"dashboard-image-signature-appcontainer":e.family==1?"dashboard-video-signature-appcontainer":"dashboard-audio-signature-appcontainer");
+        const auto runtime=runtime_key(cmd);if(runtime.isEmpty())return result;
+        const auto key=QString::fromLatin1(hash_bytes((runtime+":signature-bound-v1:"+QString::number(e.family)+":"+e.sha).toUtf8()));
+        auto proof=cache_->read("proofs",key);
+        const auto validate=[&](const QJsonObject& o){
+            if(o.value("source_sha256").toString()!=e.sha||!o.value("review_only").toBool()||o.value("mutation_authorized").toBool(true))return false;
+            if(e.family==0){
+                const auto rows=o.value("means").toArray();if(rows.size()!=6)return false;
+                for(std::size_t i=0;i<6;++i){
+                    const auto row=rows[static_cast<qsizetype>(i)].toArray();if(row.size()!=3)return false;
+                    for(std::size_t j=0;j<3;++j)if(!fraction(row[static_cast<qsizetype>(j)],result.means[i][j]))return false;
+                }
+            }else{
+                const auto count=o.value("count").toInteger(-1);if(count<=0||count>400000)return false;result.count=static_cast<Count>(count);
+            }
+            return true;
+        };
+        if(!validate(proof)){
+            Locked lock;if(!locked(e,lock))return {};
+            proof=QJsonDocument::fromJson(invoke(cmd.first(),cmd.mid(1))).object();
+            if(!validate(proof))return {};
+            cache_->put("proofs",key,proof);
+        }
+        result.known=true;return result;
+    }
+    // For RGB-grid RMS similarity >= .97, the Euclidean separation of
+    // channel means is <= sqrt(3)*.03 (Jensen's inequality). Channel means
+    // are invariant to quarter-turns. Crop comparisons permit one full grid
+    // and one of six regions; index both orientations. This is an exact
+    // necessary-condition filter, not a top-K ANN truncation.
+    static constexpr double mean_cell=.055;
+    static int mean_bin(double v){return qBound(0,static_cast<int>(std::floor(v/mean_cell)),18);}
+    static int mean_key(int x,int y,int z){return (x*32+y)*32+z;}
+    static int mean_key(const std::array<double,3>& v){return mean_key(mean_bin(v[0]),mean_bin(v[1]),mean_bin(v[2]));}
     void similarities(const std::vector<qsizetype>& reps){
         std::array<std::vector<qsizetype>,3> families;
         for(auto index:reps){const auto& e=entries_[static_cast<std::size_t>(index)];families[e.family].push_back(index);}
-        for(const auto& f:families){const auto n=static_cast<Count>(f.size());state_.pairs_total+=n*(n? n-1:0)/2;}
+        for(const auto& f:families){const auto n=static_cast<Count>(f.size());state_.pairs_total+=n*(n?n-1:0)/2;}
         std::vector<qsizetype> parent(entries_.size());for(qsizetype i=0;i<static_cast<qsizetype>(parent.size());++i)parent[static_cast<std::size_t>(i)]=i;
         const auto find=[&](qsizetype i){while(parent[static_cast<std::size_t>(i)]!=i){parent[static_cast<std::size_t>(i)]=parent[static_cast<std::size_t>(parent[static_cast<std::size_t>(i)])];i=parent[static_cast<std::size_t>(i)];}return i;};
-        for(const auto& f:families)for(std::size_t i=0;i<f.size();++i)for(std::size_t j=i+1;j<f.size();++j){
-            if(!live())return;
-            const auto& a=entries_[static_cast<std::size_t>(f[i])];const auto& b=entries_[static_cast<std::size_t>(f[j])];
+        const auto compare=[&](qsizetype ai,qsizetype bi){
+            if(!live())return false;
+            const auto& a=entries_[static_cast<std::size_t>(ai)];const auto& b=entries_[static_cast<std::size_t>(bi)];
             auto cmd=command(a,a.family==0?"image-compare-appcontainer":a.family==1?"video-compare-appcontainer":"audio-compare-appcontainer");
             const auto runtime=runtime_key(cmd);bool matched=false,known=false;
             if(!runtime.isEmpty()){
@@ -671,10 +711,55 @@ class Runner{
             }
             ++state_.pairs_checked;if(!known)++state_.pairs_unavailable;
             if(matched){
-                parent[static_cast<std::size_t>(find(f[j]))]=find(f[i]);++state_.overall.similarity_edges;
+                parent[static_cast<std::size_t>(find(bi))]=find(ai);++state_.overall.similarity_edges;
                 ++state_.volumes[a.drive].similarity_edges;if(a.drive!=b.drive)++state_.volumes[b.drive].similarity_edges;
             }
-            publish("Comparing all distinct same-family contents");
+            publish("Comparing indexed same-family candidates");return true;
+        };
+        for(unsigned family=0;family<3;++family){
+            const auto& f=families[family];if(f.size()<2)continue;
+            std::vector<SignatureSummary> signatures;signatures.reserve(f.size());
+            QHash<int,std::vector<std::size_t>> all_regions,full_regions;
+            QMap<Count,std::vector<std::size_t>> counts;std::vector<std::size_t> unknown;
+            for(std::size_t i=0;i<f.size();++i){
+                if(!live())return;
+                auto v=signature(entries_[static_cast<std::size_t>(f[i])]);signatures.push_back(v);
+                if(!v.known)unknown.push_back(i);
+                else if(family==0){
+                    full_regions[mean_key(v.means[0])].push_back(i);
+                    for(const auto& mean:v.means)all_regions[mean_key(mean)].push_back(i);
+                }else counts[v.count].push_back(i);
+                publish("Building native signature candidate index");
+            }
+            for(std::size_t i=0;i<f.size();++i){
+                if(!live())return;
+                const auto& v=signatures[i];QSet<qsizetype> candidates;
+                const auto add=[&](std::size_t j){if(j>i)candidates.insert(static_cast<qsizetype>(j));};
+                if(!v.known){for(std::size_t j=i+1;j<f.size();++j)add(j);}
+                else{
+                    for(auto j:unknown)add(j);
+                    if(family==0){
+                        const auto query=[&](const std::array<double,3>& mean,const QHash<int,std::vector<std::size_t>>& index){
+                            const int a=mean_bin(mean[0]),b=mean_bin(mean[1]),c=mean_bin(mean[2]);
+                            for(int x=qMax(0,a-1);x<=qMin(18,a+1);++x)for(int y=qMax(0,b-1);y<=qMin(18,b+1);++y)for(int z=qMax(0,c-1);z<=qMin(18,c+1);++z){
+                                const auto found=index.constFind(mean_key(x,y,z));if(found!=index.cend())for(auto j:found.value())add(j);
+                            }
+                        };
+                        query(v.means[0],all_regions);for(std::size_t region=1;region<v.means.size();++region)query(v.means[region],full_regions);
+                    }else{
+                        // Both native coverage fractions must be >= .9.
+                        // A match count cannot exceed the smaller observation.
+                        // Use an outward-rounded integer interval.
+                        const auto low=v.count*9/10,high=v.count*10/9+1;
+                        if(family!=1||v.count>=3)for(auto it=counts.lowerBound(low);it!=counts.end()&&it.key()<=high;++it)
+                            if(family!=1||it.key()>=3)for(auto j:it.value())add(j);
+                    }
+                }
+                const auto excluded=static_cast<Count>(f.size()-i-1)-static_cast<Count>(candidates.size());
+                state_.pairs_filtered+=excluded;state_.pairs_checked+=excluded;
+                auto sorted=candidates.values();std::sort(sorted.begin(),sorted.end());
+                for(auto j:sorted)if(!compare(f[i],f[static_cast<std::size_t>(j)]))return;
+            }
         }
         QMap<qsizetype,std::vector<qsizetype>> components;for(auto i:reps)components[find(i)].push_back(i);
         for(const auto& group:components)if(group.size()>1){
@@ -810,7 +895,7 @@ inline QWidget* panel(const State& state,const QString& drive,int tab,const std:
         {"Reused content hashes",count_text(state.hash_reused)},{"Index revision",state.index_published?"Committed":"Not published"},
         {"Added / changed",count_text(state.added)+" / "+count_text(state.changed)},{"Unchanged / removed",count_text(state.unchanged)+" / "+count_text(state.removed)},
         {"Excluded / errors",count_text(state.excluded)+" / "+count_text(state.errors)},{"Pair comparisons",count_text(state.pairs_checked)+" / "+count_text(state.pairs_total)},
-        {"Unavailable pairs",count_text(state.pairs_unavailable)},{"Similarity coverage",state.similarity_complete?"Complete":"Partial / unavailable"}});
+        {"Proven non-candidates",count_text(state.pairs_filtered)},{"Unavailable pairs",count_text(state.pairs_unavailable)},{"Similarity coverage",state.similarity_complete?"Complete":"Partial / unavailable"}});
     tabs->setCurrentIndex(qBound(0,tab,tabs->count()-1));QObject::connect(tabs,&QTabWidget::currentChanged,view,[changed](int index){if(changed)changed(index);});
     layout->addWidget(tabs,1);return view;
 }
