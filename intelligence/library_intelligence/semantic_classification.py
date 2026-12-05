@@ -1,0 +1,329 @@
+"""Offline, read-only visual theme classification with a pinned CLIP checkpoint.
+
+Native sandbox preview decoding; no original media is decoded by Python.
+Scores are relative model scores, not calibrated probabilities. Video uses one
+representative preview; audio and unsupported inputs are explicitly unclassified.
+"""
+import argparse
+import hashlib
+import json
+import math
+import os
+from pathlib import Path, PurePosixPath
+import re
+import shutil
+import sqlite3
+import stat
+import subprocess
+import tempfile
+from collections import Counter
+
+REPO = "openai/clip-vit-base-patch32"
+REVISION = "e4b57025458bf5454b0de44068e7cdce28218bc9"
+ASSETS = ("config.json", "preprocessor_config.json", "merges.txt", "vocab.json",
+          "tokenizer.json", "tokenizer_config.json", "special_tokens_map.json",
+          "model.safetensors")
+THEMES = {
+    "People": "a photograph of people, portraits or a group of people",
+    "Nature": "a photograph of natural scenery, mountains, forests or lakes",
+    "City": "a photograph of a city, streets, buildings or architecture",
+    "Animals": "a photograph of animals, pets or wildlife",
+    "Food": "a photograph of food, meals or drinks",
+    "Travel": "a photograph of transport, landmarks or travel destinations",
+    "Sports": "a photograph of sports, exercise or athletic activity",
+    "Documents": "a photograph or scan of a document, receipt or printed text",
+    "Screenshots": "a computer or phone screenshot, software interface or digital illustration",
+    "Objects": "a photograph of products, objects, tools or household items",
+}
+GROUPS = tuple(THEMES) + ("Uncertain", "Unsupported", "Failed")
+MAX_RECORDS = 2_000_000
+MAX_RECORD = 262144
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def digest(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def sha_valid(value):
+    return isinstance(value, str) and re.fullmatch("[0-9a-f]{64}", value) is not None
+
+
+def regular(path):
+    s = path.lstat()
+    return stat.S_ISREG(s.st_mode) and not path.is_symlink() and not getattr(s, "st_file_attributes", 0) & 0x400
+
+
+def directory(path):
+    s = path.lstat()
+    return stat.S_ISDIR(s.st_mode) and not path.is_symlink() and not getattr(s, "st_file_attributes", 0) & 0x400
+
+
+def verify_model(manifest, expected):
+    require(regular(manifest) and manifest.stat().st_size <= 65536 and sha_valid(expected)
+            and digest(manifest) == expected, "Model manifest identity mismatch")
+    data = json.loads(manifest.read_text(encoding="utf-8"))
+    root = manifest.parent
+    require(directory(root) and data["schema"] == 1 and data["repo"] == REPO
+            and data["revision"] == REVISION and set(data["files"]) == set(ASSETS),
+            "Unsupported CLIP model contract")
+    require({p.name for p in root.iterdir()} == set(ASSETS) | {manifest.name},
+            "Unexpected model assets")
+    for name in ASSETS:
+        path = root / name
+        require(regular(path) and 0 < path.stat().st_size <= 1024**3
+                and sha_valid(data["files"][name]) and digest(path) == data["files"][name"],
+                "Invalid model artifact: " + name)
+    return data
+
+
+def provision(root):
+    from huggingface_hub import HfApi, hf_hub_download
+    require(not root.exists(), "Choose a new model directory")
+    info = HfApi().model_info(REPO, revision=REVISION, files_metadata=True)
+    require(info.sha == REVISION, "Unexpected upstream revision")
+    files = {item.rfilename: item for item in info.siblings}
+    require(all(name in files and files[name].size is not None
+                and 0 < files[name].size <= 1024**3 for name in ASSETS),
+            "Missing or oversized upstream asset")
+    root.mkdir()
+    hashes = {}
+    try:
+        for name in ASSETS:
+            asset = files[name]
+            cached = Path(hf_hub_download(REPO, name, revision=REVISION))
+            target = root / name
+            with cached.open("rb") as src, target.open("xb") as dst:
+                shutil.copyfileobj(src, dst, 1024 * 1024)
+            hashes[name] = digest(target)
+            require(target.stat().st_size == asset.size, "Model asset size mismatch")
+            if asset.lfs is not None:
+                require(hashes[name] == asset.lfs.sha256, "Upstream LFS digest mismatch")
+        manifest = root / "manifest.json"
+        with manifest.open("x", encoding="utf-8") as stream:
+            json.dump({"schema": 1, "repo": REPO, "revision": REVISION, "files": hashes},
+                      stream, indent=2)
+        identity = digest(manifest)
+        verify_model(manifest, identity)
+        return {"manifest": str(manifest), "manifest_sha256": identity}
+    except BaseException:
+        # Retain partial assets for diagnosis; never mark them trusted.
+        raise
+
+
+def predictor(manifest, expected, device):
+    os.environ["HF_HUB_OFFLINE"] = "1"
+    os.environ["TRANSFORMERS_OFFLINE"] = "1"
+    verify_model(manifest, expected)
+    import torch
+    from PIL import Image
+    from transformers import CLIPModel, CLIPProcessor
+    torch.set_num_threads(2)
+    require(device != "cuda" or torch.cuda.is_available(), "CUDA unavailable")
+    opts = {"local_files_only": True, "trust_remote_code": False}
+    processor = CLIPProcessor.from_pretrained(str(manifest.parent), **opts)
+    model = CLIPModel.from_pretrained(str(manifest.parent), use_safetensors=True, **opts).eval().to(device)
+    prompts = list(THEMES.values())
+
+    def predict(rgb, width, height):
+        image = Image.frombytes("RGB", (width, height), rgb)
+        inputs = processor(text=prompts, images=image, return_tensors="pt", padding=True)
+        with torch.inference_mode():
+            output = model(**{key: value.to(device) for key, value in inputs.items()})
+            return output.logits_per_image[0].float().softmax(dim=0).cpu().tolist()
+
+    return predict
+
+
+def choose(scores):
+    require(len(scores) == len(THEMES) and all(math.isfinite(v) and 0 <= v <= 1 for v in scores)
+            and abs(sum(scores) - 1) < 1e-4, "Invalid CLIP score vector")
+    ranked = sorted(zip(THEMES, scores), key=lambda row: (-row[1], row[0]))
+    label, score = ranked[0]
+    if score < .30 or score - ranked[1][1] < .10:
+        label = "Uncertain"
+    return label, score, ranked[:3]
+
+
+def inventory(stream):
+    count = 0
+    while True:
+        raw = stream.readline(MAX_RECORD + 1)
+        require(raw and len(raw) <= MAX_RECORD and raw.endswith(b"\n"),
+                "Missing or malformed inventory record")
+        row = json.loads(raw)
+        require(row.get("review_only") is True and row.get("mutation_authorized") is False,
+                "Inventory authority mismatch")
+        if row.get("kind") == "footer":
+            require(row.get("complete") is True and row.get("files") == count
+                    and not stream.read(1), "Inventory coverage mismatch")
+            return
+        name = row.get("path")
+        require(isinstance(name, str) and name and "\\" not in name and ":" not in name
+                and not PurePosixPath(name).is_absolute()
+                and all(part not in ("", ".", "..") for part in name.split("/"))
+                and row.get("kind") == "file" and row.get("media") in ("image", "video", "audio")
+                and sha_valid(row.get("sha256")) and type(row.get("bytes")) is int
+                and row["bytes"] >= 0 and "identity" not in row and count < MAX_RECORDS,
+                "Invalid inventory file")
+        count += 1
+        yield row
+
+
+def source_path(root, relative):
+    path = root
+    parts = relative.split("/")
+    for part in parts[:-1]:
+        path = path / part
+        require(directory(path), "Linked or invalid directory")
+    path = path / parts[-1]
+    require(regular(path) and path.resolve(strict=True).is_relative_to(root),
+            "Linked or invalid media source")
+    return path
+
+
+def native_preview(cli, worker, workspace, source, expected, media, worker_sha):
+    require(digest(source) == expected, "Source changed before preview")
+    command = "video-preview-appcontainer" if media == "video" else "image-preview-appcontainer"
+    with tempfile.TemporaryFile() as output, tempfile.TemporaryFile() as errors:
+        result = subprocess.run([str(cli), command, str(workspace), str(worker),
+                                 str(worker.stat().st_size), worker_sha, str(source)],
+                                stdout=output, stderr=errors, timeout=150)
+        require(result.returncode == 0 and output.tell() <= 1024 * 1024,
+                "Isolated preview decoder failed or exceeded output budget")
+        output.seek(0)
+        record = json.load(output)
+    width, height = record.get("width"), record.get("height")
+    require(record.get("review_only") is True and record.get("source_sha256") == expected
+            and type(width) is int and type(height) is int and 1 <= width <= 192
+            and 1 <= height <= 192, "Preview geometry or digest mismatch")
+    rgb = bytes.fromhex(record["rgb_hex"])
+    require(len(rgb) == width * height * 3 and digest(source) == expected,
+            "Invalid preview pixels or modified source")
+    return rgb, width, height
+
+
+def create_database(db, library, model_sha, device):
+    db.executescript("""
+        CREATE TABLE metadata(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+        CREATE TABLE classification(
+            id INTEGER PRIMARY KEY, path TEXT NOT NULL UNIQUE, media TEXT NOT NULL,
+            sha TEXT NOT NULL, category TEXT NOT NULL, score REAL,
+            scope TEXT NOT NULL, evidence TEXT NOT NULL);
+        CREATE INDEX classification_category ON classification(category,id);
+    """)
+    db.executemany("INSERT INTO metadata VALUES (?,?)",
+                   [("schema", "1"), ("status", "incomplete"), ("library", str(library)),
+                    ("model_sha256", model_sha), ("model_revision", REVISION),
+                    ("device", device), ("review_only", "true"),
+                    ("mutation_authorized", "false"), ("qualified_accuracy", "false")])
+
+
+def classify_rows(db, rows, root, predict, decode):
+    counts = Counter()
+    for row in rows:
+        media = row["media"]
+        scope = "representative_frame" if media == "video" else "image_preview"
+        score = None
+        evidence = {}
+        if media == "audio":
+            label, scope = "Unsupported", "audio_not_classified"
+        else:
+            try:
+                source = source_path(root, row["path"])
+                require(source.stat().st_size == row["bytes"], "Source size changed")
+                rgb, width, height = decode(source, row["sha256"], media)
+                label, score, candidates = choose(predict(rgb, width, height))
+                evidence = {"candidates": candidates, "width": width, "height": height}
+            except (ValueError, OSError, KeyError, subprocess.TimeoutExpired) as exc:
+                label = "Failed"
+                score = None
+                evidence = {"reason": str(exc)[:512]}
+        db.execute("INSERT INTO classification(path,media,sha,category,score,scope,evidence)"
+                   " VALUES(?,?,?,?,?,?,?)", (row["path"], media, row["sha256"], label,
+                   score, scope, json.dumps(evidence, allow_nan=False)))
+        counts[label] += 1
+        if sum(counts.values()) % 256 == 0:
+            db.commit()
+    return counts
+
+
+def scan(args):
+    root = args.library.resolve(strict=True)
+    workspace = args.workspace.resolve(strict=True)
+    output = args.output.absolute()
+    require(directory(root) and directory(workspace) and not workspace.is_relative_to(root)
+            and output.parent.resolve(strict=True) == workspace and not output.exists(),
+            "Separate evidence workspace and new output required")
+    manifest = args.manifest.resolve(strict=True)
+    require(not manifest.is_relative_to(root), "Model assets must be outside source library")
+    verify_model(manifest, args.manifest_sha256)
+    cli, image, video = (p.resolve(strict=True) for p in (args.cli, args.image_worker, args.video_worker))
+    runtime = {p: digest(p) for p in (cli, image, video)}
+    predict = predictor(manifest, args.manifest_sha256, args.device)
+
+    def decode(source, sha, media):
+        worker = video if media == "video" else image
+        require(digest(cli) == runtime[cli] and digest(worker) == runtime[worker],
+                "Native runtime changed")
+        return native_preview(cli, worker, workspace, source, sha, media, runtime[worker])
+
+    fd, name = tempfile.mkstemp(prefix=".semantic-", suffix=".sqlite", dir=workspace)
+    os.close(fd)
+    staging = Path(name)
+    try:
+        with tempfile.TemporaryFile() as discovery, tempfile.TemporaryFile() as errors:
+            result = subprocess.run([str(cli), "review-inventory-jsonl", str(root)],
+                                    stdout=discovery, stderr=errors, timeout=1800)
+            require(result.returncode == 0 and discovery.tell() <= 2 * 1024**3,
+                    "Native discovery failed or exceeded budget")
+            discovery.seek(0)
+            db = sqlite3.connect(staging)
+            try:
+                create_database(db, root, args.manifest_sha256, args.device)
+                counts = classify_rows(db, inventory(discovery), root, predict, decode)
+                verify_model(manifest, args.manifest_sha256)
+                require(all(digest(p) == value for p, value in runtime.items()),
+                        "Native runtime changed during scan")
+                total = sum(counts.values())
+                db.execute("INSERT INTO metadata VALUES('files',?)", (str(total),))
+                db.execute("UPDATE metadata SET value='complete' WHERE key='status'")
+                db.commit()
+                require(db.execute("PRAGMA quick_check").fetchone() == ("ok",),
+                        "Classification database integrity failure")
+            finally:
+                db.close()
+        if os.name == "nt":
+            os.rename(staging, output)  # Windows rename does not replace an existing file.
+        else:
+            os.link(staging, output)
+            staging.unlink()
+        return {"complete": True, "review_only": True, "mutation_authorized": False,
+                "qualified_accuracy": False, "files": total, "counts": dict(counts),
+                "database": str(output), "model_manifest_sha256": args.manifest_sha256}
+    finally:
+        staging.unlink(missing_ok=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    install = commands.add_parser("provision")
+    install.add_argument("--model-dir", type=Path, required=True)
+    run = commands.add_parser("scan")
+    for name in ("library", "workspace", "manifest", "cli", "image-worker", "video-worker", "output"):
+        run.add_argument("--" + name, type=Path, required=True)
+    run.add_argument("--manifest-sha256", required=True)
+    run.add_argument("--device", choices=("cpu", "cuda"), default="cpu")
+    args = parser.parse_args()
+    result = provision(args.model_dir.absolute()) if args.command == "provision" else scan(args)
+    print(json.dumps(result, allow_nan=False))
+
+
+if __name__ == "__main__":
+    main()

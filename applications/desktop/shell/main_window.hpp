@@ -92,6 +92,8 @@ class Window final : public QMainWindow {
     void bind_tasks();
     void bind_library_actions();
     void inspect_read_only_inventory();
+    void inspect_semantic_classification();
+    void show_semantic_classification(const QString& database);
     void inspect_engine_settings();
     void export_native_evidence(int medium,const QString& requested={},const QString& supplied_source={},int supplied_channel=0);
     void inspect_exact_duplicates();

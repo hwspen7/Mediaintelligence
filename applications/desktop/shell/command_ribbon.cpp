@@ -54,6 +54,8 @@ void Window::build_ribbon(QHBoxLayout* ribbon_layout){
         });
         auto* inventory=scan_menu->addAction("Media Inventory");inventory->setObjectName("commandMediaInventory");
         connect(inventory,&QAction::triggered,this,[this]{inspect_read_only_inventory();});
+        auto* semantic=scan_menu->addAction("Semantic Classification");semantic->setObjectName("commandSemanticClassification");
+        connect(semantic,&QAction::triggered,this,[this]{inspect_semantic_classification();});
         auto* review_menu=popup(command("Review","commandReview",DesktopGlyph::Review,"Review analysis evidence"));
         entry(review_menu,"Review workspace",1,QString());
         entry(review_menu,"Match overview",0,QString());

@@ -3,12 +3,16 @@ on:
   push:
     paths:
       - applications/desktop/**
+      - intelligence/library_intelligence/semantic_classification.py
+      - tests/library_intelligence/test_semantic_classification.py
       - CMakeLists.txt
       - tests/desktop_ui/**
       - .github/workflows/qt-desktop.yml
   pull_request:
     paths:
       - applications/desktop/**
+      - intelligence/library_intelligence/semantic_classification.py
+      - tests/library_intelligence/test_semantic_classification.py
       - CMakeLists.txt
       - tests/desktop_ui/**
       - .github/workflows/qt-desktop.yml
@@ -22,6 +26,11 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+      - name: Qualify semantic classification contracts
+        shell: pwsh
+        run: |
+          python -m unittest discover -s tests/library_intelligence -p test_semantic_classification.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Install Qt 6.8.3
         shell: pwsh
         run: |

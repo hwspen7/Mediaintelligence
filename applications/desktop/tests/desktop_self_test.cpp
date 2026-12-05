@@ -464,9 +464,9 @@ bool Window::self_test(){
             if(rendered.isNull())return fail(__LINE__,"wide fallback label paint");
         }
         const auto* scanMenu=commands[2]->menu();
-        if(!scanMenu||scanMenu->actions().size()!=3)return fail(__LINE__,"deduplicated Scan menu count");
-        const QStringList scanNames{"Exact Duplicates","Similar Media","Media Inventory"};
-        const QStringList scanIds{"commandExactDuplicates","commandSimilarMedia","commandMediaInventory"};
+        if(!scanMenu||scanMenu->actions().size()!=4)return fail(__LINE__,"deduplicated Scan menu count");
+        const QStringList scanNames{"Exact Duplicates","Similar Media","Media Inventory","Semantic Classification"};
+        const QStringList scanIds{"commandExactDuplicates","commandSimilarMedia","commandMediaInventory","commandSemanticClassification"};
         for(int i=0;i<scanNames.size();++i){
             const auto* action=scanMenu->actions()[i];
             if(action->text()!=scanNames[i]||action->objectName()!=scanIds[i]||!action->isEnabled())
