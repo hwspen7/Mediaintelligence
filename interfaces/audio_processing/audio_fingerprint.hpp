@@ -1,5 +1,6 @@
 #pragma once
 #include "storage_engine/file_reader.hpp"
+#include "storage_engine/media_codec.hpp"
 #include "audio_processing/audio_channel_quality.hpp"
 #include <algorithm>
 #include <cmath>
@@ -23,6 +24,9 @@ struct AudioObservation {
     double rms{},peak_amplitude{};
     ChannelQualityEvidence channel_quality{};
     AudioSampleDomain sample_domain=AudioSampleDomain::unit_normalized;
+    SourceCodec source_codec{SourceCodec::unknown};
+    unsigned source_bit_depth{};
+    SourceTagPresence source_tags{SourceTagPresence::unknown};
 };
 class AudioFingerprintBuilder {
     unsigned rate_,channels_;

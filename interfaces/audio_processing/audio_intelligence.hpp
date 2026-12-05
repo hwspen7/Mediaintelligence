@@ -4,8 +4,8 @@
 #include "execution_runtime/binary_protocol.hpp"
 #include <bit>
 namespace media {
-inline constexpr std::size_t audio_wire_header=48,audio_wire_frame=3+audio_bands;
-inline constexpr std::uint32_t audio_request_mode=3,audio_wire_version=15;
+inline constexpr std::size_t audio_wire_header=60,audio_wire_frame=3+audio_bands;
+inline constexpr std::uint32_t audio_request_mode=3,audio_wire_version=16;
 inline constexpr std::size_t audio_quality_bytes=8*(2+8*audio_channel_limit+audio_channel_limit*audio_channel_limit);
 inline double audio_wire_double(std::span<const std::byte> payload,std::size_t at){
     const auto raw=wire_read(payload,at)|(static_cast<std::uint64_t>(wire_read(payload,at+4))<<32);
@@ -31,6 +31,11 @@ inline std::size_t write_audio_samples(std::span<std::byte> response,const Audio
     wire_write(response,24,static_cast<std::uint32_t>(observation.clipped_samples>>32));
     audio_put_double(response,28,observation.rms);audio_put_double(response,36,observation.peak_amplitude);
     wire_write(response,44,static_cast<std::uint32_t>(observation.sample_domain));
+    if(!audio_codec_id(observation.source_codec)||observation.source_bit_depth>64||!tag_presence_valid(observation.source_tags))
+        throw std::invalid_argument("Invalid source audio metadata");
+    wire_write(response,48,static_cast<std::uint32_t>(observation.source_codec));
+    wire_write(response,52,observation.source_bit_depth);
+    wire_write(response,56,static_cast<std::uint32_t>(observation.source_tags));
     for(std::size_t i=0;i<count;++i){
         const auto& frame=observation.frames[i];
         auto out=response.subspan(audio_wire_header+i*audio_wire_frame,audio_wire_frame);
@@ -71,6 +76,11 @@ inline AudioObservation parse_audio_samples(std::span<const std::byte> payload){
     if(clipped>input*channels||rms<0||peak<0||rms>amplitude+tolerance||peak>amplitude||rms>peak+tolerance)
         throw std::invalid_argument("Invalid audio amplitude evidence");
     AudioObservation result{{},rate,channels,input,{},clipped,input*channels,rms,peak,{},domain};
+    result.source_codec=static_cast<SourceCodec>(wire_read(payload,48));
+    result.source_bit_depth=wire_read(payload,52);
+    result.source_tags=static_cast<SourceTagPresence>(wire_read(payload,56));
+    if(!audio_codec_id(result.source_codec)||result.source_bit_depth>64||!tag_presence_valid(result.source_tags))
+        throw std::invalid_argument("Invalid source audio metadata");
     result.frames.reserve(count);
     for(unsigned i=0;i<count;++i){
         const auto data=payload.subspan(audio_wire_header+i*audio_wire_frame,audio_wire_frame);

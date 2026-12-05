@@ -69,7 +69,10 @@ std::size_t decode_audio_samples(std::span<const std::byte> request,std::span<st
                 selected[0]=values[selection-1];builder.append_frame(selected);
             }else builder.append_frame(values);
         });
-        return encode_observation(builder.finish(),response);
+        auto observation=builder.finish();
+        observation.source_codec=format.encoding==media::wave::Encoding::ieee_float?media::SourceCodec::float_pcm:media::SourceCodec::pcm;
+        observation.source_bit_depth=format.valid_bits;
+        return encode_observation(observation,response);
     }
     const bool mp3=h.substr(0,3)=="ID3"||(static_cast<unsigned char>(header[0])==255&&
         (static_cast<unsigned char>(header[1])&224u)==224u);
@@ -86,7 +89,9 @@ std::size_t decode_audio_samples(std::span<const std::byte> request,std::span<st
             if(actual!=bytes.size())throw std::runtime_error("Incomplete FLAC read");
         };
         const auto decoded=media::native_flac::decode(length,read,media::wire_read(request,28),limit);
-        return encode_observation(decoded.observation,response);
+        auto observation=decoded.observation;
+        observation.source_codec=media::SourceCodec::flac;observation.source_bit_depth=decoded.bits_per_sample;
+        return encode_observation(observation,response);
     }
 #endif
 #ifdef MEDIA_PROFESSIONAL_CODECS
@@ -145,7 +150,9 @@ std::size_t decode_audio_samples(std::span<const std::byte> request,std::span<st
             }
             return true;
         }))throw std::runtime_error("Incomplete professional audio decode");
-        return encode_observation(builder.finish(),response);
+        auto observation=builder.finish();observation.source_codec=av::source_codec(p.codec_id);
+        observation.source_bit_depth=av::source_depth(p);observation.source_tags=av::source_tags(input.context(),index);
+        return encode_observation(observation,response);
     }
 #endif
     if(!iso&&!wav&&!mp3&&!flac)throw std::runtime_error("Unsupported audio container");
@@ -221,5 +228,11 @@ std::size_t decode_audio_samples(std::span<const std::byte> request,std::span<st
         if(flags&MF_SOURCE_READERF_ENDOFSTREAM){ended=true;break;}
     }
     if(!ended)throw std::runtime_error("Audio decode did not complete");
-    return encode_observation(builder.finish(),response);
+    auto observation=builder.finish();
+    observation.source_codec=subtype==MFAudioFormat_PCM?media::SourceCodec::pcm:subtype==MFAudioFormat_Float?media::SourceCodec::float_pcm:
+        subtype==MFAudioFormat_AAC?media::SourceCodec::aac:subtype==MFAudioFormat_MP3?media::SourceCodec::mp3:media::SourceCodec::flac;
+    UINT32 bits{};
+    if((observation.source_codec==media::SourceCodec::pcm||observation.source_codec==media::SourceCodec::float_pcm||observation.source_codec==media::SourceCodec::flac)&&
+        SUCCEEDED(native->GetUINT32(MF_MT_AUDIO_BITS_PER_SAMPLE,&bits))&&bits>0&&bits<=64)observation.source_bit_depth=bits;
+    return encode_observation(observation,response);
 }
