@@ -44,22 +44,25 @@ protected:
                 consumed+=angle;
             }
         }
-        // Fit text to the actual inner circle, never across its arc.
+        // Keep the numeric amount and its unit inside the ring even at
+        // compact heights. Scope is already visible in the Home status strip.
         const auto inner=qMax(1.,side-stroke-5.);
         auto center_font=font();center_font.setBold(true);
         int pixels=qBound(8,qRound(inner*.22),17);
         center_font.setPixelSize(pixels);
-        while(pixels>8&&QFontMetrics(center_font).horizontalAdvance(center_)>inner*.91){
-            center_font.setPixelSize(--pixels);
-        }
+        const auto separator=center_.lastIndexOf(' ');
+        const bool split=separator>0&&inner>=26&&QFontMetrics(center_font).horizontalAdvance(center_)>inner*.91;
+        const auto primary=split?center_.left(separator):center_;
+        const auto secondary=split?center_.mid(separator+1):(inner>=52?caption_:QString());
+        while(pixels>8&&QFontMetrics(center_font).horizontalAdvance(primary)>inner*.91)center_font.setPixelSize(--pixels);
         painter.setFont(center_font);painter.setPen(QColor("#30292a"));
-        const auto show_caption=inner>=52&&!caption_.isEmpty();
-        const auto text_rect=QRectF((width()-inner)/2.,height()/2.-(show_caption?13.:10.),inner,20.);
-        painter.drawText(text_rect,Qt::AlignCenter,QFontMetrics(center_font).elidedText(center_,Qt::ElideRight,qMax(0,qFloor(inner*.91))));
-        if(show_caption){
+        const double line_height=static_cast<double>(QFontMetrics(center_font).height());
+        const auto text_rect=QRectF((width()-inner)/2.,height()/2.-line_height/2.-(secondary.isEmpty()?0.:5.),inner,line_height);
+        painter.drawText(text_rect,Qt::AlignCenter,QFontMetrics(center_font).elidedText(primary,Qt::ElideRight,qMax(0,qFloor(inner*.91))));
+        if(!secondary.isEmpty()){
             auto caption_font=font();caption_font.setPixelSize(9);painter.setFont(caption_font);painter.setPen(QColor("#655b5c"));
-            painter.drawText(QRectF((width()-inner)/2.,height()/2.+5,inner,12),Qt::AlignCenter,
-                QFontMetrics(caption_font).elidedText(caption_,Qt::ElideRight,qMax(0,qFloor(inner))));
+            painter.drawText(QRectF((width()-inner)/2.,text_rect.bottom()-1,inner,11),Qt::AlignCenter,
+                QFontMetrics(caption_font).elidedText(secondary,Qt::ElideRight,qMax(0,qFloor(inner))));
         }
     }
 };

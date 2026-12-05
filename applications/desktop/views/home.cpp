@@ -902,6 +902,7 @@ void HomePage::render(){
     auto* dist_content=new QHBoxLayout;dist_content->setSpacing(8);
     auto* ring=new storage_charts::Distribution(category_sizes,scanned?size_text:"—",scanned?(complete?"Scanned":"Partial"):QString(),scanned);
     ring->setMinimumSize(78,64);ring->setMaximumSize(118,118);dist_content->addWidget(ring,1,Qt::AlignVCenter);
+    ring->setToolTip(scanned?size_text+" · "+(complete?QString("Complete scope"):QString("Partial scope")):QString("Not indexed"));
     auto* legend=new QGridLayout;legend->setHorizontalSpacing(3);legend->setVerticalSpacing(2);
     for(int i=0;i<3;++i){
         auto* swatch=new QFrame;swatch->setFixedSize(8,8);swatch->setStyleSheet("background:"+storage_charts::media_category_colors[static_cast<std::size_t>(i)].name()+";border-radius:4px;");
