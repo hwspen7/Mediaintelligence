@@ -655,10 +655,15 @@ bool Window::self_test(){
         if(!details->isHidden())return fail(__LINE__,"clear selection hides details");
         pages->setCurrentIndex(6);
         arrangement->click();
+        // All media now filters out non-media extensions. Use real supported
+        // images so the geometry oracle exercises visible thumbnail rows.
         for(int row=0;row<12;++row){
-            QFile tile_fixture(temp.filePath(QString("tile-%1.txt").arg(row,2,10,QChar('0'))));
-            if(!tile_fixture.open(QIODevice::WriteOnly))return fail(__LINE__,"grid geometry fixture");
+            const auto tilePath=temp.filePath(QString("tile-%1.png").arg(row,2,10,QChar('0')));
+            if(!QFile::copy(temp.filePath("sample.png"),tilePath))return fail(__LINE__,"grid geometry PNG fixture",tilePath);
         }
+        QStringList gridNames{"nested","sample.png","sample.mp4","sample.wav"};
+        for(int row=0;row<12;++row)gridNames<<QString("tile-%1.png").arg(row,2,10,QChar('0'));
+        if(!expect_names(gridNames))return fail(__LINE__,"grid fixtures visible under All media",visible_names().join(", "));
         const auto wait_grid=[items](int columns){
             QElapsedTimer timer;timer.start();
             do{
@@ -673,7 +678,7 @@ bool Window::self_test(){
             }while(timer.elapsed()<2000);
             return false;
         };
-        if(!wait_grid(8))return fail(__LINE__,"eight columns without details");
+        if(!wait_grid(8))return fail(__LINE__,"eight columns without details",QString("rows=%1 viewport=%2 grid=%3 detailsHidden=%4").arg(items->model()->rowCount(items->rootIndex())).arg(items->viewport()->width()).arg(items->gridSize().width()).arg(details->isHidden()));
         library_view_->select_file(temp.filePath("sample.png"));
         if(!wait_grid(6))return fail(__LINE__,"six columns with details");
         auto* folder_panel=findChild<QWidget*>("folderPane");
