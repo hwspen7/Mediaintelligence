@@ -511,7 +511,7 @@ bool Window::self_test(){
         {
             QTemporaryDir fixture;
             if(!fixture.isValid())return fail(__LINE__,"independent classification fixture");
-            const auto previousLibrary=library_->text();const auto previousScope=use_current_path_;
+            const auto semanticProbeLibrary=library_->text();const auto semanticProbeScope=use_current_path_;
             library_->setText(fixture.path());use_current_path_=true;
             pages->setCurrentIndex(scan_page_index_);folders->setCurrentRow(3);update_scan_path();
             const auto expectedSource=library_view_->current_directory();
@@ -540,7 +540,7 @@ bool Window::self_test(){
             const bool valid=navigable&&concurrent&&foregroundComplete&&!semantic_running_&&
                 semantic_done_==25&&semantic_total_==100&&semantic_actual_device_=="cuda"&&
                 semantic_status_=="Invalid classification evidence"&&pages->currentIndex()==5&&panel_->isEnabled();
-            library_->setText(previousLibrary);use_current_path_=previousScope;update_scan_path();
+            library_->setText(semanticProbeLibrary);use_current_path_=semanticProbeScope;update_scan_path();
             if(!valid)return fail(__LINE__,"independent semantic job, real progress and concurrent foreground process");
             pages->setCurrentIndex(scan_page_index_);folders->setCurrentRow(3);
         }
