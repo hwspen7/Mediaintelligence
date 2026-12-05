@@ -40,3 +40,13 @@ The current classifier identifies visual themes from native image previews
 and representative video frames; audio is explicitly unsupported. Scores
 are relative model scores rather than calibrated probabilities. Independent
 accuracy and Windows release qualification remain separate gates.
+
+## Complete Windows distribution
+
+Build a qualified Release directory first. With a portable Python runtime containing the pinned requirements, reviewed third-party notices and a fresh output location, run:
+
+```powershell
+python infrastructure/system_services/build_windows_distribution.py --release build/professional-codec-qualification/Release --runtime <portable-python> --licenses <reviewed-notices> --output <new-candidate-directory> --version <version>
+```
+
+Alternatively provide `--python-archive`, `--python-sha256`, `--wheels`, `--wheel-manifest` and `--wheel-manifest-sha256` to construct an embedded interpreter from a trusted official archive and an independently hashed offline wheelhouse. The customer does not need these inputs. The build host must have PyTorch, torchvision and ONNX for MobileNet export. The candidate stages both models, runs real native parity and all four Scan workflows with the packaged interpreter, and records evidence. It intentionally cannot be installed as an authorized release by the standard installer until the independent clean Windows, licensing, signing and existing release gates have passed. A CPU build cannot promise CUDA; ship a compatible CUDA runtime variant and qualify it independently.

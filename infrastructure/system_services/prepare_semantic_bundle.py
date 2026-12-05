@@ -38,14 +38,14 @@ def run(python, arguments, cwd, timeout):
     # staged runtime appear functional.
     env["PYTHONNOUSERSITE"] = "1"
     env["PYTHONDONTWRITEBYTECODE"] = "1"
-    result = subprocess.run([str(python), "-I", *map(str, arguments)],
+    result = subprocess.run([str(python), "-I", "-B", *map(str, arguments)],
                             cwd=cwd, env=env, capture_output=True, timeout=timeout)
     require(result.returncode == 0,
             "Staged runtime verification failed: " + result.stderr.decode(errors="replace")[-4000:])
     return json.loads(result.stdout)
 
 
-def stage(runtime, payload):
+def stage(runtime, payload, *, local_model=None):
     require(os.name == "nt", "Build a Windows package on Windows")
     runtime = runtime.resolve(strict=True)
     payload = payload.resolve(strict=True)
@@ -73,9 +73,18 @@ def stage(runtime, payload):
         require(Path(deps["prefix"]).resolve().is_relative_to(python_root.resolve()),
                 "Interpreter resolves outside packaged runtime")
         model = staging / "models/semantic/clip-vit-base-patch32"
-        result = run(python, [script, "prepare", "--model-dir", model], staging, 3600)
+        if local_model is None:
+            result = run(python, [script, "prepare", "--model-dir", model], staging, 3600)
+            sha = result["manifest_sha256"]
+        else:
+            local_model = local_model.resolve(strict=True)
+            ordinary_tree(local_model)
+            model.parent.mkdir(parents=True)
+            shutil.copytree(local_model, model)
+            receipt = local_model.parent / "manifest.sha256"
+            sha = receipt.read_text(encoding="ascii").strip()
+            (model.parent / "manifest.sha256").write_text(sha + "\n", encoding="ascii")
         manifest = model / "manifest.json"
-        sha = result["manifest_sha256"]
         verified = run(python, [script, "verify", "--manifest", manifest,
                                 "--manifest-sha256", sha, "--device", "cpu"], staging, 300)
         require(verified["verified"] is True and verified["device"] == "cpu",
