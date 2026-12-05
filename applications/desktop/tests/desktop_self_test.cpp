@@ -127,7 +127,7 @@ bool Window::self_test(){
             !pages->widget(5)->findChild<QPushButton*>("accessRevoke"))
             return fail(__LINE__,"Inline privacy controls");
         auto* setting_sections=pages->widget(5)->findChild<QStackedWidget*>("settingsPages");
-        if(!setting_sections||setting_sections->count()!=9||pages->widget(5)->findChild<QScrollArea*>("settingsScroll"))
+        if(!setting_sections||setting_sections->count()!=6||pages->widget(5)->findChild<QScrollArea*>("settingsScroll"))
             return fail(__LINE__,"Fixed settings sections");
         if(!HomePage::access_dialog_self_test())return fail(__LINE__,"Quick Scan inline consent and default-deny controls");
         if(!HomePage::storage_dashboard_self_test())return fail(__LINE__,"Storage dashboard charts, volume selection and privacy reset");
@@ -454,11 +454,19 @@ if(!library_view_||library_view_->mode()!=LibraryView::Mode::All||folders->curre
         pages->widget(0)->findChild<QPushButton*>("openSettings")->click();
         if(pages->currentIndex()!=5)return fail(__LINE__, "dashboard settings navigation");
         const auto* sidebar_title=findChild<QLabel*>("folderTitle");
-        if(!sidebar_title||sidebar_title->text()!="Settings"||folders->count()!=9)return fail(__LINE__,"settings sidebar");
+        if(!sidebar_title||sidebar_title->text()!="Settings"||folders->count()!=6)return fail(__LINE__,"settings sidebar");
+        const QStringList settings_ids{"settingsPrivacyPage","settingsLocationsPage","settingsModelsPage","settingsRuntimePage","settingsHistoryPage","settingsDiagnosticsPage"};
         for(int row=0;row<folders->count();++row){
             folders->setCurrentRow(row);
-            if(setting_sections->currentIndex()!=row)return fail(__LINE__,"settings page switching");
+            auto* section=setting_sections->currentWidget();
+            if(setting_sections->currentIndex()!=row||section->objectName()!=settings_ids[row]||
+                !section->findChild<QLabel*>("settingsPageHeading")||section->findChild<QFrame*>("surface")||
+                !section->findChildren<QScrollArea*>().isEmpty())return fail(__LINE__,"settings page identity and fixed layout");
         }
+        const auto* location_page=setting_sections->widget(1);
+        if(!location_page->isAncestorOf(library_)||!location_page->isAncestorOf(workspace_)||
+            !location_page->isAncestorOf(quarantine_)||!location_page->findChild<QPushButton*>("initializeWorkspace")||
+            !location_page->findChild<QPushButton*>("initializeQuarantine"))return fail(__LINE__,"consolidated storage paths and native controls");
         pages->setCurrentIndex(2);
         if(sidebar_title->text()!="Image"||folders->count()!=1||folders->item(0)->text()!="Evidence heatmaps")return fail(__LINE__,"image sidebar");
         pages->setCurrentIndex(0);

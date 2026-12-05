@@ -114,14 +114,11 @@ void Window::connect_navigation(QListWidget* folders,QLabel* folder_title){
         }
         case 5:
             folder_title->setText("Settings");
-            add("Privacy & Access",DesktopGlyph::Settings,"settingsPrivacyPage");
-            add("Media library",DesktopGlyph::Folder,"settingsLibraryPage");
+            add("Privacy & access",DesktopGlyph::Settings,"settingsPrivacyPage");
+            add("Storage locations",DesktopGlyph::Folder,"settingsLocationsPage");
             add("Model inference",DesktopGlyph::Image,"settingsModelsPage");
-            add("Private workspace",DesktopGlyph::Archive,"settingsWorkspacePage");
-            add("Private quarantine",DesktopGlyph::Archive,"settingsQuarantinePage");
-            add("Runtime environment",DesktopGlyph::Settings,"settingsRuntimePage");
+            add("Runtime & resources",DesktopGlyph::Settings,"settingsRuntimePage");
             add("Transaction history",DesktopGlyph::Recovery,"settingsHistoryPage");
-            add("Storage & formats",DesktopGlyph::Files,"settingsStorageToolsPage");
             add("Diagnostics",DesktopGlyph::Settings,"settingsDiagnosticsPage");
             settings_pages_->setCurrentIndex(0);
             break;

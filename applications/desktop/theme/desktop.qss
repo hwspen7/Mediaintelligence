@@ -242,3 +242,18 @@ QWidget#homePage QFrame#storageScanHealth { border: 1px solid #e7dfdf; backgroun
 /* Compact storage rankings and scan session cards. */
 QWidget#homePage QPushButton#dashboardRankLocation {text-align:left; padding:1px 2px; border:0; background:transparent; font-size:11px; color:#30292a;}
 QWidget#homePage QPushButton#dashboardRankLocation:hover {background:#f3e7e7; color:#771719;}
+
+/* System-settings rows: one heading, restrained groups, top-aligned controls. */
+QWidget#workspacePage QLabel#settingsPageHeading { font-size: 23px; font-weight: 600; color: #292526; }
+QWidget#workspacePage QLabel#settingsGroupTitle { font-size: 13px; font-weight: 600; color: #30292a; padding-top: 2px; }
+QWidget#workspacePage QFrame#settingsGroup { background: #fcfbfb; border: 1px solid #e8e3e3; border-radius: 7px; }
+QWidget#workspacePage QWidget#settingsRow { background: transparent; }
+QWidget#workspacePage QLabel#settingsRowLabel { color: #30292a; font-size: 12px; }
+QWidget#workspacePage QFrame#settingsRule { border: 0; background: #eae6e6; }
+QWidget#workspacePage QLineEdit { border-radius: 5px; padding: 5px 8px; min-height: 20px; }
+QWidget#workspacePage QPushButton { border-radius: 5px; padding: 5px 12px; min-height: 20px; }
+QWidget#workspacePage QComboBox { border: 1px solid #d7d2d2; border-radius: 5px; background: white; padding: 5px 8px; }
+QWidget#workspacePage QLabel#settingsSafetyNote { color: #655b5c; font-size: 11px; }
+QWidget#workspacePage QTextEdit#activityLog, QWidget#workspacePage QPlainTextEdit#activityLog { background: #fcfbfb; border: 1px solid #e8e3e3; border-radius: 7px; padding: 8px; }
+QWidget#settingsPrivacy QFrame#accessFolderCard { background: #fcfbfb; border-radius: 5px; }
+QWidget#settingsPrivacy QFrame#accessFolderCard[selected="true"] { background: #f5eeee; border-color: #d6b9ba; }

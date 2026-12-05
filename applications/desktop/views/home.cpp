@@ -124,13 +124,13 @@ public:
     std::function<void()> on_revoke;
     AccessPanel(const QStringList& candidates,const QStringList& approved,bool automatic_enabled,QWidget* owner=nullptr):QWidget(owner){
         setObjectName("settingsPrivacy");
-        auto* content_layout=new QVBoxLayout(this);content_layout->setContentsMargins(0,0,0,0);content_layout->setSpacing(9);
+        auto* content_layout=new QVBoxLayout(this);content_layout->setContentsMargins(0,0,0,0);content_layout->setSpacing(6);
         auto* folders=new QGridLayout;folders->setContentsMargins(0,0,0,0);folders->setSpacing(4);
         const auto append=[this,folders](const QString& folder,bool selected){
             if(paths.contains(folder,Qt::CaseInsensitive))return;
             auto* card=new AccessFolderCard(folder,selected,this);
             cards_<<card;checks<<card->choice();paths<<folder;
-            const int columns=paths.size()>8?2:1;
+            const int columns=paths.size()>6?2:1;
             for(int i=0;i<cards_.size();++i){
                 folders->removeWidget(cards_[i]);
                 cards_[i]->set_compact(columns==2);
@@ -169,7 +169,6 @@ public:
         automatic_choice->setChecked(automatic_enabled);
         content_layout->addWidget(automatic_choice);
         automatic_choice->hide(); // Content review is separate from Home inventory.
-        content_layout->addStretch();
         auto* footer=new QHBoxLayout;footer->setSpacing(8);
         revoke_button=new QPushButton("Revoke access");revoke_button->setObjectName("accessRevoke");
         revoke_button->setAccessibleDescription("Revoke folder access and clear Quick Scan results");
