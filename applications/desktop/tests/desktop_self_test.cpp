@@ -705,14 +705,45 @@ bool Window::self_test(){
             folders->setCurrentRow(row);
             auto* section=setting_sections->currentWidget();
             if(setting_sections->currentIndex()!=row||section->objectName()!=settings_ids[row]||
-                !section->findChild<QLabel*>("settingsPageHeading")||section->findChild<QFrame*>("surface")||
-                !section->findChildren<QScrollArea*>().isEmpty())return fail(__LINE__,"settings page identity and fixed layout");
+                !section->findChild<QLabel*>("settingsPageHeading")||section->findChild<QFrame*>("surface"))
+                return fail(__LINE__,"settings page identity",settings_ids[row]);
+            const auto scrollAreas=section->findChildren<QScrollArea*>();
+            if(row!=2&&!scrollAreas.isEmpty())return fail(__LINE__,"fixed Settings page has a scroll area",settings_ids[row]);
+            if(row==2){
+                auto* advancedArea=section->findChild<QScrollArea*>("settingsAdvancedSimilarityOptions");
+                auto* advancedToggle=section->findChild<QToolButton*>("settingsAdvancedRetrieval");
+                if(scrollAreas.size()!=1||!advancedArea||scrollAreas.first()!=advancedArea||!advancedToggle||
+                    !advancedToggle->isCheckable()||advancedToggle->isChecked()||!advancedArea->isHidden()||
+                    advancedArea->maximumHeight()!=210||advancedArea->horizontalScrollBarPolicy()!=Qt::ScrollBarAlwaysOff||
+                    !advancedArea->widget()||!advancedArea->widgetResizable()||
+                    !advancedArea->findChild<QComboBox*>("settingsAdvancedSearchStrategy")||
+                    !advancedArea->findChild<QCheckBox*>("settingsSecondaryEnabled")||
+                    !advancedArea->findChild<QCheckBox*>("settingsPrecisionEnabled")||
+                    advancedArea->isAncestorOf(section->findChild<QComboBox*>("settingsSemanticDevice")))
+                    return fail(__LINE__,"fixed Model inference page and collapsed bounded expert panel");
+                QCoreApplication::processEvents();
+                const QSize beforeExpansion=size();
+                advancedToggle->click();QCoreApplication::processEvents();
+                const QRect expertBounds(advancedArea->mapTo(section,QPoint(0,0)),advancedArea->size());
+                if(!advancedToggle->isChecked()||advancedToggle->arrowType()!=Qt::DownArrow||
+                    advancedArea->isHidden()||advancedArea->height()<56||advancedArea->height()>210||
+                    !section->rect().contains(expertBounds)||size()!=beforeExpansion)
+                    return fail(__LINE__,"expert panel expands without scrolling or resizing the Settings page",
+                        QString("panel=%1x%2 page=%3x%4 window=%5x%6").arg(advancedArea->width()).arg(advancedArea->height())
+                            .arg(section->width()).arg(section->height()).arg(width()).arg(height()));
+                advancedToggle->click();QCoreApplication::processEvents();
+                if(advancedToggle->isChecked()||advancedToggle->arrowType()!=Qt::RightArrow||!advancedArea->isHidden())
+                    return fail(__LINE__,"expert panel collapses");
+            }
         }
         const auto* modelPage=setting_sections->widget(2);
         const auto* semanticDevice=modelPage->findChild<QComboBox*>("settingsSemanticDevice");
-        if(!semanticDevice||semanticDevice->count()!=3||semanticDevice->itemText(0)!="Automatic"||
+        if(!semanticDevice||semanticDevice->count()!=3||semanticDevice->itemText(0)!="Automatic (CUDA preferred)"||
+            semanticDevice->itemText(1)!="CPU"||semanticDevice->itemText(2)!="CUDA"||
             !modelPage->findChild<QLabel*>("settingsSemanticModel")||!modelPage->findChild<QLabel*>("settingsSemanticStatus"))
-            return fail(__LINE__,"integrated semantic model settings");
+            return fail(__LINE__,"integrated CUDA-first semantic model settings");
+        const auto expectedDevice=semanticDevice->currentIndex()==1?QString("cpu"):semanticDevice->currentIndex()==2?QString("cuda"):QString("auto");
+        if(semantic_device()!=expectedDevice)return fail(__LINE__,"semantic device preference matches runtime policy");
         const auto* location_page=setting_sections->widget(1);
         if(!location_page->isAncestorOf(library_)||!location_page->isAncestorOf(workspace_)||
             !location_page->isAncestorOf(quarantine_)||!location_page->findChild<QPushButton*>("initializeWorkspace")||

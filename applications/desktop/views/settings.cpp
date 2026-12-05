@@ -108,7 +108,9 @@ void Window::build_settings(){
     disclosure->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);disclosure->setArrowType(Qt::RightArrow);
     disclosure->setAutoRaise(true);retrieval->addWidget(disclosure);
     auto* expert=new QScrollArea;expert->setObjectName("settingsAdvancedSimilarityOptions");expert->setWidgetResizable(true);
-    expert->setFrameShape(QFrame::NoFrame);expert->setMaximumHeight(210);
+    expert->setFrameShape(QFrame::NoFrame);expert->setMaximumHeight(210);expert->setMinimumHeight(56);
+    expert->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    expert->setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Preferred);
     auto* expertContent=new QWidget;auto* expertRows=new QVBoxLayout(expertContent);expertRows->setContentsMargins(0,0,0,0);expertRows->setSpacing(0);
     expert->setWidget(expertContent);retrieval->addWidget(expert);expert->hide();
     connect(disclosure,&QToolButton::toggled,expert,[disclosure,expert](bool open){expert->setVisible(open);disclosure->setArrowType(open?Qt::DownArrow:Qt::RightArrow);});
