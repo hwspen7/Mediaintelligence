@@ -16,10 +16,12 @@ class HomePage final : public QWidget{
     QVBoxLayout* devices_layout_{};
     QLabel* heading_{};
     QLabel* scan_status_{};
-    QPushButton *refresh_{},*cancel_{},*intelligence_toggle_{},*intelligence_start_{},*intelligence_stop_{};
+    QPushButton *refresh_{},*cancel_{},*intelligence_start_{},*intelligence_stop_{};
+    QButtonGroup* sections_{};int dashboard_section_{};
     std::unique_ptr<dashboard_evidence_qt::Controller> deep_;
     std::unique_ptr<dashboard_evidence_qt::State> deep_state_;
-    QString deep_generation_;quint64 deep_serial_{};bool intelligence_mode_{};int intelligence_tab_{};
+    QString deep_generation_;quint64 deep_serial_{};
+    void select_dashboard_section(int section);
     void start_deep();
     void clear_deep(bool purge);
     void update_deep_controls();

@@ -967,64 +967,23 @@ public:
 #endif
     }
 };
-inline QWidget* panel(const State& state,const QString& drive,int tab,const std::function<void(int)>& changed,const std::function<void(const QString&)>& open_folder={}){
-    auto* view=new QWidget;view->setObjectName("homeIntelligence");auto* layout=new QVBoxLayout(view);layout->setContentsMargins(0,0,0,0);
-    const auto summary=drive.isEmpty()?state.overall:state.volumes.value(drive);
-    auto* scope_label=new QLabel(state.scanned_drives.isEmpty()?QString("No content analysis"):QString("Analyzed scope: ")+state.scanned_drives.join(", ")+
-        (state.running?" · in progress":state.inventory_complete?" · complete observed scope":" · partial"));layout->addWidget(scope_label);
-    auto* coverage=new QLabel(QString("Indexed %1  ·  Hashed %2  ·  Decoded %3  ·  Reused %4  ·  Unavailable %5")
-        .arg(count_text(summary.discovered),count_text(summary.hashed),count_text(summary.decoded),count_text(summary.reused),count_text(summary.unavailable)));
-    coverage->setObjectName("intelligenceCoverage");layout->addWidget(coverage);
-    auto* tabs=new QTabWidget;tabs->setObjectName("intelligenceTabs");
-    const auto add=[&](const QString& title,const QStringList& dimensions,const QList<QPair<QString,QString>>& metrics={}){
-        auto* page=new QWidget;auto* col=new QVBoxLayout(page);
-        auto* grid=new QFormLayout;
-        for(const auto& row:metrics)grid->addRow(row.first,new QLabel(row.second));col->addLayout(grid);
-        auto* selector=new QComboBox;selector->addItems(dimensions);if(dimensions.isEmpty())selector->hide();col->addWidget(selector);
-        auto* table=new QTableWidget(0,2);table->setHorizontalHeaderLabels({"Evidence","Files"});table->horizontalHeader()->setSectionResizeMode(0,QHeaderView::Stretch);
-        table->horizontalHeader()->setSectionResizeMode(1,QHeaderView::ResizeToContents);table->verticalHeader()->hide();table->setEditTriggers(QAbstractItemView::NoEditTriggers);
-        table->setSelectionMode(QAbstractItemView::NoSelection);
-        table->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);table->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-        auto* nav=new QHBoxLayout;auto* previous=new QPushButton("Previous");auto* next=new QPushButton("Next");auto* position=new QLabel;nav->addWidget(previous);nav->addWidget(position,1,Qt::AlignCenter);nav->addWidget(next);
-        col->addWidget(table,1);col->addLayout(nav);
-        const auto data=summary.distributions;
-        const auto offset=std::make_shared<int>(0);
-        const auto render=[=]{
-            const auto rows=data.value(selector->currentText());const auto count=static_cast<int>(rows.size());const auto pages=qMax(1,(count+5)/6);
-            *offset=qBound(0,*offset,pages-1);table->setRowCount(0);int index=0;
-            for(auto it=rows.begin();it!=rows.end();++it,++index)if(index>=*offset*6&&index<(*offset+1)*6){
-                const auto row=table->rowCount();table->insertRow(row);table->setItem(row,0,new QTableWidgetItem(it.key()));table->setItem(row,1,new QTableWidgetItem(count_text(it.value())));
-            }
-            position->setText(QString::number(*offset+1)+" / "+QString::number(pages));previous->setEnabled(*offset>0);next->setEnabled(*offset+1<pages);
-        };
-        QObject::connect(selector,qOverload<int>(&QComboBox::currentIndexChanged),page,[=](int){*offset=0;render();});
-        QObject::connect(previous,&QPushButton::clicked,page,[=]{--*offset;render();});QObject::connect(next,&QPushButton::clicked,page,[=]{++*offset;render();});render();
-        tabs->addTab(page,title);
-    };
-    add("Quality",{"Calibrated quality","Calibration domain","Quality","Blur evidence","Noise evidence"},{{"Rating scope","Corpus-calibrated MOS estimate or explicit abstention; objective diagnostics independent"}});
-    add("Media",{"Resolution","Source codec","Source depth","Duration estimate","Decoded audio duration","Audio rate","Audio channels"});
-    add("HDR / Integrity",{"HDR transfer","HDR side data","Integrity","Container integrity","Stream integrity","Stream metadata","Metadata"});
-    add("Redundancy",{},{{"Exact groups",count_text(summary.exact_groups)},{"Verified members",count_text(summary.duplicate_members)},
-        {"Cross-volume groups",count_text(summary.cross_volume_groups)},{"Verified NTFS allocated candidates",bytes_text(summary.allocation_candidates)},
-        {"Allocation unknown",count_text(summary.allocation_unknown)},{"Similarity candidate edges",count_text(summary.similarity_edges)},
-        {"Candidate clusters",count_text(summary.similarity_clusters)}});
-    add("Outliers",{"Size outliers"},{{"Method","Per-family log-size outer Tukey fence (3 IQR)"},{"Outlier files",count_text(summary.outlier_files)},{"Outlier bytes",bytes_text(summary.outlier_bytes)}});
-    {
-        auto* page=new QWidget;auto* col=new QVBoxLayout(page);
-        auto* path=new QLabel;path->setTextInteractionFlags(Qt::TextSelectableByMouse);col->addWidget(path);
+inline QWidget* directory_panel(const Summary& summary,const std::function<void(const QString&)>& open_folder){
+        auto* page=new QFrame;page->setObjectName("storageDirectoryFootprint");page->setProperty("dashboardPanel",5);auto* col=new QVBoxLayout(page);col->setContentsMargins(9,7,9,7);col->setSpacing(4);
+        auto* title=new QLabel("Directory footprint");title->setObjectName("storageSection");col->addWidget(title);
+        auto* path=new QLabel;path->setObjectName("storageSubtle");path->setMinimumWidth(0);path->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);col->addWidget(path);
         auto* table=new QTableWidget(0,3);table->setHorizontalHeaderLabels({"Directory","Files","Media bytes"});
         table->horizontalHeader()->setSectionResizeMode(0,QHeaderView::Stretch);table->horizontalHeader()->setSectionResizeMode(1,QHeaderView::ResizeToContents);table->horizontalHeader()->setSectionResizeMode(2,QHeaderView::ResizeToContents);
         table->verticalHeader()->hide();table->setEditTriggers(QAbstractItemView::NoEditTriggers);table->setSelectionBehavior(QAbstractItemView::SelectRows);
-        table->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);col->addWidget(table,1);
-        auto* nav=new QHBoxLayout;auto* up=new QPushButton("Up");auto* previous=new QPushButton("Previous");auto* next=new QPushButton("Next");auto* open=new QPushButton("Open in Library");auto* position=new QLabel;
+        table->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);table->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);table->setMinimumHeight(48);table->verticalHeader()->setDefaultSectionSize(19);col->addWidget(table,1);
+        auto* nav=new QHBoxLayout;auto* up=new QPushButton("Up");auto* previous=new QPushButton("‹");auto* next=new QPushButton("›");auto* open=new QPushButton("Open");auto* position=new QLabel;
         nav->addWidget(up);nav->addWidget(previous);nav->addWidget(position,1,Qt::AlignCenter);nav->addWidget(next);nav->addWidget(open);col->addLayout(nav);
         auto current=std::make_shared<QString>();auto offset=std::make_shared<int>(0);
         const auto refresh=[=]{
             QStringList children;for(auto it=summary.parents.cbegin();it!=summary.parents.cend();++it)if(it.value()==*current)children<<it.key();
             std::sort(children.begin(),children.end(),[&](const QString& a,const QString& b){return summary.folders.value(a).bytes>summary.folders.value(b).bytes;});
-            const auto pages=qMax(1,(static_cast<int>(children.size())+5)/6);*offset=qBound(0,*offset,pages-1);
-            table->setRowCount(0);path->setText(current->isEmpty()?"Approved directories":*current);
-            for(int i=*offset*6;i<qMin(static_cast<int>(children.size()),(*offset+1)*6);++i){
+            const auto pages=qMax(1,(static_cast<int>(children.size())+2)/3);*offset=qBound(0,*offset,pages-1);
+            table->setRowCount(0);path->setText(current->isEmpty()?"Approved directories":QDir::toNativeSeparators(*current));path->setToolTip(path->text());
+            for(int i=*offset*3;i<qMin(static_cast<int>(children.size()),(*offset+1)*3);++i){
                 const auto name=children[i];const auto counts=summary.folders.value(name);const auto row=table->rowCount();table->insertRow(row);
                 auto* item=new QTableWidgetItem(current->isEmpty()?name:QFileInfo(name).fileName());item->setData(Qt::UserRole,name);table->setItem(row,0,item);
                 table->setItem(row,1,new QTableWidgetItem(count_text(counts.files)));table->setItem(row,2,new QTableWidgetItem(bytes_text(counts.bytes)));
@@ -1035,14 +994,6 @@ inline QWidget* panel(const State& state,const QString& drive,int tab,const std:
         QObject::connect(table,&QTableWidget::cellDoubleClicked,page,[=](int row,int){if(auto* item=table->item(row,0)){*current=item->data(Qt::UserRole).toString();*offset=0;refresh();}});
         QObject::connect(up,&QPushButton::clicked,page,[=]{*current=summary.parents.value(*current);*offset=0;refresh();});
         QObject::connect(previous,&QPushButton::clicked,page,[=]{--*offset;refresh();});QObject::connect(next,&QPushButton::clicked,page,[=]{++*offset;refresh();});
-        QObject::connect(open,&QPushButton::clicked,page,[=]{if(open_folder&&!current->isEmpty())open_folder(*current);});refresh();tabs->addTab(page,"Directories");
-    }
-    add("Scan",{},{{"Inventory",state.inventory_complete?"Complete scanned scope":"Partial / not indexed"},
-        {"Reused content hashes",count_text(state.hash_reused)},{"Reused / enumerated directories",count_text(state.directories_reused)+" / "+count_text(state.directories_enumerated)},{"Index revision",state.index_published?"Committed":"Not published"},
-        {"Added / changed",count_text(state.added)+" / "+count_text(state.changed)},{"Unchanged / removed",count_text(state.unchanged)+" / "+count_text(state.removed)},
-        {"Excluded / errors",count_text(state.excluded)+" / "+count_text(state.errors)},{"Pair comparisons",count_text(state.pairs_checked)+" / "+count_text(state.pairs_total)},
-        {"Proven non-candidates",count_text(state.pairs_filtered)},{"Unavailable pairs",count_text(state.pairs_unavailable)},{"Similarity coverage",state.similarity_complete?"Complete":"Partial / unavailable"}});
-    tabs->setCurrentIndex(qBound(0,tab,tabs->count()-1));QObject::connect(tabs,&QTabWidget::currentChanged,view,[changed](int index){if(changed)changed(index);});
-    layout->addWidget(tabs,1);return view;
+        QObject::connect(open,&QPushButton::clicked,page,[=]{if(open_folder&&!current->isEmpty())open_folder(*current);});refresh();return page;
 }
 }

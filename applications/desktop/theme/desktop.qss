@@ -198,3 +198,25 @@ QWidget#homePage QPushButton[storageAction="true"] { text-align: left; padding: 
 
 QWidget#settingsPrivacy QFrame#accessFolderCard { border-color: #ece6e6; }
 QWidget#settingsPrivacy QLabel#accessStatus { color: #771719; }
+
+/* Five page-level sections; independent, compact dashboard panels. */
+QWidget#homeDashboardNavigation { background: transparent; }
+QWidget#homeDashboardNavigation QPushButton[dashboardSection="true"] {
+    border: 1px solid transparent; border-radius: 5px;
+    padding: 4px 14px; background: transparent; color: #514849; font-weight: 500;
+}
+QWidget#homeDashboardNavigation QPushButton[dashboardSection="true"]:hover { background: #f4eeee; }
+QWidget#homeDashboardNavigation QPushButton[dashboardSection="true"]:checked {
+    border: 1px solid #ddc7c7; background: #f3e7e7; color: #771719; font-weight: 600;
+}
+QFrame[dashboardPanel] { background: white; border: 1px solid #e7e1e1; border-radius: 7px; }
+QFrame[dashboardPanel] QLabel { background: transparent; border: 0; }
+QFrame[dashboardPanel] QTableWidget { border: 0; gridline-color: #eee9e9; }
+QFrame[dashboardPanel] QHeaderView::section { padding: 2px 4px; font-size: 11px; }
+QFrame[dashboardPanel] QProgressBar { border: 0; border-radius: 3px; background: #eee8e8; }
+QFrame[dashboardPanel] QProgressBar::chunk { border-radius: 3px; background: #771719; }
+QFrame[dashboardPanel] QComboBox { min-height: 19px; padding: 2px 5px; }
+QFrame[dashboardPanel] QPushButton { padding: 3px 7px; }
+QFrame[dashboardPanel] QToolButton { border: 0; color: #771719; background: #f4eeee; border-radius: 3px; }
+QFrame[dashboardPanel] QToolButton:disabled { color: #b7adad; background: transparent; }
+QWidget#homePage QLabel#storageValue { font-size: 18px; }

@@ -155,3 +155,7 @@ Owner reported MSVC C4456 at dashboard_evidence_qt.hpp:717, promoted to C2220 by
 ## Windows build feedback — Qt member shadowing
 
 Owner reported a diagnostic referencing QWidget::data while compiling 58f3cb5. Source inspection found FormatTreemap's local `data` shadowing inherited QWidget::data. Renamed it to `format_profile`; compiler warning policy unchanged. Build wrapper requests English toolchain diagnostics via VSLANG=1033. Exact diagnostic was not included in the submitted excerpt; rebuild is needed to confirm this fix and reveal any further errors. No acceptance status upgraded.
+
+## Compact Home visualization redesign
+
+Removed nested QTabWidget and separate Intelligence toggle from the Home runtime. Five page-level sections provide exactly 18 panel identities: Overview (1,2,6,9), Storage (3,4,5,7,8), Media (10–13), Quality (14–16), Redundancy (17–18). Original metadata scanner and deep scoped evidence are consumed by independent cards. Added chart-level pagination without tab or scroll containers, scope/unknown labels, and full observed directory navigation when available. Existing UI fixture checks were updated to exercise all 18 panel IDs and navigate to the corresponding page without removing count/byte or chart assertions. Windows build/render and runtime tests pending. No release merge or acceptance status upgrade.
