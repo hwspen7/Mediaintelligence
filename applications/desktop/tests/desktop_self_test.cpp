@@ -424,8 +424,10 @@ bool Window::self_test(){
             if(i!=0&&i!=1&&i!=4&&i!=9&&i!=11&&(!button->menu()||button->menu()->actions().isEmpty()||button->popupMode()!=QToolButton::InstantPopup))return fail(__LINE__, "ribbon popup contents");
             if((i==0||i==1||i==4||i==9||i==11)&&button->menu())return fail(__LINE__,"direct command behavior");
         }
+        auto* sourcePicker=ribbon->findChild<QPushButton*>("homeOpenLibrary",Qt::FindDirectChildrenOnly);
+        if(!sourcePicker||!sourcePicker->isHidden()||home_->findChild<QPushButton*>("homeOpenLibrary"))return fail(__LINE__,"folder picker belongs to Home ribbon");
         findChild<QToolButton*>("commandHome")->click();
-        if(pages->currentIndex()!=7||folders->count()!=0||folders->isVisible()||!libraryTools->isHidden())
+        if(pages->currentIndex()!=7||folders->count()!=0||folders->isVisible()||!libraryTools->isHidden()||sourcePicker->isHidden())
             return fail(__LINE__,"home storage navigation");
         pages->setCurrentIndex(6);
         auto* hover_button=dynamic_cast<RibbonButton*>(commands.first());
@@ -496,13 +498,13 @@ bool Window::self_test(){
             }
         });
         pages->setCurrentIndex(7);
-        auto* openFolder=home_->findChild<QPushButton*>("homeOpenLibrary");if(!openFolder)return fail(__LINE__,"Home folder selection entry");
-        openFolder->click();
+        if(sourcePicker->isHidden()||!sourcePicker->isEnabled())return fail(__LINE__,"Home ribbon folder selection entry");
+        sourcePicker->click();
         if(!selected_folder||QFileInfo(library_->text()).canonicalFilePath()!=picker_expected)return fail(__LINE__,"select highlighted empty folder without entering");
         pages->setCurrentIndex(7);bool reopened=false;
         QTimer::singleShot(0,this,[&reopened]{for(auto* top:QApplication::topLevelWidgets())if(top->objectName()=="libraryPicker"){reopened=true;if(auto* dialog=qobject_cast<QDialog*>(top))dialog->reject();}});
         findChild<QToolButton*>("commandLibrary")->click();QCoreApplication::processEvents();
-        if(reopened||pages->currentIndex()!=6||QFileInfo(library_->text()).canonicalFilePath()!=picker_expected)return fail(__LINE__,"retain selected folder without reopening picker");
+        if(reopened||pages->currentIndex()!=6||!sourcePicker->isHidden()||QFileInfo(library_->text()).canonicalFilePath()!=picker_expected)return fail(__LINE__,"retain selected folder without reopening picker");
         library_->clear();
         findChild<QToolButton*>("commandReview")->menu()->actions().first()->trigger();
         if(pages->currentIndex()!=1)return fail(__LINE__, "review navigation");

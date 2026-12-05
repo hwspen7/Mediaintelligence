@@ -207,7 +207,7 @@ void clear_layout(QLayout* target){
 }
 class HomeIntroduction final:public QFrame{
 public:
-    explicit HomeIntroduction(const std::function<void()>& openLibrary,QWidget* parent=nullptr):QFrame(parent){
+    explicit HomeIntroduction(QWidget* parent=nullptr):QFrame(parent){
         setObjectName("homeIntroduction");setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Expanding);
         setMinimumHeight(76);
         setStyleSheet("QLabel { color: #ffffff; background: transparent; border:0; }");
@@ -216,7 +216,6 @@ public:
         auto* name=plain_label("MediaIntelligence");auto titleFont=name->font();titleFont.setPixelSize(29);titleFont.setBold(true);name->setFont(titleFont);text->addWidget(name);
         auto* lead=plain_label("Discover. Understand. Organize.");auto leadFont=lead->font();leadFont.setPixelSize(14);lead->setFont(leadFont);lead->setWordWrap(true);text->addWidget(lead);
         text->addStretch();content->addLayout(text,6);content->addStretch(4);
-        if(openLibrary){auto* open=new QPushButton("Open folder",this);open->setObjectName("homeOpenLibrary");open->setFixedHeight(34);open->setMinimumWidth(112);open->setCursor(Qt::PointingHandCursor);open->setStyleSheet("QPushButton {color:#771719;background:#ffffff;border:1px solid #eddfdf;border-radius:6px;padding:0 12px;} QPushButton:hover {background:#eddfdf;}");connect(open,&QPushButton::clicked,this,[openLibrary]{openLibrary();});content->addWidget(open,0,Qt::AlignVCenter);}
         setAccessibleName("MediaIntelligence introduction");
     }
 protected:
@@ -856,7 +855,7 @@ void HomePage::start_deep(){
 void HomePage::render(){
     clear_layout(devices_layout_);update_deep_controls();heading_->setText("Home");subtitle_->hide();
     const auto observed=scan_result_;const auto types=observed.value("types").toArray();const bool scanned=valid_types(types);
-    auto* intro=new HomeIntroduction(open_library_);devices_layout_->addWidget(intro,1);
+    auto* intro=new HomeIntroduction;devices_layout_->addWidget(intro,1);
     auto* grid=new QGridLayout;grid->setObjectName("homeDashboardMosaic");grid->setContentsMargins(0,0,0,0);grid->setSpacing(5);
     const auto panel=[&](int id,const QString& title,const QString& name,int row,int column,int rows,int columns){
         QVBoxLayout* layout{};auto* frame=dashboard_card(name,layout);frame->setProperty("dashboardPanel",id);
