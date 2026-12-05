@@ -77,7 +77,7 @@ def verify_model(manifest, expected):
     for name in ASSETS:
         path = root / name
         require(regular(path) and 0 < path.stat().st_size <= 1024**3
-                and sha_valid(data["files"][name]) and digest(path) == data["files"][name"],
+                and sha_valid(data["files"][name]) and digest(path) == data["files"][name],
                 "Invalid model artifact: " + name)
     return data
 

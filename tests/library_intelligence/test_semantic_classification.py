@@ -28,6 +28,25 @@ class SemanticTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             semantic.choose([float("nan")]*10)
 
+    def test_model_manifest_integrity(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            files = {}
+            for name in semantic.ASSETS:
+                target = root / name
+                target.write_bytes(name.encode("utf-8"))
+                files[name] = semantic.digest(target)
+            manifest = root / "manifest.json"
+            manifest.write_text(json.dumps({"schema": 1, "repo": semantic.REPO,
+                "revision": semantic.REVISION, "files": files}), encoding="utf-8")
+            expected = semantic.digest(manifest)
+            self.assertEqual(semantic.verify_model(manifest, expected)["files"], files)
+            with self.assertRaises(ValueError):
+                semantic.verify_model(manifest, "0"*64)
+            (root / semantic.ASSETS[0]).write_bytes(b"tampered")
+            with self.assertRaises(ValueError):
+                semantic.verify_model(manifest, expected)
+
     def test_default_device(self):
         from types import SimpleNamespace
         import sys

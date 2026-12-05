@@ -35,6 +35,8 @@ jobs:
       - name: Qualify semantic classification and distribution contracts
         shell: pwsh
         run: |
+          python -m py_compile intelligence/library_intelligence/semantic_classification.py infrastructure/system_services/release_package.py infrastructure/system_services/prepare_semantic_bundle.py infrastructure/system_services/build_windows_distribution.py validation/release_readiness/qualify_offline_scan.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m unittest discover -s tests/library_intelligence -p test_semantic_classification.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m unittest discover -s tests/infrastructure -p test_release_package.py
