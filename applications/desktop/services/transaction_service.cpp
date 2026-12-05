@@ -18,10 +18,12 @@ void Window::update_anchor(const QByteArray& bytes){
 
 void Window::bind_transaction_actions(){
         connect(required_control("initializeWorkspace"),&QPushButton::clicked,this,[this]{
+            if(block_semantic_mutation())return;
             if(workspace_->text().trimmed().isEmpty()||!QFileInfo(exe("media_cli")).isFile())return;
             start(exe("media_cli"),{"workspace-init",path(workspace_)},{});
         });
         connect(required_control("initializeQuarantine"),&QPushButton::clicked,this,[this]{
+            if(block_semantic_mutation())return;
             if(quarantine_->text().trimmed().isEmpty()||!QFileInfo(exe("media_archive_review")).isFile())return;
             start(exe("media_archive_review"),{"init",path(quarantine_)},{});
         });
@@ -44,6 +46,7 @@ void Window::bind_transaction_actions(){
                 "--output",proposal},[this,proposal](const QByteArray& b){append("Cross-volume plan: "+proposal+" "+QString::fromUtf8(b));});
         });
         connect(required_control("crossVolumeOperation"),&QPushButton::clicked,this,[this]{
+            if(block_semantic_mutation())return;
             if(!review_runtime()||!anchor())return;
             const auto proposal=QFileDialog::getOpenFileName(this,"Open cross-volume plan",{},"JSON (*.json)");
             if(proposal.isEmpty())return;
@@ -86,6 +89,7 @@ void Window::bind_transaction_actions(){
                 });
         });
         connect(required_control("archiveExactGroup"),&QPushButton::clicked,this,[this]{
+            if(block_semantic_mutation())return;
             const auto* item=groups_->currentItem();
             if(!item||item->text(0)!="exact"||database_.isEmpty()||!review_runtime()||!anchor()||
                 quarantine_->text().trimmed().isEmpty()||
@@ -143,6 +147,7 @@ void Window::bind_transaction_actions(){
                 });
         });
         connect(required_control("batchRename"),&QPushButton::clicked,this,[this]{
+            if(block_semantic_mutation())return;
             if(!anchor()||workspace_->text().trimmed().isEmpty())return;
             auto files=QFileDialog::getOpenFileNames(this,"Select 1 to 64 files in one directory",path(library_));
             if(files.isEmpty()||files.size()>64)return;
@@ -180,6 +185,7 @@ void Window::bind_transaction_actions(){
                 });
         });
         connect(required_control("undoRename"),&QPushButton::clicked,this,[this]{
+            if(block_semantic_mutation())return;
             if(!anchor())return;
             bool ok{};const auto prior=QInputDialog::getText(this,"Undo batch rename","Completed rename request ID",QLineEdit::Normal,{},&ok);
             if(!ok||!QRegularExpression("^[0-9a-f]{32}$").match(prior).hasMatch())return;
@@ -193,6 +199,7 @@ void Window::bind_transaction_actions(){
             });
         });
         connect(required_control("archiveSelected"),&QPushButton::clicked,this,[this]{
+            if(block_semantic_mutation())return;
             auto* item=groups_->currentItem();
             if(!item||(item->text(0)!="exact"&&item->text(0)!="near")||!anchor()||quarantine_->text().trimmed().isEmpty()||
                 QFileInfo(path(library_)).canonicalFilePath()!=QFileInfo(review_root_).canonicalFilePath())return;
@@ -215,6 +222,7 @@ void Window::bind_transaction_actions(){
                 });
         });
         connect(required_control("undoArchive"),&QPushButton::clicked,this,[this]{
+            if(block_semantic_mutation())return;
             if(!anchor())return;
             bool ok{};const auto prior=QInputDialog::getText(this,"Undo","Completed archive request ID",QLineEdit::Normal,{},&ok);
             if(!ok||!QRegularExpression("^[0-9a-f]{32}$").match(prior).hasMatch())return;
@@ -232,6 +240,7 @@ void Window::bind_transaction_actions(){
 
 
 void Window::reconcile_history(bool enroll){
+    if(block_semantic_mutation())return;
     if(process_.state()!=QProcess::NotRunning||!anchor()||workspace_->text().trimmed().isEmpty())return;
     bool ok=false;
     const auto id=QInputDialog::getText(this,"Transaction history","Authenticated request ID",QLineEdit::Normal,{},&ok);

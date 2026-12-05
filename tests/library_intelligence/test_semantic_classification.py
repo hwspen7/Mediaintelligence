@@ -71,6 +71,54 @@ class SemanticTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             list(semantic.inventory(stream([malformed])))
 
+    def test_parallel_batch_matches_serial(self):
+        import threading
+        import time
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            rows = [row(f"{i}.png") for i in range(13)] + [row("audio.wav", "audio"), row("missing.png")]
+            for item in rows[:13]:
+                (root/item["path"]).write_bytes(b"x")
+            lock = threading.Lock()
+            active = peak = 0
+            batch_calls = []
+            progress = []
+            def decode(*_):
+                nonlocal active, peak
+                with lock:
+                    active += 1
+                    peak = max(peak, active)
+                try:
+                    time.sleep(.02)
+                    return b"\\x00\\x00\\x00", 1, 1
+                finally:
+                    with lock:
+                        active -= 1
+            def predict(*_):
+                return [0.91]+[0.01]*9
+            def batch(previews):
+                batch_calls.append(len(previews))
+                return [predict(*item) for item in previews]
+            predict.batch = batch
+            db = sqlite3.connect(":memory:")
+            semantic.create_database(db, root, "b"*64, "cpu")
+            counts = semantic.classify_rows(db, iter(rows), root, predict, decode,
+                                            workers=4, batch_size=8,
+                                            progress=lambda done, stage: progress.append(done))
+            self.assertEqual(dict(counts), {"People":13,"Unsupported":1,"Failed":1})
+            self.assertGreater(peak, 1)
+            self.assertLessEqual(peak, 4)
+            self.assertEqual(batch_calls, [8,5])
+            self.assertEqual(progress[-1], 15)
+            self.assertEqual(progress, sorted(progress))
+            actual = db.execute("SELECT path,category,score,evidence FROM classification ORDER BY id").fetchall()
+            db.close()
+            db = sqlite3.connect(":memory:")
+            semantic.create_database(db, root, "b"*64, "cpu")
+            semantic.classify_rows(db, iter(rows), root, lambda *_: predict(), decode)
+            self.assertEqual(actual, db.execute("SELECT path,category,score,evidence FROM classification ORDER BY id").fetchall())
+            db.close()
+
     def test_database_groups_coverage_and_failures(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

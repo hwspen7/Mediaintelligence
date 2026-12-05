@@ -17,6 +17,10 @@ import stat
 import subprocess
 import tempfile
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from itertools import islice
+import sys
+import time
 
 REPO = "openai/clip-vit-base-patch32"
 REVISION = "e4b57025458bf5454b0de44068e7cdce28218bc9"
@@ -129,6 +133,7 @@ def ready_predictor(manifest, expected, device):
     try:
         predict = predictor(manifest, expected, selected)
         choose(predict(bytes(32 * 32 * 3), 32, 32))
+        predict.parity_check()
     except RuntimeError:
         if device != "auto" or selected != "cuda":
             raise
@@ -137,6 +142,7 @@ def ready_predictor(manifest, expected, device):
         selected = "cpu"
         predict = predictor(manifest, expected, selected)
         choose(predict(bytes(32 * 32 * 3), 32, 32))
+        predict.parity_check()
     return selected, predict
 
 
@@ -182,16 +188,40 @@ def predictor(manifest, expected, device):
     processor = CLIPProcessor.from_pretrained(str(manifest.parent), **opts)
     model = CLIPModel.from_pretrained(str(manifest.parent), use_safetensors=True, **opts).eval().to(device)
     prompts = list(THEMES.values())
+    text_inputs = processor(text=prompts, return_tensors="pt", padding=True)
+    with torch.inference_mode():
+        text_features = torch.nn.functional.normalize(
+            model.get_text_features(**{k: v.to(device) for k, v in text_inputs.items()}), dim=-1)
+        scale = model.logit_scale.exp()
+
+    def batch(previews):
+        images = [Image.frombytes("RGB", (w, h), rgb) for rgb, w, h in previews]
+        inputs = processor(images=images, return_tensors="pt")
+        with torch.inference_mode():
+            features = torch.nn.functional.normalize(
+                model.get_image_features(pixel_values=inputs["pixel_values"].to(device)), dim=-1)
+            return (features @ text_features.T * scale).float().softmax(dim=-1).cpu().tolist()
 
     def predict(rgb, width, height):
-        image = Image.frombytes("RGB", (width, height), rgb)
-        inputs = processor(text=prompts, images=image, return_tensors="pt", padding=True)
+        return batch([(rgb, width, height)])[0]
+
+    def parity_check():
+        samples = [(bytes(32*32*3), 32, 32),
+                   (bytes((i*17)%256 for i in range(32*32*3)), 32, 32)]
+        images = [Image.frombytes("RGB", (w, h), rgb) for rgb, w, h in samples]
+        inputs = processor(text=prompts, images=images, return_tensors="pt", padding=True)
         with torch.inference_mode():
-            output = model(**{key: value.to(device) for key, value in inputs.items()})
-            return output.logits_per_image[0].float().softmax(dim=0).cpu().tolist()
+            reference = model(**{k: v.to(device) for k, v in inputs.items()}).logits_per_image.float().softmax(dim=-1).cpu()
+        actual = torch.tensor(batch(samples), dtype=reference.dtype)
+        require(torch.allclose(actual, reference, atol=2e-5, rtol=2e-4),
+                "Batched CLIP score parity failed")
+        for sample, scores in zip(samples, actual.tolist()):
+            require(max(abs(x-y) for x,y in zip(predict(*sample), scores)) <= 2e-5,
+                    "Single/batch score parity failed")
 
+    predict.batch = batch
+    predict.parity_check = parity_check
     return predict
-
 
 def choose(scores):
     require(len(scores) == len(THEMES) and all(math.isfinite(v) and 0 <= v <= 1 for v in scores)
@@ -277,33 +307,76 @@ def create_database(db, library, model_sha, device):
                     ("mutation_authorized", "false"), ("qualified_accuracy", "false")])
 
 
-def classify_rows(db, rows, root, predict, decode):
+def classify_rows(db, rows, root, predict, decode, *, workers=1, batch_size=1, progress=None):
+    require(1 <= workers <= 8 and 1 <= batch_size <= 64, "Invalid classification resource limits")
     counts = Counter()
-    for row in rows:
-        media = row["media"]
-        scope = "representative_frame" if media == "video" else "image_preview"
-        score = None
-        evidence = {}
-        if media == "audio":
-            label, scope = "Unsupported", "audio_not_classified"
-        else:
-            try:
-                source = source_path(root, row["path"])
-                require(source.stat().st_size == row["bytes"], "Source size changed")
-                rgb, width, height = decode(source, row["sha256"], media)
-                label, score, candidates = choose(predict(rgb, width, height))
-                evidence = {"candidates": candidates, "width": width, "height": height}
-            except (ValueError, OSError, KeyError, subprocess.TimeoutExpired) as exc:
-                label = "Failed"
+    rows = iter(rows)
+    decode_errors = (ValueError, OSError, KeyError, subprocess.TimeoutExpired)
+    processed = 0
+    last_report = 0.0
+
+    def prepare_row(row):
+        if row["media"] == "audio":
+            return None, "Unsupported", {}
+        try:
+            source = source_path(root, row["path"])
+            require(source.stat().st_size == row["bytes"], "Source size changed")
+            return decode(source, row["sha256"], row["media"]), None, {}
+        except decode_errors as exc:
+            return None, "Failed", {"reason": str(exc)[:512]}
+
+    with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="isolated-preview") as pool:
+        while True:
+            chunk = list(islice(rows, batch_size))
+            if not chunk:
+                break
+            prepared = [None] * len(chunk)
+            futures = {pool.submit(prepare_row, row): i for i, row in enumerate(chunk)}
+            for future in as_completed(futures):
+                prepared[futures[future]] = future.result()
+                if progress and time.monotonic()-last_report >= 1:
+                    progress(processed, "Decoding")
+                    last_report = time.monotonic()
+            indices = [i for i, (preview, _, _) in enumerate(prepared) if preview is not None]
+            predictions = {}
+            if indices:
+                previews = [prepared[i][0] for i in indices]
+                if progress:
+                    progress(processed, "Inference")
+                if callable(getattr(predict, "batch", None)):
+                    scores = predict.batch(previews)
+                else:
+                    scores = [predict(*preview) for preview in previews]
+                require(len(scores) == len(indices), "Batch inference coverage mismatch")
+                for i, vector in zip(indices, scores):
+                    predictions[i] = choose(vector)
+            for i, row in enumerate(chunk):
+                preview, label, evidence = prepared[i]
+                media = row["media"]
+                scope = "representative_frame" if media == "video" else "image_preview"
                 score = None
-                evidence = {"reason": str(exc)[:512]}
-        db.execute("INSERT INTO classification(path,media,sha,category,score,scope,evidence)"
-                   " VALUES(?,?,?,?,?,?,?)", (row["path"], media, row["sha256"], label,
-                   score, scope, json.dumps(evidence, allow_nan=False)))
-        counts[label] += 1
-        if sum(counts.values()) % 256 == 0:
-            db.commit()
+                if i in predictions:
+                    label, score, candidates = predictions[i]
+                    _, width, height = preview
+                    evidence = {"candidates": candidates, "width": width, "height": height}
+                elif media == "audio":
+                    scope = "audio_not_classified"
+                db.execute("INSERT INTO classification(path,media,sha,category,score,scope,evidence)"
+                           " VALUES(?,?,?,?,?,?,?)", (row["path"], media, row["sha256"], label,
+                           score, scope, json.dumps(evidence, allow_nan=False)))
+                counts[label] += 1
+                processed += 1
+                if processed % 256 == 0:
+                    db.commit()
+            if progress:
+                progress(processed, "Classifying")
     return counts
+
+
+def emit_progress(stage, done=0, total=None, device=None):
+    print("MI_SEMANTIC_PROGRESS " + json.dumps(
+        {"stage": stage, "done": done, "total": total, "device": device},
+        separators=(",", ":")), file=sys.stderr, flush=True)
 
 
 def scan(args):
@@ -315,10 +388,14 @@ def scan(args):
             "Separate evidence workspace and new output required")
     manifest = args.manifest.resolve(strict=True)
     require(not manifest.is_relative_to(root), "Model assets must be outside source library")
+    emit_progress("Verifying model")
     verify_model(manifest, args.manifest_sha256)
     cli, image, video = (p.resolve(strict=True) for p in (args.cli, args.image_worker, args.video_worker))
     runtime = {p: digest(p) for p in (cli, image, video)}
+    emit_progress("Loading model")
     selected_device, predict = ready_predictor(manifest, args.manifest_sha256, args.device)
+    workers = min(4, max(1, (os.cpu_count() or 2)//2))
+    batch_size = 24 if selected_device == "cuda" else 8
 
     def decode(source, sha, media):
         worker = video if media == "video" else image
@@ -331,15 +408,23 @@ def scan(args):
     staging = Path(name)
     try:
         with tempfile.TemporaryFile() as discovery, tempfile.TemporaryFile() as errors:
+            emit_progress("Discovering media", device=selected_device)
             result = subprocess.run([str(cli), "review-inventory-jsonl", str(root)],
                                     stdout=discovery, stderr=errors, timeout=1800)
             require(result.returncode == 0 and discovery.tell() <= 2 * 1024**3,
                     "Native discovery failed or exceeded budget")
             discovery.seek(0)
+            total_inventory = sum(1 for _ in inventory(discovery))
+            discovery.seek(0)
+            emit_progress("Classifying", 0, total_inventory, selected_device)
             db = sqlite3.connect(staging)
             try:
                 create_database(db, root, args.manifest_sha256, selected_device)
-                counts = classify_rows(db, inventory(discovery), root, predict, decode)
+                counts = classify_rows(db, inventory(discovery), root, predict, decode,
+                                       workers=workers, batch_size=batch_size,
+                                       progress=lambda done, stage: emit_progress(stage, done, total_inventory, selected_device))
+                require(sum(counts.values()) == total_inventory, "Classification coverage mismatch")
+                emit_progress("Verifying results", total_inventory, total_inventory, selected_device)
                 verify_model(manifest, args.manifest_sha256)
                 require(all(digest(p) == value for p, value in runtime.items()),
                         "Native runtime changed during scan")

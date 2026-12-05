@@ -146,11 +146,11 @@ void Window::update_overview_detail(){
         selected_candidate_->setToolTip(valid?item->data(0,Qt::UserRole).toString():QString());
         selected_keeper_->setToolTip(valid?item->data(1,Qt::UserRole).toString():QString());
         overview_compare_->setEnabled(valid);
-        const bool archivable=valid&&(item->text(0)=="exact"||item->text(0)=="near");
+        const bool archivable=valid&&!semantic_running_&&(item->text(0)=="exact"||item->text(0)=="near");
         overview_archive_->setEnabled(archivable);
         if(auto* button=findChild<QToolButton*>("commandCompare"))button->setEnabled(valid&&!scan_active_);
         if(auto* action=findChild<QAction*>("commandArchiveSelected"))action->setEnabled(archivable);
-        if(auto* action=findChild<QAction*>("commandArchiveExact"))action->setEnabled(valid&&item->text(0)=="exact");
+        if(auto* action=findChild<QAction*>("commandArchiveExact"))action->setEnabled(archivable&&item->text(0)=="exact");
         if(auto* action=findChild<QAction*>("commandKeeperAdvice"))
             action->setEnabled(dashboard_source_&&dashboard_source_->text()=="Completed review");
         if(auto* action=findChild<QAction*>("commandVideoCompare"))

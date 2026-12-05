@@ -104,6 +104,9 @@ Window::Window(){
         task_state_->setObjectName("taskState");
         folder_layout->addWidget(task_state_);
         task_state_->hide();
+        semantic_activity_->setObjectName("taskState");semantic_activity_->setTextFormat(Qt::PlainText);semantic_activity_->setWordWrap(true);
+        folder_layout->addWidget(semantic_activity_);semantic_activity_->hide();
+        connect(&semantic_timer_,&QTimer::timeout,this,[this]{update_semantic_activity();});
         body_layout->addWidget(folder_pane);
         auto* work=new QWidget;
         work->setObjectName("workspaceContent");
@@ -241,7 +244,7 @@ bool Window::nativeEvent(const QByteArray& event_type,void* message,qintptr* res
     }
 #endif
 void Window::closeEvent(QCloseEvent* event){
-        if(process_.state()!=QProcess::NotRunning||scan_active_||scan_worker_){
+        if(process_.state()!=QProcess::NotRunning||scan_active_||scan_worker_||semantic_running_){
             append("Active task: close is disabled until completion; do not interrupt an active operation.");
             event->ignore();return;
         }

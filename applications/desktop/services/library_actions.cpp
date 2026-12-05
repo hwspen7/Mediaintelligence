@@ -359,7 +359,7 @@ void Window::update_scan_path(){
         painter.setBrush(Qt::white);painter.drawEllipse(QRectF(use_current_path_?17:3,3,12,12));painter.end();toggle->setIcon(QIcon(mark));
     }
     if(scan_path_){
-        const auto source=scan_active_?scan_source_:current;
+        const auto source=scan_active_?scan_source_:scan_kind_==3&&semantic_running_?semantic_source_:current;
         scan_path_->setText(source.isEmpty()?QString("No Library path selected"):QDir::toNativeSeparators(source));
         scan_path_->setToolTip(source);
     }
@@ -367,7 +367,7 @@ void Window::update_scan_path(){
 }
 void Window::refresh_scan_controls(){
     if(!scan_start_)return;
-    scan_start_->setEnabled(!scan_active_&&!scan_worker_&&process_.state()==QProcess::NotRunning&&use_current_path_&&library_view_&&!library_view_->current_directory().isEmpty());
+    scan_start_->setEnabled(!semantic_running_&&!scan_active_&&!scan_worker_&&process_.state()==QProcess::NotRunning&&use_current_path_&&library_view_&&!library_view_->current_directory().isEmpty());
     scan_mode_->setEnabled(!scan_active_&&scan_kind_==1);
     scan_results_->setEnabled(!scan_active_&&!scan_database_.isEmpty()&&scan_kind_==1);
     scan_export_->setEnabled(!scan_active_&&!scan_reports_[scan_kind_].isEmpty());
@@ -386,15 +386,17 @@ void Window::select_scan_kind(int kind){
     const auto report=scan_reports_[kind];scan_database_=report.value("database").toString();scan_result_source_=report.value("library").toString();
     scan_status_->setText(report.isEmpty()?QString("No scan yet"):QString("Completed"));render_scan_report();
     scan_mode_->setVisible(kind==1);
-    refresh_scan_controls();
+    if(kind==3&&!semantic_status_.isEmpty()&&report.isEmpty())scan_status_->setText(semantic_status_);
+    scan_progress_->setVisible(kind==3&&semantic_running_);
+    update_semantic_activity();update_scan_path();
 }
 void Window::begin_scan(){
-    if(scan_active_||scan_worker_||process_.state()!=QProcess::NotRunning||!use_current_path_||!library_view_)return;
+    if(semantic_running_||scan_active_||scan_worker_||process_.state()!=QProcess::NotRunning||!use_current_path_||!library_view_)return;
     const auto current=library_view_->current_directory();
     if(current.isEmpty()||!QFileInfo(current).isDir())return;
     scan_source_=current;scan_result_source_=current;scan_database_.clear();scan_reports_[scan_kind_]=QJsonObject();render_scan_report();
-    scan_active_=true;scan_status_->setText("Preparing");scan_progress_->show();
-    if(auto* ribbon=findChild<QFrame*>("commandRibbon")){
+    scan_active_=true;scan_status_->setText("Preparing");scan_progress_->setRange(0,0);scan_progress_->show();
+    if(scan_kind_!=3)if(auto* ribbon=findChild<QFrame*>("commandRibbon")){
         for(auto* button:ribbon->findChildren<QToolButton*>()){
             const auto name=button->objectName();
             if(!name.startsWith("command")||name=="commandHome"||name=="commandLibrary"||name=="commandScan"||!button->isEnabled())continue;
@@ -419,6 +421,7 @@ void Window::finish_scan(const QString& status){
     scan_disabled_commands_.clear();
     if(scan_progress_)scan_progress_->hide();
     if(scan_status_)scan_status_->setText(status);
+    update_semantic_activity();
     update_overview_detail();
     update_scan_path();
 }
@@ -659,6 +662,7 @@ void Window::scan_library(bool advanced){
 }
 
 void Window::refresh_native_index(bool rebuild){
+    if(semantic_running_&&rebuild){append("Index rebuild unavailable during semantic classification.");return;}
     if(process_.state()!=QProcess::NotRunning||workspace_->text().trimmed().isEmpty()||library_->text().trimmed().isEmpty())return;
     QStringList args{rebuild?"workspace-rebuild":"workspace-index",path(workspace_),path(library_)};
     if(rebuild){
@@ -760,6 +764,7 @@ void Window::verify_semantic_configuration(){
         });
 }
 void Window::prepare_semantic_model(std::function<void()> continuation){
+    if(semantic_running_){append("Model installation unavailable during semantic classification.");return;}
     if(process_.state()!=QProcess::NotRunning)return;
     if(!semantic_manifest().isEmpty()){if(continuation)continuation();else verify_semantic_configuration();return;}
     const auto runtime=semantic_runtime(),script=semantic_script();
@@ -798,30 +803,149 @@ void Window::inspect_semantic_classification(){
     if(operation!=1)return;
     ensure_scan_environment([this]{prepare_semantic_model([this]{run_semantic_classification();});});
 }
+bool Window::block_semantic_mutation(){
+    if(!semantic_running_)return false;
+    append("File-changing operations are unavailable during semantic classification.");
+    return true;
+}
+void Window::update_semantic_activity(){
+    if(!semantic_activity_)return;
+    QString detail;
+    if(semantic_running_){
+        detail=semantic_stage_.isEmpty()?QString("Starting"):semantic_stage_;
+        if(semantic_total_>=0){
+            detail+=QString(" · %1 / %2").arg(QLocale().toString(semantic_done_),QLocale().toString(semantic_total_));
+        }
+        if(!semantic_actual_device_.isEmpty())detail+=" · "+semantic_actual_device_.toUpper();
+        if(semantic_clock_.isValid())detail+=QString(" · %1 s").arg(semantic_clock_.elapsed()/1000);
+    }
+    semantic_activity_->setVisible(semantic_running_);
+    semantic_activity_->setText(semantic_running_?"Classification\n"+detail:QString());
+    if(auto* button=findChild<QToolButton*>("commandScan"))button->setToolTip(semantic_running_?"Semantic Classification: "+detail:QString("Batch media discovery and inventory"));
+    if(scan_kind_==3&&!scan_active_&&scan_progress_){
+        scan_progress_->setVisible(semantic_running_);
+        if(semantic_running_){
+            scan_status_->setText(detail);
+            if(semantic_total_>0){scan_progress_->setRange(0,static_cast<int>(semantic_total_));scan_progress_->setValue(static_cast<int>(semantic_done_));}
+            else scan_progress_->setRange(0,0);
+        }
+    }
+}
+void Window::read_semantic_progress(const QByteArray& bytes){
+    // Only the dedicated child's structured stderr protocol may update progress.
+    // Keep diagnostics bounded even if a native subprocess produces large output.
+    semantic_line_+=bytes;
+    if(semantic_line_.size()>128*1024)semantic_line_=semantic_line_.right(128*1024);
+    static const QByteArray prefix("MI_SEMANTIC_PROGRESS ");
+    for(;;){
+        const auto end=semantic_line_.indexOf('\n');
+        if(end<0)break;
+        auto line=semantic_line_.left(end).trimmed();semantic_line_.remove(0,end+1);
+        if(!line.startsWith(prefix)){
+            semantic_stderr_=(semantic_stderr_+line+'\n').right(8192);
+            continue;
+        }
+        const auto progress=json(line.mid(prefix.size()));
+        const auto stage=progress.value("stage").toString();
+        const auto done=progress.value("done").toInteger(-1),total=progress.value("total").toInteger(-1);
+        const auto device=progress.value("device").toString();
+        if(!QStringList{"Verifying model","Loading model","Discovering media","Decoding","Inference","Classifying","Verifying results"}.contains(stage)||
+            done<0||done>2000000||total>2000000||(total>=0&&done>total)||
+            (semantic_total_>=0&&(total!=semantic_total_||done<semantic_done_))||
+            (!device.isEmpty()&&device!="cpu"&&device!="cuda"))continue;
+        semantic_stage_=stage;semantic_done_=done;semantic_total_=total;
+        if(!device.isEmpty())semantic_actual_device_=device;
+    }
+    update_semantic_activity();
+}
+void Window::finish_semantic_job(const QString& status,const QJsonObject& result){
+    semantic_running_=false;semantic_timer_.stop();
+    semantic_status_=status;semantic_stage_.clear();
+    if(!result.isEmpty())scan_reports_[3]=result;
+    if(scan_kind_==3){
+        const auto report=scan_reports_[3];scan_database_=report.value("database").toString();scan_result_source_=report.value("library").toString();
+        render_scan_report();scan_status_->setText(status);
+    }
+    update_semantic_activity();update_scan_path();update_overview_detail();
+}
+void Window::start_semantic_job(const QString& program,const QStringList& arguments,const QString& source,const QString& database,const QString& sha){
+    if(semantic_running_)return;
+    semantic_running_=true;semantic_source_=source;semantic_stage_="Starting";semantic_status_="Starting";
+    semantic_done_=0;semantic_total_=-1;semantic_actual_device_.clear();semantic_output_.clear();semantic_stderr_.clear();semantic_line_.clear();semantic_output_overflow_=false;
+    semantic_clock_.start();semantic_timer_.start(1000);
+    // Transfer ownership from the short workspace preflight to an independent
+    // read-only process. Foreground analysis actions keep their own QProcess.
+    if(scan_active_)finish_scan("Starting");
+    auto* child=new QProcess(this);semantic_process_=child;
+    auto environment=QProcessEnvironment::systemEnvironment();
+    const QDir runtime(QFileInfo(program).absolutePath());
+    const auto prefix=runtime.absolutePath()+QDir::listSeparator()+runtime.filePath("Scripts")+QDir::listSeparator()+runtime.filePath("Library/bin");
+    environment.insert("PATH",prefix+QDir::listSeparator()+environment.value("PATH"));
+    environment.insert("PYTHONNOUSERSITE","1");environment.remove("PYTHONPATH");environment.remove("PYTHONHOME");
+    child->setProcessEnvironment(environment);
+    child->setProgram(program);
+    child->setArguments(QStringList{"-B","-u"}+arguments);
+    connect(child,&QProcess::readyReadStandardOutput,this,[this,child]{
+        const auto bytes=child->readAllStandardOutput();
+        if(semantic_output_.size()+bytes.size()>16*1024*1024){semantic_output_overflow_=true;child->kill();return;}
+        semantic_output_+=bytes;
+    });
+    connect(child,&QProcess::readyReadStandardError,this,[this,child]{read_semantic_progress(child->readAllStandardError());});
+    connect(child,&QProcess::errorOccurred,this,[this,child](QProcess::ProcessError error){
+        if(error!=QProcess::FailedToStart)return;
+        semantic_process_=nullptr;child->deleteLater();finish_semantic_job("Classification could not start: "+child->errorString());
+    });
+    connect(child,qOverload<int,QProcess::ExitStatus>(&QProcess::finished),this,[this,child,source,database,sha](int code,QProcess::ExitStatus status){
+        if(semantic_process_!=child)return;
+        const auto tail=child->readAllStandardOutput();
+        if(semantic_output_.size()+tail.size()>16*1024*1024)semantic_output_overflow_=true;else semantic_output_+=tail;
+        read_semantic_progress(child->readAllStandardError());
+        semantic_process_=nullptr;child->deleteLater();
+        if(code!=0||status!=QProcess::NormalExit||semantic_output_overflow_){
+            const auto diagnostic=QString::fromUtf8(semantic_stderr_+semantic_line_).trimmed();
+            append("Semantic classification failed: "+diagnostic);
+            finish_semantic_job(diagnostic.isEmpty()?QString("Classification failed (exit %1)").arg(code):diagnostic.right(300));return;
+        }
+        auto result=json(semantic_output_);
+        if(!result.value("complete").toBool()||!result.value("review_only").toBool()||
+            result.value("mutation_authorized").toBool(true)||result.value("qualified_accuracy").toBool(true)||
+            result.value("model_manifest_sha256").toString()!=sha||
+            QFileInfo(database).canonicalFilePath().isEmpty()||
+            QFileInfo(result.value("database").toString()).canonicalFilePath()!=QFileInfo(database).canonicalFilePath()){
+            finish_semantic_job("Invalid classification evidence");return;
+        }
+        result.insert("library",source);semantic_stage_="Verifying results";update_semantic_activity();
+        auto evidence=std::make_shared<QJsonObject>();auto error=std::make_shared<QString>();
+        auto* validator=QThread::create([result,database,evidence,error]{
+            try{*evidence=scan_sql_preview(result,database,true);}
+            catch(const std::exception& exc){*error=QString::fromUtf8(exc.what());}
+            catch(...){*error="Classification evidence verification failed";}
+        });
+        semantic_validation_=validator;
+        connect(validator,&QThread::finished,this,[this,validator,evidence,error]{
+            semantic_validation_=nullptr;validator->deleteLater();
+            if(!error->isEmpty()||evidence->isEmpty()){append(*error);finish_semantic_job("Classification evidence verification failed");return;}
+            finish_semantic_job("Completed",*evidence);
+        });
+        validator->start();
+    });
+    update_semantic_activity();update_scan_path();update_overview_detail();
+    child->start();
+}
 void Window::run_semantic_classification(){
+    if(semantic_running_)return;
     const auto root=scan_root();
     const auto workspace=QFileInfo(path(workspace_)).canonicalFilePath();
     const auto manifest=semantic_manifest(),sha=semantic_manifest_digest(),runtime=semantic_runtime(),script=semantic_script();
     if(process_.state()!=QProcess::NotRunning||root.isEmpty()||workspace.isEmpty()||!QFileInfo(root).isDir()||
-        !QFileInfo(workspace).isDir()||LibraryView::within_root(root,workspace)||root.compare(workspace,Qt::CaseInsensitive)==0||
+        !QFileInfo(workspace).isDir()||LibraryView::within_root(root,workspace)||LibraryView::within_root(workspace,root)||root.compare(workspace,Qt::CaseInsensitive)==0||
         manifest.isEmpty()||runtime.isEmpty()||script.isEmpty()||!analysis_review::digest(sha)){
         scan_problem("Semantic classification","Local classification model or runtime unavailable. Prepare the model in Settings before scanning.");return;
     }
     const auto out=QDir(workspace).filePath("semantic-"+QUuid::createUuid().toString(QUuid::WithoutBraces)+".sqlite");
-    start(runtime,{script,"scan","--library",root,"--workspace",workspace,"--manifest",manifest,
+    start_semantic_job(runtime,{script,"scan","--library",root,"--workspace",workspace,"--manifest",manifest,
         "--manifest-sha256",sha,"--device",semantic_device(),"--cli",exe("media_cli"),"--image-worker",exe("media_bmp_worker"),
-        "--video-worker",exe("media_video_worker"),"--output",out},[this,out,sha,root](const QByteArray& raw){
-        const auto result=json(raw);
-        if(!result.value("complete").toBool()||!result.value("review_only").toBool()||
-            result.value("mutation_authorized").toBool(true)||result.value("qualified_accuracy").toBool(true)||
-            result.value("model_manifest_sha256").toString()!=sha||
-            QFileInfo(out).canonicalFilePath().isEmpty()||
-            QFileInfo(result.value("database").toString()).canonicalFilePath()!=QFileInfo(out).canonicalFilePath()){
-            scan_problem("Semantic Classification","Invalid classification evidence.");return;
-        }
-        if(scan_active_){auto summary=result;summary.insert("library",root);validate_scan_report([summary,out]{return scan_sql_preview(summary,out,true);});}
-        else show_semantic_classification(out);
-    },[this](const QString& error){if(scan_active_)append(error);else scan_problem("Semantic classification",error);});
+        "--video-worker",exe("media_video_worker"),"--output",out},root,out,sha);
 }
 
 void Window::show_semantic_classification(const QString& database){

@@ -11,6 +11,17 @@ void Window::append(const QString& value){log_->appendPlainText(value);}
 
 void Window::start(const QString& program,const QStringList& args,std::function<void(const QByteArray&)> done,std::function<void(const QString&)> failed,const QString& stdout_file){
         if(process_.state()!=QProcess::NotRunning)return;
+        // The independent classifier owns its read-only source snapshot.
+        // Source-changing operations are guarded at their entry points and again here.
+        if(semantic_running_){
+            const auto name=QFileInfo(program).completeBaseName();
+            const auto script=args.isEmpty()?QString():QFileInfo(args.first()).fileName();
+            if(name=="media_archive_review"||script=="cross_volume_archive.py"||script=="archive_exact_group.py"||
+                (name=="media_cli"&&!args.isEmpty()&&(args.first()=="workspace-rebuild"||args.first()=="workspace-init"||args.first()=="workspace-settings-set"))){
+                const QString message="Operation unavailable while semantic classification is running.";
+                append(message);if(failed)failed(message);return;
+            }
+        }
         output_.clear();output_overflow_=false;completed_=std::move(done);failed_=std::move(failed);task_error_.clear();if(!scan_active_)panel_->setEnabled(false);
         append("Running "+program);
         if(scan_active_&&scan_status_)scan_status_->setText("Running");
@@ -28,6 +39,7 @@ QJsonObject Window::json(const QByteArray& bytes){
     }
 
 void Window::bind_tasks(){
+        connect(&process_,&QProcess::stateChanged,this,[this](QProcess::ProcessState){refresh_scan_controls();});
         connect(&task_timer_,&QTimer::timeout,this,[this]{const auto state=QString("Running: %1 s").arg(task_clock_.elapsed()/1000);task_state_->setText(state);if(scan_active_&&scan_status_)scan_status_->setText(state);});
         connect(&process_,&QProcess::readyReadStandardOutput,this,[this]{
             const auto bytes=process_.readAllStandardOutput();
