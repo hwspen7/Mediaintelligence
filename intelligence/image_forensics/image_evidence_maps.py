@@ -146,7 +146,7 @@ def export_group(root,prefix,x,ys,xs,layers):
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     for k in ("source","output"):p.add_argument("--"+k,type=Path,required=True)
-    p.add_argument("--reference",type=Path);p.add_argument("--source-sha256",required=True);p.add_argument("--reference-sha256")
+    p.add_argument("--reference",type=Path);p.add_argument("--source-sha256");p.add_argument("--reference-sha256")
     for k in ("model","manifest"):p.add_argument("--"+k,type=Path)
     for k in ("model-sha256","manifest-sha256"):p.add_argument("--"+k)
     p.add_argument("--binary-model",type=Path,help="Explicit Detectra upstream model, separately digest-verified")
@@ -155,7 +155,16 @@ def main():
     for k in ("native-cli","native-worker","native-workspace"):p.add_argument("--"+k,type=Path)
     for k in ("native-cli-sha256","native-worker-sha256"):p.add_argument("--"+k)
     p.add_argument("--trusted-images",action="store_true")
-    a=p.parse_args();require(not a.output.exists() and digest(a.source)==a.source_sha256,"Source/output identity")
+    p.add_argument("--desktop-native",action="store_true",help="Compute source and native artifact digests inside the read-only desktop task")
+    a=p.parse_args()
+    if a.desktop_native:
+        require(all((a.native_cli,a.native_worker,a.native_workspace)) and not a.trusted_images and
+                not any((a.source_sha256,a.native_cli_sha256,a.native_worker_sha256,a.reference,a.model,a.binary_model,a.localization_model)),
+                "Desktop quality maps require isolated model-free native inputs")
+        a.source_sha256=digest(a.source)
+        a.native_cli_sha256=digest(a.native_cli)
+        a.native_worker_sha256=digest(a.native_worker)
+    require(a.source_sha256 and not a.output.exists() and digest(a.source)==a.source_sha256,"Source/output identity")
     require(bool(a.reference)==bool(a.reference_sha256) and (not a.reference or digest(a.reference)==a.reference_sha256),"Reference identity")
     assets=(a.model,a.model_sha256,a.manifest,a.manifest_sha256)
     require(all(assets) or not any(assets),"Complete model identity")
@@ -219,5 +228,5 @@ def main():
     require(digest(a.source)==a.source_sha256 and (not a.reference or digest(a.reference)==a.reference_sha256),"Source changed")
     e["complete"]=True
     with (a.output/"evidence.json").open("x",encoding="utf-8") as f:json.dump(e,f,indent=2,allow_nan=False)
-    print(json.dumps({"complete":True,"output":str(a.output)}))
+    print(json.dumps({"complete":True,"output":str(a.output),"source_sha256":a.source_sha256}))
 if __name__=="__main__":main()

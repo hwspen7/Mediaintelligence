@@ -93,9 +93,32 @@ def qualify(payload,scratch):
     with sqlite3.connect(output) as db:
         require(db.execute("SELECT count(*) FROM classification WHERE score IS NOT NULL").fetchone()[0]==2,
                 "Semantic classification coverage")
+    # Exercise the same native desktop executable and bundled Python used by the
+    # Image workspace. Failure blocks the distribution, not just a UI smoke test.
+    image=library/"a.bmp"
+    for mode in ("image","precision","color"):
+        report=json.loads(run(payload/"media_desktop.exe",["--library-analysis",image,mode,payload],payload,180))
+        require(report.get("complete") is True and report.get("review_only") is True and
+                report.get("mutation_authorized") is False and report.get("source_sha256")==before["a.bmp"] and
+                report.get("width")==128 and report.get("height")==128,"Native Image evidence: "+mode)
+        if mode=="precision":
+            native=report.get("native_precision",{})
+            require(native.get("complete") is True and native.get("pages"),"Native precision evidence unavailable")
+        if mode=="color":
+            require(report.get("visual_projection_complete") is True and report.get("sample_domain"),"Color evidence unavailable")
+    maps=scratch/"image-evidence"
+    receipt=json.loads(run(python,["-B",payload/"intelligence/image_forensics/image_evidence_maps.py",
+        "--source",image,"--output",maps,"--desktop-native","--native-cli",cli,
+        "--native-worker",payload/"media_bmp_worker.exe","--native-workspace",workspace],payload,300))
+    report=json.loads((maps/"evidence.json").read_text(encoding="utf-8"))
+    require(receipt["complete"] is True and receipt["source_sha256"]==before["a.bmp"] and
+            report["complete"] is True and report["decode_policy"]=="native_appcontainer_rgb8" and
+            report["source_sha256"]==before["a.bmp"] and report["quality"],"Image spatial evidence unavailable")
+    for item in report["quality"].values():
+        require(digest(maps/item["overlay"])==item["overlay_sha256"],"Heatmap overlay identity")
     require({p.name:digest(p) for p in library.iterdir()}==before,"Original media changed")
     return {"passed":True,"desktop_smoke":True,"exact_duplicates":True,"similar_media":True,
-            "media_inventory":True,"semantic_classification":True,"source_preserved":True,
+            "media_inventory":True,"semantic_classification":True,"image_quality":True,"image_precision":True,"image_color":True,"image_heatmaps":True,"source_preserved":True,
             "classification_accuracy_qualified":False,"environment_isolation_independently_verified":False}
 
 

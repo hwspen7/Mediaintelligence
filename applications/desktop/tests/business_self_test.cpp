@@ -178,6 +178,20 @@ bool Window::business_self_test(){
                 static_cast<unsigned char>(pixels[i+2])!=164)return fail("native raster pixel oracle");
         }
     }
+    // Exercise the actual Image page, independently of the Library scope.
+    select_service(ImageService);
+    auto& imageView=services_[ImageService];imageView.root.clear();
+    imageView.source->setText(image);
+    for(int op=0;op<3;++op){
+        imageView.operation->setCurrentIndex(op);
+        if(!imageView.run->isEnabled())return fail("Image Analyze button disabled");
+        QEventLoop loop;QTimer poll,deadline;poll.setInterval(25);deadline.setSingleShot(true);
+        connect(&poll,&QTimer::timeout,&loop,[&]{if(!service_active_&&process_.state()==QProcess::NotRunning)loop.quit();});
+        connect(&deadline,&QTimer::timeout,&loop,&QEventLoop::quit);
+        poll.start();deadline.start(30000);imageView.run->click();loop.exec();poll.stop();
+        if(service_active_||process_.state()!=QProcess::NotRunning||imageView.results->count()==0||imageView.status->text()!="Completed")
+            return fail("Image service operation "+QString::number(op)+": "+imageView.status->text());
+    }
     if(evidence_hash(image)!=sha||evidence_hash(copy)!=sha||!QDir(workspace).entryList({"*.partial"},QDir::Files).isEmpty())
         return fail("source preservation or unpublished evidence");
     std::fprintf(stdout,"Desktop business integration: PASS (inventory, exact duplicates, capabilities, native raster)\n");

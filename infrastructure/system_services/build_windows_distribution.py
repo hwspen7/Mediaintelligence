@@ -58,7 +58,8 @@ def prepare_runtime(archive, expected, wheels, wheel_manifest, wheel_sha, destin
     # independently identified in the build input manifest.
     checked([sys.executable,"-m","pip","install","--no-index","--no-compile",
              "--only-binary=:all:","--find-links",wheels,"--target",site,
-             "-r",REPO/"infrastructure/dependencies/requirements-semantic-classification.txt"],REPO)
+             "-r",REPO/"infrastructure/dependencies/requirements-semantic-classification.txt",
+             "-r",REPO/"infrastructure/dependencies/requirements-image-engineering.txt"],REPO)
     run(destination/"python.exe",["-c","import json,sys; print(json.dumps({'version':sys.version_info[:2]}))"],destination,60)
 
 

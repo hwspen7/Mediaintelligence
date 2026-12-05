@@ -24,7 +24,7 @@ namespace {
 const QStringList service_names{"Compare","Image","Video","Audio","Archive","Rename","Recovery"};
 const QList<QStringList> service_operations{
     {"Compare selected pair"},
-    {"Image quality","Native pixel precision","Color analysis","Advanced analysis"},
+    {"Image quality","Native pixel precision","Color analysis","Evidence heatmaps","Advanced analysis"},
     {"Video quality","Dense video analysis","Advanced analysis"},
     {"Audio quality","Audio library review","Advanced analysis"},
     {"Archive reviewed candidate"},
@@ -36,6 +36,13 @@ QString service_source(const QString& root,const QString& text){
     const QFileInfo info(QDir(root).absoluteFilePath(text.trimmed()));
     const auto resolved=info.canonicalFilePath();
     return info.isFile()&&!info.isSymLink()&&!resolved.isEmpty()&&LibraryView::within_root(root,resolved)?resolved:QString();
+}
+QString image_service_source(const QString& root,const QString& text){
+    const auto value=text.trimmed();
+    if(value.isEmpty()||(!QDir::isAbsolutePath(value)&&root.isEmpty()))return {};
+    const QFileInfo info(QDir::isAbsolutePath(value)?value:QDir(root).absoluteFilePath(value));
+    const auto resolved=info.canonicalFilePath();
+    return info.isFile()&&!info.isSymLink()&&!resolved.isEmpty()&&LibraryDetails::media_kind(resolved)=="image"?resolved:QString();
 }
 QString request_id(){return QUuid::createUuid().toString(QUuid::Id128).toLower();}
 }
@@ -55,6 +62,17 @@ void Window::build_services(){
         auto* configPanel=new QFrame;configPanel->setObjectName("scanPanel");auto* form=new QFormLayout(configPanel);form->setContentsMargins(12,8,12,8);form->setSpacing(6);
         v.operation=new QComboBox;v.operation->setObjectName("service"+service_names[kind]+"Operation");v.operation->addItems(service_operations[kind]);form->addRow("Operation",v.operation);
         v.source=new QLineEdit;v.source->setObjectName("service"+service_names[kind]+"Source");v.source->setPlaceholderText("File in current Library folder");form->addRow("Source",v.source);
+        if(kind==ImageService){
+            v.source->setPlaceholderText("Choose an image or enter its full path");
+            auto* browse=v.source->addAction(style()->standardIcon(QStyle::SP_DialogOpenButton),QLineEdit::TrailingPosition);
+            browse->setObjectName("imageBrowseSource");browse->setToolTip("Choose image");
+            connect(browse,&QAction::triggered,this,[this,kind]{
+                auto& view=services_[kind];
+                const auto startFolder=view.source->text().isEmpty()?view.root:QFileInfo(view.source->text()).absolutePath();
+                const auto selected=QFileDialog::getOpenFileName(this,"Choose image",startFolder);
+                if(!selected.isEmpty())view.source->setText(QDir::toNativeSeparators(selected));
+            });
+        }
         v.reference=new QLineEdit;v.reference->setPlaceholderText("Reference file in current Library folder");form->addRow("Reference",v.reference);
         v.parameter=new QLineEdit;form->addRow("Options",v.parameter);
         v.files=new QPlainTextEdit;v.files->setPlaceholderText("One file per line, relative to the current Library folder");v.files->setMaximumHeight(96);form->addRow("Files",v.files);
@@ -210,7 +228,7 @@ void Window::service_run(int kind){
     auto& v=services_[kind];v.approval={};refresh_service_controls();
     const auto root=v.root;
     const int op=v.operation->currentIndex();
-    if(kind!=RecoveryService&&(root.isEmpty()||root!=library_view_->current_directory())){service_status(kind,"Select the current Library folder");return;}
+    if(kind!=RecoveryService&&kind!=ImageService&&(root.isEmpty()||root!=library_view_->current_directory())){service_status(kind,"Select the current Library folder");return;}
     if((kind==ArchiveService||kind==RenameService||(kind==RecoveryService&&op!=0))&&semantic_running_){service_status(kind,"Wait for read-only classification before changing files");return;}
     if((kind==ImageService||kind==VideoService||kind==AudioService)&&v.operation->currentText()=="Advanced analysis"){
         open_advanced_analysis(kind==ImageService?0:kind==VideoService?1:2);return;
@@ -249,21 +267,32 @@ void Window::service_run(int kind){
         return;
     }
     if(kind==ImageService||kind==VideoService||(kind==AudioService&&op==0)){
-        const auto source=service_source(root,v.source->text()),actual=LibraryDetails::media_kind(source);
+        if(kind==ImageService&&v.source->text().trimmed().isEmpty()){
+            const auto selected=QFileDialog::getOpenFileName(this,"Choose image",root);
+            if(selected.isEmpty()){service_status(kind,"No image selected");return;}
+            v.source->setText(QDir::toNativeSeparators(selected));
+        }
+        const auto source=kind==ImageService?image_service_source(root,v.source->text()):service_source(root,v.source->text());
+        const auto actual=LibraryDetails::media_kind(source);
         const auto mode=kind==ImageService?(op==1?QString("precision"):op==2?QString("color"):QString("image")):
             kind==VideoService?(op==1?QString("video-dense"):QString("video")):QString("audio");
         if(source.isEmpty()||(kind==ImageService&&actual!="image")||(kind==VideoService&&actual!="video")||
-            (kind==AudioService&&actual!="audio"&&actual!="video")){service_status(kind,"Select supported media in the current folder");return;}
+            (kind==AudioService&&actual!="audio"&&actual!="video")){service_status(kind,kind==ImageService?"Choose a supported local image":"Select supported media in the current folder");return;}
+        if(kind==ImageService&&op==3){inspect_image_maps(source);return;}
         const QFileInfo original(source);const auto size=original.size();const auto modified=original.lastModified();
         configure_default_runtime();
         service_start(kind,QCoreApplication::applicationFilePath(),{"--library-analysis",source,mode,path(bin_)},
-            [this,kind,source,size,modified](const QByteArray& raw){
+            [this,kind,source,size,modified,mode](const QByteArray& raw){
                 const auto result=json(raw);const QFileInfo after(source);
                 if(!after.isFile()||after.size()!=size||after.lastModified()!=modified||
                     !analysis_review::accepted(result,result.value("source_sha256").toString())){
                     service_status(kind,"Invalid native evidence or changed source");return;
                 }
                 service_report(kind,result);
+                if(kind==ImageService&&mode=="precision"&&!analysis_review::native_available(result))
+                    service_status(kind,"Native precision unavailable for this image; available evidence is shown");
+                if(kind==ImageService&&mode=="color"&&!analysis_review::color_available(result))
+                    service_status(kind,"Verified color evidence unavailable for this image; available evidence is shown");
             });
         return;
     }
