@@ -115,7 +115,7 @@ bool Window::self_test(){
             {"imageHeatmaps","imagePrecision","advancedImage"},
             {"scanAudioLibrary","openAudioEvidence","audioQuality","advancedAudio"},
             {"batchRename","undoRename","undoArchive","recoveryStatus","crossVolumePlan","crossVolumeOperation"},
-            {"initializeWorkspace","initializeQuarantine","openDiagnostics","settingsRefreshNativeIndex","settingsRebuildNativeIndex"},
+            {"initializeWorkspace","initializeQuarantine","openDiagnostics","settingsRefreshNativeIndex","settingsRebuildNativeIndex","settingsSemanticPrepare","settingsSemanticVerify"},
             {},
             {"homeRefreshDashboard","homeCancelScan"}
         };
@@ -582,6 +582,11 @@ bool Window::self_test(){
                 !section->findChild<QLabel*>("settingsPageHeading")||section->findChild<QFrame*>("surface")||
                 !section->findChildren<QScrollArea*>().isEmpty())return fail(__LINE__,"settings page identity and fixed layout");
         }
+        const auto* modelPage=setting_sections->widget(2);
+        const auto* semanticDevice=modelPage->findChild<QComboBox*>("settingsSemanticDevice");
+        if(!semanticDevice||semanticDevice->count()!=3||semanticDevice->itemText(0)!="Automatic"||
+            !modelPage->findChild<QLabel*>("settingsSemanticModel")||!modelPage->findChild<QLabel*>("settingsSemanticStatus"))
+            return fail(__LINE__,"integrated semantic model settings");
         const auto* location_page=setting_sections->widget(1);
         if(!location_page->isAncestorOf(library_)||!location_page->isAncestorOf(workspace_)||
             !location_page->isAncestorOf(quarantine_)||!location_page->findChild<QPushButton*>("initializeWorkspace")||

@@ -116,6 +116,45 @@ def provision(root):
         raise
 
 
+def resolve_device(device):
+    import torch
+    if device == "auto":
+        return "cuda" if torch.cuda.is_available() else "cpu"
+    require(device != "cuda" or torch.cuda.is_available(), "CUDA unavailable")
+    return device
+
+
+def verify_configuration(manifest, expected, device):
+    selected = resolve_device(device)
+    predict = predictor(manifest, expected, selected)
+    # Execute a real forward pass; imports alone are not readiness.
+    choose(predict(bytes(32 * 32 * 3), 32, 32))
+    verify_model(manifest, expected)
+    return {"verified": True, "manifest_sha256": expected, "device": selected}
+
+
+def prepare(root):
+    # Provision into a sibling staging directory; failed downloads cannot
+    # masquerade as a complete model or overwrite a known installation.
+    root = root.absolute()
+    root.parent.mkdir(parents=True, exist_ok=True)
+    require(directory(root.parent) and not root.exists(), "Existing model installation; verify or repair explicitly")
+    receipt = root.parent / "manifest.sha256"
+    require(not receipt.exists(), "Existing model receipt; inspect installation")
+    stage = Path(tempfile.mkdtemp(prefix=".clip-", dir=root.parent))
+    try:
+        assets = stage / root.name
+        result = provision(assets)
+        sha = result["manifest_sha256"]
+        verify_configuration(assets / "manifest.json", sha, "auto")
+        assets.rename(root)
+        with receipt.open("x", encoding="ascii") as stream:
+            stream.write(sha + "\n")
+        return {"manifest": str(root / "manifest.json"), "manifest_sha256": sha}
+    finally:
+        shutil.rmtree(stage)
+
+
 def predictor(manifest, expected, device):
     os.environ["HF_HUB_OFFLINE"] = "1"
     os.environ["TRANSFORMERS_OFFLINE"] = "1"
@@ -265,7 +304,8 @@ def scan(args):
     verify_model(manifest, args.manifest_sha256)
     cli, image, video = (p.resolve(strict=True) for p in (args.cli, args.image_worker, args.video_worker))
     runtime = {p: digest(p) for p in (cli, image, video)}
-    predict = predictor(manifest, args.manifest_sha256, args.device)
+    selected_device = resolve_device(args.device)
+    predict = predictor(manifest, args.manifest_sha256, selected_device)
 
     def decode(source, sha, media):
         worker = video if media == "video" else image
@@ -285,7 +325,7 @@ def scan(args):
             discovery.seek(0)
             db = sqlite3.connect(staging)
             try:
-                create_database(db, root, args.manifest_sha256, args.device)
+                create_database(db, root, args.manifest_sha256, selected_device)
                 counts = classify_rows(db, inventory(discovery), root, predict, decode)
                 verify_model(manifest, args.manifest_sha256)
                 require(all(digest(p) == value for p, value in runtime.items()),
@@ -313,15 +353,27 @@ def scan(args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
-    install = commands.add_parser("provision")
-    install.add_argument("--model-dir", type=Path, required=True)
+    for name in ("provision", "prepare"):
+        install = commands.add_parser(name)
+        install.add_argument("--model-dir", type=Path, required=True)
+    check = commands.add_parser("verify")
+    check.add_argument("--manifest", type=Path, required=True)
+    check.add_argument("--manifest-sha256", required=True)
+    check.add_argument("--device", choices=("auto", "cpu", "cuda"), default="auto")
     run = commands.add_parser("scan")
     for name in ("library", "workspace", "manifest", "cli", "image-worker", "video-worker", "output"):
         run.add_argument("--" + name, type=Path, required=True)
     run.add_argument("--manifest-sha256", required=True)
-    run.add_argument("--device", choices=("cpu", "cuda"), default="cpu")
+    run.add_argument("--device", choices=("auto", "cpu", "cuda"), default="auto")
     args = parser.parse_args()
-    result = provision(args.model_dir.absolute()) if args.command == "provision" else scan(args)
+    if args.command == "provision":
+        result = provision(args.model_dir.absolute())
+    elif args.command == "prepare":
+        result = prepare(args.model_dir)
+    elif args.command == "verify":
+        result = verify_configuration(args.manifest, args.manifest_sha256, args.device)
+    else:
+        result = scan(args)
     print(json.dumps(result, allow_nan=False))
 
 

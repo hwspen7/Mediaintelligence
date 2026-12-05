@@ -1,5 +1,7 @@
 #include "../shell/main_window.hpp"
 #include "../analysis_review.hpp"
+#include <QStandardPaths>
+#include <QSettings>
 
 void Window::bind_library_actions(){
         connect(required_control("openReview"),&QPushButton::clicked,this,[this]{
@@ -225,68 +227,166 @@ void Window::refresh_native_index(bool rebuild){
 }
 
 
+namespace {
+QString semantic_cache(){
+    return QDir(QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation))
+        .filePath("MediaIntelligence/Models/clip-vit-base-patch32");
+}
+QString read_semantic_receipt(const QString& root){
+    QFile receipt(QDir(root).filePath("manifest.sha256"));
+    if(!receipt.open(QIODevice::ReadOnly)||receipt.size()>128)return {};
+    const auto sha=QString::fromLatin1(receipt.readAll()).trimmed();
+    return analysis_review::digest(sha)?sha:QString{};
+}
+}
+QString Window::semantic_bundle()const{
+    return QDir(QCoreApplication::applicationDirPath()).filePath("models/semantic");
+}
+QString Window::semantic_runtime()const{
+    const auto bundled=QDir(QCoreApplication::applicationDirPath()).filePath("runtime/python/python.exe");
+    if(QFileInfo(bundled).isFile())return bundled;
+    if(!python_->text().trimmed().isEmpty()&&QFileInfo(path(python_)).isFile())return path(python_);
+    const auto detected=QStandardPaths::findExecutable("python.exe");
+    return detected.contains("WindowsApps",Qt::CaseInsensitive)?QString{}:detected;
+}
+QString Window::semantic_script()const{
+    const QString relative="intelligence/library_intelligence/semantic_classification.py";
+    if(!repo_->text().trimmed().isEmpty()){
+        const auto configured=QDir(path(repo_)).filePath(relative);
+        if(QFileInfo(configured).isFile())return configured;
+    }
+    QDir directory(QCoreApplication::applicationDirPath());
+    for(int level=0;level<6;++level){
+        const auto file=directory.filePath(relative);
+        if(QFileInfo(file).isFile())return file;
+        if(!directory.cdUp())break;
+    }
+    return {};
+}
+QString Window::semantic_manifest()const{
+    for(const auto& parent:{semantic_bundle(),QFileInfo(semantic_cache()).absolutePath()}){
+        const auto file=QDir(parent).filePath("clip-vit-base-patch32/manifest.json");
+        if(QFileInfo(file).isFile()&&!read_semantic_receipt(parent).isEmpty())return file;
+    }
+    return {};
+}
+QString Window::semantic_manifest_digest()const{
+    const auto manifest=semantic_manifest();
+    if(manifest.isEmpty())return {};
+    QDir parent(QFileInfo(manifest).absolutePath());if(!parent.cdUp())return {};
+    return read_semantic_receipt(parent.absolutePath());
+}
+QString Window::semantic_device()const{
+    QSettings config(QSettings::IniFormat,QSettings::UserScope,"MediaIntelligence","Desktop");
+    const auto value=config.value("semantic/device","Automatic").toString();
+    return value=="CUDA"?"cuda":value=="CPU"?"cpu":"auto";
+}
+void Window::update_semantic_settings(){
+    auto* status=findChild<QLabel*>("settingsSemanticStatus");
+    auto* prepare=findChild<QPushButton*>("settingsSemanticPrepare");
+    if(!status||!prepare)return;
+    const bool installed=!semantic_manifest().isEmpty();
+    const bool runtime=!semantic_runtime().isEmpty()&&!semantic_script().isEmpty();
+    status->setText(!runtime?"Runtime unavailable":installed?"Installed · verify":"Not installed");
+    prepare->setEnabled(runtime&&!installed);
+}
+void Window::verify_semantic_configuration(){
+    if(process_.state()!=QProcess::NotRunning)return;
+    const auto manifest=semantic_manifest(),runtime=semantic_runtime(),script=semantic_script(),sha=semantic_manifest_digest();
+    if(manifest.isEmpty()||runtime.isEmpty()||script.isEmpty()){
+        update_semantic_settings();QMessageBox::warning(this,"Semantic classification","Model assets or the inference runtime are missing.");return;
+    }
+    start(runtime,{script,"verify","--manifest",manifest,"--manifest-sha256",sha,"--device",semantic_device()},
+        [this,sha](const QByteArray& raw){
+            const auto result=json(raw);auto* status=findChild<QLabel*>("settingsSemanticStatus");
+            const auto device=result.value("device").toString();
+            if(!result.value("verified").toBool()||result.value("manifest_sha256").toString()!=sha||
+                (device!="cpu"&&device!="cuda")){
+                if(status)status->setText("Verification failed");return;
+            }
+            if(status)status->setText(device=="cuda"?"Verified · CUDA":"Verified · CPU");
+        },[this](const QString& error){
+            if(auto* status=findChild<QLabel*>("settingsSemanticStatus"))status->setText("Verification failed");
+            QMessageBox::warning(this,"Semantic classification",error);
+        });
+}
+void Window::prepare_semantic_model(std::function<void()> continuation){
+    if(process_.state()!=QProcess::NotRunning)return;
+    if(!semantic_manifest().isEmpty()){if(continuation)continuation();else verify_semantic_configuration();return;}
+    const auto runtime=semantic_runtime(),script=semantic_script();
+    if(runtime.isEmpty()||script.isEmpty()){
+        QMessageBox::warning(this,"Semantic classification","The packaged inference runtime is missing. Install a complete application package or configure the development runtime.");return;
+    }
+    if(QMessageBox::question(this,"Semantic classification","Download the default CLIP model (approximately 605 MB) to local application storage? Media files are never uploaded.",
+        QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes)return;
+    const auto destination=semantic_cache();
+    if(auto* status=findChild<QLabel*>("settingsSemanticStatus"))status->setText("Preparing");
+    start(runtime,{script,"prepare","--model-dir",destination},[this,continuation](const QByteArray& raw){
+        const auto result=json(raw);const auto sha=result.value("manifest_sha256").toString();
+        update_semantic_settings();
+        if(!analysis_review::digest(sha)||semantic_manifest_digest()!=sha||semantic_manifest().isEmpty()){
+            QMessageBox::warning(this,"Semantic classification","Model preparation did not publish verified assets.");return;
+        }
+        if(continuation)continuation();else verify_semantic_configuration();
+    },[this](const QString& error){update_semantic_settings();QMessageBox::warning(this,"Semantic classification",error);});
+}
 void Window::inspect_semantic_classification(){
     if(process_.state()!=QProcess::NotRunning)return;
-    bool ok=false;
-    const auto action=QInputDialog::getItem(this,"Semantic Classification","Operation",
-        {"Classify library","Open classification","Prepare CLIP model"},0,false,&ok);
-    if(!ok)return;
-    if(action=="Open classification"){
-        const auto database=QFileDialog::getOpenFileName(this,"Open classification",{},"SQLite (*.sqlite)");
-        if(!database.isEmpty())show_semantic_classification(database);
-        return;
+    QDialog dialog(this);dialog.setWindowTitle("Semantic Classification");dialog.setMinimumWidth(400);
+    auto* layout=new QVBoxLayout(&dialog);
+    auto* group=new QFrame;group->setObjectName("settingsGroup");auto* rows=new QVBoxLayout(group);
+    rows->setContentsMargins(12,8,12,8);rows->setSpacing(8);
+    auto* classify=new QPushButton("Classify library");auto* open=new QPushButton("Open classification");
+    mark_primary(classify);rows->addWidget(classify);rows->addWidget(open);layout->addWidget(group);
+    int operation=0;
+    connect(classify,&QPushButton::clicked,&dialog,[&]{operation=1;dialog.accept();});
+    connect(open,&QPushButton::clicked,&dialog,[&]{operation=2;dialog.accept();});
+    if(dialog.exec()!=QDialog::Accepted)return;
+    if(operation==2){
+        const auto database=QFileDialog::getOpenFileName(this,"Open classification",path(workspace_),"SQLite (*.sqlite)");
+        if(!database.isEmpty())show_semantic_classification(database);return;
     }
-    const auto script=QDir(path(repo_)).filePath("intelligence/library_intelligence/semantic_classification.py");
-    if(!QFileInfo(script).isFile()||!QFileInfo(path(python_)).isFile()){
-        QMessageBox::warning(this,"Semantic Classification","Configure the repository and Python runtime in Settings.");return;
+    if(operation!=1)return;
+    if(library_->text().trimmed().isEmpty()||!QFileInfo(path(library_)).isDir()){
+        const auto root=QFileDialog::getExistingDirectory(this,"Select library to classify");
+        if(root.isEmpty())return;library_->setText(root);
     }
-    if(action=="Prepare CLIP model"){
-        if(QMessageBox::question(this,"Prepare CLIP model","Download the pinned OpenAI CLIP checkpoint (approximately 605 MB) and its tokenizer from Hugging Face? No media is uploaded.",
-            QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes)return;
-        const auto parent=QFileDialog::getExistingDirectory(this,"Model storage directory");
-        if(parent.isEmpty())return;
-        const auto modelDir=QDir(parent).filePath("clip-vit-base-patch32");
-        if(QFileInfo::exists(modelDir)){QMessageBox::warning(this,"Prepare CLIP model","Choose a directory without an existing clip-vit-base-patch32 folder.");return;}
-        start(path(python_),{script,"provision","--model-dir",modelDir},[this](const QByteArray& raw){
-            const auto result=json(raw);
-            const auto manifest=result.value("manifest").toString(),sha=result.value("manifest_sha256").toString();
-            if(!analysis_review::digest(sha)||evidence_hash(manifest,65536)!=sha){
-                QMessageBox::warning(this,"Prepare CLIP model","Model manifest verification failed.");return;
-            }
-            QMessageBox::information(this,"Model prepared","Manifest: "+manifest+"\nTrusted SHA-256: "+sha+
-                "\nSelect this manifest when starting classification. The digest is also recorded in Diagnostics.");
-        });
-        return;
+    if(workspace_->text().trimmed().isEmpty()){
+        const auto parent=QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation);
+        const auto target=QDir(parent).filePath("MediaIntelligence-Workspace");
+        if(!QFileInfo::exists(target)){
+            start(exe("media_cli"),{"workspace-init",target},[this,target](const QByteArray&){
+                if(!QFileInfo(target).isDir()){QMessageBox::warning(this,"Semantic classification","Private workspace initialization failed.");return;}
+                workspace_->setText(target);prepare_semantic_model([this]{run_semantic_classification();});
+            });return;
+        }
+        if(QFileInfo(target).isDir()&&!QFileInfo(target).isSymLink())workspace_->setText(target);
     }
+    prepare_semantic_model([this]{run_semantic_classification();});
+}
+void Window::run_semantic_classification(){
     const auto root=QFileInfo(path(library_)).canonicalFilePath();
     const auto workspace=QFileInfo(path(workspace_)).canonicalFilePath();
-    if(library_->text().trimmed().isEmpty()||workspace_->text().trimmed().isEmpty()||
-        root.isEmpty()||workspace.isEmpty()||!QFileInfo(root).isDir()||!QFileInfo(workspace).isDir()||
-        LibraryView::within_root(root,workspace)||root.compare(workspace,Qt::CaseInsensitive)==0){
-        QMessageBox::warning(this,"Semantic Classification","Select a library folder and a separate private workspace.");return;
+    const auto manifest=semantic_manifest(),sha=semantic_manifest_digest(),runtime=semantic_runtime(),script=semantic_script();
+    if(process_.state()!=QProcess::NotRunning||root.isEmpty()||workspace.isEmpty()||!QFileInfo(root).isDir()||
+        !QFileInfo(workspace).isDir()||LibraryView::within_root(root,workspace)||root.compare(workspace,Qt::CaseInsensitive)==0||
+        manifest.isEmpty()||runtime.isEmpty()||script.isEmpty()||!analysis_review::digest(sha)){
+        QMessageBox::warning(this,"Semantic classification","A valid library, separate private workspace and verified model installation are required.");return;
     }
-    const auto manifest=QFileDialog::getOpenFileName(this,"Trusted CLIP manifest",{},"JSON (*.json)");
-    if(manifest.isEmpty())return;
-    const auto sha=QInputDialog::getText(this,"Trusted CLIP model","Expected manifest SHA-256",QLineEdit::Normal,{},&ok).trimmed().toLower();
-    if(!ok)return;
-    if(!analysis_review::digest(sha)||evidence_hash(manifest,65536)!=sha){
-        QMessageBox::warning(this,"Semantic Classification","Model manifest identity mismatch.");return;
-    }
-    const auto device=QInputDialog::getItem(this,"Semantic Classification","Inference device",{"cpu","cuda"},0,false,&ok);
-    if(!ok)return;
     const auto out=QDir(workspace).filePath("semantic-"+QUuid::createUuid().toString(QUuid::WithoutBraces)+".sqlite");
-    start(path(python_),{script,"scan","--library",root,"--workspace",workspace,"--manifest",manifest,
-        "--manifest-sha256",sha,"--device",device,"--cli",exe("media_cli"),"--image-worker",exe("media_bmp_worker"),
+    start(runtime,{script,"scan","--library",root,"--workspace",workspace,"--manifest",manifest,
+        "--manifest-sha256",sha,"--device",semantic_device(),"--cli",exe("media_cli"),"--image-worker",exe("media_bmp_worker"),
         "--video-worker",exe("media_video_worker"),"--output",out},[this,out,sha](const QByteArray& raw){
         const auto result=json(raw);
         if(!result.value("complete").toBool()||!result.value("review_only").toBool()||
             result.value("mutation_authorized").toBool(true)||result.value("qualified_accuracy").toBool(true)||
             result.value("model_manifest_sha256").toString()!=sha||
+            QFileInfo(out).canonicalFilePath().isEmpty()||
             QFileInfo(result.value("database").toString()).canonicalFilePath()!=QFileInfo(out).canonicalFilePath()){
             QMessageBox::warning(this,"Semantic Classification","Invalid classification evidence.");return;
         }
         show_semantic_classification(out);
-    });
+    },[this](const QString& error){QMessageBox::warning(this,"Semantic classification",error);});
 }
 
 void Window::show_semantic_classification(const QString& database){

@@ -4,6 +4,7 @@ from pathlib import Path
 import sqlite3
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from intelligence.library_intelligence import semantic_classification as semantic
 
@@ -26,6 +27,18 @@ class SemanticTests(unittest.TestCase):
         self.assertEqual(semantic.choose([0.1]*10)[0], "Uncertain")
         with self.assertRaises(ValueError):
             semantic.choose([float("nan")]*10)
+
+    def test_default_device(self):
+        from types import SimpleNamespace
+        import sys
+        for available, expected in ((True, "cuda"), (False, "cpu")):
+            mock = SimpleNamespace(cuda=SimpleNamespace(is_available=lambda: available))
+            with patch.dict(sys.modules, {"torch": mock}):
+                self.assertEqual(semantic.resolve_device("auto"), expected)
+                self.assertEqual(semantic.resolve_device("cpu"), "cpu")
+                if not available:
+                    with self.assertRaises(ValueError):
+                        semantic.resolve_device("cuda")
 
     def test_inventory_fail_closed(self):
         self.assertEqual(len(list(semantic.inventory(stream([row("a.png")])))), 1)

@@ -92,6 +92,16 @@ class Window final : public QMainWindow {
     void bind_tasks();
     void bind_library_actions();
     void inspect_read_only_inventory();
+    QString semantic_runtime()const;
+    QString semantic_script()const;
+    QString semantic_bundle()const;
+    QString semantic_manifest()const;
+    QString semantic_manifest_digest()const;
+    QString semantic_device()const;
+    void update_semantic_settings();
+    void prepare_semantic_model(std::function<void()> continuation={});
+    void verify_semantic_configuration();
+    void run_semantic_classification();
     void inspect_semantic_classification();
     void show_semantic_classification(const QString& database);
     void inspect_engine_settings();

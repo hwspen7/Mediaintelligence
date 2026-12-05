@@ -1,6 +1,7 @@
 #include "../shell/main_window.hpp"
 #include "../analysis_review.hpp"
 #include <QClipboard>
+#include <QSettings>
 
 namespace {
 QLabel* settings_label(const QString& title,const QString& name){
@@ -101,6 +102,28 @@ void Window::build_settings(){
     auto* verify_row=settings_row(model_group,"Model identity",DesktopGlyph::Files);verify_row->addStretch();
     auto* verify=settings_button(verify_row,"Verify model","verifyModelIdentity");
     connect(verify,&QPushButton::clicked,this,[this]{verify_model_identity();});
+    auto* semantic=settings_group(models,"Semantic classification");
+    auto* semantic_model=settings_row(semantic,"Classification model",DesktopGlyph::Image);
+    semantic_model->addStretch();semantic_model->addWidget(settings_label("CLIP ViT-B/32","settingsSemanticModel"));
+    auto* semantic_device=settings_row(semantic,"Inference device",DesktopGlyph::Settings);
+    semantic_device->addStretch();auto* device=new QComboBox;device->setObjectName("settingsSemanticDevice");
+    device->addItems({"Automatic","CPU","CUDA"});
+    QSettings preferences(QSettings::IniFormat,QSettings::UserScope,"MediaIntelligence","Desktop");
+    const auto saved=preferences.value("semantic/device","Automatic").toString();
+    device->setCurrentIndex(qMax(0,device->findText(saved)));semantic_device->addWidget(device);
+    connect(device,&QComboBox::currentTextChanged,this,[](const QString& value){
+        QSettings config(QSettings::IniFormat,QSettings::UserScope,"MediaIntelligence","Desktop");
+        config.setValue("semantic/device",value);
+    });
+    auto* semantic_status=settings_row(semantic,"Local model assets",DesktopGlyph::Files);
+    auto* status=settings_label("Not checked","settingsSemanticStatus");status->setAlignment(Qt::AlignRight|Qt::AlignVCenter);
+    semantic_status->addWidget(status,1);
+    auto* prepare=settings_button(semantic_status,"Prepare","settingsSemanticPrepare");
+    auto* check=settings_button(semantic_status,"Verify","settingsSemanticVerify");
+    connect(prepare,&QPushButton::clicked,this,[this]{prepare_semantic_model();});
+    connect(check,&QPushButton::clicked,this,&Window::verify_semantic_configuration);
+    connect(settings_pages_,&QStackedWidget::currentChanged,this,[this](int index){if(index==2)update_semantic_settings();});
+    update_semantic_settings();
     models->addStretch(1);
 
     auto* environment=section("Runtime & resources","settingsRuntimePage",DesktopGlyph::Settings);
