@@ -24,11 +24,12 @@ $evidence = Join-Path $BuildDirectory ("qualification-" + $revision.Substring(0,
 New-Item -ItemType Directory -Path $evidence -Force | Out-Null
 $evidence = (Resolve-Path $evidence).Path
 $revision | Set-Content (Join-Path $evidence "commit.txt")
-Invoke-Checked "cmake" @("-S",".","-B",$BuildDirectory,"-DBUILD_TESTING=ON","-DMEDIA_BUILD_QT=ON","-DMEDIA_PROFESSIONAL_CODECS=ON") (Join-Path $evidence "configure.log")
+Invoke-Checked "cmake" @("-S",".","-B",$BuildDirectory,"-DBUILD_TESTING=ON","-DMEDIA_BUILD_QT=ON","-DMEDIA_PROFESSIONAL_CODECS=ON","-DMEDIA_REQUIRE_GO_SCHEDULER=ON") (Join-Path $evidence "configure.log")
 Invoke-Checked "cmake" @("--build",$BuildDirectory,"--config","Release","--parallel","$Jobs") (Join-Path $evidence "build.log")
 $exe = Join-Path $BuildDirectory "Release/media_desktop.exe"
 if (!(Test-Path $exe)) { throw "Production desktop executable missing: $exe" }
-Write-Host "Build complete: $exe"
+if (!(Test-Path (Join-Path $BuildDirectory "Release/media_dashboard_scheduler.exe"))) { throw "Go scheduler deployment missing." }
+Write-Host "Build complete: $exe (Go scheduler deployed)"
 if ($RunTests) {
     $inventory = & ctest --test-dir $BuildDirectory -C Release --show-only=json-v1
     if ($LASTEXITCODE -ne 0) { throw "CTest inventory failed." }

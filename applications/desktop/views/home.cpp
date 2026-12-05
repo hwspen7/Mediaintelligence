@@ -578,7 +578,11 @@ void HomePage::scan_authorized(bool automatic){
     scan_generation_=request.value("generation").toString();scan_run_=request.value("run_id").toString();
     scan_requested_roots_=distinct;
     request_=QJsonDocument(request).toJson(QJsonDocument::Compact);
-    scan_result_={};last_scan_time_.clear();render();scan_status_->setText("Scanning...");
+    // Do not blank an existing, same-grant snapshot while the next pass
+    // starts. Incoming authenticated root snapshots replace it normally.
+    if(scan_result_.value("generation").toString()!=scan_generation_){scan_result_={};last_scan_time_.clear();}
+    else if(!scan_result_.isEmpty())last_scan_time_="Previous scan · refreshing";
+    render();scan_status_->setText("Scanning...");
     scan_status_->setToolTip(unavailable?"Scanning available approved locations":"Scanning approved locations");
     launch("scan",{"--quick-scan"});
 }
@@ -1021,7 +1025,12 @@ void HomePage::render(){
         "\nReused "+dashboard_evidence_qt::count_text(summary.reused)+"\nUnavailable "+dashboard_evidence_qt::count_text(summary.unavailable)+
         "\nIndex "+(deep.index_published?QString("committed"):QString("pending"))+"\nDirectories reused "+dashboard_evidence_qt::count_text(deep.directories_reused)+
         "\nAdded / changed / unchanged / removed "+dashboard_evidence_qt::count_text(deep.added)+" / "+dashboard_evidence_qt::count_text(deep.changed)+" / "+dashboard_evidence_qt::count_text(deep.unchanged)+" / "+dashboard_evidence_qt::count_text(deep.removed)+
-        "\nPairs "+dashboard_evidence_qt::count_text(deep.pairs_checked)+" / "+dashboard_evidence_qt::count_text(deep.pairs_total));
+        "\nPairs "+dashboard_evidence_qt::count_text(deep.pairs_checked)+" / "+dashboard_evidence_qt::count_text(deep.pairs_total)+
+        "\nNative scheduler: "+(deep.go_scheduler?QString("Go"):QString("Serial / not used yet"))+
+        "\nNative jobs: "+dashboard_evidence_qt::count_text(deep.native_jobs)+
+        "\nCoalesced jobs: "+dashboard_evidence_qt::count_text(deep.coalesced_jobs)+
+        "\nPeak admitted slots: "+QString::number(deep.native_peak_slots)+
+        "\nBatch wall time: "+QString::number(static_cast<double>(deep.native_batch_ms)/1000.,'f',1)+" s");
     footer->addWidget(content_state);footer->addWidget(plain_label(last_scan_time_,"storageSubtle"));devices_layout_->addWidget(status,0);
 }
 bool HomePage::storage_dashboard_self_test(){

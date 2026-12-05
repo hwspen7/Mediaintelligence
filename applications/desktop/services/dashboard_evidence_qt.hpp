@@ -57,6 +57,7 @@ struct State{
     QStringList scanned_drives;
     Count hash_reused{},pairs_filtered{},directories_reused{},directories_enumerated{};
     Count excluded{},errors{},added{},changed{},unchanged{},removed{},pairs_total{},pairs_checked{},pairs_unavailable{};
+    Count native_jobs{},coalesced_jobs{},native_batch_ms{};int native_peak_slots{};bool go_scheduler{};
 };
 inline QString count_text(Count n){return QLocale().toString(static_cast<qulonglong>(n));}
 inline QString bytes_text(Count n){
@@ -562,7 +563,7 @@ class Runner{
         std::vector<dashboard_scheduler_qt::Job> jobs;
         QHash<QString,int> scheduled;
         const auto enqueue=[&](const QString& key,const QStringList& cmd,const Entry& e){
-            if(scheduled.contains(key))return scheduled.value(key);
+            if(scheduled.contains(key)){++state_.coalesced_jobs;return scheduled.value(key);}
             const auto index=static_cast<int>(jobs.size());scheduled.insert(key,index);
             jobs.push_back({cmd,e.volume,e.family==0?1:2});return index;
         };
@@ -593,6 +594,8 @@ class Runner{
             }
         }
         const auto results=scheduler_.execute(jobs,bin_,[this]{return live();});
+        state_.go_scheduler=scheduler_.accelerated();state_.native_jobs=scheduler_.launched();
+        state_.native_peak_slots=scheduler_.peak_slots();state_.native_batch_ms=scheduler_.elapsed_ms();
         if(!live()){pending_.clear();return;}
         for(auto& item:pending_){
             if(!live())break;
@@ -708,7 +711,9 @@ class Runner{
                 if(!quick_scan::contains_path(root,folder)||folder.size()<=3){++state_.errors;return;}
             }
             Pending item;item.entry=std::move(e);item.lock=std::move(lock);pending_.push_back(std::move(item));
-            if(pending_.size()>=12)flush_pending();
+            // AV jobs can run much longer than image jobs. Publish each
+            // short AV batch rather than holding twelve large media results.
+            if(pending_.size()>=12||(pending_.back().entry.family!=0&&pending_.size()>=2))flush_pending();
         }
         flush_pending();
         for(const auto& name:listing.folders){

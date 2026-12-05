@@ -9,6 +9,14 @@
 #include <QThread>
 #include <QSet>
 #include <QHash>
+#include <QStringList>
+#include <algorithm>
+#ifdef Q_OS_WIN
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 #include <functional>
 #include <memory>
 #include <vector>
@@ -20,6 +28,7 @@ using Plan=std::vector<Wave>;
 class Scheduler{
     QProcess planner_;
     bool disabled_{},used_go_{};
+    quint64 launched_{},elapsed_ms_{};int peak_slots_{};
     QByteArray pending_;
     static constexpr qsizetype output_limit=8*1024*1024;
     static constexpr qsizetype protocol_limit=65536;
@@ -73,38 +82,58 @@ class Scheduler{
 public:
     ~Scheduler(){shutdown();}
     bool accelerated()const{return used_go_&&!disabled_;}
+    quint64 launched()const{return launched_;}
+    quint64 elapsed_ms()const{return elapsed_ms_;}
+    int peak_slots()const{return peak_slots_;}
     std::vector<QByteArray> execute(const std::vector<Job>& jobs,const QString& bin,const std::function<bool()>& live){
         std::vector<QByteArray> results(jobs.size());
         if(jobs.empty()||jobs.size()>64)return results;
-        const int slots=qBound(1,QThread::idealThreadCount()/2,4),budget=4;
+        int slots=qBound(1,QThread::idealThreadCount()/2,4),budget=4;
+#ifdef Q_OS_WIN
+        MEMORYSTATUSEX memory{};memory.dwLength=sizeof(memory);
+        // Conservative admission budget, not a claim that a process consumes
+        // exactly this amount. Each native worker retains its own hard limit.
+        if(!GlobalMemoryStatusEx(&memory)||memory.ullAvailPhys<2ull*1024*1024*1024){slots=1;budget=2;}
+        else if(memory.ullAvailPhys<4ull*1024*1024*1024){slots=qMin(slots,2);budget=2;}
+#endif
+        QElapsedTimer batch_clock;batch_clock.start();
         const auto waves=plan(jobs,bin,slots,budget,live);
         struct Active{std::size_t id{};std::unique_ptr<QProcess> process;QByteArray output;QElapsedTimer timer;bool failed{};};
-        for(const auto& wave:waves){
-            if(!live())break;
-            std::vector<Active> active;active.reserve(wave.size());
-            for(const auto id:wave){
+        // Use the Go plan as the priority order, but refill a free slot
+        // immediately. A slow job must not hold up an entire wave.
+        Wave queue;for(const auto& wave:waves)queue.insert(queue.end(),wave.begin(),wave.end());
+        std::vector<Active> active;active.reserve(static_cast<std::size_t>(slots));
+        const auto effective_slots=accelerated()?slots:1;
+        while(!queue.empty()||!active.empty()){
+            const bool permitted=live();
+            if(!permitted)queue.clear();
+            int weight=0;QHash<QString,int> volumes;
+            for(const auto& task:active){const auto& job=jobs[task.id];weight+=job.weight;++volumes[job.volume];}
+            for(auto it=queue.begin();it!=queue.end()&&static_cast<int>(active.size())<effective_slots;){
                 if(!live())break;
-                const auto& job=jobs[id];if(job.command.size()!=7)continue;
+                const auto id=*it;const auto& job=jobs[id];
+                if(job.command.size()!=7){it=queue.erase(it);continue;}
+                if(weight+job.weight>budget||volumes.value(job.volume)>=2){++it;continue;}
                 Active task;task.id=id;task.process=std::make_unique<QProcess>();task.timer.start();
                 task.process->start(job.command.first(),job.command.mid(1));
-                active.push_back(std::move(task));
+                active.push_back(std::move(task));it=queue.erase(it);weight+=job.weight;++volumes[job.volume];++launched_;
+                peak_slots_=qMax(peak_slots_,static_cast<int>(active.size()));
             }
-            while(!active.empty()){
-                const bool permitted=live();
-                for(auto it=active.begin();it!=active.end();){
-                    auto& task=*it;auto& process=*task.process;
-                    if(process.state()!=QProcess::NotRunning)process.waitForFinished(15);
-                    auto part=process.readAllStandardOutput();process.readAllStandardError();
-                    if(part.size()>output_limit-task.output.size())task.failed=true;else task.output+=part;
-                    if(!permitted||task.timer.elapsed()>240000)task.failed=true;
-                    if(task.failed&&process.state()!=QProcess::NotRunning){process.kill();process.waitForFinished(1000);}
-                    if(process.state()==QProcess::NotRunning){
-                        if(permitted&&!task.failed&&process.error()!=QProcess::FailedToStart&&process.exitStatus()==QProcess::NormalExit&&process.exitCode()==0)results[task.id]=std::move(task.output);
-                        it=active.erase(it);
-                    }else ++it;
-                }
+            if(active.empty()&&!queue.empty()){queue.clear();break;}
+            for(auto it=active.begin();it!=active.end();){
+                auto& task=*it;auto& process=*task.process;
+                if(process.state()!=QProcess::NotRunning)process.waitForFinished(15);
+                auto part=process.readAllStandardOutput();process.readAllStandardError();
+                if(part.size()>output_limit-task.output.size())task.failed=true;else task.output+=part;
+                if(!live()||task.timer.elapsed()>240000)task.failed=true;
+                if(task.failed&&process.state()!=QProcess::NotRunning){process.kill();process.waitForFinished(1000);}
+                if(process.state()==QProcess::NotRunning){
+                    if(live()&&!task.failed&&process.error()!=QProcess::FailedToStart&&process.exitStatus()==QProcess::NormalExit&&process.exitCode()==0)results[task.id]=std::move(task.output);
+                    it=active.erase(it);
+                }else ++it;
             }
         }
+        elapsed_ms_+=static_cast<quint64>(batch_clock.elapsed());
         if(!live())for(auto& result:results)result.clear();
         return results;
     }
