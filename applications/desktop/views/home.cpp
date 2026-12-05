@@ -212,7 +212,6 @@ void section_heading(QVBoxLayout* content_layout,const QString& title,DesktopGly
     content_layout->addWidget(plain_label(title,"storageSection"));
 }
 // Metadata-only panels: all values come from the validated scan snapshot.
-struct DashboardRank {QString name,path; qint64 bytes{},files{}; bool complete{};};
 bool dashboard_totals(const QJsonObject& record,qint64& bytes,qint64& files){
     const auto types=record.value("types").toArray();if(types.size()!=3)return false;
     bytes=0;files=0;
@@ -222,42 +221,6 @@ bool dashboard_totals(const QJsonObject& record,qint64& bytes,qint64& files){
         files+=n;bytes+=b;
     }
     return true;
-}
-QFrame* ranking_panel(const QString& title,const QString& object_name,int id,std::vector<DashboardRank> rows,
-    bool roots,const std::function<void(const QString&)>& activate){
-    QVBoxLayout* column{};auto* frame=dashboard_card(object_name,column);frame->setProperty("dashboardPanel",id);
-    section_heading(column,title,roots?DesktopGlyph::Folder:DesktopGlyph::Files);
-    if(!roots)std::sort(rows.begin(),rows.end(),[](const DashboardRank& lhs,const DashboardRank& rhs){return lhs.bytes==rhs.bytes?lhs.path<rhs.path:lhs.bytes>rhs.bytes;});
-    else std::stable_sort(rows.begin(),rows.end(),[](const DashboardRank& lhs,const DashboardRank& rhs){return lhs.bytes>rhs.bytes;});
-    auto* table=new QGridLayout;table->setContentsMargins(0,0,0,0);table->setHorizontalSpacing(6);table->setVerticalSpacing(2);
-    table->setColumnStretch(0,4);table->setColumnStretch(1,2);
-    table->addWidget(plain_label(roots?"Approved location":"Location","storageSubtle"),0,0);
-    table->addWidget(plain_label("Media size","storageSubtle"),0,1,Qt::AlignRight);
-    table->addWidget(plain_label(roots?"Files":"Share","storageSubtle"),0,2,Qt::AlignRight);
-    if(roots)table->addWidget(plain_label("Coverage","storageSubtle"),0,3,Qt::AlignRight);
-    long double observed_bytes=0;
-    for(const auto& entry:rows)if(entry.bytes>=0)observed_bytes+=static_cast<long double>(entry.bytes);
-    const auto limit=std::min<std::size_t>(3,rows.size());
-    for(std::size_t i=0;i<limit;++i){
-        const auto& entry=rows[i];const int r=static_cast<int>(i)+1;
-        auto* button=new QPushButton(entry.name);button->setObjectName("dashboardRankLocation");button->setFlat(true);
-        button->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);button->setMinimumWidth(0);button->setMaximumHeight(22);
-        button->setToolTip(entry.path+(entry.complete?" · Complete":" · Partial or pending"));button->setEnabled(static_cast<bool>(activate));
-        QObject::connect(button,&QPushButton::clicked,frame,[activate,path=entry.path]{if(activate)activate(path);});
-        table->addWidget(button,r,0);
-        table->addWidget(plain_label(entry.bytes<0?QString("—"):bytes_text(entry.bytes),"storageLegendValue"),r,1,Qt::AlignRight);
-        const auto last=roots?(entry.files<0?QString("—"):count_text(entry.files)):
-            (entry.bytes>=0&&observed_bytes>0?QString::number(static_cast<double>(100.L*static_cast<long double>(entry.bytes)/observed_bytes),'f',1)+"%":QString("—"));
-        auto* share=plain_label(last,"storageSubtle");
-        share->setToolTip(roots?"Observed media file count":"Share of observed media bytes across listed volumes, not whole-disk usage.");
-        table->addWidget(share,r,2,Qt::AlignRight);
-        if(roots)table->addWidget(plain_label(entry.complete?"Complete":entry.bytes>=0?"Partial":"Pending","storageSubtle"),r,3,Qt::AlignRight);
-    }
-    if(rows.empty())table->addWidget(plain_label("Awaiting scan data","storageSubtle"),1,0,1,roots?4:3);
-    column->addLayout(table);column->addStretch(1);
-    if(rows.size()>limit){auto* note=plain_label(QString("%1 additional locations").arg(static_cast<qulonglong>(rows.size()-limit)),"storageSubtle");
-        QStringList names;for(const auto& entry:rows)names<<entry.path+" · "+(entry.bytes<0?QString("Pending"):bytes_text(entry.bytes));note->setToolTip(names.join("\n"));column->addWidget(note);}
-    return frame;
 }
 QFrame* fixed_footprint_panel(const QJsonObject& observed,const std::function<void(const QString&)>& open,int id,bool all){
     QVBoxLayout* layout{};auto* frame=dashboard_card("storageDirectoryFootprint",layout);frame->setProperty("dashboardPanel",id);
@@ -892,7 +855,6 @@ void HomePage::render(){
     const auto observed=all?scan_result_:scan_result_.value("volumes").toObject().value(selected_volume_).toObject();
     const auto types=observed.value("types").toArray();
     const bool scanned=valid_types(types);
-    const bool complete=scanned&&observed.value("complete").toBool();
     const QStringList category_names{"Images","Videos","Audio"};
     std::array<double,3> category_sizes{};
     qint64 file_count=0,logical_bytes=0;bool size_overflow=false;
