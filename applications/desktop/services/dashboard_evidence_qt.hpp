@@ -1,6 +1,7 @@
 #pragma once
 #include "quick_scan.hpp"
 #include "library_preview_runtime.hpp"
+#include "dashboard_image_evidence.hpp"
 #include <QtWidgets>
 #include <QtSql>
 #include <QCryptographicHash>
@@ -95,8 +96,14 @@ inline QJsonObject facts(const QJsonObject& raw,const QString& digest,unsigned f
         const auto frames=raw.value("frames").toArray();result["frames"]=frames.size();
         // The first frame's geometry is a separately labelled observation,
         // never an assertion that every page has that size.
+        unsigned color_mask=0;
+        for(const auto& frame:frames){const auto code=frame.toObject().value("color_domain").toInt(-1);if(code>=0&&code<=6)color_mask|=1u<<static_cast<unsigned>(code);}
+        result["image_color_mask"]=static_cast<int>(color_mask);
         if(!frames.isEmpty()){
             const auto first=frames.first().toObject();copy("width",first.value("width"));copy("height",first.value("height"));
+            const auto q=first.value("white_background").toObject(),p=q.value("perceptual").toObject();
+            copy("clipped_fraction",q.value("clipped_fraction"));copy("blur",p.value("blur_reblur"));copy("blur_support",p.value("blur_support"));
+            copy("noise",p.value("haar_noise_mad"));copy("noise_samples",p.value("noise_samples"));
         }
     }
     return result;
@@ -143,9 +150,29 @@ inline void aggregate(Summary& s,const QJsonObject& f,unsigned family){
         }
     }else{
         const auto domain=f.value("sample_domain").toString();
-        s.add("Metadata",domain.startsWith("icc_")?"Image · ICC used":"Image · ICC unknown");
-        s.add("Metadata",domain.startsWith("exif_")?"Image · EXIF used":"Image · EXIF unknown");
-        s.add("HDR transfer",domain.contains("native_exr")||domain.contains("rgbe")||domain.contains("pfm")?"Image · native/linear evidence":"Image · transfer unknown");
+        const auto container=f.value("image_container").toObject();
+        const auto format=container.value("format").toString();
+        s.add("Source codec",format.isEmpty()?"Image · unknown":format);
+        const auto tags=container.value("tags").toArray();
+        QSet<QString> present;for(const auto& tag:tags)if(tag.isString())present.insert(tag.toString());
+        const auto mask=f.value("image_color_mask").toInt();
+        if(domain.startsWith("icc_")||(mask&4))present.insert("ICC");
+        if(domain.startsWith("exif_")||(mask&64))present.insert("EXIF");
+        for(const auto& tag:QStringList{"ICC","EXIF","XMP","IPTC","GPS","NCLX","CICP"}){
+            const bool observed=present.contains(tag);
+            s.add("Metadata","Image · "+tag+(observed?" present":" not observed / unknown"));
+        }
+        for(const auto& tag:present)if(tag=="Mastering display"||tag=="Content light")s.add("HDR side data","Image · "+tag);
+        QString image_transfer;
+        if((mask&16)&&(mask&32))image_transfer="Mixed PQ/HLG frames";
+        else if(mask&16)image_transfer="PQ frame evidence";else if(mask&32)image_transfer="HLG frame evidence";
+        else if(domain.startsWith("nclx_pq"))image_transfer="PQ native color route";
+        else if(domain.startsWith("nclx_hlg"))image_transfer="HLG native color route";
+        else if(!container.value("transfer").toString().isEmpty())image_transfer=container.value("transfer").toString()+" (container declaration)";
+        else if(domain.contains("native_exr")||domain.contains("rgbe")||domain.contains("pfm"))image_transfer="Native floating/linear sample evidence";
+        else if(mask&8)image_transfer="SDR NCLX frame evidence";
+        s.add("HDR transfer","Image · "+(image_transfer.isEmpty()?QString("Unknown"):image_transfer));
+        s.add("Container integrity",container.value("malformed").toBool()?"Structural extent error":container.value("complete").toBool()?"Recognized metadata structure":"Partial or unsupported structure");
     }
 }
 #ifdef Q_OS_WIN
@@ -362,6 +389,19 @@ class Runner{
                 evidence=facts(QJsonDocument::fromJson(invoke(cmd.first(),cmd.mid(1))).object(),e.sha,e.family);
                 if(!evidence.isEmpty()&&evidence.value("complete").toBool())cache_->put("proofs",key,evidence);
             }
+        }
+        if(e.family==0){
+            const auto container=dashboard_image_evidence::inspect(e.bytes,[&](quint64 offset,qsizetype length){
+                if(!live()||offset>e.bytes||static_cast<quint64>(length)>e.bytes-offset)return QByteArray{};
+                LARGE_INTEGER pos{};pos.QuadPart=static_cast<LONGLONG>(offset);
+                if(!SetFilePointerEx(h,pos,nullptr,FILE_BEGIN))return QByteArray{};
+                QByteArray data(length,Qt::Uninitialized);DWORD actual{};
+                if(!ReadFile(h,data.data(),static_cast<DWORD>(length),&actual,nullptr)||actual!=static_cast<DWORD>(length))return QByteArray{};
+                return data;
+            }).json();
+            if(evidence.isEmpty()){
+                each(e,[&](Summary& sum){sum.add("Container integrity",container.value("malformed").toBool()?"Structural extent error":"Unverified container");});
+            }else evidence.insert("image_container",container);
         }
         e.decoded=!evidence.isEmpty()&&evidence.value("complete").toBool();
         each(e,[&](Summary& s){if(e.decoded){++s.decoded;if(reused)++s.reused;}aggregate(s,evidence,e.family);});
@@ -609,7 +649,7 @@ inline QWidget* panel(const State& state,const QString& drive,int tab,const std:
     };
     add("Quality",{"Quality","Blur evidence","Noise evidence"},{{"Rating scope","Objective diagnostics; subjective MOS requires qualified calibration"}});
     add("Media",{"Resolution","Source codec","Source depth","Duration estimate","Decoded audio duration","Audio rate","Audio channels"});
-    add("HDR / Integrity",{"HDR transfer","HDR side data","Integrity","Metadata"});
+    add("HDR / Integrity",{"HDR transfer","HDR side data","Integrity","Container integrity","Metadata"});
     add("Redundancy",{},{{"Exact groups",count_text(summary.exact_groups)},{"Verified members",count_text(summary.duplicate_members)},
         {"Cross-volume groups",count_text(summary.cross_volume_groups)},{"Allocation candidates (not guaranteed recovery)",bytes_text(summary.allocation_candidates)},
         {"Allocation unknown",count_text(summary.allocation_unknown)},{"Similarity candidate edges",count_text(summary.similarity_edges)},
