@@ -741,6 +741,45 @@ bool Window::self_test(){
         if(!waitNames({"deep","one.png"})||!parentButton->isEnabled())return fail(__LINE__,"enter folder without recursive flattening");
         parentButton->click();
         if(!waitNames({"Development","nested"})||parentButton->isEnabled())return fail(__LINE__,"return to parent folder");
+        // Analysis shares the selected Library collection, not an independent file picker.
+        {
+            const auto folder=navigationFixture.filePath("nested");
+            for(const auto& path:QStringList{QDir(folder).filePath("second.png"),QDir(folder).filePath("clip.mp4")}){
+                QFile file(path);if(!file.open(QIODevice::WriteOnly))return fail(__LINE__,"Analysis collection fixture");
+            }
+            library_->setText(folder);library_view_->set_library(folder);library_view_->select_mode(LibraryView::Mode::Images);
+            if(!waitNames({"deep","one.png","second.png"}))return fail(__LINE__,"Library path plus category filter");
+            const auto sourcePath=QDir(folder).filePath("one.png");
+            for(int row=0;row<navTree->model()->rowCount(navTree->rootIndex());++row){
+                const auto index=navTree->model()->index(row,0,navTree->rootIndex());
+                if(index.data().toString()=="one.png")navTree->selectionModel()->select(index,QItemSelectionModel::ClearAndSelect|QItemSelectionModel::Rows);
+            }
+            findChild<QToolButton*>("commandAnalysis")->click();QCoreApplication::processEvents();
+            auto& imageView=services_[ImageService];auto* files=imageView.mediaFiles;
+            const auto namesOf=[](QListView* view){
+                QStringList names;
+                if(view&&view->model())for(int row=0;row<view->model()->rowCount(view->rootIndex());++row)
+                    names<<view->model()->index(row,0,view->rootIndex()).data().toString();
+                names.sort();return names;
+            };
+            if(pages->currentIndex()!=first_service_page_+ImageService||!files||
+                namesOf(files)!=QStringList{"one.png","second.png"}||!imageView.scope->text().endsWith("Images")||
+                QDir::fromNativeSeparators(imageView.source->text())!=QDir::fromNativeSeparators(sourcePath)||
+                files->selectionModel()->selectedRows(0).size()!=1)
+                return fail(__LINE__,"Analysis inherits Library filtered file selection");
+            folders->setCurrentRow(11);QCoreApplication::processEvents();
+            auto& compareView=services_[CompareService];
+            if(namesOf(compareView.mediaFiles)!=QStringList{"one.png","second.png"}||
+                !compareView.mediaFiles->selectionModel()->hasSelection())
+                return fail(__LINE__,"Compare inherits the same Library collection");
+            for(int row=0;row<compareView.mediaFiles->model()->rowCount(compareView.mediaFiles->rootIndex());++row)
+                compareView.mediaFiles->selectionModel()->select(compareView.mediaFiles->model()->index(row,0,compareView.mediaFiles->rootIndex()),QItemSelectionModel::Select);
+            if(compareView.source->text().isEmpty()||compareView.reference->text().isEmpty()||compareView.source->text()==compareView.reference->text())
+                return fail(__LINE__,"Compare selects two collection files");
+            folders->setCurrentRow(3);QCoreApplication::processEvents();
+            if(!namesOf(services_[VideoService].mediaFiles).isEmpty())
+                return fail(__LINE__,"Analysis cannot broaden locked image category to video");
+        }
         library_view_->set_library({});library_view_->select_mode(LibraryView::Mode::All);
         library_->clear();
         findChild<QToolButton*>("commandReview")->click();

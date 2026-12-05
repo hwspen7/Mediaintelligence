@@ -528,6 +528,20 @@ void LibraryView::bind_analysis_files(QListView* view,Mode required,bool compare
         view->setProperty("analysisDelegate",true);
     }
 }
+void LibraryView::highlight_analysis_files(QListView* view,const QStringList& files)const{
+    auto* filtered=qobject_cast<QSortFilterProxyModel*>(view->model());
+    auto* selection=view->selectionModel();
+    if(!filtered||!selection)return;
+    const QSignalBlocker blocker(selection);selection->clearSelection();
+    for(const auto& file:files){
+        const auto native=model_->index(file);
+        const auto index=filtered->mapFromSource(proxy_->mapFromSource(native));
+        if(index.isValid()&&index.parent()==view->rootIndex()){
+            selection->select(index,QItemSelectionModel::Select);
+            view->scrollTo(index);
+        }
+    }
+}
 QStringList LibraryView::selected_files()const{
     QStringList files;
     if(!selection_||!proxy_||!model_||current_directory().isEmpty())return files;

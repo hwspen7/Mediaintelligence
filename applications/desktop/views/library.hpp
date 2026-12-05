@@ -37,6 +37,7 @@ public:
     QString analysis_scope_label() const;
     bool analysis_matches(const QString& source,Mode required,bool compare=false) const;
     void bind_analysis_files(QListView* view,Mode required,bool compare) const;
+    void highlight_analysis_files(QListView* view,const QStringList& files) const;
     QString current_directory() const {return mode_==Mode::Indexed?QString():current_;}
     void bind_path_change(std::function<void()> callback){path_changed_=std::move(callback);}
 

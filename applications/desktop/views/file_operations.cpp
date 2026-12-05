@@ -217,17 +217,7 @@ void Window::sync_service_input(int kind){
         if(changed||!compatible.isEmpty()){
             v.source->setText(compatible.isEmpty()?QString():QDir::toNativeSeparators(compatible.first()));
             v.reference->setText(compatible.size()<2?QString():QDir::toNativeSeparators(compatible[1]));
-            if(auto* selection=v.mediaFiles->selectionModel()){
-                const QSignalBlocker blocker(selection);selection->clearSelection();
-                const auto rootIndex=v.mediaFiles->rootIndex();auto* model=v.mediaFiles->model();
-                for(int row=0;row<model->rowCount(rootIndex);++row){
-                    const auto index=model->index(row,0,rootIndex);
-                    if(compatible.contains(index.data(QFileSystemModel::FilePathRole).toString())){
-                        selection->select(index,QItemSelectionModel::Select);
-                        v.mediaFiles->scrollTo(index);
-                    }
-                }
-            }
+            library_view_->highlight_analysis_files(v.mediaFiles,compatible);
         }
         sync_analysis_fields(kind);
     }else{
@@ -253,9 +243,19 @@ void Window::select_service(int kind){
     if(!service_active_||service_owner_!=kind){
         if(services_[kind].root!=library_view_->current_directory()||
             (analysis&&(services_[kind].scopeKey!=library_view_->analysis_scope_key()||
-                (!withinAnalysis&&services_[kind].librarySelection!=library_view_->selected_files())))||
+                services_[kind].librarySelection!=library_view_->selected_files()))||
             (!analysis&&!library_view_->selected_files().isEmpty()))
             sync_service_input(kind);
+        if(withinAnalysis&&previous!=kind&&services_[kind].source->text().isEmpty()){
+            const auto candidate=services_[previous].source->text();
+            const auto required=kind==ImageService?LibraryView::Mode::Images:kind==VideoService?LibraryView::Mode::Videos:
+                kind==AudioService?LibraryView::Mode::Audio:LibraryView::Mode::All;
+            if(library_view_->analysis_matches(candidate,required,kind==CompareService)){
+                services_[kind].source->setText(candidate);
+                library_view_->highlight_analysis_files(services_[kind].mediaFiles,{candidate});
+                sync_analysis_fields(kind);
+            }
+        }
         if((kind==VideoService||kind==AudioService)&&
             (services_[kind].results->count()==0||services_[kind].results->property("configurationRoot").toString()!=services_[kind].root))
             build_advanced_form(kind==VideoService?1:2,services_[kind].root);
