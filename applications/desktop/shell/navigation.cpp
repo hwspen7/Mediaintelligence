@@ -1,4 +1,5 @@
 #include "main_window.hpp"
+#include "library_disk_paging.hpp"
 
 namespace {
 constexpr int diskRootRole=Qt::UserRole+2;
@@ -21,6 +22,9 @@ void Window::connect_navigation(QListWidget* folders,QLabel* folder_title){
     // The ribbon owns global navigation. The single sidebar shows only the
     // active workspace's local filters and section links.
     folders->setItemDelegate(new LibraryNavigationDelegate(folders));
+    auto* diskPreviousAction=new QAction("‹",folders);diskPreviousAction->setToolTip("Previous disks");
+    auto* diskNextAction=new QAction("›",folders);diskNextAction->setToolTip("Next disks");
+    folders->setProperty("libraryDiskPage",0);
     const auto syncLibrary=[this,folders]{
         if(pages_->currentIndex()!=6)return;
         const auto path=disk_path(library_->text());
@@ -34,7 +38,7 @@ void Window::connect_navigation(QListWidget* folders,QLabel* folder_title){
         }
         folders->viewport()->update();
     };
-    const auto rebuild=[this,folders,folder_title,syncLibrary](int index){
+    const auto rebuild=[this,folders,folder_title,syncLibrary,diskPreviousAction,diskNextAction](int index){
         const QSignalBlocker blocker(folders);
         folders->clear();
         if(auto* pane=findChild<QWidget*>("folderPane"))pane->setVisible(index!=7);
@@ -66,7 +70,29 @@ void Window::connect_navigation(QListWidget* folders,QLabel* folder_title){
             local("Videos",DesktopGlyph::Video,LibraryView::Mode::Videos);
             local("Audio",DesktopGlyph::Audio,LibraryView::Mode::Audio);
             caption("DISKS");
-            for(const auto& value:home_->volumes()){
+            const auto volumes=home_->volumes();
+            const int count=static_cast<int>(volumes.size());
+            const int pageCount=library_disk_paging::page_count(count);
+            const int page=library_disk_paging::clamp(folders->property("libraryDiskPage").toInt(),count);
+            folders->setProperty("libraryDiskPage",page);
+            diskPreviousAction->setEnabled(page>0);diskNextAction->setEnabled(page+1<pageCount);
+            if(pageCount>1){
+                auto* item=folders->item(folders->count()-1);
+                item->setFlags(Qt::ItemIsEnabled);
+                auto* heading=new QWidget;heading->setObjectName("libraryDiskPager");
+                auto* line=new QHBoxLayout(heading);line->setContentsMargins(10,0,4,0);line->setSpacing(2);
+                auto* title=new QLabel("DISKS");title->setFont(item->font());title->setStyleSheet("color:#887979;background:transparent;");line->addWidget(title);line->addStretch(1);
+                const auto arrow=[heading,line](QAction* action,const QString& name){
+                    auto* button=new QToolButton(heading);button->setObjectName(name);button->setDefaultAction(action);button->setToolButtonStyle(Qt::ToolButtonTextOnly);button->setAutoRaise(true);button->setFixedSize(18,20);
+                    button->setStyleSheet("QToolButton {color:#771719;background:transparent;border:0;font-size:16px;} QToolButton:hover {background:#eddfdf;border-radius:4px;} QToolButton:disabled {color:#c8bebe;background:transparent;}");
+                    line->addWidget(button);
+                };
+                arrow(diskPreviousAction,"libraryDiskPrevious");
+                auto* indicator=new QLabel(QString("%1/%2").arg(page+1).arg(pageCount));indicator->setObjectName("libraryDiskPageIndicator");indicator->setStyleSheet("font-size:10px;color:#655b5c;background:transparent;");line->addWidget(indicator);
+                arrow(diskNextAction,"libraryDiskNext");
+                folders->setItemWidget(item,heading);
+            }
+            for(const auto& value:library_disk_paging::slice(volumes,page)){
                 const auto disk=value.toObject();
                 const auto root=disk.value("root").toString();
                 if(root.isEmpty())continue;
@@ -139,20 +165,31 @@ void Window::connect_navigation(QListWidget* folders,QLabel* folder_title){
         }
         if(index!=0&&index!=6&&index!=7&&folders->count()>0)folders->setCurrentRow(0);
     };
-    // Disk discovery is shared with Home; never grant Quick Scan access implicitly.
-    home_->bind_navigation([this,rebuild,folders]{
+    // Queue the rebuild so the clicked pager widget is not destroyed in its own signal.
+    const auto changeDiskPage=[this,folders,rebuild](int delta){
         if(pages_->currentIndex()!=6)return;
+        const int current=folders->property("libraryDiskPage").toInt();
+        const int next=library_disk_paging::clamp(current+delta,static_cast<int>(home_->volumes().size()));
+        if(next==current)return;
+        folders->setProperty("libraryDiskPage",next);rebuild(6);
+    };
+    connect(diskPreviousAction,&QAction::triggered,this,[changeDiskPage]{changeDiskPage(-1);},Qt::QueuedConnection);
+    connect(diskNextAction,&QAction::triggered,this,[changeDiskPage]{changeDiskPage(1);},Qt::QueuedConnection);
+    // Validate against the full snapshot, including drives on other pages.
+    home_->bind_navigation([this,rebuild,previousVolumes=home_->volumes()]()mutable{
         const auto path=disk_path(library_->text());
-        for(int row=0;row<folders->count();++row){
-            const auto* item=folders->item(row);const auto root=item->data(diskRootRole).toString();
+        const auto currentVolumes=home_->volumes();
+        for(const auto& previous:previousVolumes){
+            const auto prior=previous.toObject();const auto root=prior.value("root").toString();
             if(root.isEmpty()||path.compare(disk_path(root),Qt::CaseInsensitive)!=0)continue;
-            const auto previousId=item->data(diskIdentityRole).toString();bool same=false;
-            for(const auto& value:home_->volumes()){const auto disk=value.toObject();
-                if(disk.value("root").toString()==root&&disk.value("volume_id").toString()==previousId){same=true;break;}}
+            bool same=false;
+            for(const auto& value:currentVolumes){const auto disk=value.toObject();
+                if(disk.value("root").toString()==root&&disk.value("volume_id")==prior.value("volume_id")){same=true;break;}}
             if(!same)library_->clear();
             break;
         }
-        rebuild(6);
+        previousVolumes=currentVolumes;
+        if(pages_->currentIndex()==6)rebuild(6);
     });
     connect(library_,&QLineEdit::textChanged,this,[syncLibrary](const QString&){syncLibrary();});
     connect(pages_,&QStackedWidget::currentChanged,this,[this,rebuild](int index){

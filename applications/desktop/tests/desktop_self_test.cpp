@@ -4,6 +4,7 @@
 #include <QJsonArray>
 #include <QFileSystemModel>
 #include "../shell/main_window.hpp"
+#include "../shell/library_disk_paging.hpp"
 #include "../shell/window_frame.hpp"
 #include "../components/ribbon_button.hpp"
 #include "../components/library_thumbnails.hpp"
@@ -319,7 +320,7 @@ bool Window::self_test(){
         if(!pages->widget(1)->isAncestorOf(groups_)||!log_->isReadOnly()||!panel_->isAncestorOf(log_)||
             !diagnostics||!diagnostics->isAncestorOf(log_)||diagnostics->isVisible()||findChild<QDialog*>("diagnosticsDialog")||
             !task_state_->isHidden()||findChild<QStatusBar*>()||!queue||!folders||!folders->isVisible()||
-            folders->count()!=8+home_->volumes().size()||findChildren<QListWidget*>("folderNavigation").size()!=1||
+            folders->count()!=8+library_disk_paging::slice(home_->volumes(),0).size()||findChildren<QListWidget*>("folderNavigation").size()!=1||
             !(windowFlags()&Qt::FramelessWindowHint)||!findChild<QFrame*>("appHeader")||
             !findChild<QToolButton*>("windowMinimize")||!findChild<QToolButton*>("windowMaximize")||
             !findChild<QToolButton*>("windowClose")||findChild<QLineEdit*>("overviewSearch")||
@@ -337,10 +338,23 @@ bool Window::self_test(){
             return fail(__LINE__,"Diagnostics workspace visibility");
 
         if(!library_view_||library_view_->mode()!=LibraryView::Mode::All||folders->currentRow()!=1||
-            folders->count()!=8+home_->volumes().size())return fail(__LINE__,"library sidebar structure");
+            folders->count()!=8+library_disk_paging::slice(home_->volumes(),0).size())return fail(__LINE__,"library sidebar structure");
         const QStringList library_labels{"COLLECTION","All media","Images","Videos","Audio","DISKS"};
         for(qsizetype row=0;row<library_labels.size();++row){
             if(folders->item(static_cast<int>(row))->text()!=library_labels[row])return fail(__LINE__,"library sidebar labels");
+        }
+        // Deterministic boundary coverage independent of host disk count.
+        for(const int count:{0,1,6,7,12,13,26}){
+            QJsonArray fixtureDisks;for(int i=0;i<count;++i)fixtureDisks.append(i);
+            const int pagesCount=qMax(1,(count+5)/6);
+            if(library_disk_paging::page_count(count)!=pagesCount||library_disk_paging::clamp(-1,count)!=0||library_disk_paging::clamp(pagesCount,count)!=pagesCount-1)return fail(__LINE__,"disk paging boundaries");
+            int observed=0;
+            for(int diskPage=0;diskPage<pagesCount;++diskPage){
+                const auto slice=library_disk_paging::slice(fixtureDisks,diskPage);
+                if(slice.size()!=qMin(6,count-observed))return fail(__LINE__,"six disks per page");
+                for(const auto& disk:slice){if(disk.toInt()!=observed++)return fail(__LINE__,"disk paging coverage and order");}
+            }
+            if(observed!=count)return fail(__LINE__,"all disks reachable");
         }
         const int filterRow=folders->count()-2;
         if(folders->item(filterRow)->text()!="FILTER"||folders->item(filterRow+1)->text()!="AI categories"||folders->item(filterRow+1)->flags().testFlag(Qt::ItemIsEnabled))return fail(__LINE__,"AI filter availability");
@@ -355,9 +369,26 @@ bool Window::self_test(){
         QElapsedTimer diskDeadline;diskDeadline.start();
         while(home_->busy()&&diskDeadline.elapsed()<15000){QEventLoop loop;QTimer::singleShot(25,&loop,&QEventLoop::quit);loop.exec();}
         const auto volumes=home_->volumes();
-        if(home_->busy()||volumes.isEmpty()||folders->count()!=8+volumes.size())return fail(__LINE__,"live disk sidebar discovery");
-        for(qsizetype i=0;i<volumes.size();++i){
-            if(folders->item(static_cast<int>(i)+6)->data(Qt::UserRole+2).toString()!=volumes[i].toObject().value("root").toString())return fail(__LINE__,"disk sidebar matches storage worker");
+        if(home_->busy()||volumes.isEmpty()||folders->count()!=8+library_disk_paging::slice(volumes,0).size())return fail(__LINE__,"live disk sidebar discovery");
+        const int totalPages=library_disk_paging::page_count(static_cast<int>(volumes.size()));
+        for(int diskPage=0;diskPage<totalPages;++diskPage){
+            const auto slice=library_disk_paging::slice(volumes,diskPage);
+            if(folders->count()!=8+slice.size()||folders->property("libraryDiskPage").toInt()!=diskPage)return fail(__LINE__,"live disk page size");
+            for(qsizetype i=0;i<slice.size();++i){
+                if(folders->item(static_cast<int>(i)+6)->data(Qt::UserRole+2).toString()!=slice[i].toObject().value("root").toString())return fail(__LINE__,"disk sidebar matches storage worker");
+            }
+            auto* pagerNext=folders->findChild<QToolButton*>("libraryDiskNext");
+            auto* pagerPrevious=folders->findChild<QToolButton*>("libraryDiskPrevious");
+            if(totalPages==1){if(pagerNext||pagerPrevious)return fail(__LINE__,"hide disk pager for a single page");}
+            else{
+                if(!pagerNext||!pagerPrevious||pagerNext->isEnabled()!=(diskPage+1<totalPages)||pagerPrevious->isEnabled()!=(diskPage>0))return fail(__LINE__,"live disk pager endpoints");
+                if(diskPage+1<totalPages){pagerNext->click();QCoreApplication::processEvents();}
+            }
+        }
+        for(int diskPage=totalPages-1;diskPage>0;--diskPage){
+            auto* pagerPrevious=folders->findChild<QToolButton*>("libraryDiskPrevious");
+            if(!pagerPrevious||!pagerPrevious->isEnabled())return fail(__LINE__,"return to first disk page");
+            pagerPrevious->click();QCoreApplication::processEvents();
         }
         const auto previousLibrary=library_->text();
         folders->setCurrentRow(2);folders->setCurrentRow(6);
