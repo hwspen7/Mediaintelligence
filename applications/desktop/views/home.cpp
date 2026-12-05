@@ -427,7 +427,7 @@ HomePage::HomePage(QWidget* parent):QWidget(parent),
     rescan_.setSingleShot(true);rescan_.setInterval(15*60*1000);
     connect(&rescan_,&QTimer::timeout,this,[this]{queue_automatic_scan();});
     device_monitor_.setInterval(10000);
-    connect(&device_monitor_,&QTimer::timeout,this,[this]{if(isVisible()&&!busy()&&!deep_->busy()&&!automatic_cycle_)launch("storage",{"--storage-overview"});});
+    connect(&device_monitor_,&QTimer::timeout,this,[this]{if(!busy()&&!deep_->busy()&&!automatic_cycle_)launch("storage",{"--storage-overview"});});
     render();
 }
 HomePage::~HomePage(){

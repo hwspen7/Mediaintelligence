@@ -1,9 +1,40 @@
 #include "main_window.hpp"
 
+namespace {
+constexpr int diskRootRole=Qt::UserRole+2;
+constexpr int diskIdentityRole=Qt::UserRole+3;
+constexpr int libraryActiveRole=Qt::UserRole+4;
+class LibraryNavigationDelegate final:public QStyledItemDelegate{
+public:
+    using QStyledItemDelegate::QStyledItemDelegate;
+    void paint(QPainter* painter,const QStyleOptionViewItem& option,const QModelIndex& index)const override{
+        QStyleOptionViewItem state(option);
+        const auto active=index.data(libraryActiveRole);
+        if(active.isValid())state.state.setFlag(QStyle::State_Selected,active.toBool());
+        QStyledItemDelegate::paint(painter,state,index);
+    }
+};
+QString disk_path(const QString& path){return path.isEmpty()?QString():QDir::cleanPath(QDir::fromNativeSeparators(path));}
+}
+
 void Window::connect_navigation(QListWidget* folders,QLabel* folder_title){
     // The ribbon owns global navigation. The single sidebar shows only the
     // active workspace's local filters and section links.
-    const auto rebuild=[this,folders,folder_title](int index){
+    folders->setItemDelegate(new LibraryNavigationDelegate(folders));
+    const auto syncLibrary=[this,folders]{
+        if(pages_->currentIndex()!=6)return;
+        const auto path=disk_path(library_->text());
+        for(int row=0;row<folders->count();++row){
+            auto* item=folders->item(row);
+            if(!item->flags().testFlag(Qt::ItemIsSelectable))continue;
+            const auto root=item->data(diskRootRole).toString();
+            const bool active=root.isEmpty()?item->data(Qt::UserRole+1).toInt()==static_cast<int>(library_view_->mode()):
+                path.compare(disk_path(root),Qt::CaseInsensitive)==0;
+            item->setData(libraryActiveRole,active);
+        }
+        folders->viewport()->update();
+    };
+    const auto rebuild=[this,folders,folder_title,syncLibrary](int index){
         const QSignalBlocker blocker(folders);
         folders->clear();
         if(auto* pane=findChild<QWidget*>("folderPane"))pane->setVisible(index!=7);
@@ -34,21 +65,26 @@ void Window::connect_navigation(QListWidget* folders,QLabel* folder_title){
             local("Images",DesktopGlyph::Image,LibraryView::Mode::Images);
             local("Videos",DesktopGlyph::Video,LibraryView::Mode::Videos);
             local("Audio",DesktopGlyph::Audio,LibraryView::Mode::Audio);
-            caption("LOCATIONS");
-            local("Folders",DesktopGlyph::Folder,LibraryView::Mode::Folders);
-            local("Indexed locations",DesktopGlyph::Archive,LibraryView::Mode::Indexed);
-            caption("FILTERS");
-            add("Recently added",DesktopGlyph::Recovery,QString());
-            auto* recent=folders->item(folders->count()-1);
-            recent->setFlags(Qt::NoItemFlags);
-            recent->setToolTip("Library addition timestamps are not recorded yet.");
-            local("File types",DesktopGlyph::Files,LibraryView::Mode::FileTypes);
+            caption("DISKS");
+            for(const auto& value:home_->volumes()){
+                const auto disk=value.toObject();
+                const auto root=disk.value("root").toString();
+                if(root.isEmpty())continue;
+                const auto label=disk.value("label").toString().trimmed();
+                const auto title=(label.isEmpty()?QString("Local disk"):label)+" ("+root.left(2)+")";
+                add(title,DesktopGlyph::Disk,QString());
+                auto* item=folders->item(folders->count()-1);
+                item->setData(diskRootRole,root);
+                item->setData(diskIdentityRole,disk.value("volume_id").toString());
+                item->setToolTip(QDir::toNativeSeparators(root));
+            }
             for(int row=0;row<folders->count();++row){
                 auto* item=folders->item(row);
-                if(item->flags().testFlag(Qt::ItemIsSelectable)&&item->data(Qt::UserRole+1).toInt()==static_cast<int>(library_view_->mode())){
+                if(item->flags().testFlag(Qt::ItemIsSelectable)&&item->data(diskRootRole).toString().isEmpty()&&item->data(Qt::UserRole+1).toInt()==static_cast<int>(library_view_->mode())){
                     folders->setCurrentRow(row);break;
                 }
             }
+            syncLibrary();
             break;
         }
         case 0:
@@ -100,17 +136,45 @@ void Window::connect_navigation(QListWidget* folders,QLabel* folder_title){
         }
         if(index!=0&&index!=6&&index!=7&&folders->count()>0)folders->setCurrentRow(0);
     };
-    home_->bind_navigation([this,rebuild]{if(pages_->currentIndex()==7)rebuild(7);});
+    // Disk discovery is shared with Home; never grant Quick Scan access implicitly.
+    home_->bind_navigation([this,rebuild,folders]{
+        if(pages_->currentIndex()!=6)return;
+        const auto path=disk_path(library_->text());
+        for(int row=0;row<folders->count();++row){
+            const auto* item=folders->item(row);const auto root=item->data(diskRootRole).toString();
+            if(root.isEmpty()||path.compare(disk_path(root),Qt::CaseInsensitive)!=0)continue;
+            const auto previousId=item->data(diskIdentityRole).toString();bool same=false;
+            for(const auto& value:home_->volumes()){const auto disk=value.toObject();
+                if(disk.value("root").toString()==root&&disk.value("volume_id").toString()==previousId){same=true;break;}}
+            if(!same)library_->clear();
+            break;
+        }
+        rebuild(6);
+    });
+    connect(library_,&QLineEdit::textChanged,this,[syncLibrary](const QString&){syncLibrary();});
     connect(pages_,&QStackedWidget::currentChanged,this,[this,rebuild](int index){
         if(index==0)refresh_overview_rows();
         if(index==6)refresh_library_index();
         rebuild(index);
     });
-    connect(folders,&QListWidget::currentRowChanged,this,[this,folders](int row){
+    const auto selectLibrary=[this,folders,syncLibrary](int row){
+        if(row<0||row>=folders->count())return;
+        const auto* item=folders->item(row);if(!item->flags().testFlag(Qt::ItemIsSelectable))return;
+        const auto root=item->data(diskRootRole).toString();
+        if(!root.isEmpty()){
+            if(!QFileInfo(root).isDir())return;
+            library_->setText(root);library_view_->set_library(root);
+        }else{
+            const int mode=item->data(Qt::UserRole+1).toInt();
+            if(mode>=static_cast<int>(LibraryView::Mode::All)&&mode<=static_cast<int>(LibraryView::Mode::Audio))library_view_->select_mode(static_cast<LibraryView::Mode>(mode));
+        }
+        syncLibrary();
+    };
+    connect(folders,&QListWidget::currentRowChanged,this,[this,folders,selectLibrary](int row){
         if(row<0||!folders->item(row)->flags().testFlag(Qt::ItemIsSelectable))return;
         const int filter=folders->item(row)->data(Qt::UserRole+1).toInt();
         if(pages_->currentIndex()==6){
-            library_view_->select_mode(static_cast<LibraryView::Mode>(filter));return;
+            selectLibrary(row);return;
         }
         if(pages_->currentIndex()==7)return;
         if(pages_->currentIndex()==5){settings_pages_->setCurrentIndex(row);return;}
@@ -130,6 +194,7 @@ void Window::connect_navigation(QListWidget* folders,QLabel* folder_title){
 
         }
     };
+    connect(folders,&QListWidget::itemClicked,this,[this,folders,selectLibrary](QListWidgetItem* item){if(pages_->currentIndex()==6&&item&&!item->data(libraryActiveRole).toBool())selectLibrary(folders->row(item));});
     connect(folders,&QListWidget::itemClicked,this,focus_section);
     connect(folders,&QListWidget::itemActivated,this,focus_section);
     connect(overview_filter_,qOverload<int>(&QComboBox::currentIndexChanged),this,[this,folders](int index){

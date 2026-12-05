@@ -319,7 +319,7 @@ bool Window::self_test(){
         if(!pages->widget(1)->isAncestorOf(groups_)||!log_->isReadOnly()||!panel_->isAncestorOf(log_)||
             !diagnostics||!diagnostics->isAncestorOf(log_)||diagnostics->isVisible()||findChild<QDialog*>("diagnosticsDialog")||
             !task_state_->isHidden()||findChild<QStatusBar*>()||!queue||!folders||!folders->isVisible()||
-            folders->count()!=11||findChildren<QListWidget*>("folderNavigation").size()!=1||
+            folders->count()!=6+home_->volumes().size()||findChildren<QListWidget*>("folderNavigation").size()!=1||
             !(windowFlags()&Qt::FramelessWindowHint)||!findChild<QFrame*>("appHeader")||
             !findChild<QToolButton*>("windowMinimize")||!findChild<QToolButton*>("windowMaximize")||
             !findChild<QToolButton*>("windowClose")||findChild<QLineEdit*>("overviewSearch")||
@@ -336,16 +336,35 @@ bool Window::self_test(){
         if(diagnostics->isVisible())
             return fail(__LINE__,"Diagnostics workspace visibility");
 
-if(!library_view_||library_view_->mode()!=LibraryView::Mode::All||folders->currentRow()!=1||
-            folders->item(9)->flags().testFlag(Qt::ItemIsEnabled))return fail(__LINE__,"library sidebar structure");
-        const QStringList library_labels{"COLLECTION","All media","Images","Videos","Audio","LOCATIONS","Folders","Indexed locations","FILTERS","Recently added","File types"};
-        for(int row=0;row<library_labels.size();++row){
-            if(folders->item(row)->text()!=library_labels[row])return fail(__LINE__,"library sidebar labels");
+        if(!library_view_||library_view_->mode()!=LibraryView::Mode::All||folders->currentRow()!=1||
+            folders->count()!=6+home_->volumes().size())return fail(__LINE__,"library sidebar structure");
+        const QStringList library_labels{"COLLECTION","All media","Images","Videos","Audio","DISKS"};
+        for(qsizetype row=0;row<library_labels.size();++row){
+            if(folders->item(static_cast<int>(row))->text()!=library_labels[row])return fail(__LINE__,"library sidebar labels");
         }
-        for(int row:{2,3,4,6,7,10,1}){
+        for(int row:{2,3,4,1}){
             folders->setCurrentRow(row);
-            if(library_view_->mode()!=static_cast<LibraryView::Mode>(folders->item(row)->data(Qt::UserRole+1).toInt()))return fail(__LINE__,"library mode dispatch");
+            if(library_view_->mode()!=static_cast<LibraryView::Mode>(folders->item(row)->data(Qt::UserRole+1).toInt())||!folders->item(row)->data(Qt::UserRole+4).toBool())return fail(__LINE__,"library mode dispatch");
         }
+#ifdef Q_OS_WIN
+        // Real storage discovery, followed by disk/category navigation. No
+        // authorization changes or recursive Quick Scan are performed here.
+        home_->refresh();
+        QElapsedTimer diskDeadline;diskDeadline.start();
+        while(home_->busy()&&diskDeadline.elapsed()<15000){QEventLoop loop;QTimer::singleShot(25,&loop,&QEventLoop::quit);loop.exec();}
+        const auto volumes=home_->volumes();
+        if(home_->busy()||volumes.isEmpty()||folders->count()!=6+volumes.size())return fail(__LINE__,"live disk sidebar discovery");
+        for(qsizetype i=0;i<volumes.size();++i){
+            if(folders->item(static_cast<int>(i)+6)->data(Qt::UserRole+2).toString()!=volumes[i].toObject().value("root").toString())return fail(__LINE__,"disk sidebar matches storage worker");
+        }
+        const auto previousLibrary=library_->text();
+        folders->setCurrentRow(2);folders->setCurrentRow(6);
+        const auto diskRoot=volumes[0].toObject().value("root").toString();
+        if(library_->text()!=diskRoot||library_view_->mode()!=LibraryView::Mode::Images||!folders->item(2)->data(Qt::UserRole+4).toBool()||!folders->item(6)->data(Qt::UserRole+4).toBool())return fail(__LINE__,"disk and collection independent selection");
+        folders->setCurrentRow(1);
+        if(library_->text()!=diskRoot||library_view_->mode()!=LibraryView::Mode::All||!folders->item(6)->data(Qt::UserRole+4).toBool())return fail(__LINE__,"All media retains selected disk");
+        library_->setText(previousLibrary);
+#endif
         if(!LibraryView::patterns(LibraryView::Mode::Images).contains("*.png")||LibraryView::patterns(LibraryView::Mode::Images).contains("*.mp4")||
             !LibraryView::patterns(LibraryView::Mode::Videos).contains("*.mp4")||!LibraryView::patterns(LibraryView::Mode::Audio).contains("*.wav")||
             !LibraryView::patterns(LibraryView::Mode::Images).contains("*.jxr")||!LibraryView::patterns(LibraryView::Mode::Images).contains("*.cr3")||
@@ -527,7 +546,7 @@ if(!library_view_||library_view_->mode()!=LibraryView::Mode::All||folders->curre
             return visible_names()==expected;
         };
         library_view_->select_mode(LibraryView::Mode::All);
-        if(!expect_names({"nested","notes.txt","sample.png","sample.mp4","sample.wav"}))return fail(__LINE__,"all media listing");
+        if(!expect_names({"nested","sample.png","sample.mp4","sample.wav"}))return fail(__LINE__,"all media listing");
         library_view_->select_mode(LibraryView::Mode::Images);
         if(!expect_names({"nested","sample.png"}))return fail(__LINE__,"image listing");
         library_view_->select_mode(LibraryView::Mode::Videos);
@@ -544,7 +563,7 @@ if(!library_view_||library_view_->mode()!=LibraryView::Mode::All||folders->curre
         file_types->setCurrentIndex(file_types->findText("PNG"));
         if(!expect_names({"nested","sample.png"}))return fail(__LINE__,"extension listing");
         library_view_->select_mode(LibraryView::Mode::All);
-        if(!expect_names({"nested","notes.txt","sample.png","sample.mp4","sample.wav"}))return fail(__LINE__,"restore all files");
+        if(!expect_names({"nested","sample.png","sample.mp4","sample.wav"}))return fail(__LINE__,"restore all files");
         auto* details=library_view_->findChild<QFrame*>("libraryDetails");
         auto* arrangement=findChild<QToolButton*>("libraryArrangement");
         auto* sort_control=findChild<QToolButton*>("librarySort");

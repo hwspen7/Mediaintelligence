@@ -279,7 +279,7 @@ void LibraryView::apply_filters(){
     const auto extension=types_->currentData().toString();
     clear_selection();
     thumbnails_->set_active(mode_!=Mode::Indexed&&!root_.isEmpty());
-    model_->setNameFilters(mode_==Mode::All||mode_==Mode::Indexed||mode_==Mode::Folders?QStringList():
+    model_->setNameFilters(mode_==Mode::Indexed||mode_==Mode::Folders?QStringList():
         mode_==Mode::FileTypes&&!extension.isEmpty()?QStringList{extension}:patterns(mode_));
     update_grid();
 }

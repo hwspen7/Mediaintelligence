@@ -73,6 +73,8 @@ QIcon desktop_icon(DesktopGlyph glyph,const QColor& ink,const QColor& background
     case DesktopGlyph::Video:
         rect(3,3,18,18);line(7,3,7,21);line(17,3,17,21);
         for(int y=8;y<=16;y+=4){line(3,y,7,y);line(17,y,21,y);}break;
+    case DesktopGlyph::Disk:
+        rect(3,5,18,14);line(3,13,21,13);line(7,16,9,16);painter.drawEllipse(QPointF(17,16),.75,.75);break;
     case DesktopGlyph::Archive:
         rect(3,4,18,5);rect(5,9,14,12);line(10,13,14,13);break;
     case DesktopGlyph::Rename:
