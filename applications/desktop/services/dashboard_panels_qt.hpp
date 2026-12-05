@@ -215,7 +215,41 @@ public:
             if(dimension=="Integrity")detail+="\nStreams:\n"+distribution_detail(summary,"Stream integrity");
             if(dimension=="Metadata")detail+="\nStream tags:\n"+distribution_detail(summary,"Stream metadata");
             if(dimension=="Calibrated quality")detail+="\nCalibration domains:\n"+distribution_detail(summary,"Calibration domain");
-            cells_.push_back({QString::fromLatin1(title),leading(summary,dimension),detail});desc<<QString::fromLatin1(title)+": "+detail;
+            const auto distribution=summary.distributions.value(dimension);
+            QString value="—";
+            if(!distribution.isEmpty()){
+                if(dimension=="Calibrated quality"){
+                    Count rated=0;
+                    for(auto it=distribution.cbegin();it!=distribution.cend();++it){
+                        const auto suffix=it.key().section(" · ",-1);
+                        if(suffix=="0–20"||suffix=="20–40"||suffix=="40–60"||suffix=="60–80"||suffix=="80–100")rated+=it.value();
+                    }
+                    value=rated?number(rated)+" rated":QString("Uncalibrated");
+                }else if(dimension=="Integrity")value=number(summary.decoded)+" decoded";
+                else if(dimension=="Metadata"){
+                    Count present=0;for(auto it=distribution.cbegin();it!=distribution.cend();++it)
+                        if(it.key().endsWith(" present",Qt::CaseInsensitive)||it.key().endsWith(" tags Present"))present+=it.value();
+                    value=number(present)+" tags seen";
+                }else{
+                    QString category;Count largest=0;
+                    for(auto it=distribution.cbegin();it!=distribution.cend();++it)if(category.isEmpty()||it.value()>largest){category=it.key();largest=it.value();}
+                    category=category.section(" · ",-1);if(category.startsWith("clipping "))category.remove(0,9);
+                    if(category.contains("unknown",Qt::CaseInsensitive))category="Unknown";
+                    else if(category.contains("Insufficient",Qt::CaseInsensitive))category="Insufficient";
+                    else if(category.startsWith("Recognized metadata"))category="Structure read";
+                    else if(category.startsWith("Structural extent"))category="Extent error";
+                    else if(category.startsWith("Partial"))category="Partial";
+                    else if(category.contains("packet walk",Qt::CaseInsensitive))category="Packet audit";
+                    else if(category.contains("PQ")&&category.contains("HLG"))category="Mixed HDR";
+                    else if(category.contains("PQ"))category="PQ";
+                    else if(category.contains("HLG"))category="HLG";
+                    else if(category.contains("SDR"))category="SDR";
+                    else if(category.contains("Linear",Qt::CaseInsensitive))category="Linear";
+                    value=category;
+                    detail="Most frequent category: "+category+" · "+number(largest)+" observations\n"+detail;
+                }
+            }
+            cells_.push_back({QString::fromLatin1(title),value,detail});desc<<QString::fromLatin1(title)+": "+detail;
         }
         setAccessibleName("Quality and integrity evidence");setAccessibleDescription(desc.join("\n"));
     }
@@ -230,7 +264,7 @@ protected:
             painter.setBrush(known?QColor("#771719"):QColor("#c9bebe"));painter.drawRoundedRect(QRectF(area.x(),area.y()+4,3,qMax(1.,area.height()-8)),1,1);
             auto f=font();f.setPixelSize(10);painter.setFont(f);painter.setPen(QColor("#655b5c"));
             painter.drawText(area.adjusted(7,2,-3,0),Qt::AlignTop|Qt::AlignLeft,cell.title);
-            f.setBold(true);f.setPixelSize(11);painter.setFont(f);painter.setPen(QColor("#30292a"));
+            f.setBold(true);f.setPixelSize(12);painter.setFont(f);painter.setPen(QColor("#30292a"));
             painter.drawText(area.adjusted(7,0,-3,-3),Qt::AlignBottom|Qt::AlignLeft,painter.fontMetrics().elidedText(cell.value,Qt::ElideRight,qMax(0,qFloor(area.width()-10))));
         }
     }
@@ -247,14 +281,16 @@ inline QWidget* health_board(const Summary& summary){
     QVBoxLayout* column{};auto* frame=card(7,"Quality & integrity",column);
     column->addWidget(new HealthBoard(summary),1);return frame;
 }
-inline QWidget* recovery_board(const Summary& summary,bool available){
+inline QWidget* recovery_board(const Summary& summary,bool available,bool running,bool inventory_complete,bool similarity_complete){
     QVBoxLayout* column{};auto* frame=card(8,"Redundancy & recovery",column);
     const auto value=[&](Count n){return available?number(n):QString("—");};
     const auto bytes=[&](Count n){return available?amount(n):QString("—");};
     auto* content=new QGridLayout;content->setContentsMargins(0,0,0,0);content->setSpacing(3);
-    const QList<QPair<QString,QString>> entries{{"Exact groups",value(summary.exact_groups)},{"Cross-volume",value(summary.cross_volume_groups)},
-        {"Similarity clusters",value(summary.similarity_clusters)},{"NTFS allocation candidates",bytes(summary.allocation_candidates)},
-        {"Size outliers",value(summary.outlier_files)},{"Outlier bytes",bytes(summary.outlier_bytes)}};
+    const auto pending=[&](Count n,bool complete){return available&&(complete||n)?number(n):QString("—");};
+    const auto pending_bytes=[&](Count n){return available&&(inventory_complete||n)?bytes(n):QString("—");};
+    const QList<QPair<QString,QString>> entries{{"Exact groups",pending(summary.exact_groups,inventory_complete)},{"Cross-volume",pending(summary.cross_volume_groups,inventory_complete)},
+        {"Similarity clusters",pending(summary.similarity_clusters,similarity_complete)},{"NTFS candidates",pending_bytes(summary.allocation_candidates)},
+        {"Size outliers",pending(summary.outlier_files,inventory_complete)},{"Outlier bytes",pending_bytes(summary.outlier_bytes)}};
     int index=0;
     for(const auto& item:entries){
         auto* tile=new QWidget;auto* inner=new QVBoxLayout(tile);inner->setContentsMargins(5,0,5,0);inner->setSpacing(0);
@@ -266,7 +302,9 @@ inline QWidget* recovery_board(const Summary& summary,bool available){
     column->addLayout(content,1);
     auto* detail=label(available?"Verified members "+value(summary.duplicate_members)+" · Similarity edges "+value(summary.similarity_edges)+" · Unknown allocation "+value(summary.allocation_unknown):QString("Awaiting content evidence"),"storageSubtle");
     detail->setMinimumWidth(0);detail->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);
-    detail->setToolTip(detail->text()+"\n"+distribution_detail(summary,"Size outliers")+"\nAllocation candidates are not guaranteed physical recovery.");
+    if(running)detail->setText("Analysis in progress");
+    else if(!inventory_complete&&available)detail->setText("Partial analysis");
+    detail->setToolTip("Verified members "+value(summary.duplicate_members)+" · Similarity edges "+value(summary.similarity_edges)+" · Unknown allocation "+value(summary.allocation_unknown)+"\n"+distribution_detail(summary,"Size outliers")+"\nAllocation candidates are not guaranteed physical recovery.");
     column->addWidget(detail);return frame;
 }
 

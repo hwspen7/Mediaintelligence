@@ -1,6 +1,8 @@
 #pragma once
 #include <QWidget>
 #include <QPainter>
+#include <QFontMetrics>
+#include <QtMath>
 #include <QPaintEvent>
 #include <QPolygonF>
 #include <QJsonArray>
@@ -27,9 +29,11 @@ public:
 protected:
     void paintEvent(QPaintEvent*)override{
         QPainter painter(this);painter.setRenderHint(QPainter::Antialiasing);
-        const auto side=std::max(1.0,static_cast<double>(qMin(width(),height()))-24.0);
+        const auto extent=static_cast<double>(qMin(width(),height()));
+        const auto side=qMax(1.,extent*.81);
+        const auto stroke=qMax(5.,side*.14);
         const QRectF ring((width()-side)/2.0,(height()-side)/2.0,side,side);
-        QPen pen(QColor("#eae5e5"),qMax(12.0,side*0.16),Qt::SolidLine,Qt::FlatCap);
+        QPen pen(QColor("#eae5e5"),stroke,Qt::SolidLine,Qt::FlatCap);
         painter.setPen(pen);painter.drawEllipse(ring);
         const auto total=values_[0]+values_[1]+values_[2];
         if(scanned_&&total>0){
@@ -40,11 +44,23 @@ protected:
                 consumed+=angle;
             }
         }
-        auto center_font=font();center_font.setBold(true);center_font.setPixelSize(side>=155?20:side>=110?16:13);
+        // Fit text to the actual inner circle, never across its arc.
+        const auto inner=qMax(1.,side-stroke-5.);
+        auto center_font=font();center_font.setBold(true);
+        int pixels=qBound(8,qRound(inner*.22),17);
+        center_font.setPixelSize(pixels);
+        while(pixels>8&&QFontMetrics(center_font).horizontalAdvance(center_)>inner*.91){
+            center_font.setPixelSize(--pixels);
+        }
         painter.setFont(center_font);painter.setPen(QColor("#30292a"));
-        painter.drawText(QRectF(0,height()/2.0-(caption_.isEmpty()?14:22),width(),28),Qt::AlignCenter,center_);
-        auto caption_font=font();caption_font.setPixelSize(11);painter.setFont(caption_font);painter.setPen(QColor("#655b5c"));
-        if(!caption_.isEmpty())painter.drawText(QRectF(0,height()/2.0+3,width(),18),Qt::AlignCenter,caption_);
+        const auto show_caption=inner>=52&&!caption_.isEmpty();
+        const auto text_rect=QRectF((width()-inner)/2.,height()/2.-(show_caption?13.:10.),inner,20.);
+        painter.drawText(text_rect,Qt::AlignCenter,QFontMetrics(center_font).elidedText(center_,Qt::ElideRight,qMax(0,qFloor(inner*.91))));
+        if(show_caption){
+            auto caption_font=font();caption_font.setPixelSize(9);painter.setFont(caption_font);painter.setPen(QColor("#655b5c"));
+            painter.drawText(QRectF((width()-inner)/2.,height()/2.+5,inner,12),Qt::AlignCenter,
+                QFontMetrics(caption_font).elidedText(caption_,Qt::ElideRight,qMax(0,qFloor(inner))));
+        }
     }
 };
 class CapacityRing final:public QWidget{

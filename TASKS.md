@@ -179,3 +179,7 @@ Replaced secondary page switching with eight simultaneous compact panels, origin
 ## Windows build correction — history chart font
 
 The owner reported MSVC C3530, C2513, C2059, C2144, C2660 and C4091 at dashboard_history_qt.hpp line 136 on e545b75. The local identifier `small` conflicts with the Windows SDK macro expanding to `char`. Renamed it to `chart_font` throughout the statement. Checked the changed Home renderer and dashboard panel header for the same identifier; no other occurrences. No design, functionality or warning-policy change. Windows rebuild pending.
+
+## Asymmetric Home mosaic
+
+Replaced equal-width card pairs with a twelve-column mosaic: volume 3 columns, composition 4, a five-column format treemap spanning two rows, seven-column size histogram and time panel, five-column directory rank, eight-column quality board and four-column recovery metrics. Enlarged the histogram plot and fitted ring text to its interior; compact heatmap count labels retain exact values in tooltips. Health cells show concise evidence categories instead of truncated raw labels, with full distributions retained. Recovery distinguishes not-yet-complete zero evidence from established observations. Added explicit layout-span checks in the existing Home self-test. Original wine palette and automatic authorization lifecycle retained. Windows compilation and visual acceptance pending.

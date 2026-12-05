@@ -20,6 +20,11 @@ inline QString bytes_label(quint64 n){
     return QString::number(static_cast<double>(value),'f',i?1:0)+" "+QString::fromLatin1(units[i]);
 }
 inline QString files_label(quint64 n){return QLocale(QLocale::English,QLocale::UnitedStates).toString(n);}
+inline QString compact_count(quint64 n){
+    if(n<1000)return QString::number(n);
+    if(n<1000000)return QString::number(static_cast<double>(n)/1000.,'f',n<10000?1:0)+"k";
+    return QString::number(static_cast<double>(n)/1000000.,'f',1)+"m";
+}
 inline QColor tint(double strength){
     const QColor base("#771719"),paper("#f2ecec");
     const auto c=[strength](int a,int b){return qRound(a+(b-a)*strength);};
@@ -126,7 +131,8 @@ protected:
     void paintEvent(QPaintEvent*)override{
         QPainter p(this);
         if(!valid_){p.setPen(QColor("#655b5c"));p.drawText(rect(),Qt::AlignCenter,"Not indexed");return;}
-        const double label=52,top=20,footer=16;
+        auto chart_font=font();chart_font.setPixelSize(10);p.setFont(chart_font);
+        const double label=43,top=15,footer=13;
         const auto w=(width()-label-2)/static_cast<double>(storage_profile::age_count),h=(height()-top-footer)/3.0;
         if(w<=0||h<=0)return;
         quint64 maximum=0;
@@ -134,7 +140,8 @@ protected:
         p.setPen(QColor("#655b5c"));
         for(std::size_t j=0;j<storage_profile::age_count;++j){
             const QRectF title(label+static_cast<double>(j)*w,0,w,top);
-            p.drawText(title,Qt::AlignCenter,p.fontMetrics().elidedText(QString::fromUtf8(age_labels[j]),Qt::ElideRight,qMax(0,qFloor(w-2))));
+            const std::array<const char*,7> short_labels{"<7d","7–30","30–90","90–365","1–3y","3y+","?"};
+            p.drawText(title,Qt::AlignCenter,QString::fromUtf8(w>=47?age_labels[j]:short_labels[j]));
         }
         for(std::size_t i=0;i<3;++i){
             const auto y=top+static_cast<double>(i)*h;p.setPen(QColor("#30292a"));p.drawText(QRectF(0,y,label-3,h),Qt::AlignLeft|Qt::AlignVCenter,QString::fromLatin1(family_labels[i]));
@@ -143,10 +150,11 @@ protected:
                 const double strength=maximum?std::log1p(static_cast<double>(value.files))/std::log1p(static_cast<double>(maximum)):0.0;
                 const auto cell=QRectF(label+static_cast<double>(j)*w,y,w,h).adjusted(1,1,-1,-1);cells_[i][j]=cell;
                 p.fillRect(cell,tint(strength));
-                if(w>27&&h>15){p.setPen(strength>.65?QColor(Qt::white):QColor("#30292a"));p.drawText(cell,Qt::AlignCenter,p.fontMetrics().elidedText(files_label(value.files),Qt::ElideRight,qMax(0,qFloor(w-4))));}
+                if(w>22&&h>11){p.setPen(strength>.65?QColor(Qt::white):QColor("#30292a"));const auto full=files_label(value.files);
+                    p.drawText(cell,Qt::AlignCenter,p.fontMetrics().horizontalAdvance(full)<=w-4?full:compact_count(value.files));}
             }
         }
-        p.setPen(QColor("#655b5c"));p.drawText(QRectF(label,height()-footer,width()-label,footer),Qt::AlignLeft|Qt::AlignVCenter,"File count · logarithmic intensity");
+        p.setPen(QColor("#655b5c"));p.drawText(QRectF(label,height()-footer,width()-label,footer),Qt::AlignLeft|Qt::AlignVCenter,"Files · log intensity");
     }
     bool event(QEvent* e)override{
         if(e->type()==QEvent::ToolTip){auto* h=static_cast<QHelpEvent*>(e);
