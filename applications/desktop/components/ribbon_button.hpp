@@ -8,6 +8,10 @@ class RibbonButton final : public QToolButton {
 public:
     explicit RibbonButton(QWidget* parent=nullptr);
     void set_compact();
+    QFont command_label_font() const;
+    bool command_label_fits() const;
+    static constexpr int command_width=76;
+    static constexpr int command_height=66;
     qreal hover_progress() const noexcept { return hover_progress_; }
 protected:
     void enterEvent(QEnterEvent* event) override;

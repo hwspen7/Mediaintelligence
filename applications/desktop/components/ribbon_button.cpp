@@ -14,7 +14,7 @@ RibbonButton::RibbonButton(QWidget* parent):QToolButton(parent){
     setAutoRaise(false);
     setFocusPolicy(Qt::StrongFocus);
     setProperty("role","command");
-    setFixedSize(80,66);
+    setFixedSize(command_width,command_height);
     setIconSize(QSize(26,26));
     setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
     hover_animation_.setDuration(140);
@@ -30,6 +30,22 @@ void RibbonButton::set_compact(){
     setFixedSize(90,38);
     setIconSize(QSize(18,18));
     setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+}
+
+QFont RibbonButton::command_label_font() const{
+    // Use logical pixels, not inherited point sizes that vary with DPI
+    // and offscreen platform font defaults. Keep a single readable size.
+    QFont result=font();
+    result.setPixelSize(12);
+    result.setWeight(QFont::Normal);
+    return result;
+}
+
+bool RibbonButton::command_label_fits() const{
+    const QFontMetrics metrics(command_label_font(),this);
+    // The painting rectangle has 6 px of inset on either side.
+    return metrics.horizontalAdvance(text())<=width()-12&&
+        metrics.height()<=height()-iconSize().height()-22;
 }
 
 void RibbonButton::animate_hover(qreal target){
@@ -120,9 +136,8 @@ void RibbonButton::paintEvent(QPaintEvent*){
     const QRect icon_rect(qRound(face.center().x()-static_cast<qreal>(icon_width)/2.0),
                           qRound(face.top()+7.0),icon_width,icon_height);
     icon().paint(&painter,icon_rect,Qt::AlignCenter,enabled?QIcon::Normal:QIcon::Disabled);
-    painter.setFont(font());
+    painter.setFont(command_label_font());
     painter.setPen(!enabled?QColor("#a5a1a1"):pressed?QColor("#771719"):QColor("#383333"));
     const QRectF text_rect=face.adjusted(3.0,static_cast<qreal>(icon_height)+9.0,-3.0,-3.0);
-    const auto label=fontMetrics().elidedText(text(),Qt::ElideRight,qRound(text_rect.width()));
-    painter.drawText(text_rect,Qt::AlignHCenter|Qt::AlignVCenter,label);
+    painter.drawText(text_rect,Qt::AlignHCenter|Qt::AlignVCenter|Qt::TextSingleLine,text());
 }

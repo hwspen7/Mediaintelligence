@@ -172,9 +172,9 @@ Window::Window(){
         // trailing stretch can absorb width changes; no command may shrink.
         for(int i=0;i<ribbon_layout->count();++i){
             auto* item=ribbon_layout->itemAt(i);auto* command=item?qobject_cast<QToolButton*>(item->widget()):nullptr;
-            if(command){command->setFixedSize(76,66);command->setSizePolicy(QSizePolicy::Fixed,QSizePolicy::Fixed);}
+            if(command){command->ensurePolished();command->setFixedSize(76,66);command->setSizePolicy(QSizePolicy::Fixed,QSizePolicy::Fixed); }
         }
-        ribbon_layout->invalidate();
+        ribbon_layout->invalidate();ribbon_layout->activate();
         const auto bandMargins=ribbon_band_layout->contentsMargins();
         const int ribbonMinimum=ribbon_layout->minimumSize().width()+bandMargins.left()+bandMargins.right()+2;
         setMinimumWidth(qMax(minimumWidth(),ribbonMinimum));

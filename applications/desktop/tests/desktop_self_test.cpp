@@ -418,10 +418,19 @@ bool Window::self_test(){
             if(item){if(auto* command=qobject_cast<QToolButton*>(item->widget()))commands.push_back(command);}
         }
         if(commands.size()!=command_names.size()||ribbon->findChildren<QFrame*>("ribbonDivider",Qt::FindDirectChildrenOnly).size()!=3)return fail(__LINE__, "ribbon command and divider counts");
+        for(auto* button:commands)button->ensurePolished();
+        ribbon->layout()->activate();QCoreApplication::processEvents();
         for(int i=0;i<command_names.size();++i){
             auto* button=commands[i];
             if(button->text()!=command_names[i]||button->icon().isNull()||button->iconSize()!=QSize(26,26))return fail(__LINE__, "ribbon label and icon");
-            if(!dynamic_cast<RibbonButton*>(button)||button->size()!=QSize(76,66)||button->minimumSize()!=QSize(76,66)||button->maximumSize()!=QSize(76,66)||button->fontMetrics().horizontalAdvance(button->text())>button->width()-12||button->focusPolicy()!=Qt::StrongFocus)return fail(__LINE__,"rounded ribbon component");
+            const auto* component=dynamic_cast<RibbonButton*>(button);
+            const auto diagnostic=QString("%1 size=%2x%3 min=%4x%5 max=%6x%7 focus=%8").arg(button->text()).arg(button->width()).arg(button->height()).arg(button->minimumWidth()).arg(button->minimumHeight()).arg(button->maximumWidth()).arg(button->maximumHeight()).arg(static_cast<int>(button->focusPolicy()));
+            if(!component)return fail(__LINE__,"rounded ribbon component type",diagnostic);
+            if(button->size()!=QSize(76,66)||button->minimumSize()!=QSize(76,66)||button->maximumSize()!=QSize(76,66))return fail(__LINE__,"fixed ribbon dimensions",diagnostic);
+            if(button->focusPolicy()!=Qt::StrongFocus)return fail(__LINE__,"ribbon keyboard focus",diagnostic);
+            const QFontMetrics rendered(component->command_label_font(),component);
+            if(component->command_label_font().pixelSize()!=12||!component->command_label_fits())
+                return fail(__LINE__,"full ribbon label fits actual paint rectangle",diagnostic+QString(" textWidth=%1 textHeight=%2 available=%3x%4").arg(rendered.horizontalAdvance(button->text())).arg(rendered.height()).arg(button->width()-12).arg(button->height()-button->iconSize().height()-22));
             if(i!=0&&i!=1&&i!=4&&i!=9&&i!=11&&(!button->menu()||button->menu()->actions().isEmpty()||button->popupMode()!=QToolButton::InstantPopup))return fail(__LINE__, "ribbon popup contents");
             if((i==0||i==1||i==4||i==9||i==11)&&button->menu())return fail(__LINE__,"direct command behavior");
         }
