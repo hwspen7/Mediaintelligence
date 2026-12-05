@@ -18,6 +18,7 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QLinearGradient>
+#include <cmath>
 #include <array>
 #include <algorithm>
 #include <vector>
@@ -225,36 +226,54 @@ protected:
         QLinearGradient bg(bounds.topLeft(),bounds.bottomRight());
         bg.setColorAt(0,QColor("#601013"));bg.setColorAt(.55,QColor("#771719"));bg.setColorAt(1,QColor("#944044"));p.fillPath(clip,bg);
         const qreal w=bounds.width(),h=bounds.height();
-        // Layered ribbons and engraved contours: scalable brand artwork, no functional icons.
-        const auto ribbon=[&](qreal start,qreal lift,qreal thickness,const QColor& first,const QColor& last){
-            QPainterPath shape;shape.moveTo(w*start,-h*.18);
-            shape.cubicTo(w*(start+.16),h*.04,w*(start+.10),h*.69,w*(start+.35),h*lift);
-            shape.lineTo(w*(start+.35),h*(lift+thickness));
-            shape.cubicTo(w*(start+.05),h*.86,w*(start+.04),h*.17,w*(start-.06),-h*.18);shape.closeSubpath();
-            QLinearGradient shade(QPointF(w*start,0),QPointF(w*(start+.35),h));shade.setColorAt(0,first);shade.setColorAt(1,last);p.fillPath(shape,shade);
-        };
-        ribbon(.63,.27,.46,QColor(255,255,255,12),QColor(255,255,255,45));
-        ribbon(.73,.44,.48,QColor(208,171,174,42),QColor(96,16,19,90));
-        ribbon(.85,.64,.48,QColor(255,255,255,20),QColor(148,64,68,140));
+        // Seamless guilloche-inspired pattern across the entire brand surface.
+        // Use only the existing wine palette, with lower contrast beneath the title.
+        const auto alphaAt=[&](qreal x,int opacity){return qRound(opacity*(.48+.52*qBound(0.,x/w,1.)));};
+        const qreal pitch=qBound(18.,h*.22,42.);
         p.setBrush(Qt::NoBrush);
-        for(int i=0;i<9;++i){
-            const qreal shift=static_cast<qreal>(i)*h*.115;
-            QPainterPath curve;curve.moveTo(w*.53+shift,-h*.35);
-            curve.cubicTo(w*.76+shift,h*.04,w*.68+shift,h*.79,w*1.08+shift,h*1.08);
-            p.setPen(QPen(QColor(255,255,255,22-i),.8));p.drawPath(curve);
+        for(int family=0;family<2;++family){
+            for(qreal y=-h;y<h*2.;y+=pitch){
+                QPainterPath line;line.moveTo(-pitch,y);
+                for(qreal x=0.;x<w+pitch;x+=pitch/2.){
+                    const qreal phase=x/(pitch*3.8)+(family?1.55:0.);
+                    const qreal wave=std::sin(phase)*pitch*.72;
+                    line.lineTo(x,y+(family?-wave:wave));
+                }
+                QLinearGradient ink(QPointF(0,0),QPointF(w,0));
+                ink.setColorAt(0,QColor(237,223,223,alphaAt(0.,family?15:25)));
+                ink.setColorAt(.5,QColor(237,223,223,alphaAt(w*.5,family?15:25)));
+                ink.setColorAt(1,QColor(237,223,223,alphaAt(w,family?15:25)));
+                p.setPen(QPen(QBrush(ink),.85));p.drawPath(line);
+            }
         }
+        // Repeated fine diamond motifs cover the complete background.
+        for(int row=-1;row<=static_cast<int>(h/pitch)+1;++row){
+            for(int col=-1;col<=static_cast<int>(w/(pitch*1.7))+1;++col){
+                const qreal x=(static_cast<qreal>(col)+(row%2!=0?.5:0.))*pitch*1.7;
+                const qreal y=static_cast<qreal>(row)*pitch;
+                const qreal rx=pitch*.35,ry=pitch*.43;
+                QPainterPath motif;motif.moveTo(x,y-ry);motif.quadTo(x+rx*.24,y-ry*.24,x+rx,y);motif.quadTo(x+rx*.24,y+ry*.24,x,y+ry);
+                motif.quadTo(x-rx*.24,y+ry*.24,x-rx,y);motif.quadTo(x-rx*.24,y-ry*.24,x,y-ry);motif.closeSubpath();
+                p.setPen(QPen(QColor(237,223,223,alphaAt(x,19)),.8));p.drawPath(motif);
+            }
+        }
+        QLinearGradient veil(QPointF(0,0),QPointF(w,0));
+        veil.setColorAt(0,QColor(96,16,19,65));veil.setColorAt(.46,QColor(96,16,19,25));veil.setColorAt(1,QColor(96,16,19,0));p.fillRect(bounds,veil);
 
     }
 };
 QFrame* dashboard_card(const QString& name,QVBoxLayout*& content_layout){
     auto* card=new QFrame;card->setObjectName(name);
     card->setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Expanding);
-    content_layout=new QVBoxLayout(card);content_layout->setContentsMargins(8,5,8,5);content_layout->setSpacing(3);
+    content_layout=new QVBoxLayout(card);content_layout->setContentsMargins(8,6,8,6);content_layout->setSpacing(4);
     return card;
 }
 void section_heading(QVBoxLayout* content_layout,const QString& title,DesktopGlyph icon){
     Q_UNUSED(icon);
-    content_layout->addWidget(plain_label(title,"storageSection"));
+    auto* header=new QWidget;header->setObjectName("homePanelHeader");header->setFixedHeight(20);
+    auto* line=new QHBoxLayout(header);line->setContentsMargins(0,0,0,0);line->setSpacing(4);
+    auto* label=plain_label(title,"storageSection");label->setAlignment(Qt::AlignLeft|Qt::AlignVCenter);line->addWidget(label);line->addStretch(1);
+    content_layout->addWidget(header,0);
 }
 // Metadata-only panels: all values come from the validated scan snapshot.
 bool dashboard_totals(const QJsonObject& record,qint64& bytes,qint64& files){
@@ -295,7 +314,7 @@ QFrame* fixed_footprint_panel(const QJsonObject& observed,const std::function<vo
         rows->addWidget(plain_label(bytes_text(root.bytes),"storageLegendValue"),row,2,Qt::AlignRight);
     }
     if(ranked.empty())rows->addWidget(plain_label("No indexed folders","storageSubtle"),0,0,1,3);
-    layout->addLayout(rows,1);return frame;
+    auto* body=new QWidget;body->setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Expanding);auto* bodyLayout=new QVBoxLayout(body);bodyLayout->setContentsMargins(0,0,0,0);bodyLayout->setSpacing(0);bodyLayout->addLayout(rows);bodyLayout->addStretch(1);layout->addWidget(body,1);return frame;
 }
 bool valid_types(const QJsonArray& types){
     if(types.size()!=3)return false;
@@ -844,29 +863,47 @@ void HomePage::render(){
     };
     auto* capacity=panel(1,"Storage capacity","storageCapacityPanel",0,0,1,7);
     qint64 total=0,free=0;QSet<QString> seen;
-    auto* disks=new QGridLayout;disks->setContentsMargins(0,0,0,0);disks->setColumnStretch(1,1);disks->setColumnStretch(4,1);disks->setHorizontalSpacing(4);disks->setVerticalSpacing(0);
+    constexpr int drivesPerPage=6;
+    auto* drivePages=new QStackedWidget;drivePages->setObjectName("homeDrivePages");drivePages->setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Expanding);
+    QGridLayout* disks=nullptr;
     int r=0;
     for(const auto& item:devices_){
         const auto d=item.toObject();const auto bytes=d.value("capacity").toInteger(-1),available=d.value("free").toInteger(-1);
         const auto id=d.value("volume_id").toString();
         if(bytes<=0||available<0||available>bytes)continue;
         if(!id.isEmpty()&&!seen.contains(id)&&bytes<=std::numeric_limits<qint64>::max()-total){seen.insert(id);total+=bytes;free+=available;}
-        if(r>=7)continue;
+        if(r%drivesPerPage==0){
+            auto* page=new QWidget;auto* vertical=new QVBoxLayout(page);vertical->setContentsMargins(0,0,0,0);vertical->setSpacing(0);
+            disks=new QGridLayout;disks->setContentsMargins(0,0,0,0);disks->setColumnStretch(1,1);disks->setColumnStretch(4,1);disks->setHorizontalSpacing(4);disks->setVerticalSpacing(1);
+            vertical->addLayout(disks);vertical->addStretch(1);drivePages->addWidget(page);
+        }
         auto* name=plain_label(d.value("root").toString().left(2),"storageLegendValue");name->setToolTip(drive_name(d));
         auto* bar=new QProgressBar;bar->setObjectName("homeCapacityBar");bar->setRange(0,1000);bar->setTextVisible(false);bar->setFixedHeight(9);
         const auto fraction=static_cast<double>(bytes-available)/static_cast<double>(bytes);
         bar->setValue(qRound(fraction*1000));bar->setProperty("capacityPressure",fraction>=.9?"high":fraction>=.75?"medium":"normal");
         bar->setProperty("volumeRoot",d.value("root").toString());bar->setProperty("capacityBytes",QVariant::fromValue(bytes));bar->setProperty("freeBytes",QVariant::fromValue(available));
         bar->setToolTip(drive_name(d)+"\nCapacity: "+bytes_text(bytes)+"\nUsed: "+bytes_text(bytes-available)+"\nFree: "+bytes_text(available));
-        const int row=r/2,col=(r%2)*3;disks->addWidget(name,row,col);disks->addWidget(bar,row,col+1);disks->addWidget(plain_label(QString::number(100.*fraction,'f',1)+"%","storageLegendValue"),row,col+2,Qt::AlignRight);++r;
+        const int slot=r%drivesPerPage,row=slot/2,col=(slot%2)*3;disks->addWidget(name,row,col);disks->addWidget(bar,row,col+1);disks->addWidget(plain_label(QString::number(100.*fraction,'f',1)+"%","storageLegendValue"),row,col+2,Qt::AlignRight);++r;
     }
     auto* facts=new QHBoxLayout;facts->setSpacing(4);
     const auto fact=[&](const QString& title,qint64 amount){auto* cell=new QVBoxLayout;cell->setSpacing(0);cell->addWidget(plain_label(title,"storageSubtle"));auto* number=plain_label(total?bytes_text(amount):QString("—"),"storageLegendValue");number->setProperty("metricName",title);cell->addWidget(number);facts->addLayout(cell,1);};
     fact("Capacity",total);fact("Used",total-free);fact("Free",free);
-    capacity->addLayout(facts);capacity->addLayout(disks,1);
-    if(!r)capacity->addWidget(plain_label("Capacity unavailable","storageSubtle"));
-    if(devices_.size()>r){QStringList detail;for(const auto& item:devices_){const auto d=item.toObject();const auto amount=d.value("capacity").toInteger(-1),available=d.value("free").toInteger(-1);if(amount>0&&available>=0&&available<=amount)detail<<drive_name(d)+" · "+bytes_text(amount-available)+" used / "+bytes_text(amount);}
-        auto* more=plain_label(QString("%1 additional volumes").arg(devices_.size()-r),"storageSubtle");more->setToolTip(detail.join("\n"));capacity->addWidget(more);}
+    auto* capacityBody=new QWidget;capacityBody->setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Expanding);
+    auto* capacityBodyLayout=new QVBoxLayout(capacityBody);capacityBodyLayout->setContentsMargins(0,0,0,0);capacityBodyLayout->setSpacing(4);
+    capacityBodyLayout->addLayout(facts);if(r)capacityBodyLayout->addWidget(drivePages,1);else{delete drivePages;capacityBodyLayout->addWidget(plain_label("Capacity unavailable","storageSubtle"));capacityBodyLayout->addStretch(1);}
+    capacity->addWidget(capacityBody,1);
+    if(r>drivesPerPage){
+        auto* header=capacity->itemAt(0)->widget();auto* line=static_cast<QHBoxLayout*>(header->layout());
+        auto* back=new QToolButton;back->setObjectName("homeDrivePrevious");back->setText("‹");back->setToolTip("Previous drives");
+        auto* forward=new QToolButton;forward->setObjectName("homeDriveNext");forward->setText("›");forward->setToolTip("Next drives");
+        back->setFixedSize(20,20);forward->setFixedSize(20,20);
+        auto* indicator=plain_label(QString(),"storageSubtle");indicator->setObjectName("homeDrivePageIndicator");
+        const auto sync=[drivePages,back,forward,indicator]{const int current=drivePages->currentIndex();indicator->setText(QString("%1/%2").arg(current+1).arg(drivePages->count()));back->setEnabled(current>0);forward->setEnabled(current+1<drivePages->count());};
+        connect(drivePages,&QStackedWidget::currentChanged,indicator,[sync](int){sync();});
+        connect(back,&QToolButton::clicked,drivePages,[drivePages]{drivePages->setCurrentIndex(drivePages->currentIndex()-1);});
+        connect(forward,&QToolButton::clicked,drivePages,[drivePages]{drivePages->setCurrentIndex(drivePages->currentIndex()+1);});
+        line->addWidget(back);line->addWidget(indicator);line->addWidget(forward);sync();
+    }
 
 
     auto* composition=panel(2,"Media composition","storageComposition",0,7,1,6);
@@ -900,15 +937,15 @@ void HomePage::render(){
         bar->setValue(count_total?qRound(1000.*static_cast<double>(counts[index])/static_cast<double>(count_total)):0);
         bar->setToolTip(bands[i]+"\n"+n->text()+" files\n"+(distribution?bytes_text(amounts[index]):QString("Not indexed")));histogram->addWidget(bar,i,1);
     }
-    sizes->addLayout(histogram,1);
+    auto* sizeBody=new QWidget;sizeBody->setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Expanding);auto* sizeBodyLayout=new QVBoxLayout(sizeBody);sizeBodyLayout->setContentsMargins(0,0,0,0);sizeBodyLayout->setSpacing(0);sizeBodyLayout->addLayout(histogram);sizeBodyLayout->addStretch(1);sizes->addWidget(sizeBody,1);
     const auto plot=[&](int id,const QString& title,home_visuals_qt::Kind kind,int row,int col,int rows,int cols){auto* layout=panel(id,title,"storageAnalyticsPanel",row,col,rows,cols);layout->addWidget(new home_visuals_qt::Plot(kind,observed),1);};
     QVBoxLayout* calendarLayout{};auto* calendarFrame=dashboard_card("storageAgePanel",calendarLayout);calendarFrame->setProperty("dashboardPanel",5);
-    auto* calendarHeader=new QHBoxLayout;calendarHeader->setContentsMargins(0,0,0,0);calendarHeader->setSpacing(4);
-    auto* calendarTitle=plain_label("Media age","storageSectionTitle");QFont titleFont=calendarTitle->font();titleFont.setBold(true);calendarTitle->setFont(titleFont);calendarHeader->addWidget(calendarTitle);calendarHeader->addStretch();
+    auto* calendarHeaderWidget=new QWidget;calendarHeaderWidget->setObjectName("homePanelHeader");calendarHeaderWidget->setFixedHeight(20);auto* calendarHeader=new QHBoxLayout(calendarHeaderWidget);calendarHeader->setContentsMargins(0,0,0,0);calendarHeader->setSpacing(4);
+    auto* calendarTitle=plain_label("Media age","storageSection");QFont titleFont=calendarTitle->font();titleFont.setBold(true);calendarTitle->setFont(titleFont);calendarHeader->addWidget(calendarTitle);calendarHeader->addStretch();
     auto* calendar=new home_visuals_qt::Plot(home_visuals_qt::Kind::Calendar,observed);
     auto* previous=new QToolButton;previous->setObjectName("homeCalendarPrevious");previous->setText("‹");previous->setToolTip("Previous year");
     auto* next=new QToolButton;next->setObjectName("homeCalendarNext");next->setText("›");next->setToolTip("Next year");
-    auto* years=new QComboBox;years->setObjectName("homeCalendarYear");years->setAccessibleName("Media modification year");years->setFixedWidth(80);
+    auto* years=new QComboBox;years->setObjectName("homeCalendarYear");years->setAccessibleName("Media modification year");years->setFixedSize(80,20);previous->setFixedSize(20,20);next->setFixedSize(20,20);
     for(int y=calendar->latestYear();y>=calendar->earliestYear();--y)years->addItem(QString::number(y),y);
     const auto selected=calendar_year_?calendar_year_:calendar->latestYear();calendar->setYear(selected);years->setCurrentIndex(years->findData(calendar->year()));
     const auto sync=[this,calendar,years,previous,next]{calendar->setYear(years->currentData().toInt());calendar_year_=calendar->year();previous->setEnabled(years->currentIndex()+1<years->count());next->setEnabled(years->currentIndex()>0);};
@@ -916,7 +953,7 @@ void HomePage::render(){
     connect(previous,&QToolButton::clicked,years,[years]{if(years->currentIndex()+1<years->count())years->setCurrentIndex(years->currentIndex()+1);});
     connect(next,&QToolButton::clicked,years,[years]{if(years->currentIndex()>0)years->setCurrentIndex(years->currentIndex()-1);});
     sync();calendarHeader->addWidget(previous);calendarHeader->addWidget(years);calendarHeader->addWidget(next);
-    calendarLayout->addLayout(calendarHeader);calendarLayout->addWidget(calendar,1);grid->addWidget(calendarFrame,1,0,1,24);
+    calendarLayout->addWidget(calendarHeaderWidget);calendarLayout->addWidget(calendar,1);grid->addWidget(calendarFrame,1,0,1,24);
     auto* folders=fixed_footprint_panel(observed,[this](const QString& path){open_approved_directory(path);},6,true);grid->addWidget(folders,2,7,1,7);
     plot(7,"Media by folder level",home_visuals_qt::Kind::Depth,2,14,1,5);
     plot(8,"Media per folder",home_visuals_qt::Kind::Density,2,19,1,5);
@@ -926,7 +963,10 @@ void HomePage::render(){
 }
 bool HomePage::storage_dashboard_self_test(){
     HomePage page;
-    page.devices_.append(QJsonObject{{"root","E:/"},{"label","Fixture"},{"capacity",1000},{"free",250},{"volume_id","fixture"},{"filesystem","NTFS"}});
+    for(int i=0;i<9;++i){
+        const auto root=QString(QChar(static_cast<char16_t>('J'+i)))+":/";
+        page.devices_.append(QJsonObject{{"root",root},{"label","Fixture"},{"capacity",1000+i},{"free",250+i},{"volume_id",QString("fixture-%1").arg(i)},{"filesystem","NTFS"}});
+    }
     quick_scan::Totals fixture;fixture.reference_time=storage_profile::day*155000;
     fixture.folder_files.push_back(0);fixture.folder_slot=0;
     fixture.add("first.png",100,fixture.reference_time-storage_profile::day,0,4096,1,true);
@@ -946,6 +986,12 @@ bool HomePage::storage_dashboard_self_test(){
     auto global=report;global["volumes"]=QJsonObject{{"E:/",report}};page.scan_result_=global;page.render();
     if(page.heading_->text()!="Home"||page.findChild<QWidget*>("storageScanCoverage")||page.findChild<QWidget*>("storageWorkspaceActions")||
         !page.findChildren<QTabWidget*>().isEmpty()||page.findChildren<QComboBox*>().size()!=1||!page.findChild<QFrame*>("homeIntroduction"))return false;
+    auto* pages=page.findChild<QStackedWidget*>("homeDrivePages");auto* driveNext=page.findChild<QToolButton*>("homeDriveNext");auto* drivePrevious=page.findChild<QToolButton*>("homeDrivePrevious");
+    if(!pages||pages->count()!=2||!driveNext||!drivePrevious||!driveNext->isEnabled()||drivePrevious->isEnabled())return false;
+    QSet<QString> displayedDrives;for(const auto* bar:page.findChildren<QProgressBar*>("homeCapacityBar"))displayedDrives.insert(bar->property("volumeRoot").toString());
+    if(displayedDrives.size()!=page.devices_.size())return false;
+    for(const auto& device:page.devices_)if(!displayedDrives.contains(device.toObject().value("root").toString()))return false;
+    driveNext->click();if(pages->currentIndex()!=1||driveNext->isEnabled()||!drivePrevious->isEnabled())return false;drivePrevious->click();
     const auto* mosaic=page.findChild<QGridLayout*>("homeDashboardMosaic");if(!mosaic||mosaic->count()!=8)return false;
     const std::array<std::array<int,4>,8> expected{{{0,0,1,7},{0,7,1,6},{0,13,1,11},{2,0,1,7},{1,0,1,24},{2,7,1,7},{2,14,1,5},{2,19,1,5}}};
     QSet<int> ids;
@@ -962,6 +1008,13 @@ bool HomePage::storage_dashboard_self_test(){
     const auto* intro=page.findChild<QFrame*>("homeIntroduction");const auto* area=page.findChild<QWidget*>("homeStorageContent");
     if(!intro||!area||intro->height()*100<area->height()*22||intro->height()*100>area->height()*28)return false;
     if(intro->geometry().bottom()>=mosaic->geometry().top()||mosaic->geometry().bottom()>area->height())return false;
+    QHash<int,int> rowTitleY;
+    for(int i=0;i<mosaic->count();++i){
+        auto* frame=mosaic->itemAt(i)->widget();if(!frame)return false;
+        auto* header=frame->findChild<QWidget*>("homePanelHeader");if(!header||header->height()!=20)return false;
+        int row{},col{},rows{},cols{};mosaic->getItemPosition(i,&row,&col,&rows,&cols);
+        const int y=header->mapTo(&page,QPoint(0,0)).y();if(rowTitleY.contains(row)&&rowTitleY.value(row)!=y)return false;rowTitleY.insert(row,y);
+    }
     page.resize(1100,650);QCoreApplication::processEvents();
     const QStringList plots{"storageAgeHeatmap","storageDirectoryDepth","storageFolderDensity"};
     for(const auto& name:plots){auto* plot=page.findChild<QWidget*>(name);if(!plot||plot->accessibleDescription()=="Not indexed"||plot->grab().isNull())return false;}
@@ -1005,7 +1058,7 @@ bool HomePage::volume_utilization_e2e(){
         }
         bool visible=false;for(const auto* bar:findChildren<QProgressBar*>("homeCapacityBar"))if(bar->property("volumeRoot").toString()==drive){
             visible=true;if(bar->property("capacityBytes").toLongLong()!=cap||bar->property("freeBytes").toLongLong()!=free||bar->value()!=qRound(1000.*static_cast<double>(cap-free)/static_cast<double>(cap)))return false;}
-        if(!visible&&observations.size()<7)return false;
+        if(!visible)return false;
         observations.append(QJsonObject{{"root",drive},{"capacity",cap},{"free_snapshot",free},{"free_oracle",static_cast<qint64>(actual_free.QuadPart)},
             {"volume_id_available",!id.isEmpty()},{"visible_capacity_bar",visible}});
     }
