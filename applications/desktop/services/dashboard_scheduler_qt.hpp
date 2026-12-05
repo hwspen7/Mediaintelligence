@@ -103,7 +103,8 @@ public:
         // immediately. A slow job must not hold up an entire wave.
         Wave queue;for(const auto& wave:waves)queue.insert(queue.end(),wave.begin(),wave.end());
         std::vector<Active> active;active.reserve(static_cast<std::size_t>(slots));
-        const auto effective_slots=accelerated()?slots:1;
+        int planned_slots=1;for(const auto& wave:waves)planned_slots=qMax(planned_slots,static_cast<int>(wave.size()));
+        const auto effective_slots=accelerated()?qMin(slots,planned_slots):1;
         while(!queue.empty()||!active.empty()){
             const bool permitted=live();
             if(!permitted)queue.clear();
