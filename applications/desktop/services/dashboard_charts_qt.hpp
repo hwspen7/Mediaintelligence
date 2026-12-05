@@ -1,5 +1,7 @@
 #pragma once
 #include "storage_profile_qt.hpp"
+#include "../components/storage_charts.hpp"
+#include <QPainterPath>
 #include <QWidget>
 #include <QPainter>
 #include <QHelpEvent>
@@ -49,6 +51,26 @@ inline void partition(const std::vector<WeightedIndex>& values,std::size_t first
         partition(values,split,last,QRectF(area.x(),area.y()+h,area.width(),area.height()-h),cells);
     }
 }
+class MediaStrip final:public QWidget{
+    std::array<double,3> values_{};double maximum_{};bool known_{};
+public:
+    MediaStrip(const std::array<double,3>& values,double maximum,bool known,QWidget* parent=nullptr):QWidget(parent),values_(values),maximum_(maximum),known_(known){
+        setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Fixed);
+        QStringList details;const QStringList names{"Images","Videos","Audio"};
+        for(int i=0;i<3;++i)details<<names[i]+": "+(known_?bytes_label(static_cast<quint64>(values_[static_cast<std::size_t>(i)])):QString("Not indexed"));
+        setToolTip(details.join("\n"));setAccessibleDescription(details.join("; "));
+    }
+protected:
+    void paintEvent(QPaintEvent*)override{
+        QPainter painter(this);painter.setRenderHint(QPainter::Antialiasing);
+        const QRectF track=QRectF(rect()).adjusted(0,1,0,-1);if(track.width()<=0||track.height()<=0)return;
+        QPainterPath clip;clip.addRoundedRect(track,4,4);painter.fillPath(clip,QColor("#ece9e9"));painter.setClipPath(clip);
+        if(!known_||maximum_<=0)return;
+        qreal x=track.left();
+        for(std::size_t i=0;i<values_.size();++i){const qreal w=qMin(track.right()-x,track.width()*values_[i]/maximum_);if(w<=0)continue;
+            painter.fillRect(QRectF(x,track.top(),w,track.height()),storage_charts::media_category_colors[i]);x+=w;}
+    }
+};
 class FormatTreemap final:public QWidget{
     struct Entry{QString name;quint64 bytes{},files{};};
     std::vector<Entry> entries_;std::vector<Tile> tiles_;
@@ -182,7 +204,7 @@ public:
             const auto& c=profile_.ages[i][j];description<<QString::fromUtf8(family_labels[i])+" "+QString::fromUtf8(age_labels[j])+": "+files_label(c.files)+" files";
         }
         setAccessibleDescription(valid_?description.join("; "):QString("Not indexed"));
-        setToolTip("Color intensity is logarithmic file count; age uses last modification time.");
+        setToolTip(bars_?"Stack height represents file count; colors match media composition. Age uses last modification time.":"Color intensity is logarithmic file count; age uses last modification time.");
     }
 protected:
     void paintEvent(QPaintEvent*)override{
@@ -191,15 +213,21 @@ protected:
         if(bars_){
             p.setRenderHint(QPainter::Antialiasing);
             auto f=font();f.setPixelSize(10);p.setFont(f);
-            quint64 max_count=0;for(std::size_t i=0;i<6;++i)max_count=std::max(max_count,static_cast<quint64>(profile_.ages[0][i].files));
-            const std::array<const char*,6> labels{"<7 days","7–30 days","30–90 days","3–12 months","1–3 years","3+ years"};
-            const qreal row=static_cast<qreal>(height())/6.;
-            for(std::size_t i=0;i<6;++i){const qreal y=static_cast<qreal>(i)*row;
-                p.setPen(QColor("#655b5c"));p.drawText(QRectF(2,y,width()-4,row*.38),Qt::AlignLeft|Qt::AlignVCenter,QString::fromUtf8(labels[i]));
-                const QRectF track(2,y+row*.48,width()-5,qMax<qreal>(3,row*.20));p.setPen(Qt::NoPen);p.setBrush(QColor("#eee8e8"));p.drawRoundedRect(track,3,3);
-                const auto count=profile_.ages[0][i].files;
-                if(count&&max_count){p.setBrush(tint(.35+.65*static_cast<double>(count)/static_cast<double>(max_count)));
-                    p.drawRoundedRect(QRectF(track.left(),track.top(),qMax<qreal>(4,track.width()*static_cast<qreal>(count)/static_cast<qreal>(max_count)),track.height()),3,3);}
+            const qreal top=15,bottom=15,left=2,span=width()-4.,usable=height()-top-bottom;
+            if(usable<=0||span<=0)return;
+            std::array<quint64,storage_profile::age_count> totals{};quint64 maximum=0;
+            for(std::size_t j=0;j<totals.size();++j){for(std::size_t i=0;i<3;++i)totals[j]+=profile_.ages[i][j].files;maximum=std::max(maximum,totals[j]);}
+            const qreal step=span/static_cast<qreal>(totals.size());
+            const std::array<const char*,7> labels{"<7d","7–30","30–90","90–365","1–3y","3y+","?"};
+            p.setPen(QColor("#655b5c"));
+            for(std::size_t j=0;j<totals.size();++j){
+                const qreal x=left+static_cast<qreal>(j)*step,bar_width=qMin<qreal>(32,step*.65);qreal y=top+usable;
+                p.setPen(QColor("#655b5c"));p.drawText(QRectF(x,top+usable,step,bottom),Qt::AlignCenter,QString::fromUtf8(labels[j]));
+                const qreal total_height=maximum?usable*static_cast<qreal>(totals[j])/static_cast<qreal>(maximum):0;
+                for(std::size_t i=0;i<3;++i){const qreal h=totals[j]?total_height*static_cast<qreal>(profile_.ages[i][j].files)/static_cast<qreal>(totals[j]):0;
+                    const QRectF cell(x+(step-bar_width)/2,y-h,bar_width,h);cells_[i][j]=cell;
+                    if(h>0)p.fillRect(cell,storage_charts::media_category_colors[i]);y-=h;}
+                p.setPen(QColor("#30292a"));p.drawText(QRectF(x,0,step,top),Qt::AlignCenter,compact_count(totals[j]));
             }
             return;
         }

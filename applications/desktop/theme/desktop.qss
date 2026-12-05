@@ -257,3 +257,14 @@ QWidget#workspacePage QLabel#settingsSafetyNote { color: #655b5c; font-size: 11p
 QWidget#workspacePage QTextEdit#activityLog, QWidget#workspacePage QPlainTextEdit#activityLog { background: #fcfbfb; border: 1px solid #e8e3e3; border-radius: 7px; padding: 8px; }
 QWidget#settingsPrivacy QFrame#accessFolderCard { background: #fcfbfb; border-radius: 5px; }
 QWidget#settingsPrivacy QFrame#accessFolderCard[selected="true"] { background: #f5eeee; border-color: #d6b9ba; }
+
+/* Unified system-style Home hierarchy and semantic chart colors. */
+QWidget#homePage QLabel#pageTitle { font-size: 23px; font-weight: 600; }
+QWidget#homePage QFrame[dashboardPanel] { background: #fcfbfb; border: 1px solid #e8e3e3; border-radius: 7px; }
+QWidget#homePage QLabel#storageSection { font-size: 13px; font-weight: 600; }
+QWidget#homePage QLabel#homeBalanceValue { font-size: 19px; font-weight: 600; }
+QWidget#homePage QProgressBar#homeCapacityBar[capacityPressure="normal"]::chunk { background: #527b91; }
+QWidget#homePage QProgressBar#homeCapacityBar[capacityPressure="medium"]::chunk { background: #b58b49; }
+QWidget#homePage QProgressBar#homeCapacityBar[capacityPressure="high"]::chunk { background: #771719; }
+QWidget#homePage QProgressBar#storageByteBar { background: #e6ebef; border: 0; border-radius: 3px; }
+QWidget#homePage QProgressBar#storageByteBar::chunk { background: #527b91; border-radius: 3px; }

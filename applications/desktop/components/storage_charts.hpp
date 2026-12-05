@@ -14,7 +14,7 @@
 #include <cmath>
 
 namespace storage_charts {
-inline const std::array<QColor,3> media_category_colors{QColor("#771719"),QColor("#bc7779"),QColor("#d5a34e")};
+inline const std::array<QColor,3> media_category_colors{QColor("#771719"),QColor("#527b91"),QColor("#b58b49")};
 class Distribution final:public QWidget{
     std::array<double,3> values_{};
     QString center_,caption_;
