@@ -3,6 +3,7 @@
 #include "quick_scan_process.hpp"
 #include "quick_scan_network.hpp"
 #include "storage_profile_qt.hpp"
+#include "home_inventory_qt.hpp"
 #include "directory_footprint.hpp"
 #include <QCoreApplication>
 #include <QThread>
@@ -150,6 +151,9 @@ struct Totals{
     std::array<quint64,3> files{},bytes{};
     SizeDistribution distribution;
     storage_profile_qt::Profile profile;
+    home_inventory_qt::Inventory inventory;
+    std::vector<quint64> folder_files;
+    int folder_slot=-1;
     directory_footprint::Tree directories;
     QString directory_root;
     int directory_index=-1;
@@ -166,7 +170,11 @@ struct Totals{
     const quick_scan_process::ClassifierPipe* classifier{};
     media::quick_scan_wire::Request pending{};
     std::array<quint64,media::quick_scan_wire::batch_limit> pending_sizes{},pending_modified{};
-    std::array<int,media::quick_scan_wire::batch_limit> pending_directories{};
+    std::array<int,media::quick_scan_wire::batch_limit> pending_directories{},pending_folders{};
+    std::array<unsigned,media::quick_scan_wire::batch_limit> pending_depth{};
+    std::array<qint64,media::quick_scan_wire::batch_limit> pending_allocations{};
+    std::array<quint32,media::quick_scan_wire::batch_limit> pending_attributes{};
+    std::array<bool,media::quick_scan_wire::batch_limit> pending_known{};
 #endif
     QElapsedTimer clock;
     IoAdmission owned_io;
@@ -208,7 +216,7 @@ struct Totals{
         ++distribution.counts[i][band];distribution.sizes[i][band]+=size;
         if(size>=large_threshold){++large_files;large_bytes+=size;}
     }
-    bool record_media(unsigned family,quint64 size,const std::u8string_view extension,quint64 modified,int directory){
+    bool record_media(unsigned family,quint64 size,const std::u8string_view extension,quint64 modified,int directory,int folder,unsigned depth,qint64 allocation,quint32 attributes,bool known){
         if(!family)return true;
         const auto* entry=media::find_format(extension);
         if(!entry||family>3||storage_profile_qt::family(*entry)!=family){classifier_failed=true;bounded=true;return false;}
@@ -217,8 +225,11 @@ struct Totals{
         if(!profile.add(static_cast<std::size_t>(entry-media::media_formats.data()),family-1,size,modified,reference_time)||!directories.add(directory,family-1,size)){
             classifier_failed=true;bounded=true;return false;
         }
+        if(reference_time&&!inventory.add(depth,size,modified,reference_time,allocation,attributes,known)){classifier_failed=true;bounded=true;return false;}
+        if(folder>=0&&static_cast<std::size_t>(folder)<folder_files.size())++folder_files[static_cast<std::size_t>(folder)];
         return true;
     }
+    QJsonObject inventory_json()const{auto result=inventory;result.reference_day=reference_time/home_inventory_qt::day_ticks;for(const auto count:folder_files)result.folder(count);return home_inventory_qt::json(result);}
     bool flush(){
 #ifdef Q_OS_WIN
         if(!classifier||!pending.count)return !classifier_failed;
@@ -228,13 +239,13 @@ struct Totals{
             if(reply.family[i]>3){classifier_failed=true;bounded=true;return false;}
             const auto& ext=pending.extensions[i];
             std::size_t length=0;while(length<ext.size()&&ext[length])++length;
-            if(!record_media(reply.family[i],pending_sizes[i],std::u8string_view(reinterpret_cast<const char8_t*>(ext.data()),length),pending_modified[i],pending_directories[i]))return false;
+            if(!record_media(reply.family[i],pending_sizes[i],std::u8string_view(reinterpret_cast<const char8_t*>(ext.data()),length),pending_modified[i],pending_directories[i],pending_folders[i],pending_depth[i],pending_allocations[i],pending_attributes[i],pending_known[i]))return false;
         }
         pending={};
 #endif
         return !classifier_failed;
     }
-    void add(const QString& name,quint64 size,quint64 modified=0){
+    void add(const QString& name,quint64 size,quint64 modified=0,unsigned depth=0,qint64 allocation=-1,quint32 attributes=0,bool known=false){
         const auto dot=name.lastIndexOf('.');
         if(dot<0)return;
         const auto utf8=name.mid(dot).toLower().toUtf8();
@@ -248,6 +259,7 @@ struct Totals{
             const auto index=pending.count++;
             std::memcpy(pending.extensions[index].data(),utf8.constData(),static_cast<std::size_t>(utf8.size()));
             pending_sizes[index]=size;pending_modified[index]=modified;pending_directories[index]=directory_index;
+            pending_folders[index]=folder_slot;pending_depth[index]=depth;pending_allocations[index]=allocation;pending_attributes[index]=attributes;pending_known[index]=known;
             if(pending.count==media::quick_scan_wire::batch_limit)flush();
             return;
         }
@@ -255,7 +267,7 @@ struct Totals{
         // In-process classification is used only by the synthetic self-test,
         // never by a real authorized scan request.
         const auto* f=media::find_format(std::u8string_view(reinterpret_cast<const char8_t*>(utf8.constData()),static_cast<std::size_t>(utf8.size())));
-        if(f)record_media(storage_profile_qt::family(*f),size,std::u8string_view(reinterpret_cast<const char8_t*>(utf8.constData()),static_cast<std::size_t>(utf8.size())),modified,directory_index);
+        if(f)record_media(storage_profile_qt::family(*f),size,std::u8string_view(reinterpret_cast<const char8_t*>(utf8.constData()),static_cast<std::size_t>(utf8.size())),modified,directory_index,folder_slot,depth,allocation,attributes,known);
     }
     QJsonObject json()const{
         QJsonArray types;
@@ -355,6 +367,9 @@ inline void enumerate_handle(HANDLE handle,const QString& path,Totals& totals,un
     if(depth==0&&!totals.root_identity.isEmpty()&&directory_identity(handle,path)!=totals.root_identity){
         totals.identity_changed=true;totals.bounded=true;return;
     }
+    const auto prior_folder=totals.folder_slot;
+    totals.folder_slot=static_cast<int>(totals.folder_files.size());totals.folder_files.push_back(0);
+    struct RestoreFolder{Totals& totals;int prior;~RestoreFolder(){totals.folder_slot=prior;}} restore_folder{totals,prior_folder};
     const auto prior_directory=totals.directory_index;
     if(!totals.directory_root.isEmpty()){
         const auto relative=depth==0?QString():path.mid(totals.directory_root.size()+(totals.directory_root.endsWith('/')?0:1));
@@ -405,7 +420,7 @@ inline void enumerate_handle(HANDLE handle,const QString& path,Totals& totals,un
                     }
                 }
                 else if(entry->EndOfFile.QuadPart<0){++totals.errors;}
-                else totals.add(name,static_cast<quint64>(entry->EndOfFile.QuadPart),entry->LastWriteTime.QuadPart>0?static_cast<quint64>(entry->LastWriteTime.QuadPart):0);
+                else totals.add(name,static_cast<quint64>(entry->EndOfFile.QuadPart),entry->LastWriteTime.QuadPart>0?static_cast<quint64>(entry->LastWriteTime.QuadPart):0,depth,entry->AllocationSize.QuadPart,entry->FileAttributes,true);
                 if(totals.bounded||totals.identity_changed)return;
             }
             if(!entry->NextEntryOffset)break;
@@ -580,8 +595,9 @@ inline QJsonObject scan(const QStringList& roots,const QJsonObject& request={},
         auto& volume_distribution=volume_distributions[drive];
         if(!overall.distribution.merge(local.distribution)||!volume_distribution.merge(local.distribution))return {};
         auto local_roots=volume.value("root_footprint").toObject();
-        const QJsonObject root_record{{"types",local.json().value("types")},{"complete",local.errors==0&&!local.bounded},{"directories",local.directories.json()}};
-        directory_footprint::Tree checked;if(!directory_footprint::parse(root_record,checked))return {};
+        const QJsonObject root_record{{"types",local.json().value("types")},{"complete",local.errors==0&&!local.bounded},{"directories",local.directories.json()},{"inventory",local.inventory_json()}};
+        directory_footprint::Tree checked;home_inventory_qt::Inventory inventory_checked;
+        if(!directory_footprint::parse(root_record,checked)||!home_inventory_qt::parse(root_record,inventory_checked))return {};
         local_roots.insert(root,root_record);root_footprint.insert(root,root_record);
         auto& volume_profile=volume_profiles[drive];
         if(!overall.profile.merge(local.profile)||!volume_profile.merge(local.profile))return {};
