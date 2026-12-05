@@ -153,14 +153,16 @@ Window::Window(){
         if(!launchArguments.contains("--self-test")&&!launchArguments.contains("--business-self-test")&&!launchArguments.contains("--thumbnail-self-test")&&!launchArguments.contains("--smoke")&&!launchArguments.contains("--dashboard-e2e"))configure_default_runtime();
         build_library();
         pages->addWidget(home_);
+        build_scan();
+        library_view_->bind_path_change([this]{update_scan_path();});
         home_->bind_directory([this](const QString& folder){
             if(!library_view_)return;
             library_->setText(folder);library_view_->set_library(folder);library_view_->select_mode(LibraryView::Mode::All);
             pages_->setCurrentIndex(6);
             if(auto* sidebar=findChild<QListWidget*>("folderNavigation"))sidebar->setCurrentRow(1);
         });
-        home_->bind_actions([this]{choose_library_source();},[this]{pages_->setCurrentIndex(0);},
-            [this]{pages_->setCurrentIndex(5);settings_pages_->setCurrentIndex(0);});
+        home_->bind_actions([this]{choose_library_source();},[this]{if(!scan_active_)pages_->setCurrentIndex(0);},
+            [this]{if(!scan_active_){pages_->setCurrentIndex(5);settings_pages_->setCurrentIndex(0);}});
         connect(pages,&QStackedWidget::currentChanged,this,[this](int index){if(index==7)refresh_dashboard();});
         connect_navigation(folders,folder_title);
         build_ribbon(ribbon_layout);
@@ -239,8 +241,8 @@ bool Window::nativeEvent(const QByteArray& event_type,void* message,qintptr* res
     }
 #endif
 void Window::closeEvent(QCloseEvent* event){
-        if(process_.state()!=QProcess::NotRunning){
-            append("Active task: close is disabled until completion; do not interrupt a mutation.");
+        if(process_.state()!=QProcess::NotRunning||scan_active_||scan_worker_){
+            append("Active task: close is disabled until completion; do not interrupt an active operation.");
             event->ignore();return;
         }
         QMainWindow::closeEvent(event);

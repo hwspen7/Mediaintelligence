@@ -3,6 +3,8 @@
 #include <QString>
 #include <QStringList>
 #include <QModelIndex>
+#include <functional>
+#include <utility>
 #include "../components/library_details.hpp"
 
 class QFileSystemModel;
@@ -30,6 +32,9 @@ public:
     void select_mode(Mode mode);
     void set_indexed_location(const QString& root,const QString& count);
     Mode mode() const noexcept { return mode_; }
+    QString current_directory() const {return mode_==Mode::Indexed?QString():current_;}
+    void bind_path_change(std::function<void()> callback){path_changed_=std::move(callback);}
+
     static QStringList patterns(Mode mode);
     static bool matches_media(const QString& filename,Mode mode,const QString& extension={});
     static bool within_root(const QString& root,const QString& candidate);
@@ -61,5 +66,6 @@ private:
     QWidget* type_bar_=nullptr;
     QStackedWidget* content_=nullptr;
     QString root_,current_,pending_file_;
+    std::function<void()> path_changed_;
     Mode mode_=Mode::All;
 };

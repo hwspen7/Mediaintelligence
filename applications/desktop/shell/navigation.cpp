@@ -49,6 +49,21 @@ void Window::connect_navigation(QListWidget* folders,QLabel* folder_title){
             item->setSizeHint(QSize(0,36));
             item->setToolTip(title);
         };
+        const auto addPath=[this,folders]{
+            auto* caption=new QListWidgetItem("PATH",folders);
+            caption->setFlags(Qt::NoItemFlags);caption->setSizeHint(QSize(0,25));
+            auto font=caption->font();font.setPointSize(8);font.setWeight(QFont::Medium);caption->setFont(font);
+            auto* row=new QListWidgetItem(folders);row->setFlags(Qt::ItemIsEnabled);row->setSizeHint(QSize(0,54));
+            auto* holder=new QWidget;auto* layout=new QVBoxLayout(holder);layout->setContentsMargins(8,0,8,0);layout->setSpacing(2);
+            auto* label=new QLabel;label->setObjectName("libraryScopePath");label->setTextFormat(Qt::PlainText);
+            label->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Fixed);label->setFixedHeight(20);layout->addWidget(label);
+            auto* toggle=new QPushButton("Use current path");toggle->setObjectName("libraryUseCurrentPath");toggle->setCheckable(true);
+            toggle->setAccessibleName("Use current Library path for Scan");toggle->setFixedHeight(28);
+            toggle->setChecked(use_current_path_);layout->addWidget(toggle);
+            folders->setItemWidget(row,holder);
+            connect(toggle,&QPushButton::toggled,this,[this](bool checked){use_current_path_=checked;update_scan_path();});
+            update_scan_path();
+        };
         switch(index){
         case 6: {
             folder_title->setText("Library");
@@ -104,9 +119,7 @@ void Window::connect_navigation(QListWidget* folders,QLabel* folder_title){
                 item->setData(diskIdentityRole,disk.value("volume_id").toString());
                 item->setToolTip(QDir::toNativeSeparators(root));
             }
-            caption("FILTER");
-            add("AI categories",DesktopGlyph::Scan,QString());
-            auto* aiFilter=folders->item(folders->count()-1);aiFilter->setFlags(Qt::NoItemFlags);aiFilter->setToolTip("AI categories require a supported recognition model.");
+            addPath();
             for(int row=0;row<folders->count();++row){
                 auto* item=folders->item(row);
                 if(item->flags().testFlag(Qt::ItemIsSelectable)&&item->data(diskRootRole).toString().isEmpty()&&item->data(Qt::UserRole+1).toInt()==static_cast<int>(library_view_->mode())){
@@ -148,6 +161,14 @@ void Window::connect_navigation(QListWidget* folders,QLabel* folder_title){
             add("Recovery",DesktopGlyph::Recovery,"recoveryStatus");
             add("Cross-volume transfer",DesktopGlyph::Archive,"crossVolumePlan");
             break;
+        case scan_page_index_:
+            folder_title->setText("Scan");
+            add("Exact Duplicates",DesktopGlyph::Duplicate,"commandExactDuplicates",0);
+            add("Similar Media",DesktopGlyph::Image,"commandSimilarMedia",1);
+            add("Media Inventory",DesktopGlyph::Folder,"commandMediaInventory",2);
+            add("Semantic Classification",DesktopGlyph::Scan,"commandSemanticClassification",3);
+            addPath();folders->setCurrentRow(scan_kind_);
+            break;
         case 7: folder_title->clear();break;
         case 5:
             folder_title->setText("Settings");
@@ -163,7 +184,7 @@ void Window::connect_navigation(QListWidget* folders,QLabel* folder_title){
             folder_title->clear();
             break;
         }
-        if(index!=0&&index!=6&&index!=7&&folders->count()>0)folders->setCurrentRow(0);
+        if(index!=0&&index!=6&&index!=7&&index!=scan_page_index_&&folders->count()>0)folders->setCurrentRow(0);
     };
     // Queue the rebuild so the clicked pager widget is not destroyed in its own signal.
     const auto changeDiskPage=[this,folders,rebuild](int delta){
@@ -216,13 +237,14 @@ void Window::connect_navigation(QListWidget* folders,QLabel* folder_title){
         if(pages_->currentIndex()==6){
             selectLibrary(row);return;
         }
+        if(pages_->currentIndex()==scan_page_index_){if(filter>=0&&filter<4)select_scan_kind(filter);return;}
         if(pages_->currentIndex()==7)return;
         if(pages_->currentIndex()==5){settings_pages_->setCurrentIndex(row);return;}
         if(pages_->currentIndex()!=0)return;
         if(filter>=0&&filter<overview_filter_->count())overview_filter_->setCurrentIndex(filter);
     });
     const auto focus_section=[this](QListWidgetItem* item){
-        if(!item||pages_->currentIndex()==0||pages_->currentIndex()==5||pages_->currentIndex()==6||pages_->currentIndex()==7)return;
+        if(!item||pages_->currentIndex()==0||pages_->currentIndex()==5||pages_->currentIndex()==6||pages_->currentIndex()==7||pages_->currentIndex()==scan_page_index_)return;
         const auto key=item->data(Qt::UserRole).toString();
         auto* target=pages_->currentWidget()->findChild<QWidget*>(key);
         if(!target)return;

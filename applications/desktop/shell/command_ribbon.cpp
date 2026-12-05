@@ -42,20 +42,8 @@ void Window::build_ribbon(QHBoxLayout* ribbon_layout){
         connect(home_command,&QToolButton::clicked,this,[this]{pages_->setCurrentIndex(7);});
         auto* library_command=command("Library","commandLibrary",DesktopGlyph::Folder,"Browse the selected media library");
         connect(library_command,&QToolButton::clicked,this,[this]{choose_library_source();});
-        auto* scan_menu=popup(command("Scan","commandScan",DesktopGlyph::Scan,"Batch media discovery and inventory"));
-        auto* exact=scan_menu->addAction("Exact Duplicates");exact->setObjectName("commandExactDuplicates");
-        connect(exact,&QAction::triggered,this,[this]{ensure_scan_environment([this]{inspect_exact_duplicates();});});
-        auto* similar=scan_menu->addAction("Similar Media");similar->setObjectName("commandSimilarMedia");
-        connect(similar,&QAction::triggered,this,[this]{
-            bool ok=false;
-            const auto mode=QInputDialog::getItem(this,"Similar Media","Scan configuration",{"Standard","Advanced"},0,false,&ok);
-            if(!ok)return;
-            ensure_scan_environment([this,mode]{pages_->setCurrentIndex(1);scan_library(mode=="Advanced");});
-        });
-        auto* inventory=scan_menu->addAction("Media Inventory");inventory->setObjectName("commandMediaInventory");
-        connect(inventory,&QAction::triggered,this,[this]{ensure_scan_environment([this]{inspect_read_only_inventory();});});
-        auto* semantic=scan_menu->addAction("Semantic Classification");semantic->setObjectName("commandSemanticClassification");
-        connect(semantic,&QAction::triggered,this,[this]{inspect_semantic_classification();});
+        auto* scan_command=command("Scan","commandScan",DesktopGlyph::Scan,"Batch media discovery and inventory");
+        connect(scan_command,&QToolButton::clicked,this,[this]{pages_->setCurrentIndex(scan_page_index_);update_scan_path();});
         auto* review_menu=popup(command("Review","commandReview",DesktopGlyph::Review,"Review analysis evidence"));
         entry(review_menu,"Review workspace",1,QString());
         entry(review_menu,"Match overview",0,QString());

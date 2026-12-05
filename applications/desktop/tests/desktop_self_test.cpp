@@ -360,7 +360,7 @@ bool Window::self_test(){
             if(observed!=count)return fail(__LINE__,"all disks reachable");
         }
         const int filterRow=folders->count()-2;
-        if(folders->item(filterRow)->text()!="FILTER"||folders->item(filterRow+1)->text()!="AI categories"||folders->item(filterRow+1)->flags().testFlag(Qt::ItemIsEnabled))return fail(__LINE__,"AI filter availability");
+        if(folders->item(filterRow)->text()!="PATH"||!findChild<QPushButton*>("libraryUseCurrentPath")||!findChild<QLabel*>("libraryScopePath"))return fail(__LINE__,"Library path selection");
         for(int row:{2,3,4,1}){
             folders->setCurrentRow(row);
             if(library_view_->mode()!=static_cast<LibraryView::Mode>(folders->item(row)->data(Qt::UserRole+1).toInt())||!folders->item(row)->data(Qt::UserRole+4).toBool())return fail(__LINE__,"library mode dispatch");
@@ -463,15 +463,22 @@ bool Window::self_test(){
             QPixmap rendered(wideLabel.size());rendered.fill(Qt::transparent);wideLabel.render(&rendered);
             if(rendered.isNull())return fail(__LINE__,"wide fallback label paint");
         }
-        const auto* scanMenu=commands[2]->menu();
-        if(!scanMenu||scanMenu->actions().size()!=4)return fail(__LINE__,"deduplicated Scan menu count");
+        auto* scanCommand=commands[2];
+        if(scanCommand->menu())return fail(__LINE__,"Scan is a page, not a popup");
+        const auto* sort=libraryTools->findChild<QToolButton*>("librarySort");
+        const auto* view=libraryTools->findChild<QToolButton*>("libraryArrangement");
+        if(!sort||!view||sort->geometry().x()!=view->geometry().x()||sort->geometry().bottom()>=view->geometry().top())
+            return fail(__LINE__,"vertically stacked ribbon context controls");
+        scanCommand->click();
+        if(pages->currentIndex()!=scan_page_index_||folders->count()!=6||!pages->currentWidget()->findChild<QPushButton*>("scanStart"))
+            return fail(__LINE__,"Scan workspace and local navigation");
         const QStringList scanNames{"Exact Duplicates","Similar Media","Media Inventory","Semantic Classification"};
-        const QStringList scanIds{"commandExactDuplicates","commandSimilarMedia","commandMediaInventory","commandSemanticClassification"};
         for(int i=0;i<scanNames.size();++i){
-            const auto* action=scanMenu->actions()[i];
-            if(action->text()!=scanNames[i]||action->objectName()!=scanIds[i]||!action->isEnabled())
-                return fail(__LINE__,"deduplicated Scan command",action->text());
+            if(folders->item(i)->text()!=scanNames[i])return fail(__LINE__,"Scan sidebar command");
+            folders->setCurrentRow(i);
+            if(scan_kind_!=i||scan_title_->text()!=scanNames[i])return fail(__LINE__,"Scan sidebar dispatch");
         }
+        pages->setCurrentIndex(6);
         const auto* runtimeSettings=setting_sections->widget(3);
         if(!runtimeSettings->findChild<QPushButton*>("settingsRefreshNativeIndex")||
             !runtimeSettings->findChild<QPushButton*>("settingsRebuildNativeIndex"))

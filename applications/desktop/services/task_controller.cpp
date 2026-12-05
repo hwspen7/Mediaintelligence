@@ -11,8 +11,9 @@ void Window::append(const QString& value){log_->appendPlainText(value);}
 
 void Window::start(const QString& program,const QStringList& args,std::function<void(const QByteArray&)> done,std::function<void(const QString&)> failed,const QString& stdout_file){
         if(process_.state()!=QProcess::NotRunning)return;
-        output_.clear();output_overflow_=false;completed_=std::move(done);failed_=std::move(failed);task_error_.clear();panel_->setEnabled(false);
+        output_.clear();output_overflow_=false;completed_=std::move(done);failed_=std::move(failed);task_error_.clear();if(!scan_active_)panel_->setEnabled(false);
         append("Running "+program);
+        if(scan_active_&&scan_status_)scan_status_->setText("Running");
         task_clock_.restart();task_state_->setText("Working...");task_state_->show();task_timer_.start(1000);
         process_.setStandardOutputFile(stdout_file,QIODevice::Truncate);
         QStringList arguments=args;
@@ -27,7 +28,7 @@ QJsonObject Window::json(const QByteArray& bytes){
     }
 
 void Window::bind_tasks(){
-        connect(&task_timer_,&QTimer::timeout,this,[this]{task_state_->setText(QString("Running: %1 s").arg(task_clock_.elapsed()/1000));});
+        connect(&task_timer_,&QTimer::timeout,this,[this]{const auto state=QString("Running: %1 s").arg(task_clock_.elapsed()/1000);task_state_->setText(state);if(scan_active_&&scan_status_)scan_status_->setText(state);});
         connect(&process_,&QProcess::readyReadStandardOutput,this,[this]{
             const auto bytes=process_.readAllStandardOutput();
             if(output_.size()+bytes.size()>16*1024*1024){output_overflow_=true;process_.kill();return;}
@@ -39,7 +40,7 @@ void Window::bind_tasks(){
         });
         connect(&process_,&QProcess::errorOccurred,this,[this](QProcess::ProcessError error){
             append(process_.errorString());
-            if(error==QProcess::FailedToStart){completed_={};auto failure=std::move(failed_);failed_={};panel_->setEnabled(true);task_timer_.stop();task_state_->hide();if(failure)failure(process_.errorString());else show_diagnostics();}
+            if(error==QProcess::FailedToStart){completed_={};auto failure=std::move(failed_);failed_={};panel_->setEnabled(true);task_timer_.stop();task_state_->hide();if(failure)failure(process_.errorString());else if(!scan_active_)show_diagnostics();if(scan_active_)finish_scan("Failed to start");}
         });
         connect(&process_,qOverload<int,QProcess::ExitStatus>(&QProcess::finished),this,[this](int code,QProcess::ExitStatus status){
             const auto tail=process_.readAllStandardOutput();
@@ -51,11 +52,14 @@ void Window::bind_tasks(){
             if(code!=0||status!=QProcess::NormalExit||output_overflow_){
                 append("Task failed or output limit exceeded; no automatic replay. Exit "+QString::number(code));
                 if(failure)failure(task_error_.trimmed().isEmpty()?QString("Analysis failed (exit %1)").arg(code):task_error_.trimmed());
-                else show_diagnostics();return;
+                else if(!scan_active_)show_diagnostics();
+                if(scan_active_)finish_scan("Scan failed");return;
             }
             append(QString::fromUtf8(output_.left(8192)));
-            if(done)done(output_);
-            else show_diagnostics();
+            const QByteArray result=output_;
+            if(done)done(result);
+            else if(!scan_active_)show_diagnostics();
+            if(scan_active_&&!scan_worker_&&process_.state()==QProcess::NotRunning)finish_scan("Incomplete scan");
         });
 }
 

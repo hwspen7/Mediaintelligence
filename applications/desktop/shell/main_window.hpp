@@ -21,6 +21,9 @@
 #include <QTimer>
 #include <QCloseEvent>
 #include <functional>
+#include <QThread>
+#include <QPointer>
+#include <memory>
 #include <algorithm>
 #include <utility>
 #include "../components/icons.hpp"
@@ -71,6 +74,27 @@ class Window final : public QMainWindow {
     QStackedWidget* pages_=nullptr;
     LibraryView* library_view_=nullptr;
     HomePage* home_=nullptr;
+    static constexpr int scan_page_index_=8;
+    int scan_kind_=0;
+    bool use_current_path_=false,scan_active_=false;
+    QString scan_source_,scan_database_,scan_result_source_;
+    QLabel *scan_title_=nullptr,*scan_path_=nullptr,*scan_status_=nullptr;
+    QComboBox* scan_mode_=nullptr;
+    QPushButton *scan_start_=nullptr,*scan_results_=nullptr;
+    QProgressBar* scan_progress_=nullptr;
+    QTreeWidget* scan_evidence_=nullptr;
+    QThread* scan_worker_=nullptr;
+    QList<QPointer<QToolButton>> scan_disabled_commands_;
+    void build_scan();
+    void update_scan_path();
+    void select_scan_kind(int kind);
+    void begin_scan();
+    void finish_scan(const QString& status);
+    void refresh_scan_controls();
+    void validate_scan_report(std::function<QJsonObject()> validate);
+    void show_scan_evidence(const QJsonObject& result);
+    QString scan_root()const;
+
     void build_library();
     void choose_library_source();
     void refresh_library_index();

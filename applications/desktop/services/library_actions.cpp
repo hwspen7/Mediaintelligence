@@ -1,4 +1,5 @@
 #include "../shell/main_window.hpp"
+#include <stdexcept>
 #include "../analysis_review.hpp"
 #include <QStandardPaths>
 #include <QSettings>
@@ -62,18 +63,139 @@ void Window::configure_default_runtime(){
     update_semantic_settings();
 }
 
+QString Window::scan_root()const{
+    return scan_active_?scan_source_:QFileInfo(path(library_)).canonicalFilePath();
+}
+void Window::build_scan(){
+    auto* column=create_page(QString(),"scanPage",DesktopGlyph::Scan);
+    scan_title_=new QLabel;scan_title_->setObjectName("folderTitle");scan_title_->setStyleSheet("font-size:20px;font-weight:600;");
+    column->addWidget(scan_title_);
+    auto* configuration=new QFrame;configuration->setObjectName("settingsGroup");auto* form=new QFormLayout(configuration);
+    form->setContentsMargins(14,10,14,10);form->setSpacing(8);
+    scan_path_=new QLabel;scan_path_->setTextFormat(Qt::PlainText);scan_path_->setWordWrap(true);
+    scan_path_->setObjectName("scanSourcePath");form->addRow("Path",scan_path_);
+    scan_mode_=new QComboBox;scan_mode_->setObjectName("scanSearchMode");scan_mode_->addItems({"Standard","Advanced"});
+    form->addRow("Mode",scan_mode_);
+    auto* scope=new QLabel("Includes subfolders");scope->setObjectName("scanScope");form->addRow("Scope",scope);
+    column->addWidget(configuration);
+    auto* actions=new QHBoxLayout;scan_start_=new QPushButton("Start scan");scan_start_->setObjectName("scanStart");mark_primary(scan_start_);actions->addWidget(scan_start_);
+    scan_results_=new QPushButton("View results");scan_results_->setObjectName("scanViewResults");actions->addWidget(scan_results_);actions->addStretch();
+    column->addLayout(actions);
+    scan_status_=new QLabel("No scan yet");scan_status_->setObjectName("scanStatus");scan_status_->setTextFormat(Qt::PlainText);column->addWidget(scan_status_);
+    scan_progress_=new QProgressBar;scan_progress_->setObjectName("scanProgress");scan_progress_->setRange(0,0);scan_progress_->hide();column->addWidget(scan_progress_);
+    scan_evidence_=new QTreeWidget;scan_evidence_->setObjectName("scanEvidence");scan_evidence_->setHeaderLabels({"Property","Value"});
+    scan_evidence_->setEditTriggers(QAbstractItemView::NoEditTriggers);scan_evidence_->setUniformRowHeights(true);
+    scan_evidence_->header()->setSectionResizeMode(0,QHeaderView::ResizeToContents);scan_evidence_->header()->setSectionResizeMode(1,QHeaderView::Stretch);
+    column->addWidget(scan_evidence_,1);
+    connect(scan_start_,&QPushButton::clicked,this,[this]{begin_scan();});
+    connect(scan_results_,&QPushButton::clicked,this,[this]{
+        if(scan_active_||scan_database_.isEmpty())return;
+        if(scan_kind_==1){database_=scan_database_;review_root_=scan_result_source_;page_offset_=0;load_groups();pages_->setCurrentIndex(1);}
+        else if(scan_kind_==3)show_semantic_classification(scan_database_);
+    });
+    select_scan_kind(0);
+}
+void Window::update_scan_path(){
+    if(!library_view_)return;
+    const auto current=library_view_->current_directory();
+    if(current.isEmpty())use_current_path_=false;
+    if(auto* label=findChild<QLabel*>("libraryScopePath")){
+        label->setText(label->fontMetrics().elidedText(QDir::toNativeSeparators(current),Qt::ElideMiddle,170));label->setToolTip(current);
+    }
+    if(auto* toggle=findChild<QPushButton*>("libraryUseCurrentPath")){
+        const QSignalBlocker block(toggle);toggle->setChecked(use_current_path_);toggle->setEnabled(!current.isEmpty());
+    }
+    if(scan_path_){
+        const auto source=scan_active_?scan_source_:current;
+        scan_path_->setText(source.isEmpty()?QString("No Library path selected"):QDir::toNativeSeparators(source));
+        scan_path_->setToolTip(source);
+    }
+    refresh_scan_controls();
+}
+void Window::refresh_scan_controls(){
+    if(!scan_start_)return;
+    scan_start_->setEnabled(!scan_active_&&process_.state()==QProcess::NotRunning&&use_current_path_&&library_view_&&!library_view_->current_directory().isEmpty());
+    scan_mode_->setEnabled(!scan_active_&&scan_kind_==1);
+    scan_results_->setEnabled(!scan_active_&&!scan_database_.isEmpty()&&(scan_kind_==1||scan_kind_==3));
+}
+void Window::select_scan_kind(int kind){
+    if(kind<0||kind>=4)return;
+    if(scan_active_){
+        if(auto* sidebar=findChild<QListWidget*>("folderNavigation")){const QSignalBlocker blocker(sidebar);sidebar->setCurrentRow(scan_kind_);}
+        return;
+    }
+    static const QStringList names{"Exact Duplicates","Similar Media","Media Inventory","Semantic Classification"};
+    if(scan_kind_!=kind){scan_database_.clear();scan_result_source_.clear();scan_evidence_->clear();scan_status_->setText("No scan yet");}
+    scan_kind_=kind;scan_title_->setText(names[kind]);
+    scan_mode_->setVisible(kind==1);
+    if(auto* form=qobject_cast<QFormLayout*>(scan_mode_->parentWidget()->layout()))if(auto* label=form->labelForField(scan_mode_))label->setVisible(kind==1);
+    refresh_scan_controls();
+}
+void Window::begin_scan(){
+    if(scan_active_||process_.state()!=QProcess::NotRunning||!use_current_path_||!library_view_)return;
+    const auto current=library_view_->current_directory();
+    if(current.isEmpty()||!QFileInfo(current).isDir())return;
+    scan_source_=current;scan_result_source_=current;scan_database_.clear();scan_evidence_->clear();
+    scan_active_=true;scan_status_->setText("Preparing");scan_progress_->show();
+    if(auto* ribbon=findChild<QFrame*>("commandRibbon")){
+        for(auto* button:ribbon->findChildren<QToolButton*>()){
+            const auto name=button->objectName();
+            if(!name.startsWith("command")||name=="commandHome"||name=="commandLibrary"||name=="commandScan"||!button->isEnabled())continue;
+            scan_disabled_commands_.append(button);button->setEnabled(false);
+        }
+    }
+    update_scan_path();
+    const auto mode=scan_mode_->currentIndex();
+    ensure_scan_environment([this,mode]{
+        switch(scan_kind_){
+        case 0:inspect_exact_duplicates();break;
+        case 1:scan_library(mode==1);break;
+        case 2:inspect_read_only_inventory();break;
+        case 3:prepare_semantic_model([this]{run_semantic_classification();});break;
+        }
+    });
+    if(process_.state()==QProcess::NotRunning&&!scan_worker_&&scan_active_)finish_scan("Scan not started");
+}
+void Window::finish_scan(const QString& status){
+    scan_active_=false;
+    for(const auto& button:scan_disabled_commands_)if(button)button->setEnabled(true);
+    scan_disabled_commands_.clear();
+    if(scan_progress_)scan_progress_->hide();
+    if(scan_status_)scan_status_->setText(status);
+    update_overview_detail();
+    update_scan_path();
+}
+void Window::show_scan_evidence(const QJsonObject& result){
+    scan_evidence_->clear();int budget=1200;
+    for(auto it=result.begin();it!=result.end()&&budget>0;++it)analysis_review::append(scan_evidence_->invisibleRootItem(),it.key(),it.value(),budget);
+    scan_evidence_->expandToDepth(0);
+    finish_scan("Completed");
+}
+void Window::validate_scan_report(std::function<QJsonObject()> validate){
+    auto result=std::make_shared<QJsonObject>();
+    auto error=std::make_shared<QString>();
+    scan_status_->setText("Verifying evidence");
+    auto* worker=QThread::create([validate=std::move(validate),result,error]{
+        try{*result=validate();}catch(const std::exception& exc){*error=QString::fromUtf8(exc.what());}
+        catch(...){*error="Evidence verification failed";}
+    });
+    scan_worker_=worker;
+    connect(worker,&QThread::finished,this,[this,worker,result,error]{
+        scan_worker_=nullptr;worker->deleteLater();
+        if(!error->isEmpty()||result->isEmpty()){append(*error);finish_scan("Evidence verification failed");return;}
+        show_scan_evidence(*result);
+    });
+    worker->start();
+}
+
 void Window::ensure_scan_environment(std::function<void()> continuation){
     if(process_.state()!=QProcess::NotRunning)return;
     configure_default_runtime();
-    if(library_->text().trimmed().isEmpty()||!QFileInfo(path(library_)).isDir()){
-        const auto root=QFileDialog::getExistingDirectory(this,"Select media library");
-        if(root.isEmpty())return;
-        library_->setText(root);
-    }
+    if(scan_root().isEmpty()||!QFileInfo(scan_root()).isDir())return;
     if(!QFileInfo(exe("media_cli")).isFile()){
         QMessageBox::warning(this,"Scan","The native engine is missing from the application package.");return;
     }
-    const auto library=QFileInfo(path(library_)).canonicalFilePath();
+    const auto library=scan_root();
     if(library.isEmpty()){QMessageBox::warning(this,"Scan","Library unavailable.");return;}
     if(workspace_->text().trimmed().isEmpty()){
         const auto parent=QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation);
@@ -107,9 +229,9 @@ void Window::ensure_scan_environment(std::function<void()> continuation){
 
 void Window::inspect_read_only_inventory(){
     if(process_.state()!=QProcess::NotRunning)return;
-    const auto root=QFileInfo(path(library_)).canonicalFilePath();
+    const auto root=scan_root();
     const auto workspace=QFileInfo(path(workspace_)).canonicalFilePath();
-    if(library_->text().trimmed().isEmpty()||workspace_->text().trimmed().isEmpty()||
+    if(root.isEmpty()||workspace_->text().trimmed().isEmpty()||
         root.isEmpty()||workspace.isEmpty()||!QFileInfo(root).isDir()||!QFileInfo(workspace).isDir()){
         QMessageBox::warning(this,"Read-only inventory","Configure the library and an evidence workspace.");return;
     }
@@ -124,20 +246,21 @@ void Window::inspect_read_only_inventory(){
         if(!reservation.open(QIODevice::WriteOnly|QIODevice::NewOnly)){append("Inventory evidence reservation failed");return;}
     }
     start(exe("media_cli"),{"review-inventory-jsonl",root},[this,root,out,partial](const QByteArray&){
+        validate_scan_report([root,out,partial]()->QJsonObject{
         QFile input(partial);
-        if(!input.open(QIODevice::ReadOnly)){append("Inventory evidence unavailable");return;}
+        if(!input.open(QIODevice::ReadOnly)){throw std::runtime_error("Inventory evidence unavailable");}
         qint64 count=0,images=0,videos=0,audio=0;
         QJsonObject footer;bool ended=false;
         while(!input.atEnd()){
             const auto line=input.readLine(256*1024+1);
-            if(line.isEmpty()||!line.endsWith('\n')||line.size()>256*1024){append("Incomplete inventory record");return;}
-            const auto row=json(line);
+            if(line.isEmpty()||!line.endsWith('\n')||line.size()>256*1024){throw std::runtime_error("Incomplete inventory record");}
+            const auto row=Window::json(line);
             if(ended||row.isEmpty()||!row.value("review_only").toBool()||
-                row.value("mutation_authorized").toBool(true)){append("Invalid inventory evidence");return;}
+                row.value("mutation_authorized").toBool(true)){throw std::runtime_error("Invalid inventory evidence");}
             const auto kind=row.value("kind").toString();
             if(kind=="footer"){
                 if(!row.value("complete").toBool()||row.value("files").toInteger(-1)!=count){
-                    append("Inventory coverage mismatch");return;
+                    throw std::runtime_error("Inventory coverage mismatch");
                 }
                 footer=row;ended=true;continue;
             }
@@ -148,24 +271,25 @@ void Window::inspect_read_only_inventory(){
                 clean.startsWith("../")||relative.contains('\\')||relative.contains(':')||
                 row.contains("identity")||!analysis_review::digest(row.value("sha256").toString())||
                 row.value("bytes").toInteger(-1)<0||(media!="image"&&media!="video"&&media!="audio")){
-                append("Invalid read-only inventory file record");return;
+                throw std::runtime_error("Invalid read-only inventory file record");
             }
             ++count;
             if(media=="image")++images;else if(media=="video")++videos;else ++audio;
         }
-        if(!ended){append("Inventory completion record missing");return;}
+        if(!ended){throw std::runtime_error("Inventory completion record missing");}
         input.close();
-        if(!QFile::rename(partial,out)){append("Inventory evidence publication failed");return;}
+        if(!QFile::rename(partial,out)){throw std::runtime_error("Inventory evidence publication failed");}
         footer.insert("library",root);footer.insert("images",images);
         footer.insert("videos",videos);footer.insert("audio",audio);footer.insert("evidence_path",out);
         footer.insert("persistent_identity",false);
-        analysis_review::show(this,"Read-only inventory",footer);
+        return footer;
+        });
     },{},partial);
 }
 
 void Window::inspect_exact_duplicates(){
-    if(process_.state()!=QProcess::NotRunning||library_->text().trimmed().isEmpty()||workspace_->text().trimmed().isEmpty())return;
-    const auto root=QFileInfo(path(library_)).canonicalFilePath();
+    if(process_.state()!=QProcess::NotRunning||scan_root().isEmpty()||workspace_->text().trimmed().isEmpty())return;
+    const auto root=scan_root();
     const auto workspace=QFileInfo(path(workspace_)).canonicalFilePath();
     if(root.isEmpty()||workspace.isEmpty()||!QFileInfo(root).isDir()||!QFileInfo(workspace).isDir()||
         LibraryView::within_root(root,workspace)){
@@ -178,49 +302,51 @@ void Window::inspect_exact_duplicates(){
         if(!reserve.open(QIODevice::WriteOnly|QIODevice::NewOnly)){append("Exact review evidence reservation failed");return;}
     }
     start(exe("media_cli"),{"duplicates-external",workspace,root},[this,root,out,partial](const QByteArray&){
+        validate_scan_report([root,out,partial]()->QJsonObject{
         QFile file(partial);
-        if(!file.open(QIODevice::ReadOnly)){append("Exact review evidence unavailable");return;}
+        if(!file.open(QIODevice::ReadOnly)){throw std::runtime_error("Exact review evidence unavailable");}
         const auto groups_line=QString::fromUtf8(file.readLine(256)).trimmed();
         const auto members_line=QString::fromUtf8(file.readLine(256)).trimmed();
         const auto groups=QRegularExpression("^Verified groups: ([0-9]+)$").match(groups_line);
         const auto members=QRegularExpression("^Members: ([0-9]+)$").match(members_line);
         bool groups_ok=false,members_ok=false;
         const auto expected_groups=groups.captured(1).toLongLong(&groups_ok),expected_members=members.captured(1).toLongLong(&members_ok);
-        if(!groups_ok||!members_ok){append("Invalid exact review counts");return;}
+        if(!groups_ok||!members_ok){throw std::runtime_error("Invalid exact review counts");}
         qint64 count=0,group_count=0,group_members=0;QString prior;
         QJsonArray preview;
         while(!file.atEnd()){
             const auto line=file.readLine(256*1024+1);
             if(!line.endsWith('\n')||line.size()>256*1024||line.size()<68||line.mid(64,2)!="  "){
-                append("Invalid exact duplicate record");return;
+                throw std::runtime_error("Invalid exact duplicate record");
             }
             const auto sha=QString::fromLatin1(line.left(64));
             auto filename=QString::fromUtf8(line.mid(66));filename.chop(1);if(filename.endsWith('\r'))filename.chop(1);
             if(!analysis_review::digest(sha)||filename.isEmpty()||(!prior.isEmpty()&&sha<prior)){
-                append("Invalid exact duplicate group");return;
+                throw std::runtime_error("Invalid exact duplicate group");
             }
             if(sha!=prior){
-                if(!prior.isEmpty()&&group_members<2){append("Incomplete exact duplicate group");return;}
+                if(!prior.isEmpty()&&group_members<2){throw std::runtime_error("Incomplete exact duplicate group");}
                 prior=sha;++group_count;group_members=0;
             }
             ++count;++group_members;
             if(preview.size()<200)preview.append(QJsonObject{{"sha256",sha},{"path",filename}});
         }
         if(count!=expected_members||group_count!=expected_groups||(group_count&&group_members<2)){
-            append("Exact review coverage mismatch");return;
+            throw std::runtime_error("Exact review coverage mismatch");
         }
         file.close();
-        if(!QFile::rename(partial,out)){append("Unable to publish exact duplicate evidence");return;}
-        analysis_review::show(this,"Exact duplicate review",QJsonObject{{"library",root},{"groups",group_count},
-            {"members",count},{"preview",preview},{"evidence_path",out},{"review_only",true},{"mutation_authorized",false}});
+        if(!QFile::rename(partial,out)){throw std::runtime_error("Unable to publish exact duplicate evidence");}
+        return QJsonObject{{"library",root},{"groups",group_count},{"members",count},{"preview",preview},{"evidence_path",out},{"review_only",true},{"mutation_authorized",false}};
+        });
     },{},partial);
 }
 
 void Window::scan_library(bool advanced){
     if(process_.state()!=QProcess::NotRunning)return;
-    if(!config()||evidence_hash(path(model_),128ll*1024*1024)!=sha_->text()){QMessageBox::warning(this,"Similar Media","The verified default similarity model or inference runtime is missing. Check Model inference in Settings.");return;}
+    if(!(scan_active_?QFileInfo(path(python_)).isFile()&&QFileInfo(path(repo_)).isDir()&&QFileInfo(path(model_)).isFile()&&analysis_review::digest(sha_->text()):config())){QMessageBox::warning(this,"Similar Media","The verified default similarity model or inference runtime is missing. Check Model inference in Settings.");return;}
     QStringList options{"--mode","sparse"};
-    if(advanced){
+    if(advanced&&scan_active_){options={"--mode","reference"};}
+    else if(advanced){
         bool ok=false;
         const auto mode=QInputDialog::getItem(this,"Library retrieval","Search mode",{"sparse","reference"},0,false,&ok);
         if(!ok)return;
@@ -265,17 +391,18 @@ void Window::scan_library(bool advanced){
     if(QFileInfo::exists(out))return;
     const auto script=QDir(path(repo_)).filePath("intelligence/library_intelligence/scale_library_review.py");
     if(!QFileInfo(script).isFile()){append("Library analysis module missing");return;}
-    groups_->clear();clear_dashboard();database_=out;review_root_=path(library_);page_offset_=0;
-    previous_->setEnabled(false);next_->setEnabled(false);refresh_overview_rows();
+    const auto source=scan_root();
+    if(!scan_active_){groups_->clear();clear_dashboard();database_=out;review_root_=source;page_offset_=0;previous_->setEnabled(false);next_->setEnabled(false);refresh_overview_rows();}
     const QStringList args{script,"--cli",exe("media_cli"),"--review",exe("media_library_review"),
         "--image-worker",exe("media_bmp_worker"),"--video-worker",exe("media_video_worker"),
-        "--workspace",path(workspace_),"--library",path(library_),"--model",path(model_),
+        "--workspace",path(workspace_),"--library",source,"--model",path(model_),
         "--model-sha256",sha_->text(),"--dimensions",model_dimensions_->currentText(),"--output",out};
-    start(path(python_),args+options,[this](const QByteArray& b){
-        const auto result=json(b);
-        if(result.value("complete").toBool()&&result.value("review_only").toBool()&&!result.value("mutation_authorized").toBool(true))
-            load_groups();
-        else append("Library report incomplete or invalid");
+    start(path(python_),args+options,[this,out,source](const QByteArray& b){
+        auto result=json(b);
+        if(result.value("complete").toBool()&&result.value("review_only").toBool()&&!result.value("mutation_authorized").toBool(true)&&QFileInfo(out).isFile()){
+            if(scan_active_){scan_database_=out;scan_result_source_=source;result.insert("library",source);result.insert("database",out);show_scan_evidence(result);}
+            else load_groups();
+        }else append("Library report incomplete or invalid");
     });
 }
 
@@ -420,7 +547,7 @@ void Window::inspect_semantic_classification(){
     ensure_scan_environment([this]{prepare_semantic_model([this]{run_semantic_classification();});});
 }
 void Window::run_semantic_classification(){
-    const auto root=QFileInfo(path(library_)).canonicalFilePath();
+    const auto root=scan_root();
     const auto workspace=QFileInfo(path(workspace_)).canonicalFilePath();
     const auto manifest=semantic_manifest(),sha=semantic_manifest_digest(),runtime=semantic_runtime(),script=semantic_script();
     if(process_.state()!=QProcess::NotRunning||root.isEmpty()||workspace.isEmpty()||!QFileInfo(root).isDir()||
@@ -431,7 +558,7 @@ void Window::run_semantic_classification(){
     const auto out=QDir(workspace).filePath("semantic-"+QUuid::createUuid().toString(QUuid::WithoutBraces)+".sqlite");
     start(runtime,{script,"scan","--library",root,"--workspace",workspace,"--manifest",manifest,
         "--manifest-sha256",sha,"--device",semantic_device(),"--cli",exe("media_cli"),"--image-worker",exe("media_bmp_worker"),
-        "--video-worker",exe("media_video_worker"),"--output",out},[this,out,sha](const QByteArray& raw){
+        "--video-worker",exe("media_video_worker"),"--output",out},[this,out,sha,root](const QByteArray& raw){
         const auto result=json(raw);
         if(!result.value("complete").toBool()||!result.value("review_only").toBool()||
             result.value("mutation_authorized").toBool(true)||result.value("qualified_accuracy").toBool(true)||
@@ -440,7 +567,8 @@ void Window::run_semantic_classification(){
             QFileInfo(result.value("database").toString()).canonicalFilePath()!=QFileInfo(out).canonicalFilePath()){
             QMessageBox::warning(this,"Semantic Classification","Invalid classification evidence.");return;
         }
-        show_semantic_classification(out);
+        if(scan_active_){scan_database_=out;scan_result_source_=root;auto summary=result;summary.insert("library",root);show_scan_evidence(summary);}
+        else show_semantic_classification(out);
     },[this](const QString& error){QMessageBox::warning(this,"Semantic classification",error);});
 }
 
