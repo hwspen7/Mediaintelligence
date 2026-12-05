@@ -112,7 +112,7 @@ bool Window::self_test(){
         const QList<QStringList> action_names{
             {"chooseLibrary","openSettings","openDashboardReview","overviewArchive"},
             {"openReview","comparePreviews","selectedQuality","keeperRecommendations","archiveSelected","archiveExactGroup"},
-            {"imageHeatmaps","advancedImage"},
+            {"imageHeatmaps"},
             {"scanAudioLibrary","openAudioEvidence","advancedAudio"},
             {"batchRename","undoRename","undoArchive","recoveryStatus","crossVolumePlan","crossVolumeOperation"},
             {"initializeWorkspace","initializeQuarantine","openDiagnostics","settingsRefreshNativeIndex","settingsRebuildNativeIndex","settingsSemanticPrepare","settingsSemanticVerify"},
@@ -298,64 +298,35 @@ bool Window::self_test(){
             bin_->setText(QCoreApplication::applicationDirPath());
             library_->setText(source);library_view_->set_library(source);
             workspace_->setText(source);
-            open_advanced_analysis(0);
+            select_service(VideoService);
+            service_run(VideoService);
             if(service_active_||process_.state()!=QProcess::NotRunning||
-                services_[ImageService].status->text()!="Workspace must be separate from the Library folder")
-                return fail(__LINE__,"advanced workspace rejects overlap");
+                services_[VideoService].status->text()!="Workspace must be separate from the Library folder")
+                return fail(__LINE__,"analysis workspace rejects overlap");
             workspace_->setText(privateWorkspace);
             const QList<QStringList> expectedWorkflows{
-                {"version","provenance","compression","upscale","forensics","restoration","precisionreview",
-                    "qualityprecision","learned","localization","modelprecision","colorprecision","binarymodel",
-                    "native-reference","native-sequence","native-image-match"},
-                {"allframes","stream","edits","variable","crossrate","audiovideo","videoref","hdrcolor",
-                    "native-video-match","native-av-quality","native-video-summary","fixedtimeline"},
-                {"semantic","semanticindex","semanticsearch","separation","neural","polyphonic","audioedit",
-                    "audioquality","channel","fusion","enhance","streamrestore","native-audio-match"}
+                {"native-video-summary","stream","edits","variable"},{"spectral","channel","audioedit"}
             };
-            for(int medium=0;medium<3;++medium){
-                const int serviceKind=medium==0?ImageService:medium==1?VideoService:AudioService;
-                auto& view=services_[serviceKind];
-                bool unexpectedDialog=false;
-                QEventLoop loop;QTimer poll,deadline;poll.setInterval(25);deadline.setSingleShot(true);
-                connect(&poll,&QTimer::timeout,&loop,[&]{
-                    for(auto* top:QApplication::topLevelWidgets()){
-                        auto* dialog=qobject_cast<QDialog*>(top);
-                        if(dialog&&dialog->isVisible()){unexpectedDialog=true;dialog->reject();}
+            for(int medium=VideoService;medium<=AudioService;++medium){
+                auto& view=services_[medium];select_service(medium);
+                for(int op=0;op<view.operation->count();++op){
+                    view.operation->setCurrentIndex(op);select_service(medium);
+                    auto* configuration=view.results->currentWidget();
+                    auto* choices=configuration?configuration->findChild<QComboBox*>("analysisWorkflow"):nullptr;
+                    auto* analyze=configuration?configuration->findChild<QPushButton*>("advancedServiceRun"):nullptr;
+                    auto* trusted=configuration?configuration->findChild<QCheckBox*>("advancedTrustedInputs"):nullptr;
+                    if(!configuration||!choices||!choices->isHidden()||choices->count()!=1||
+                        choices->currentData().toString()!=expectedWorkflows[medium-VideoService][op]||
+                        !analyze||!analyze->isHidden()||!trusted||trusted->isChecked()||!view.operation->isHidden())
+                        return fail(__LINE__,"direct analysis configuration");
+                    if(medium==AudioService&&op==0){
+                        service_run(medium);
+                        if(service_active_||process_.state()!=QProcess::NotRunning||view.status->text()!="Confirm trusted PCM input")
+                            return fail(__LINE__,"spectral analysis requires trusted PCM");
                     }
-                    if(!service_active_&&process_.state()==QProcess::NotRunning)loop.quit();
-                });
-                connect(&deadline,&QTimer::timeout,&loop,&QEventLoop::quit);
-                poll.start();deadline.start(20000);
-                open_advanced_analysis(medium);
-                loop.exec();poll.stop();
-                if(service_active_||process_.state()!=QProcess::NotRunning){
-                    process_.kill();process_.waitForFinished(2000);
-                    return fail(__LINE__,"advanced workspace initialization timeout",view.status->text());
                 }
-                auto* configuration=view.results->currentWidget();
-                auto* choices=configuration?configuration->findChild<QComboBox*>("analysisWorkflow"):nullptr;
-                auto* analyze=configuration?configuration->findChild<QPushButton*>("advancedServiceRun"):nullptr;
-                auto* trusted=configuration?configuration->findChild<QCheckBox*>("advancedTrustedInputs"):nullptr;
-                if(unexpectedDialog||pages->currentIndex()!=first_service_page_+serviceKind||
-                    view.operation->currentText()!="Advanced analysis"||!configuration||!choices||!choices->isVisible()||
-                    !analyze||!analyze->isVisible()||!trusted||trusted->isChecked()||
-                    !QFileInfo(privateWorkspace).isDir()||!panel_->isEnabled()||
-                    view.root!=QFileInfo(source).canonicalFilePath()||
-                    view.results->tabText(view.results->currentIndex())!="Configuration"||
-                    choices->count()!=expectedWorkflows[medium].size())
-                    return fail(__LINE__,"typed inline advanced analysis workflow",view.status->text());
-                for(const auto& key:expectedWorkflows[medium])
-                    if(choices->findData(key)<0)return fail(__LINE__,"missing advanced workflow",key);
-                // Trust must be explicitly granted; this must not dispatch any
-                // subprocess or open a modal warning.
-                analyze->click();
-                if(service_active_||process_.state()!=QProcess::NotRunning||
-                    view.status->text()!="Confirm trusted local inputs and assets")
-                    return fail(__LINE__,"advanced workflow rejects unapproved inputs",view.status->text());
-                while(view.results->count()){
-                    auto* old=view.results->widget(0);view.results->removeTab(0);delete old;
-                }
-                view.summary->clear();view.operation->setCurrentIndex(0);
+                while(view.results->count()){auto* old=view.results->widget(0);view.results->removeTab(0);delete old;}
+                view.operation->setCurrentIndex(0);
             }
             workspace_->setText(saved_workspace);library_->setText(saved_library);
             bin_->setText(savedBin);python_->setText(savedPython);repo_->setText(savedRepo);
@@ -722,11 +693,11 @@ bool Window::self_test(){
         for(int serviceIndex=0;serviceIndex<ServiceCount;++serviceIndex){
             commands[serviceRibbon[serviceIndex]]->click();QCoreApplication::processEvents();
             const bool analysis=serviceIndex>=ImageService&&serviceIndex<=AudioService;
-            if(analysis)folders->setCurrentRow(serviceIndex-ImageService);
+            if(analysis)folders->setCurrentRow(serviceIndex==ImageService?1:serviceIndex==VideoService?3:8);
             const auto& service=services_[serviceIndex];
             if(pages->currentIndex()!=first_service_page_+serviceIndex||!service.run||
                 !service.results||!service.scope||!service.approve->isHidden()||
-                folders->count()!=(analysis?3:service.operation->count()))
+                folders->count()!=(analysis?11:service.operation->count()))
                 return fail(__LINE__,"inline service workspace",commands[serviceRibbon[serviceIndex]]->text());
         }
         bool picker_opened=false;
@@ -778,31 +749,31 @@ bool Window::self_test(){
         if(!analysisCommand||findChild<QToolButton*>("commandImage")||findChild<QToolButton*>("commandVideo")||
             findChild<QToolButton*>("commandAudio"))return fail(__LINE__,"single Analysis ribbon command");
         analysisCommand->click();
-        const QStringList analysisCategories{"Image","Video","Audio"};
+        const QStringList analysisRows{"Image","Evidence heatmaps","Video","Timeline analysis","Full-frame analysis","Edit detection",
+            "Speed analysis","Audio","Spectral analysis","Channel analysis","Edit detection"};
         auto* analysisTitle=findChild<QLabel*>("folderTitle");
-        for(int medium=ImageService;medium<=AudioService;++medium){
-            if(folders->count()!=3||!analysisTitle||analysisTitle->text()!="Analysis")
-                return fail(__LINE__,"fixed Analysis navigation");
-            for(int row=0;row<3;++row)if(folders->item(row)->text()!=analysisCategories[row])
-                return fail(__LINE__,"Analysis category order");
-            folders->setCurrentRow(medium-ImageService);
-            if(pages->currentIndex()!=first_service_page_+medium||folders->currentRow()!=medium-ImageService)
-                return fail(__LINE__,"Analysis category routing");
+        if(folders->count()!=analysisRows.size()||!analysisTitle||analysisTitle->text()!="Analysis")
+            return fail(__LINE__,"grouped Analysis navigation");
+        for(int row=0;row<analysisRows.size();++row){
+            if(folders->item(row)->text()!=analysisRows[row])return fail(__LINE__,"Analysis function order");
+            const bool heading=row==0||row==2||row==7;
+            if(folders->item(row)->flags().testFlag(Qt::ItemIsSelectable)==heading)
+                return fail(__LINE__,"Analysis header selection policy");
+            if(heading)continue;
+            const int medium=row==1?ImageService:row<=6?VideoService:AudioService;
+            const int op=row==1?0:row<=6?row-3:row-8;
+            folders->setCurrentRow(row);
+            if(pages->currentIndex()!=first_service_page_+medium||folders->currentRow()!=row||
+                services_[medium].operation->currentIndex()!=op||!services_[medium].operation->isHidden())
+                return fail(__LINE__,"direct Analysis function routing");
         }
         findChild<QToolButton*>("commandHome")->click();analysisCommand->click();
-        if(pages->currentIndex()!=first_service_page_+AudioService||folders->currentRow()!=2)
-            return fail(__LINE__,"Analysis remembers selected category");
-        folders->setCurrentRow(0);
-        {
-            const auto* image=services_[ImageService].operation;
-            const auto* video=services_[VideoService].operation;
-            const auto* audio=services_[AudioService].operation;
-            if(image->count()!=2||image->itemText(0)!="Evidence heatmaps"||image->itemText(1)!="Advanced analysis"||
-                video->count()!=1||video->itemText(0)!="Advanced analysis"||
-                audio->count()!=2||audio->itemText(0)!="Audio library review"||audio->itemText(1)!="Advanced analysis"||
-                findChild<QPushButton*>("imagePrecision")||findChild<QPushButton*>("audioQuality"))
-                return fail(__LINE__,"Analysis excludes Library Details operations");
-        }
+        if(pages->currentIndex()!=first_service_page_+AudioService||folders->currentRow()!=10)
+            return fail(__LINE__,"Analysis remembers selected function");
+        folders->setCurrentRow(1);
+        if(services_[ImageService].operation->count()!=1||findChild<QPushButton*>("imagePrecision")||
+            findChild<QPushButton*>("audioQuality")||findChild<QPushButton*>("advancedImage"))
+            return fail(__LINE__,"Analysis excludes duplicate or generic Image entries");
         findChild<QToolButton*>("commandSettings")->click();
         if(pages->currentIndex()!=5)return fail(__LINE__, "settings navigation");
         pages->setCurrentIndex(0);

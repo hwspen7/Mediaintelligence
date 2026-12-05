@@ -1,5 +1,6 @@
 #include "../shell/main_window.hpp"
 #include "../analysis_review.hpp"
+#include "../components/evidence_canvas.hpp"
 #include <QEventLoop>
 #include <QFileSystemModel>
 #include <QListView>
@@ -181,8 +182,7 @@ bool Window::business_self_test(){
     // Keep the standalone Image workspace distinct from Library Details.
     select_service(ImageService);
     auto& imageView=services_[ImageService];
-    if(imageView.operation->count()!=2||imageView.operation->itemText(0)!="Evidence heatmaps"||
-        imageView.operation->itemText(1)!="Advanced analysis")
+    if(imageView.operation->count()!=1||imageView.operation->itemText(0)!="Evidence heatmaps"||!imageView.operation->isHidden())
         return fail("Duplicate Library Details operations in Image");
     imageView.root.clear();imageView.operation->setCurrentIndex(0);
     imageView.source->setText(fixture.filePath("missing.png"));imageView.run->click();
@@ -200,6 +200,17 @@ bool Window::business_self_test(){
     if(nativeAnalysis.exitStatus()!=QProcess::NormalExit||nativeAnalysis.exitCode()!=0||
         !analysis_review::accepted(native,sha)||native.value("width").toInt()!=32||native.value("height").toInt()!=24)
         return fail("Library image evidence: "+QString::fromUtf8(nativeAnalysis.readAllStandardError()));
+    // A portrait heatmap must fit both axes at small and large window sizes.
+    EvidenceCanvas canvas;QImage portrait(240,1000,QImage::Format_RGB32);portrait.fill(Qt::red);canvas.set_image(portrait);
+    for(const auto size:{QSize(600,260),QSize(310,140),QSize(840,500)}){
+        canvas.resize(size);
+        const auto fit=canvas.fitted_rect();
+        if(fit.isEmpty()||!canvas.rect().contains(fit)||qAbs(double(fit.width())/fit.height()-.24)>.01)
+            return fail("Heatmap fit geometry");
+        const auto rendered=canvas.grab().toImage();
+        if(rendered.isNull()||rendered.pixelColor(fit.center())!=QColor(Qt::red))
+            return fail("Heatmap actual paint");
+    }
     if(evidence_hash(image)!=sha||evidence_hash(copy)!=sha||!QDir(workspace).entryList({"*.partial"},QDir::Files).isEmpty())
         return fail("source preservation or unpublished evidence");
     std::fprintf(stdout,"Desktop business integration: PASS (inventory, exact duplicates, capabilities, native raster)\n");

@@ -2,6 +2,7 @@
 #include "../shell/main_window.hpp"
 #include "../analysis_review.hpp"
 #include "library_preview_runtime.hpp"
+#include "../components/evidence_canvas.hpp"
 #include <QStandardPaths>
 #include "../video_contact.hpp"
 
@@ -44,12 +45,13 @@ void Window::show_image_maps(const QString& directory,const QString& expected){
     if(records.isEmpty()){fail("No verified heatmap overlays");return;}
     auto& view=services_[ImageService];
     while(view.results->count()){auto* old=view.results->widget(0);view.results->removeTab(0);delete old;}
-    auto* panel=new QWidget;auto* layout=new QVBoxLayout(panel);layout->setContentsMargins(4,4,4,4);
-    auto* choose=new QComboBox;choose->setObjectName("imageHeatmapLayer");choose->addItems(names);layout->addWidget(choose);
-    auto* note=new QLabel;note->setTextFormat(Qt::PlainText);note->setWordWrap(true);layout->addWidget(note);
-    auto* scroll=new QScrollArea;auto* picture=new QLabel;picture->setObjectName("imageHeatmapPreview");
-    picture->setAlignment(Qt::AlignCenter);scroll->setWidget(picture);scroll->setWidgetResizable(true);layout->addWidget(scroll,1);
-    auto* legend=new QLabel("Fixed scale: low (blue) to high (red); gray = unsupported.");legend->setWordWrap(true);layout->addWidget(legend);
+    auto* panel=new QWidget;auto* layout=new QVBoxLayout(panel);layout->setContentsMargins(0,0,0,0);layout->setSpacing(6);
+    auto* tools=new QHBoxLayout;
+    auto* choose=new QComboBox;choose->setObjectName("imageHeatmapLayer");choose->addItems(names);tools->addWidget(choose);
+    auto* note=new QLabel;note->setTextFormat(Qt::PlainText);note->setWordWrap(true);tools->addWidget(note,1);
+    layout->addLayout(tools);
+    auto* picture=new EvidenceCanvas;picture->setObjectName("imageHeatmapPreview");layout->addWidget(picture,1);
+    auto* legend=new QLabel("Low (blue) · High (red) · Gray (unsupported)");legend->setWordWrap(true);layout->addWidget(legend);
     const auto load=[this,root,records,picture,note](int i){
         if(i<0||i>=records.size())return;
         const auto row=records[i];const auto file=root.filePath(row.value("overlay").toString());
@@ -59,7 +61,7 @@ void Window::show_image_maps(const QString& directory,const QString& expected){
         if(!size.isValid()||size.width()>1280||size.height()>1280){picture->clear();service_status(ImageService,"Invalid overlay size");return;}
         const auto image=reader.read();
         if(image.isNull()){picture->clear();service_status(ImageService,"Cannot load heatmap overlay");return;}
-        picture->setPixmap(QPixmap::fromImage(image));
+        picture->set_image(image);
         const auto limits=row.value("display_limits").toArray();
         const auto range=limits.size()==2?QString(" [%1, %2]").arg(limits[0].toDouble()).arg(limits[1].toDouble()):QString{};
         note->setText(row.value("meaning").toString()+" | "+row.value("units").toString()+range+
@@ -68,6 +70,53 @@ void Window::show_image_maps(const QString& directory,const QString& expected){
     };
     connect(choose,qOverload<int>(&QComboBox::currentIndexChanged),panel,load);
     view.results->addTab(panel,"Heatmaps");view.summary->setText("Verified spatial quality evidence");load(0);
+}
+
+void Window::show_spectral_report(const QString& directory,const QString& expected){
+    QFile input(QDir(directory).filePath("preview.json"));
+    if(!input.open(QIODevice::ReadOnly)||input.size()>2*1024*1024){service_status(AudioService,"Spectral evidence unavailable");return;}
+    const auto data=json(input.readAll());
+    const auto wave=data.value("waveform").toArray(),spec=data.value("spectrogram").toArray();
+    const int rate=data.value("rate").toInt(),channels=data.value("channels").toInt();
+    const auto frames=data.value("frames").toInteger();
+    if(!data.value("complete").toBool()||!data.value("review_only").toBool()||data.value("mutation_authorized").toBool(true)||
+        data.value("source_sha256").toString()!=expected||!analysis_review::digest(expected)||rate<8000||rate>96000||
+        channels<1||channels>2||frames<rate||frames>qint64(120)*rate||wave.isEmpty()||wave.size()>512||spec.size()!=128){
+        service_status(AudioService,"Invalid spectral evidence");return;
+    }
+    for(const auto v:wave){const auto row=v.toArray();if(row.size()!=2||!row[0].isDouble()||!row[1].isDouble()||
+        row[0].toDouble()<-1.01||row[1].toDouble()>1.01||row[0].toDouble()>row[1].toDouble()){
+        service_status(AudioService,"Invalid waveform");return;}}
+    for(const auto v:spec){const auto row=v.toArray();if(row.size()!=64){service_status(AudioService,"Invalid spectrum");return;}
+        for(const auto x:row)if(!x.isDouble()||x.toDouble()<0||x.toDouble()>1){service_status(AudioService,"Invalid spectrum value");return;}}
+    QImage plot(960,540,QImage::Format_RGB32);plot.fill(QColor("#20262d"));
+    QPainter p(&plot);p.setRenderHint(QPainter::Antialiasing);
+    const QRect waveform(72,36,850,150),spectrum(72,230,850,246);
+    p.setPen(QColor("#cbd5e1"));p.drawText(12,22,"Waveform");p.drawText(12,215,"Spectrogram");
+    p.drawLine(waveform.left(),waveform.center().y(),waveform.right(),waveform.center().y());
+    p.setPen(QColor("#77d9bf"));
+    for(int i=0;i<wave.size();++i){
+        const auto row=wave[i].toArray();const int x=waveform.left()+qRound(double(i)*waveform.width()/wave.size());
+        p.drawLine(x,waveform.center().y()-qRound(row[0].toDouble()*waveform.height()/2),
+            x,waveform.center().y()-qRound(row[1].toDouble()*waveform.height()/2));
+    }
+    for(int i=0;i<spec.size();++i){
+        const auto row=spec[i].toArray();const int x=spectrum.left()+i*spectrum.width()/128,x2=spectrum.left()+(i+1)*spectrum.width()/128;
+        for(int j=0;j<64;++j){const double v=row[j].toDouble();
+            const int y=spectrum.bottom()-(j+1)*spectrum.height()/64,y2=spectrum.bottom()-j*spectrum.height()/64;
+            p.fillRect(x,y,x2-x,y2-y,QColor::fromHsvF(static_cast<float>(.68-.60*v),.85f,static_cast<float>(.12+.88*v)));
+        }
+    }
+    p.setPen(QColor("#cbd5e1"));p.drawText(6,spectrum.top()+12,QString::number(rate/2)+" Hz");p.drawText(6,spectrum.bottom(),"0 Hz");
+    for(int i=0;i<=4;++i){const int x=spectrum.left()+i*spectrum.width()/4;
+        p.drawText(QRect(x-42,spectrum.bottom()+8,84,22),Qt::AlignCenter,QString::number(double(frames)/rate*i/4,'f',1)+" s");}
+    p.drawText(72,523,"Scale: -90 to 0 dB · channel-averaged spectral power");p.end();
+    auto& view=services_[AudioService];
+    while(view.results->count()){auto* old=view.results->widget(0);view.results->removeTab(0);delete old;}
+    auto* panel=new QWidget;auto* layout=new QVBoxLayout(panel);layout->setContentsMargins(0,0,0,0);
+    auto* caption=new QLabel(QString("%1 Hz · %2 channels · %3 s").arg(rate).arg(channels).arg(double(frames)/rate,0,'f',2));
+    layout->addWidget(caption);auto* canvas=new EvidenceCanvas;canvas->setObjectName("audioSpectralPreview");canvas->set_image(plot);layout->addWidget(canvas,1);
+    view.results->addTab(panel,"Spectrum");service_status(AudioService,"Completed");
 }
 
 void Window::show_audio_database(const QString& database){

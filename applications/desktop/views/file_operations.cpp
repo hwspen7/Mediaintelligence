@@ -24,9 +24,9 @@ namespace {
 const QStringList service_names{"Compare","Image","Video","Audio","Archive","Rename","Recovery"};
 const QList<QStringList> service_operations{
     {"Compare selected pair"},
-    {"Evidence heatmaps","Advanced analysis"},
-    {"Advanced analysis"},
-    {"Audio library review","Advanced analysis"},
+    {"Evidence heatmaps"},
+    {"Timeline analysis","Full-frame analysis","Edit detection","Speed analysis"},
+    {"Spectral analysis","Channel analysis","Edit detection"},
     {"Archive reviewed candidate"},
     {"Batch rename"},
     {"Operation status","Undo archive","Undo rename"}
@@ -61,6 +61,15 @@ void Window::build_services(){
         auto* sync=new QPushButton("Use Library selection");bandRow->addWidget(sync);column->addWidget(band);
         auto* configPanel=new QFrame;configPanel->setObjectName("scanPanel");auto* form=new QFormLayout(configPanel);form->setContentsMargins(12,8,12,8);form->setSpacing(6);
         v.operation=new QComboBox;v.operation->setObjectName("service"+service_names[kind]+"Operation");v.operation->addItems(service_operations[kind]);form->addRow("Operation",v.operation);
+        if(kind==VideoService){
+            const QStringList keys{"native-video-summary","stream","edits","variable"};
+            for(int i=0;i<keys.size();++i)v.operation->setItemData(i,keys[i]);
+        }else if(kind==AudioService){
+            const QStringList keys{"spectral","channel","audioedit"};
+            for(int i=0;i<keys.size();++i)v.operation->setItemData(i,keys[i]);
+        }
+        if(kind==ImageService)band->hide();
+        if(kind==VideoService||kind==AudioService)configPanel->hide();
         v.source=new QLineEdit;v.source->setObjectName("service"+service_names[kind]+"Source");v.source->setPlaceholderText("File in current Library folder");form->addRow("Source",v.source);
         if(kind==ImageService){
             v.source->setPlaceholderText("Choose an image or enter its full path");
@@ -82,6 +91,10 @@ void Window::build_services(){
         auto* resultPanel=new QFrame;resultPanel->setObjectName("scanPanel");auto* resultsLayout=new QVBoxLayout(resultPanel);resultsLayout->setContentsMargins(10,9,10,8);
         v.summary=new QLabel;v.summary->setObjectName("scanSectionHeading");v.summary->setTextFormat(Qt::PlainText);v.summary->setWordWrap(true);resultsLayout->addWidget(v.summary);
         v.results=new QTabWidget;v.results->setObjectName("service"+service_names[kind]+"Results");resultsLayout->addWidget(v.results,1);column->addWidget(resultPanel,1);
+        if(kind>=ImageService&&kind<=AudioService){
+            v.summary->hide();v.results->tabBar()->setAutoHide(true);
+            resultsLayout->setContentsMargins(6,6,6,6);
+        }
         connect(sync,&QPushButton::clicked,this,[this,kind]{sync_service_input(kind);});
         connect(v.operation,qOverload<int>(&QComboBox::currentIndexChanged),this,[this,kind](int){configure_service(kind);});
         const auto reset=[this,kind]{auto& view=services_[kind];view.approval={};refresh_service_controls();};
@@ -97,13 +110,18 @@ void Window::build_services(){
 }
 void Window::configure_service(int kind){
     auto& v=services_[kind];const int op=v.operation->currentIndex();
-    v.heading->setText(kind==VideoService?QString("Video analysis"):v.operation->currentText());v.approval={};
+    v.heading->setText(v.operation->currentText());v.approval={};
+    const bool mediaAnalysis=kind>=ImageService&&kind<=AudioService;
+    if(mediaAnalysis&&v.results->property("analysisOperation").toString()!=v.operation->currentText()){
+        while(v.results->count()){auto* old=v.results->widget(0);v.results->removeTab(0);delete old;}
+        v.results->setProperty("analysisOperation",v.operation->currentText());
+    }
     auto* form=qobject_cast<QFormLayout*>(v.source->parentWidget()->layout());
-    const bool advanced=(kind==ImageService||kind==VideoService||kind==AudioService)&&v.operation->currentText()=="Advanced analysis";
+    const bool advanced=kind==VideoService||kind==AudioService;
     const auto visible=[form](QWidget* widget,bool show){
         widget->setVisible(show);if(form)if(auto* label=form->labelForField(widget))label->setVisible(show);
     };
-    visible(v.operation,kind!=VideoService);
+    visible(v.operation,!mediaAnalysis);
     visible(v.source,!advanced&&(kind==CompareService||kind==ArchiveService||kind==ImageService));
     visible(v.reference,kind==CompareService||kind==ArchiveService);
     v.source->setReadOnly(kind==ArchiveService);v.reference->setReadOnly(kind==ArchiveService);
@@ -111,7 +129,7 @@ void Window::configure_service(int kind){
     visible(v.parameter,kind==RenameService||kind==RecoveryService);
     if(kind==RenameService){v.parameter->setPlaceholderText("Filename prefix");if(v.parameter->text().isEmpty())v.parameter->setText("media_");}
     if(kind==RecoveryService)v.parameter->setPlaceholderText("32-character transaction request ID");
-    v.run->setText(advanced?"Configure":kind==ArchiveService||kind==RenameService||(kind==RecoveryService&&op!=0)?"Preview":kind==RecoveryService?"Inspect":"Analyze");
+    v.run->setText(kind==ArchiveService||kind==RenameService||(kind==RecoveryService&&op!=0)?"Preview":kind==RecoveryService?"Inspect":"Analyze");
     v.status->setText("Select inputs");refresh_service_controls();
 }
 void Window::sync_service_input(int kind){
@@ -138,6 +156,9 @@ void Window::select_service(int kind){
     if(!service_active_||service_owner_!=kind){
         if(services_[kind].root!=library_view_->current_directory()||(!withinAnalysis&&!library_view_->selected_files().isEmpty()))
             sync_service_input(kind);
+        if((kind==VideoService||kind==AudioService)&&
+            (services_[kind].results->count()==0||services_[kind].results->property("configurationRoot").toString()!=services_[kind].root))
+            build_advanced_form(kind==VideoService?1:2,services_[kind].root);
     }
 }
 void Window::refresh_service_controls(){
@@ -233,8 +254,18 @@ void Window::service_run(int kind){
     const int op=v.operation->currentIndex();
     if(kind!=RecoveryService&&kind!=ImageService&&(root.isEmpty()||root!=library_view_->current_directory())){service_status(kind,"Select the current Library folder");return;}
     if((kind==ArchiveService||kind==RenameService||(kind==RecoveryService&&op!=0))&&semantic_running_){service_status(kind,"Wait for read-only classification before changing files");return;}
-    if((kind==ImageService||kind==VideoService||kind==AudioService)&&v.operation->currentText()=="Advanced analysis"){
-        open_advanced_analysis(kind==ImageService?0:kind==VideoService?1:2);return;
+    if(kind==VideoService||kind==AudioService){
+        auto* configuration=v.results->currentWidget();
+        auto* action=configuration?configuration->findChild<QPushButton*>("advancedServiceRun"):nullptr;
+        if(!action){
+            build_advanced_form(kind==VideoService?1:2,root);
+            return;
+        }
+        auto* trust=configuration->findChild<QCheckBox*>("advancedTrustedInputs");
+        if(trust&&!trust->isHidden()&&!trust->isChecked()){service_status(kind,"Confirm trusted PCM input");return;}
+        const QPointer<QPushButton> guarded(action);
+        service_workspace(kind,root,[guarded]{if(guarded)guarded->click();});
+        return;
     }
     if(kind==CompareService){
         const auto a=service_source(root,v.source->text()),b=service_source(root,v.reference->text());
@@ -279,19 +310,6 @@ void Window::service_run(int kind){
         const auto source=image_service_source(root,v.source->text());
         if(source.isEmpty()){service_status(kind,"Choose a supported local image");return;}
         inspect_image_maps(source);return;
-    }
-    if(kind==AudioService){
-        service_workspace(kind,root,[this,kind,root]{
-            const auto runtime=worker_args("audio.mp4");if(runtime.size()!=6){service_status(kind,"Audio worker unavailable");return;}
-            auto args=runtime;args[0]="audio-library-review-appcontainer";args[5]=root;
-            service_start(kind,exe("media_cli"),args,[this,kind](const QByteArray& raw){
-                const auto e=json(raw);
-                if(!e.value("review_only").toBool()||e.value("mutation_authorized").toBool(true)||!e.value("complete").isBool()||!e.value("files").isArray()||!e.value("pairs").isArray()){
-                    service_status(kind,"Invalid audio library evidence");return;
-                }
-                service_report(kind,e);
-            });
-        });return;
     }
     if(!anchor()){service_status(kind,"Valid independently retained transaction anchor required");return;}
     const auto anchorCount=count_->text(),anchorTip=tip_->text();

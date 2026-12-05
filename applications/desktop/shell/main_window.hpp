@@ -235,6 +235,7 @@ class Window final : public QMainWindow {
         QList<QStringList>& rows,bool& more,QString& error);
     static QString evidence_hash(const QString& path,qint64 limit=512ll*1024*1024);
     void show_image_maps(const QString& directory,const QString& expected);
+    void show_spectral_report(const QString& directory,const QString& expected);
     void show_audio_database(const QString& database);
     void invalidate_review();
     static bool is_video(const QString& source);

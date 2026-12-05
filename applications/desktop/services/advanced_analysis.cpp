@@ -26,6 +26,7 @@ const QList<Workflow> video_workflows{
     {"Native timeline summary", "native-video-summary"}, {"Fixed-rate timeline review", "fixedtimeline"}
 };
 const QList<Workflow> audio_workflows{
+    {"Spectral analysis","spectral"},
     {"Semantic inference", "semantic"}, {"Index semantic reports", "semanticindex"},
     {"Search semantic index", "semanticsearch"}, {"Source separation", "separation"},
     {"Neural processing", "neural"}, {"Polyphonic comparison", "polyphonic"},
@@ -40,17 +41,16 @@ const QList<Workflow> audio_workflows{
 void Window::open_advanced_analysis(int medium){
     if(medium<0||medium>2||process_.state()!=QProcess::NotRunning||service_active_||scan_active_||scan_worker_)return;
     const int kind=medium==0?ImageService:medium==1?VideoService:AudioService;
-    select_service(kind);auto& view=services_[kind];
-    const auto root=library_view_->current_directory();
-    if(root.isEmpty()){service_status(kind,"Choose a folder in Library");return;}
-    view.operation->setCurrentText("Advanced analysis");
-    service_workspace(kind,root,[this,medium,root]{build_advanced_form(medium,root);});
+    select_service(kind);
+    if(medium!=0&&services_[kind].results->count()==0)
+        build_advanced_form(medium,library_view_->current_directory());
 }
 void Window::build_advanced_form(int medium,const QString& root){
     const int kind=medium==0?ImageService:medium==1?VideoService:AudioService;
     auto& workspaceView=services_[kind];
     while(workspaceView.results->count()){auto* old=workspaceView.results->widget(0);workspaceView.results->removeTab(0);delete old;}
-    workspaceView.summary->setText("Advanced analysis");
+    workspaceView.results->setProperty("configurationRoot",root);
+    workspaceView.summary->setText(workspaceView.operation->currentText());
     auto* panel=new QWidget;
     auto* layout=new QVBoxLayout(panel);layout->setContentsMargins(8,8,8,8);
     auto* scroll=new QScrollArea;scroll->setWidgetResizable(true);scroll->setFrameShape(QFrame::NoFrame);layout->addWidget(scroll,1);
@@ -58,10 +58,20 @@ void Window::build_advanced_form(int medium,const QString& root){
     auto* form=new QFormLayout(fields);form->setContentsMargins(4,4,4,4);
     const auto& workflows=medium==0?image_workflows:medium==1?video_workflows:audio_workflows;
     auto* type=new QComboBox;type->setObjectName("analysisWorkflow");
-    for(const auto& item:workflows)type->addItem(QString::fromLatin1(item.title),QString::fromLatin1(item.key));
-    form->addRow("Analysis",type);
+    const auto selectedKey=workspaceView.operation->currentData().toString();
+    for(const auto& item:workflows)if(QString::fromLatin1(item.key)==selectedKey)
+        type->addItem(QString::fromLatin1(item.title),QString::fromLatin1(item.key));
+    if(type->count()!=1){delete panel;service_status(kind,"Unknown analysis operation");return;}
+    type->hide();
     const auto file_row=[&](const QString& label){
-        auto* edit=new QLineEdit;edit->setPlaceholderText("Local path");form->addRow(label,edit);
+        auto* edit=new QLineEdit;edit->setPlaceholderText("Choose a file");form->addRow(label,edit);
+        auto* browse=edit->addAction(style()->standardIcon(QStyle::SP_DialogOpenButton),QLineEdit::TrailingPosition);
+        browse->setToolTip("Browse");
+        connect(browse,&QAction::triggered,panel,[this,edit,root,label]{
+            const auto folder=edit->text().isEmpty()?root:QFileInfo(edit->text()).absolutePath();
+            const auto file=QFileDialog::getOpenFileName(this,label,folder);
+            if(!file.isEmpty())edit->setText(QDir::toNativeSeparators(file));
+        });
         return qMakePair(static_cast<QWidget*>(edit),edit);
     };
     const auto primary=file_row("Source");
@@ -97,10 +107,10 @@ void Window::build_advanced_form(int medium,const QString& root){
     form->addRow("Source HLG peak",source_peak);form->addRow("Reference HLG peak",reference_peak);
     form->addRow("Source HLG gamma",source_gamma);form->addRow("Reference HLG gamma",reference_gamma);
     auto* note=new QLabel;note->setWordWrap(true);layout->addWidget(note);
-    auto* trusted=new QCheckBox("I selected trusted local inputs and any required model assets.");
+    auto* trusted=new QCheckBox("Trusted local PCM WAV");
     trusted->setObjectName("advancedTrustedInputs");
     layout->addWidget(trusted);
-    auto* analyze=new QPushButton("Analyze");analyze->setObjectName("advancedServiceRun");mark_primary(analyze);layout->addWidget(analyze);
+    auto* analyze=new QPushButton("Analyze");analyze->setObjectName("advancedServiceRun");analyze->hide();layout->addWidget(analyze);
     workspaceView.results->addTab(panel,"Configuration");
     const auto update=[=]{
         const auto key=type->currentData().toString();
@@ -152,7 +162,8 @@ void Window::build_advanced_form(int medium,const QString& root){
                 (p!=reference_peak&&p!=reference_gamma||reference_transfer->currentText()=="hlg");
             p->setVisible(visible);if(auto* label=form->labelForField(p))label->setVisible(visible);
         }
-        note->setText(key=="semanticsearch"?"Searches a completed local SQLite evidence index.":
+        trusted->setVisible(key=="spectral");
+        note->setText(key=="spectral"?"PCM WAV · mono or stereo · 1–120 seconds, subject to the sample budget.":key=="semanticsearch"?"Searches a completed local SQLite evidence index.":
             key=="semanticindex"?"Select the JSON catalog manifest. Reports must already exist and be bound to the library.":
             color?"Only registered RGB16 PNG inputs. Declare each color encoding explicitly; HLG also needs peak luminance and system gamma.":
             medium==1?"Isolated native decoding. Reports are evidence for review, not deletion authority.":
@@ -180,7 +191,7 @@ void Window::build_advanced_form(int medium,const QString& root){
         }
         const auto source=key=="version"||key=="semanticindex"?QString():resolve(primary.second->text(),key=="semanticsearch");
         const auto reference=secondary.first->isHidden()?QString():resolve(secondary.second->text());
-        if(!trusted->isChecked()){service_status(kind,"Confirm trusted local inputs and assets");return;}
+        if(!trusted->isHidden()&&!trusted->isChecked()){service_status(kind,"Confirm trusted PCM input");return;}
         if((key!="semanticindex"&&key!="version"&&source.isEmpty())||(key=="version"&&(version_files.size()<2||version_files.size()>16))||
             (!secondary.first->isHidden()&&reference.isEmpty())||
             (!model.first->isHidden()&&model.second->text().trimmed().isEmpty()&&key!="separation")||
@@ -233,6 +244,25 @@ void Window::build_advanced_form(int medium,const QString& root){
             if(timeline->topLevelItemCount()){services_[kind].results->addTab(timeline,"Timeline");services_[kind].results->setCurrentWidget(timeline);}else delete timeline;
         }
     };
+    if(key=="spectral"){
+        if(QFileInfo(source).suffix().compare("wav",Qt::CaseInsensitive)!=0){service_status(kind,"Select a PCM WAV file");return;}
+        const auto sourceSha=digest(source);
+        if(!analysis_review::digest(sourceSha)){service_status(kind,"Audio identity unavailable");return;}
+        const auto app=QDir(QCoreApplication::applicationDirPath());
+        const auto privateRuntime=QDir(QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation)).filePath("MediaIntelligence-ImageRuntime/Scripts/python.exe");
+        const auto bundled=app.filePath("runtime/python/python.exe");
+        const auto runtime=QFileInfo(bundled).isFile()?bundled:QFileInfo(privateRuntime).isFile()?privateRuntime:path(python_);
+        const auto script=QDir(path(repo_)).filePath("intelligence/audio_intelligence/audio_preview.py");
+        if(!QFileInfo(runtime).isFile()||!QFileInfo(script).isFile()){service_status(kind,"Audio analysis runtime unavailable");return;}
+        service_start(kind,runtime,{script,"--source",source,"--source-sha256",sourceSha,"--output",out,"--trusted-pcm","--spectrum-only"},
+            [this,kind,source,sourceSha,out](const QByteArray& bytes){
+                if(!json(bytes).value("complete").toBool()||evidence_hash(source,4ll*1024*1024*1024)!=sourceSha){
+                    service_status(kind,"Audio evidence incomplete or source changed");return;
+                }
+                show_spectral_report(out,sourceSha);
+            });
+        return;
+    }
     if(key.startsWith("native-")){
         const bool audio=key=="native-audio-match";
         const bool pair=key!="native-av-quality"&&key!="native-video-summary";
@@ -387,7 +417,7 @@ void Window::build_advanced_form(int medium,const QString& root){
             finish(bytes);
         },partial);return;
     }
-    if(!QFileInfo(path(python_)).isFile()||!QFileInfo(path(repo_)).isDir()){
+    if(!QFileInfo(path(repo_)).isDir()){
         service_status(kind,"Configure Python and the analysis repository in Settings.");return;
     }
     QString script;QStringList args;
@@ -512,7 +542,10 @@ void Window::build_advanced_form(int medium,const QString& root){
     if(key=="version"||key=="semanticindex"){
         // These workflows verify each input and its bound manifest inside the analysis module.
     }
-    service_start(kind,path(python_),args,finish);
+    const auto packaged=QDir(QCoreApplication::applicationDirPath()).filePath("runtime/python/python.exe");
+    const auto local=QDir(QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation)).filePath("MediaIntelligence-ImageRuntime/Scripts/python.exe");
+    const auto runtime=QFileInfo(packaged).isFile()?packaged:QFileInfo(local).isFile()?local:path(python_);
+    service_start(kind,runtime,args,finish);
     });
     service_status(kind,"Configure inputs");
 }
