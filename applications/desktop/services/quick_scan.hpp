@@ -225,7 +225,7 @@ struct Totals{
         if(!profile.add(static_cast<std::size_t>(entry-media::media_formats.data()),family-1,size,modified,reference_time)||!directories.add(directory,family-1,size)){
             classifier_failed=true;bounded=true;return false;
         }
-        if(reference_time&&!inventory.add(depth,size,modified,reference_time,allocation,attributes,known)){classifier_failed=true;bounded=true;return false;}
+        if(reference_time&&!inventory.add(depth,size,modified,reference_time,allocation,attributes,known,family)){classifier_failed=true;bounded=true;return false;}
         if(folder>=0&&static_cast<std::size_t>(folder)<folder_files.size())++folder_files[static_cast<std::size_t>(folder)];
         return true;
     }

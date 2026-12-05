@@ -245,12 +245,12 @@ QFrame* fixed_footprint_panel(const QJsonObject& observed,const std::function<vo
         auto* name=new QPushButton(label);name->setObjectName("dashboardRankLocation");name->setFlat(true);
         name->setMinimumWidth(0);name->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);name->setMaximumHeight(22);
         name->setToolTip(root.path);QObject::connect(name,&QPushButton::clicked,frame,[open,path=root.path]{if(open)open(path);});
-        rows->addWidget(name,row,0);rows->addWidget(plain_label(count_text(root.files)+" files","storageSubtle"),row,1,Qt::AlignRight);
+        rows->addWidget(name,row,0);auto* bar=new QProgressBar;bar->setObjectName("homeCapacityBar");bar->setRange(0,1000);bar->setTextVisible(false);bar->setFixedHeight(8);bar->setProperty("capacityPressure","normal");
+        bar->setValue(display.front().bytes?qRound(1000.*static_cast<double>(root.bytes)/static_cast<double>(display.front().bytes)):0);bar->setToolTip(count_text(root.files)+" files · "+bytes_text(root.bytes));rows->addWidget(bar,row,1);
         rows->addWidget(plain_label(bytes_text(root.bytes),"storageLegendValue"),row,2,Qt::AlignRight);
     }
     if(ranked.empty())rows->addWidget(plain_label("No indexed folders","storageSubtle"),0,0,1,3);
-    layout->addLayout(rows);
-    layout->addStretch();return frame;
+    layout->addLayout(rows,1);return frame;
 }
 bool valid_types(const QJsonArray& types){
     if(types.size()!=3)return false;
@@ -787,6 +787,12 @@ void HomePage::start_deep(){
 void HomePage::render(){
     clear_layout(devices_layout_);update_deep_controls();heading_->setText("Home");subtitle_->hide();
     const auto observed=scan_result_;const auto types=observed.value("types").toArray();const bool scanned=valid_types(types);
+    auto* intro=new QFrame;intro->setObjectName("homeIntroduction");
+    intro->setStyleSheet("QFrame#homeIntroduction { background: qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #352a45,stop:0.65 #514462,stop:1 #78545d); border:0; border-radius:6px; } QLabel { color:#ffffff; background:transparent; }");
+    auto* introduction=new QHBoxLayout(intro);introduction->setContentsMargins(14,8,14,8);introduction->setSpacing(14);
+    auto* identity=plain_label("MediaIntelligence");QFont brand=identity->font();brand.setPointSize(16);brand.setBold(true);identity->setFont(brand);introduction->addWidget(identity);
+    auto* purpose=plain_label("Discover, understand and organize your media.");purpose->setWordWrap(true);introduction->addWidget(purpose,1);
+    intro->setMinimumHeight(48);intro->setMaximumHeight(58);devices_layout_->addWidget(intro);
     auto* grid=new QGridLayout;grid->setObjectName("homeDashboardMosaic");grid->setContentsMargins(0,0,0,0);grid->setSpacing(6);
     const auto panel=[&](int id,const QString& title,const QString& name,int row,int column,int rows,int columns){
         QVBoxLayout* layout{};auto* frame=dashboard_card(name,layout);frame->setProperty("dashboardPanel",id);
@@ -852,17 +858,26 @@ void HomePage::render(){
     }
     sizes->addLayout(histogram,1);
     const auto plot=[&](int id,const QString& title,home_visuals_qt::Kind kind,int row,int col,int rows,int cols){auto* layout=panel(id,title,"storageAnalyticsPanel",row,col,rows,cols);layout->addWidget(new home_visuals_qt::Plot(kind,observed),1);};
-    plot(5,"Media age · 365 days",home_visuals_qt::Kind::Calendar,2,0,1,11);
-    auto* folders=fixed_footprint_panel(observed,[this](const QString& path){open_approved_directory(path);},6,true);grid->addWidget(folders,2,11,2,6);
-    auto* history=panel(7,"Storage history","storageHistoryPanel",2,17,1,7);
-    auto* trend=new dashboard_history_qt::Trend(dashboard_history_qt::load(dashboard_history_qt::token(quick_scan_authority::load(),devices_)));trend->setMinimumSize(80,48);history->addWidget(trend,1);
-    plot(8,"Directory depth",home_visuals_qt::Kind::Depth,3,0,1,5);
-    plot(9,"Folder density",home_visuals_qt::Kind::Density,3,5,1,6);
-    plot(10,"Allocation comparison",home_visuals_qt::Kind::Allocation,4,0,1,8);
-    plot(11,"File attributes",home_visuals_qt::Kind::Attributes,4,8,1,9);
-    plot(12,"Metadata exceptions",home_visuals_qt::Kind::Exceptions,3,17,2,7);
+    QVBoxLayout* calendarLayout{};auto* calendarFrame=dashboard_card("storageAgePanel",calendarLayout);calendarFrame->setProperty("dashboardPanel",5);
+    auto* calendarHeader=new QHBoxLayout;calendarHeader->setContentsMargins(0,0,0,0);calendarHeader->setSpacing(4);
+    auto* calendarTitle=plain_label("Media age","storageSectionTitle");QFont titleFont=calendarTitle->font();titleFont.setBold(true);calendarTitle->setFont(titleFont);calendarHeader->addWidget(calendarTitle);calendarHeader->addStretch();
+    auto* calendar=new home_visuals_qt::Plot(home_visuals_qt::Kind::Calendar,observed);
+    auto* previous=new QToolButton;previous->setObjectName("homeCalendarPrevious");previous->setText("‹");previous->setToolTip("Previous year");
+    auto* next=new QToolButton;next->setObjectName("homeCalendarNext");next->setText("›");next->setToolTip("Next year");
+    auto* years=new QComboBox;years->setObjectName("homeCalendarYear");years->setAccessibleName("Media modification year");years->setFixedWidth(80);
+    for(int y=calendar->latestYear();y>=calendar->earliestYear();--y)years->addItem(QString::number(y),y);
+    const auto selected=calendar_year_?calendar_year_:calendar->latestYear();calendar->setYear(selected);years->setCurrentIndex(years->findData(calendar->year()));
+    const auto sync=[this,calendar,years,previous,next]{calendar->setYear(years->currentData().toInt());calendar_year_=calendar->year();previous->setEnabled(years->currentIndex()+1<years->count());next->setEnabled(years->currentIndex()>0);};
+    connect(years,qOverload<int>(&QComboBox::currentIndexChanged),calendar,[sync](int){sync();});
+    connect(previous,&QToolButton::clicked,years,[years]{if(years->currentIndex()+1<years->count())years->setCurrentIndex(years->currentIndex()+1);});
+    connect(next,&QToolButton::clicked,years,[years]{if(years->currentIndex()>0)years->setCurrentIndex(years->currentIndex()-1);});
+    sync();calendarHeader->addWidget(previous);calendarHeader->addWidget(years);calendarHeader->addWidget(next);
+    calendarLayout->addLayout(calendarHeader);calendarLayout->addWidget(calendar,1);grid->addWidget(calendarFrame,2,0,1,24);
+    auto* folders=fixed_footprint_panel(observed,[this](const QString& path){open_approved_directory(path);},6,true);grid->addWidget(folders,3,0,2,11);
+    plot(7,"Directory depth",home_visuals_qt::Kind::Depth,3,11,1,13);
+    plot(8,"Folder density",home_visuals_qt::Kind::Density,4,11,1,13);
     for(int i=0;i<24;++i)grid->setColumnStretch(i,1);
-    for(int i=0;i<5;++i)grid->setRowStretch(i,1);
+    grid->setRowStretch(0,3);grid->setRowStretch(1,3);grid->setRowStretch(2,5);grid->setRowStretch(3,3);grid->setRowStretch(4,3);
     devices_layout_->addLayout(grid,1);
 }
 bool HomePage::storage_dashboard_self_test(){
@@ -879,20 +894,23 @@ bool HomePage::storage_dashboard_self_test(){
         inventory.depth[0]!=1||inventory.depth[2]!=1||inventory.depth[6]!=1||inventory.density[1]!=1||
         inventory.logical!=quick_scan::gib+100||inventory.allocated!=quick_scan::gib+4096||inventory.attributes[0]!=1||inventory.attributes[2]!=1||
         inventory.exceptions[0]!=1||inventory.exceptions[1]!=1)return false;
+    if(!inventory.dated_complete||inventory.dated.size()!=2)return false;
+    home_inventory_qt::Inventory older;if(!older.add(0,20,fixture.reference_time-800*storage_profile::day,fixture.reference_time,20,0,true,1)||older.dated.size()!=1||home_inventory_qt::sum(older.calendar)!=0)return false;
     auto invalid=root;auto corrupted=invalid.value("inventory").toObject();corrupted["files"]=4;invalid["inventory"]=corrupted;
     if(home_inventory_qt::parse(invalid,inventory))return false;
     auto report=fixture.json();report["root_footprint"]=QJsonObject{{"E:/Fixture",root}};
     auto global=report;global["volumes"]=QJsonObject{{"E:/",report}};page.scan_result_=global;page.render();
     if(page.heading_->text()!="Home"||page.findChild<QWidget*>("storageScanCoverage")||page.findChild<QWidget*>("storageWorkspaceActions")||
-        !page.findChildren<QTabWidget*>().isEmpty()||!page.findChildren<QComboBox*>().isEmpty())return false;
-    const auto* mosaic=page.findChild<QGridLayout*>("homeDashboardMosaic");if(!mosaic||mosaic->count()!=12)return false;
-    const std::array<std::array<int,4>,12> expected{{{0,0,2,7},{0,7,1,8},{0,15,2,9},{1,7,1,8},{2,0,1,11},{2,11,2,6},{2,17,1,7},{3,0,1,5},{3,5,1,6},{4,0,1,8},{4,8,1,9},{3,17,2,7}}};
+        !page.findChildren<QTabWidget*>().isEmpty()||page.findChildren<QComboBox*>().size()!=1||!page.findChild<QFrame*>("homeIntroduction"))return false;
+    const auto* mosaic=page.findChild<QGridLayout*>("homeDashboardMosaic");if(!mosaic||mosaic->count()!=8)return false;
+    const std::array<std::array<int,4>,8> expected{{{0,0,2,7},{0,7,1,8},{0,15,2,9},{1,7,1,8},{2,0,1,24},{3,0,2,11},{3,11,1,13},{4,11,1,13}}};
     QSet<int> ids;
     for(int i=0;i<mosaic->count();++i){const auto* widget=mosaic->itemAt(i)->widget();if(!widget)return false;
-        const auto id=widget->property("dashboardPanel").toInt();if(id<1||id>12||ids.contains(id))return false;ids.insert(id);
+        const auto id=widget->property("dashboardPanel").toInt();if(id<1||id>8||ids.contains(id))return false;ids.insert(id);
         std::array<int,4> actual{};mosaic->getItemPosition(i,&actual[0],&actual[1],&actual[2],&actual[3]);if(actual!=expected[static_cast<std::size_t>(id-1)])return false;}
+    auto* yearBox=page.findChild<QComboBox*>("homeCalendarYear");auto* heat=page.findChild<QWidget*>("storageAgeHeatmap");if(!yearBox||!heat||heat->property("calendarYear").toInt()!=yearBox->currentData().toInt())return false;
     page.resize(1100,650);page.show();QCoreApplication::processEvents();
-    const QStringList plots{"storageAgeHeatmap","storageDirectoryDepth","storageFolderDensity","storageAllocation","storageFileAttributes","storageMetadataExceptions"};
+    const QStringList plots{"storageAgeHeatmap","storageDirectoryDepth","storageFolderDensity"};
     for(const auto& name:plots){auto* plot=page.findChild<QWidget*>(name);if(!plot||plot->accessibleDescription()=="Not indexed"||plot->grab().isNull())return false;}
     const auto* content=page.findChild<QWidget*>("homeStorageContent");
     if(!content||page.height()>650||content->geometry().bottom()>page.height())return false;

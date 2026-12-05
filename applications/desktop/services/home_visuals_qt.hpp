@@ -12,26 +12,49 @@ enum class Kind{Calendar,Depth,Density,Allocation,Attributes,Exceptions};
 class Plot final:public QWidget{
     struct Hit{QRectF box;QString tip;};
     struct Volume{QString name;Inventory inventory;};
-    std::vector<Hit> hits_;std::vector<Volume> volumes_;Inventory inventory_;Kind kind_;bool valid_{},complete_{};
+    std::vector<Hit> hits_;std::vector<Volume> volumes_;Inventory inventory_;Kind kind_;bool valid_{},complete_{};int year_{};
     void hit(const QRectF& box,const QString& tip){if(!box.isEmpty())hits_.push_back({box,tip});}
     static void label(QPainter& p,const QRectF& r,const QString& value,Qt::Alignment align=Qt::AlignCenter){p.setPen(muted);p.drawText(r,align,value);}
+    QDate reference()const{return QDate(1601,1,1).addDays(static_cast<qint64>(inventory_.reference_day));}
     void calendar(QPainter& p){
-        const auto reference=QDate(1601,1,1).addDays(static_cast<qint64>(inventory_.reference_day));
-        const auto first=reference.addDays(-364),start=first.addDays(1-first.dayOfWeek());
-        const int weeks=static_cast<int>(start.daysTo(reference)/7+1);
-        const qreal cell=qMin((width()-4.)/weeks,(height()-15.)/7.);
-        if(cell<2)return;
-        const qreal left=(width()-weeks*cell)/2.;
-        const auto maximum=*std::max_element(inventory_.calendar.begin(),inventory_.calendar.end());
+        const auto ref=reference(),first=QDate(year_,1,1),last=QDate(year_,12,31);
+        if(!first.isValid()||!last.isValid())return;
+        const auto start=first.addDays(1-first.dayOfWeek());
+        const int weeks=static_cast<int>(start.daysTo(last)/7+1);
+        const qreal left=29.,top=15.,cellW=(width()-left-2.)/weeks,cellH=(height()-top-2.)/7.;
+        if(cellW<2||cellH<2)return;
+        const auto countFor=[&](const QDate& date)->U{
+            if(date>ref)return 0;
+            const auto age= date.daysTo(ref);
+            if(!inventory_.dated_complete)return age>=0&&age<static_cast<qint64>(home_inventory_qt::days)?inventory_.calendar[static_cast<std::size_t>(age)]:0;
+            const auto day=QDate(1601,1,1).daysTo(date);
+            if(day<0)return 0;
+            const auto it=inventory_.dated.find(static_cast<U>(day));return it==inventory_.dated.end()?0:it->second.files;
+        };
+        U maximum=0;for(auto date=first;date<=last;date=date.addDays(1))maximum=std::max(maximum,countFor(date));
         const std::array<QColor,5> colors{QColor("#eee9e9"),QColor("#d8b9bd"),QColor("#b57e85"),QColor("#9a4a54"),wine};
-        for(int w=0;w<weeks;++w){const auto date=start.addDays(w*7);
-            if(w==0||date.month()!=date.addDays(-7).month())label(p,QRectF(left+w*cell,0,cell*4,13),date.toString("MMM"),Qt::AlignLeft|Qt::AlignVCenter);}
-        for(std::size_t age=0;age<inventory_.calendar.size();++age){
-            const auto date=reference.addDays(-static_cast<qint64>(age));const auto offset=start.daysTo(date);const auto count=inventory_.calendar[age];
+        for(int m=1;m<=12;++m){const QDate date(year_,m,1);const auto w=start.daysTo(date)/7;
+            label(p,QRectF(left+static_cast<qreal>(w)*cellW,0,cellW*3.7,14),date.toString("MMM"),Qt::AlignLeft|Qt::AlignVCenter);}
+        const QStringList weekdays{"Mon","Tue","Wed","Thu","Fri","Sat","Sun"};
+        for(int d=0;d<7;++d)if(d%2==0)label(p,QRectF(0,top+d*cellH,left-3,cellH),weekdays[d],Qt::AlignRight|Qt::AlignVCenter);
+        for(auto date=first;date<=last;date=date.addDays(1)){
+            const auto offset=start.daysTo(date),age=date.daysTo(ref);const auto count=countFor(date);
+            const bool available=age>=0&&(inventory_.dated_complete||age<static_cast<qint64>(home_inventory_qt::days));
             const int strength=count&&maximum?qBound(1,qCeil(4.*std::log1p(static_cast<double>(count))/std::log1p(static_cast<double>(maximum))),4):0;
-            const QRectF box(left+static_cast<qreal>(offset/7)*cell,14+static_cast<qreal>(offset%7)*cell,cell,cell);
-            p.setPen(Qt::NoPen);p.setBrush(colors[static_cast<std::size_t>(strength)]);p.drawRoundedRect(box.adjusted(.7,.7,-.7,-.7),1.2,1.2);
-            hit(box,date.toString("ddd, MMM d, yyyy")+" (UTC)\n"+dashboard_charts_qt::files_label(count)+" observed media files modified"+(complete_?QString():QString("\nPartial inventory")));
+            const QRectF box(left+static_cast<qreal>(offset/7)*cellW,top+static_cast<qreal>(offset%7)*cellH,cellW,cellH);
+            p.setPen(Qt::NoPen);p.setBrush(available?colors[static_cast<std::size_t>(strength)]:QColor("#f7f6f6"));
+            p.drawRoundedRect(box.adjusted(.8,.8,-.8,-.8),1.5,1.5);
+            QString tip=date.toString("ddd, MMM d, yyyy")+" (UTC)";
+            if(!available)tip+=age<0?"\nFuture date":"\nNot indexed by the previous scan";
+            else{
+                tip+="\n"+dashboard_charts_qt::files_label(count)+" media files modified";
+                if(inventory_.dated_complete&&count){
+                    const auto day=static_cast<U>(QDate(1601,1,1).daysTo(date));const auto& d=inventory_.dated.at(day);
+                    tip+="\n"+dashboard_charts_qt::bytes_label(d.bytes)+"\nImages: "+dashboard_charts_qt::files_label(d.families[0])+" · Videos: "+dashboard_charts_qt::files_label(d.families[1])+" · Audio: "+dashboard_charts_qt::files_label(d.families[2]);
+                }
+                if(!complete_)tip+="\nPartial inventory";
+            }
+            hit(box,tip);
         }
     }
     template<std::size_t N> void bins(QPainter& p,const std::array<U,N>& values,const std::array<const char*,N>& names,bool area){
@@ -92,6 +115,7 @@ class Plot final:public QWidget{
 public:
     explicit Plot(Kind kind,const QJsonObject& report,QWidget* parent=nullptr):QWidget(parent),kind_(kind){
         valid_=home_inventory_qt::aggregate(report,inventory_);complete_=report.value("complete").toBool();
+        year_=valid_?reference().year():QDate::currentDate().year();
         setMinimumSize(80,48);setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Expanding);
         if(valid_&&(kind==Kind::Allocation||kind==Kind::Attributes)){const auto records=report.value("volumes").toObject();for(auto it=records.begin();it!=records.end();++it){Inventory v;if(home_inventory_qt::aggregate(it.value().toObject(),v))volumes_.push_back({it.key().left(2),v});}}
         switch(kind){
@@ -104,6 +128,10 @@ public:
         }
         setAccessibleDescription(valid_?QString::fromUtf8(QJsonDocument(home_inventory_qt::json(inventory_)).toJson(QJsonDocument::Compact)):QString("Not indexed"));
     }
+    int latestYear()const{return valid_?reference().year():QDate::currentDate().year();}
+    int earliestYear()const{if(!valid_)return latestYear();if(!inventory_.dated_complete)return reference().addDays(-364).year();if(inventory_.dated.empty())return latestYear();return QDate(1601,1,1).addDays(static_cast<qint64>(inventory_.dated.begin()->first)).year();}
+    void setYear(int year){year_=qBound(earliestYear(),year,latestYear());setProperty("calendarYear",year_);update();}
+    int year()const{return year_;}
 protected:
     void paintEvent(QPaintEvent*)override{
         hits_.clear();QPainter p(this);p.setRenderHint(QPainter::Antialiasing);auto f=font();f.setPixelSize(10);p.setFont(f);
