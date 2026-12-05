@@ -1029,8 +1029,28 @@ bool HomePage::storage_dashboard_self_test(){
     home_inventory_qt::Inventory older;if(!older.add(0,20,fixture.reference_time-800*storage_profile::day,fixture.reference_time,20,0,true,1)||older.dated.size()!=1||home_inventory_qt::sum(older.calendar)!=0)return failed(__LINE__,"historic inventory");
     auto invalid=root;auto corrupted=invalid.value("inventory").toObject();corrupted["files"]=4;invalid["inventory"]=corrupted;
     if(home_inventory_qt::parse(invalid,inventory))return failed(__LINE__,"reject invalid inventory");
-    auto report=fixture.json();QJsonObject footprint{{"E:/Fixture",root}};QJsonArray emptyTypes;for(int i=0;i<3;++i)emptyTypes.append(QJsonObject{{"files",0},{"bytes",0}});for(int i=0;i<5;++i)footprint.insert(QString("E:/Empty%1").arg(i),QJsonObject{{"types",emptyTypes}});report["root_footprint"]=footprint;
-    auto global=report;global["volumes"]=QJsonObject{{"E:/",report}};page.scan_result_=global;page.render();
+    // Every root in a real scan has a complete inventory, including roots
+    // containing zero media files. Use the same producer and reference day
+    // for all fixture roots; a types-only root must not pass validation.
+    auto report=fixture.json();
+    QJsonObject footprint{{"E:/Fixture",root}};
+    quick_scan::Totals emptyFixture;emptyFixture.reference_time=fixture.reference_time;
+    const QJsonObject emptyRoot{{"types",emptyFixture.json().value("types")},{"complete",true},{"inventory",emptyFixture.inventory_json()}};
+    home_inventory_qt::Inventory emptyInventory;
+    if(!home_inventory_qt::parse(emptyRoot,emptyInventory)||emptyInventory.files!=0||emptyInventory.reference_day!=inventory.reference_day)
+        return failed(__LINE__,"valid zero-media root fixture");
+    for(int i=0;i<5;++i)footprint.insert(QString("E:/Empty%1").arg(i),emptyRoot);
+    report["root_footprint"]=footprint;
+    home_inventory_qt::Inventory combined;
+    if(!home_inventory_qt::aggregate(report,combined)||combined.files!=inventory.files||
+        combined.reference_day!=inventory.reference_day||combined.calendar!=inventory.calendar||
+        !combined.dated_complete||combined.dated.size()!=inventory.dated.size())
+        return failed(__LINE__,"complete multi-root calendar fixture");
+    auto invalidReport=report;auto invalidFootprint=footprint;
+    auto incompleteRoot=emptyRoot;incompleteRoot.remove("inventory");
+    invalidFootprint.insert("E:/Empty0",incompleteRoot);invalidReport["root_footprint"]=invalidFootprint;
+    if(home_inventory_qt::aggregate(invalidReport,combined))return failed(__LINE__,"reject incomplete root inventory");
+    auto global=report;global["volumes"]=QJsonObject{{"E:/",report}};page.scan_result_=global;page.calendar_year_=0;page.render();
     if(page.heading_->text()!="Home"||page.findChild<QWidget*>("storageScanCoverage")||page.findChild<QWidget*>("storageWorkspaceActions")||
         !page.findChildren<QTabWidget*>().isEmpty()||page.findChildren<QComboBox*>().size()!=1||!page.findChild<QFrame*>("homeIntroduction"))return failed(__LINE__,"Home navigation and controls");
     auto* pages=page.findChild<QStackedWidget*>("homeDrivePages");auto* driveNext=page.findChild<QToolButton*>("homeDriveNext");auto* drivePrevious=page.findChild<QToolButton*>("homeDrivePrevious");
@@ -1047,7 +1067,15 @@ bool HomePage::storage_dashboard_self_test(){
         std::array<int,4> actual{};mosaic->getItemPosition(i,&actual[0],&actual[1],&actual[2],&actual[3]);if(actual!=expected[static_cast<std::size_t>(id-1)])return failed(__LINE__,"panel position",QString("panel=%1").arg(id));}
     auto* yearBox=page.findChild<QComboBox*>("homeCalendarYear");auto* heat=page.findChild<QWidget*>("storageAgeHeatmap");if(!yearBox||!heat||heat->property("calendarYear").toInt()!=yearBox->currentData().toInt())return failed(__LINE__,"calendar year");
     auto* previous=page.findChild<QToolButton*>("homeCalendarPrevious");auto* next=page.findChild<QToolButton*>("homeCalendarNext");
-    if(!previous||!next||yearBox->count()<3||!previous->isEnabled()||next->isEnabled())return failed(__LINE__,"calendar paging");
+    const auto referenceDate=QDate(1601,1,1).addDays(static_cast<qint64>(inventory.reference_day));
+    const int latestExpected=referenceDate.year();
+    const int earliestExpected=referenceDate.addDays(-800).year();
+    const int expectedYears=latestExpected-earliestExpected+1;
+    if(!previous||!next||expectedYears<3||yearBox->count()!=expectedYears||
+        yearBox->currentIndex()!=0||yearBox->currentData().toInt()!=latestExpected||
+        yearBox->itemData(yearBox->count()-1).toInt()!=earliestExpected||
+        !previous->isEnabled()||next->isEnabled())
+        return failed(__LINE__,"calendar paging",QString("years=%1 expected=%2 current=%3 expectedLatest=%4 earliest=%5 expectedEarliest=%6 previous=%7 next=%8").arg(yearBox->count()).arg(expectedYears).arg(yearBox->currentData().toInt()).arg(latestExpected).arg(yearBox->itemData(yearBox->count()-1).toInt()).arg(earliestExpected).arg(previous&&previous->isEnabled()).arg(next&&next->isEnabled()));
     const int latest=yearBox->currentData().toInt();previous->click();if(heat->property("calendarYear").toInt()!=latest-1||!next->isEnabled())return failed(__LINE__,"previous calendar year");
     yearBox->setCurrentIndex(yearBox->count()-1);if(previous->isEnabled()||heat->property("calendarYear").toInt()!=yearBox->currentData().toInt())return failed(__LINE__,"calendar year");
     yearBox->setCurrentIndex(0);if(next->isEnabled()||heat->property("calendarYear").toInt()!=latest)return failed(__LINE__,"latest calendar year");
