@@ -55,7 +55,13 @@ def inventory(cli, root, log):
                     require(row["kind"]=="file" and row["media"] in ("image","video"),"Invalid native inventory")
                     count+=1
                     yield row
-            require(proc.wait()==0 and footer,"Native inventory failed")
+            code=proc.wait()
+            if(code!=0 or not footer):
+                error.flush()
+                with log.open("rb") as diagnostics:
+                    diagnostics.seek(max(0,diagnostics.seek(0,2)-2048))
+                    detail=diagnostics.read().decode("utf-8",errors="replace").strip()
+                raise RuntimeError(f"Native inventory failed (exit {code}): {detail or 'completion record missing'}")
         finally:
             if proc.poll() is None:
                 proc.kill()

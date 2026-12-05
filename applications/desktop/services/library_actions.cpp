@@ -3,6 +3,7 @@
 #include "../analysis_review.hpp"
 #include <QStandardPaths>
 #include <QSettings>
+#include <QStorageInfo>
 #include <QDesktopServices>
 #include <QUrl>
 #include <QPainter>
@@ -89,7 +90,7 @@ QString scan_size(const QJsonValue& value){
 QString scan_filename(const QString& name){return QFileInfo(name).fileName();}
 bool scan_relative_path(const QString& path){return !path.isEmpty()&&!QDir::isAbsolutePath(path)&&!path.contains('\\')&&!path.contains(':')&&!path.split('/').contains("..")&&QDir::cleanPath(path)!=".";}
 
-QJsonObject scan_sql_preview(QJsonObject result,const QString& database,bool semantic,qint64 offset=0){
+QJsonObject scan_sql_preview(QJsonObject result,const QString& database,bool semantic,qint64 offset=0,const QString& category={}){
     const auto connection="scan-preview-"+QUuid::createUuid().toString(QUuid::WithoutBraces);
     QJsonArray rows;QString error;qint64 total=0;
     {
@@ -122,15 +123,19 @@ QJsonObject scan_sql_preview(QJsonObject result,const QString& database,bool sem
                     if(error.isEmpty()&&(sum!=expected||counts!=result.value("counts").toObject()))error="Classification coverage mismatch";
                 }
             }
-            if(error.isEmpty()&&(!query.exec(semantic?"SELECT count(*) FROM classification":"SELECT count(*) FROM grouped WHERE member<>representative")||!query.next()))
+            if(error.isEmpty()&&semantic&&!category.isEmpty()&&
+                !QStringList{"People","Nature","City","Animals","Food","Travel","Sports","Documents","Screenshots","Objects","Uncertain","Unsupported","Failed"}.contains(category))error="Unknown classification category";
+            if(error.isEmpty()&&!(semantic&&!category.isEmpty())&&(!query.exec(semantic?"SELECT count(*) FROM classification":"SELECT count(*) FROM grouped WHERE member<>representative")||!query.next()))
                 error=query.lastError().text().isEmpty()?QString("Missing result count"):query.lastError().text();
             if(error.isEmpty()){
-                total=query.value(0).toLongLong();
+                total=semantic&&!category.isEmpty()?result.value("counts").toObject().value(category).toInteger():query.value(0).toLongLong();
                 if(total<0||offset<0||(offset>=total&&offset!=0))error="Invalid result page";
                 else{
-                    query.prepare(semantic?
+                    query.prepare(semantic?(category.isEmpty()?
                         "SELECT path,media,category,score,sha FROM classification ORDER BY id LIMIT 200 OFFSET ?":
+                        "SELECT path,media,category,score,sha FROM classification WHERE category=? ORDER BY id LIMIT 200 OFFSET ?"):
                         "SELECT g.category,g.representative,f.path,k.path,f.sha,k.sha FROM grouped g JOIN file f ON f.id=g.member JOIN file k ON k.id=g.representative WHERE g.member<>g.representative ORDER BY g.category,g.representative,g.member LIMIT 200 OFFSET ?");
+                    if(semantic&&!category.isEmpty())query.addBindValue(category);
                     query.addBindValue(offset);
                     if(!query.exec())error=query.lastError().text();
                     else while(query.next()){
@@ -157,11 +162,13 @@ QJsonObject scan_sql_preview(QJsonObject result,const QString& database,bool sem
     }
     QSqlDatabase::removeDatabase(connection);
     if(!error.isEmpty())throw std::runtime_error(error.toStdString());
-    result.insert("preview",rows);result.insert("row_count",total);result.insert("offset",offset);return result;
+    result.insert("preview",rows);result.insert("row_count",total);result.insert("offset",offset);result.insert("category_filter",category);return result;
 }
 QJsonObject scan_file_page(QJsonObject report,int kind,qint64 offset){
     const auto total=report.value("row_count").toInteger(-1);
-    const auto offsets=report.value("page_offsets").toArray();
+    const auto category=kind==2?report.value("category_filter").toString():QString();
+    const auto offsets=category.isEmpty()?report.value("page_offsets").toArray():
+        report.value("category_pages").toObject().value(category).toArray();
     if(offset<0||offset%200||offset>=total||offset/200>=offsets.size())throw std::runtime_error("Invalid report page");
     QFile file(report.value("evidence_path").toString());
     if(!file.open(QIODevice::ReadOnly)||file.size()!=report.value("report_bytes").toInteger()||
@@ -170,7 +177,7 @@ QJsonObject scan_file_page(QJsonObject report,int kind,qint64 offset){
     if(!file.seek(page.value("position").toInteger(-1)))throw std::runtime_error("Unable to seek report");
     const auto limit=qMin<qint64>(200,total-offset);QJsonArray rows;
     QString prior;int group=page.value("group").toInt(1)-1;
-    for(qint64 i=0;i<limit;++i){
+    while(rows.size()<limit){
         const auto line=file.readLine(256*1024+1);
         if(!line.endsWith('\n')||line.size()>256*1024)throw std::runtime_error("Invalid report record");
         if(kind==2){
@@ -180,7 +187,7 @@ QJsonObject scan_file_page(QJsonObject report,int kind,qint64 offset){
                 !row.value("review_only").toBool()||row.value("mutation_authorized").toBool(true)||
                 !QStringList{"image","video","audio"}.contains(media)||row.value("bytes").toInteger(-1)<0||
                 !analysis_review::digest(row.value("sha256").toString()))throw std::runtime_error("Invalid inventory page record");
-            rows.append(QJsonObject{{"path",path},{"media",media},{"bytes",row.value("bytes")}});
+            if(category.isEmpty()||media==category)rows.append(QJsonObject{{"path",path},{"media",media},{"bytes",row.value("bytes")}});
         }else{
             if(line.size()<68||line.mid(64,2)!="  ")throw std::runtime_error("Invalid duplicate page record");
             const auto sha=QString::fromLatin1(line.left(64));auto name=QString::fromUtf8(line.mid(66));name.chop(1);if(name.endsWith('\r'))name.chop(1);
@@ -223,6 +230,11 @@ void Window::build_scan(){
     resultColumn->setContentsMargins(10,9,10,8);resultColumn->setSpacing(7);
     auto* resultHeader=new QHBoxLayout;
     scan_result_heading_=new QLabel;scan_result_heading_->setObjectName("scanSectionHeading");resultHeader->addWidget(scan_result_heading_,1);
+    scan_category_=new QComboBox;scan_category_->setObjectName("scanCategory");scan_category_->setAccessibleName("Result category");
+    scan_category_->hide();resultHeader->addWidget(scan_category_);
+    connect(scan_category_,&QComboBox::currentIndexChanged,this,[this](int){
+        if(scan_category_&&scan_category_->isVisible())change_scan_category(scan_category_->currentData().toString());
+    });
     scan_results_=new QPushButton("Open review");scan_results_->setObjectName("scanViewResults");resultHeader->addWidget(scan_results_);
     scan_export_=new QPushButton("Report folder");scan_export_->setObjectName("scanReportFolder");resultHeader->addWidget(scan_export_);
     resultColumn->addLayout(resultHeader);
@@ -268,6 +280,20 @@ void Window::render_scan_report(){
     const auto n=[&](const char* key){return report.value(QLatin1String(key)).toInteger();};
     const auto countText=[ready](qint64 value){return ready?QLocale().toString(value):QString("—");};
     const auto preview=report.value("preview").toArray();
+    {
+        const QSignalBlocker block(scan_category_);
+        scan_category_->clear();scan_category_->addItem("All categories",QString());
+        if(scan_kind_==2){
+            for(const auto& pair:{qMakePair("Images","image"),qMakePair("Videos","video"),qMakePair("Audio","audio")})
+                scan_category_->addItem(QString("%1 (%2)").arg(pair.first,QLocale().toString(n(pair.second))),pair.second);
+        }else if(scan_kind_==3){
+            const auto counts=report.value("counts").toObject();
+            for(const auto& category:{"People","Nature","City","Animals","Food","Travel","Sports","Documents","Screenshots","Objects","Uncertain","Unsupported","Failed"})
+                scan_category_->addItem(QString("%1 (%2)").arg(category,QLocale().toString(counts.value(category).toInteger())),category);
+        }
+        scan_category_->setCurrentIndex(qMax(0,scan_category_->findData(report.value("category_filter").toString())));
+        scan_category_->setVisible(ready&&(scan_kind_==2||scan_kind_==3));
+    }
     scan_evidence_->clear();scan_evidence_->setColumnCount(4);
     QStringList headers;QString caption;
     if(scan_kind_==0){
@@ -345,6 +371,36 @@ void Window::change_scan_page(int delta){
     });
     worker->start();
 }
+void Window::change_scan_category(const QString& category){
+    if(scan_active_||scan_worker_||process_.state()!=QProcess::NotRunning||
+        (scan_kind_!=2&&scan_kind_!=3))return;
+    const int kind=scan_kind_;const auto report=scan_reports_[kind];
+    if(report.isEmpty()||report.value("category_filter").toString()==category)return;
+    if(kind==2&&!category.isEmpty()&&!QStringList{"image","video","audio"}.contains(category))return;
+    auto result=std::make_shared<QJsonObject>();auto error=std::make_shared<QString>();
+    auto* worker=QThread::create([kind,report,category,result,error]{
+        try{
+            if(kind==3)*result=scan_sql_preview(report,report.value("database").toString(),true,0,category);
+            else{
+                auto selected=report;
+                selected.insert("category_filter",category);
+                selected.insert("row_count",category.isEmpty()?report.value("files"):report.value(category=="image"?"images":category=="video"?"videos":"audio"));
+                selected.insert("offset",0);
+                if(selected.value("row_count").toInteger()>0)*result=scan_file_page(selected,kind,0);
+                else{selected.insert("preview",QJsonArray());*result=selected;}
+            }
+        }catch(const std::exception& exc){*error=QString::fromUtf8(exc.what());}
+        catch(...){*error="Unable to load category";}
+    });
+    scan_worker_=worker;refresh_scan_controls();scan_category_->setEnabled(false);
+    connect(worker,&QThread::finished,this,[this,worker,kind,result,error]{
+        scan_worker_=nullptr;worker->deleteLater();
+        if(error->isEmpty()&&!result->isEmpty()){scan_reports_[kind]=*result;if(scan_kind_==kind)render_scan_report();}
+        else if(scan_kind_==kind){scan_status_->setText(*error);render_scan_report();}
+        refresh_scan_controls();
+    });
+    worker->start();
+}
 void Window::scan_problem(const QString& title,const QString& message){
     if(scan_active_){append(title+": "+message);finish_scan(message);}
     else QMessageBox::warning(this,title,message);
@@ -381,6 +437,7 @@ void Window::refresh_scan_controls(){
     const auto report=scan_reports_[scan_kind_];const auto offset=report.value("offset").toInteger(),total=report.value("row_count").toInteger();
     scan_previous_->setEnabled(!scan_active_&&!scan_worker_&&offset>0);
     scan_next_->setEnabled(!scan_active_&&!scan_worker_&&offset+200<total);
+    if(scan_category_)scan_category_->setEnabled(!scan_active_&&!scan_worker_);
 }
 void Window::select_scan_kind(int kind){
     if(kind<0||kind>=4)return;
@@ -516,6 +573,8 @@ void Window::inspect_read_only_inventory(){
         if(!input.open(QIODevice::ReadOnly)){throw std::runtime_error("Inventory evidence unavailable");}
         qint64 count=0,images=0,videos=0,audio=0,logicalBytes=0;
         QHash<QString,qint64> formatCounts;QJsonArray preview,offsets;
+        QJsonObject categoryPages;QHash<QString,QJsonArray> categoryOffsets;
+        QHash<QString,qint64> categoryCounts;
         QJsonObject footer;bool ended=false;
         while(!input.atEnd()){
             const auto position=input.pos();
@@ -545,6 +604,8 @@ void Window::inspect_read_only_inventory(){
             logicalBytes+=bytes;
             const auto ext=QFileInfo(relative).suffix().toUpper();formatCounts[ext.isEmpty()?QString("Other"):ext.left(24)]++;
             if(count%200==0)offsets.append(QJsonObject{{"position",position}});
+            if(categoryCounts.value(media)%200==0)categoryOffsets[media].append(QJsonObject{{"position",position}});
+            ++categoryCounts[media];
             if(preview.size()<200)preview.append(QJsonObject{{"path",relative},{"media",media},{"bytes",bytes}});
             ++count;
             if(media=="image")++images;else if(media=="video")++videos;else ++audio;
@@ -555,11 +616,20 @@ void Window::inspect_read_only_inventory(){
         footer.insert("library",root);footer.insert("images",images);
         footer.insert("videos",videos);footer.insert("audio",audio);footer.insert("evidence_path",out);
         footer.insert("persistent_identity",false);footer.insert("logical_bytes",logicalBytes);footer.insert("preview",preview);
+        for(const auto& media:{"image","video","audio"})categoryPages.insert(media,categoryOffsets.value(media));
+        footer.insert("category_pages",categoryPages);
         QList<QPair<QString,qint64>> formats;for(auto it=formatCounts.begin();it!=formatCounts.end();++it)formats.append({it.key(),it.value()});
         std::sort(formats.begin(),formats.end(),[](const auto& x,const auto& y){return x.second>y.second||(x.second==y.second&&x.first<y.first);});
         QJsonArray leading;for(int i=0;i<qMin<qsizetype>(4,formats.size());++i)leading.append(QJsonObject{{"name",formats[i].first},{"count",formats[i].second}});
         footer.insert("formats",leading);footer.insert("row_count",count);footer.insert("offset",0);footer.insert("page_offsets",offsets);
-        footer.insert("report_bytes",QFileInfo(out).size());footer.insert("report_modified",QFileInfo(out).lastModified().toMSecsSinceEpoch());return footer;
+        footer.insert("report_bytes",QFileInfo(out).size());footer.insert("report_modified",QFileInfo(out).lastModified().toMSecsSinceEpoch());
+        if(count){
+            const auto category=images?QString("image"):videos?QString("video"):QString("audio");
+            footer.insert("category_filter",category);
+            footer.insert("row_count",category=="image"?images:category=="video"?videos:audio);
+            return scan_file_page(footer,2,0);
+        }
+        return footer;
         });
     },{},partial);
 }
@@ -578,7 +648,15 @@ void Window::inspect_exact_duplicates(){
         QFile reserve(partial);
         if(!reserve.open(QIODevice::WriteOnly|QIODevice::NewOnly)){append("Exact review evidence reservation failed");return;}
     }
-    start(exe("media_cli"),{"duplicates-external",workspace,root},[this,root,out,partial](const QByteArray&){
+    const bool exfat=QStorageInfo(root).fileSystemType().toLower()=="exfat";
+    const auto stateless=QDir(path(repo_)).filePath("intelligence/library_intelligence/exact_review.py");
+    if(exfat&&(!QFileInfo(path(python_)).isFile()||!QFileInfo(stateless).isFile())){
+        QFile::remove(partial);scan_problem("Exact Duplicates","Read-only exFAT review requires the packaged Python runtime.");return;
+    }
+    const QString program=exfat?path(python_):exe("media_cli");
+    const QStringList arguments=exfat?QStringList{stateless,"--cli",exe("media_cli"),"--library",root,"--workspace",workspace}:
+        QStringList{"duplicates-external",workspace,root};
+    start(program,arguments,[this,root,out,partial](const QByteArray&){
         validate_scan_report([root,out,partial]()->QJsonObject{
         QFile file(partial);
         if(!file.open(QIODevice::ReadOnly)){throw std::runtime_error("Exact review evidence unavailable");}
@@ -646,6 +724,9 @@ bool Window::similarity_options(bool advanced,QStringList& options,QString& erro
 }
 void Window::scan_library(bool advanced){
     if(process_.state()!=QProcess::NotRunning)return;
+    if(QStorageInfo(scan_root()).fileSystemType().toLower()=="exfat"){
+        scan_problem("Similar Media","This volume uses exFAT, which does not provide the stable file identity required by the current similarity index. Select an NTFS library for a verified similarity scan.");return;
+    }
     if(!(scan_active_?QFileInfo(path(python_)).isFile()&&QFileInfo(path(repo_)).isDir()&&QFileInfo(path(model_)).isFile()&&analysis_review::digest(sha_->text()):config())){scan_problem("Similar Media","The verified default similarity model or inference runtime is missing. Check Model inference in Settings.");return;}
     QStringList options;QString optionError;
     if(!similarity_options(advanced,options,optionError)){scan_problem("Similar Media",optionError);return;}
@@ -857,7 +938,7 @@ void Window::read_semantic_progress(const QByteArray& bytes){
         const auto stage=progress.value("stage").toString();
         const auto done=progress.value("done").toInteger(-1),total=progress.value("total").toInteger(-1);
         const auto device=progress.value("device").toString();
-        if(!QStringList{"Verifying model","Loading model","Discovering media","Decoding","Inference","Classifying","Verifying results"}.contains(stage)||
+        if(!QStringList{"Verifying model","Loading model","Initializing inference","Checking inference","Discovering media","Decoding","Inference","Classifying","Verifying results"}.contains(stage)||
             done<0||done>2000000||total>2000000||(total>=0&&done>total)||
             (semantic_total_>=0&&(total!=semantic_total_||done<semantic_done_))||
             (!device.isEmpty()&&device!="cpu"&&device!="cuda"))continue;
@@ -900,6 +981,7 @@ void Window::finish_semantic_job(const QString& status,const QJsonObject& result
     semantic_running_=false;semantic_timer_.stop();release_semantic_job();
     const bool cancelled=semantic_cancel_requested_;semantic_cancel_requested_=false;
     const auto finalStatus=cancelled?QString("Cancelled"):status;
+    semantic_timeout_=false;semantic_retried_cpu_=false;
     // Only the job-specific unpublished SQLite staging file may be removed.
     if(cancelled&&!semantic_staging_.isEmpty()){
         for(const auto& name:{semantic_staging_,semantic_staging_+"-journal",semantic_staging_+"-wal",semantic_staging_+"-shm"}){
@@ -916,7 +998,7 @@ void Window::finish_semantic_job(const QString& status,const QJsonObject& result
 }
 void Window::start_semantic_job(const QString& program,const QStringList& arguments,const QString& source,const QString& database,const QString& sha){
     if(semantic_running_||semantic_close_pending_)return;
-    semantic_cancel_requested_=false;
+    semantic_cancel_requested_=false;semantic_timeout_=false;
     semantic_running_=true;semantic_source_=source;semantic_stage_="Starting";semantic_status_="Starting";
     semantic_done_=0;semantic_total_=-1;semantic_actual_device_.clear();semantic_output_.clear();semantic_stderr_.clear();semantic_line_.clear();semantic_output_overflow_=false;
     semantic_clock_.start();semantic_timer_.start(1000);
@@ -971,13 +1053,22 @@ void Window::start_semantic_job(const QString& program,const QStringList& argume
         if(error!=QProcess::FailedToStart)return;
         semantic_process_=nullptr;child->deleteLater();finish_semantic_job("Classification could not start: "+child->errorString());
     });
-    connect(child,qOverload<int,QProcess::ExitStatus>(&QProcess::finished),this,[this,child,source,database,sha](int code,QProcess::ExitStatus status){
+    connect(child,qOverload<int,QProcess::ExitStatus>(&QProcess::finished),this,[this,child,program,arguments,source,database,sha](int code,QProcess::ExitStatus status){
         if(semantic_process_!=child)return;
         const auto tail=child->readAllStandardOutput();
         if(semantic_output_.size()+tail.size()>16*1024*1024)semantic_output_overflow_=true;else semantic_output_+=tail;
         read_semantic_progress(child->readAllStandardError());
         semantic_process_=nullptr;child->deleteLater();release_semantic_job();
         if(semantic_cancel_requested_){finish_semantic_job("Cancelled");return;}
+        if(semantic_timeout_&&!semantic_retried_cpu_&&semantic_actual_device_=="cuda"&&semantic_device()=="auto"){
+            semantic_running_=false;semantic_timer_.stop();semantic_retried_cpu_=true;
+            auto retry=arguments;const auto index=retry.indexOf("--device");
+            if(index>=0&&index+1<retry.size()){
+                retry[index+1]="cpu";semantic_staging_.clear();
+                scan_status_->setText("GPU initialization timed out; retrying on CPU");
+                start_semantic_job(program,retry,source,database,sha);return;
+            }
+        }
         if(code!=0||status!=QProcess::NormalExit||semantic_output_overflow_){
             const auto diagnostic=QString::fromUtf8(semantic_stderr_+semantic_line_).trimmed();
             append("Semantic classification failed: "+diagnostic);
@@ -994,7 +1085,15 @@ void Window::start_semantic_job(const QString& program,const QStringList& argume
         result.insert("library",source);semantic_stage_="Verifying results";update_semantic_activity();
         auto evidence=std::make_shared<QJsonObject>();auto error=std::make_shared<QString>();
         auto* validator=QThread::create([result,database,evidence,error]{
-            try{*evidence=scan_sql_preview(result,database,true);}
+            try{
+                *evidence=scan_sql_preview(result,database,true);
+                const auto counts=result.value("counts").toObject();QString top;qint64 largest=0;
+                for(const auto& name:{"People","Nature","City","Animals","Food","Travel","Sports","Documents","Screenshots","Objects"}){
+                    const auto count=counts.value(name).toInteger();
+                    if(count>largest){largest=count;top=name;}
+                }
+                if(!top.isEmpty())*evidence=scan_sql_preview(result,database,true,0,top);
+            }
             catch(const std::exception& exc){*error=QString::fromUtf8(exc.what());}
             catch(...){*error="Classification evidence verification failed";}
         });

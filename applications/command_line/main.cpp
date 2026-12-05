@@ -227,6 +227,9 @@ int run(const std::vector<fs::path>& args) {
         const auto root=media::checked_absolute_path(args[1]);
         std::size_t count=0;
         const auto result=media::scan_stream(root,[&](const media::MediaFile& file){
+            // AppleDouble resource-fork sidecars inherit the real media file's
+            // extension but contain metadata, not decodable media content.
+            if(file.path.filename().u8string().starts_with(u8"._"))return true;
             const auto* format=media::find_format(file.path.extension().u8string());
             if(!format)return true;
 #ifdef _WIN32
@@ -256,6 +259,7 @@ int run(const std::vector<fs::path>& args) {
         const auto root=fs::absolute(args[1]).lexically_normal();
         std::size_t count{};
         const auto result=media::scan_stream(root,[&](const media::MediaFile& file){
+            if(file.path.filename().u8string().starts_with(u8"._"))return true;
             if(audio_inventory){
                 auto ext=file.path.extension().u8string();
                 for(auto& ch:ext)if(ch>=u8'A'&&ch<=u8'Z')ch=static_cast<char8_t>(ch-u8'A'+u8'a');

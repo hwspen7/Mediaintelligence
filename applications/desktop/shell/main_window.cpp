@@ -106,7 +106,20 @@ Window::Window(){
         task_state_->hide();
         semantic_activity_->setObjectName("taskState");semantic_activity_->setTextFormat(Qt::PlainText);semantic_activity_->setWordWrap(true);
         folder_layout->addWidget(semantic_activity_);semantic_activity_->hide();
-        connect(&semantic_timer_,&QTimer::timeout,this,[this]{update_semantic_activity();});
+        connect(&semantic_timer_,&QTimer::timeout,this,[this]{
+            update_semantic_activity();
+            if(!semantic_running_||!semantic_process_||semantic_cancel_requested_||!semantic_clock_.isValid())return;
+            const bool loading=QStringList{"Verifying model","Loading model","Initializing inference","Checking inference"}.contains(semantic_stage_);
+            if(loading&&semantic_clock_.elapsed()>300000){
+                semantic_timeout_=true;
+                semantic_stderr_="Model initialization exceeded five minutes at "+semantic_stage_+
+                    ". Check the local inference runtime and GPU driver, then retry.";
+#ifdef Q_OS_WIN
+                if(semantic_job_)TerminateJobObject(static_cast<HANDLE>(semantic_job_),125);
+#endif
+                semantic_process_->kill();semantic_timer_.stop();
+            }
+        });
         body_layout->addWidget(folder_pane);
         auto* work=new QWidget;
         work->setObjectName("workspaceContent");

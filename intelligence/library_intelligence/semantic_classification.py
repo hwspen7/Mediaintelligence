@@ -155,7 +155,9 @@ def resolve_device(device):
 def ready_predictor(manifest, expected, device):
     selected = resolve_device(device)
     try:
+        emit_progress("Initializing inference", device=selected)
         predict = predictor(manifest, expected, selected)
+        emit_progress("Checking inference", device=selected)
         choose(predict(bytes(32 * 32 * 3), 32, 32))
         predict.parity_check()
     except RuntimeError:
@@ -164,7 +166,9 @@ def ready_predictor(manifest, expected, device):
         # A driver may expose CUDA but fail during kernel initialization.
         # Retry before any media is processed; explicit CUDA never falls back.
         selected = "cpu"
+        emit_progress("Initializing inference", device=selected)
         predict = predictor(manifest, expected, selected)
+        emit_progress("Checking inference", device=selected)
         choose(predict(bytes(32 * 32 * 3), 32, 32))
         predict.parity_check()
     return selected, predict

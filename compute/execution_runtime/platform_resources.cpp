@@ -230,11 +230,17 @@ std::optional<std::uint64_t> discover_volume_identity(const std::filesystem::pat
         FILE_FLAG_BACKUP_SEMANTICS|FILE_FLAG_OPEN_REPARSE_POINT,nullptr);
     if(handle==INVALID_HANDLE_VALUE)return {};
     FILE_ID_INFO id{};FILE_BASIC_INFO basic{};
-    const auto ok=GetFileInformationByHandleEx(handle,FileIdInfo,&id,sizeof(id))&&
-        GetFileInformationByHandleEx(handle,FileBasicInfo,&basic,sizeof(basic))&&
+    const auto safe=GetFileInformationByHandleEx(handle,FileBasicInfo,&basic,sizeof(basic))&&
         (basic.FileAttributes&FILE_ATTRIBUTE_DIRECTORY)&&!(basic.FileAttributes&FILE_ATTRIBUTE_REPARSE_POINT);
+    const auto modern=safe&&GetFileInformationByHandleEx(handle,FileIdInfo,&id,sizeof(id));
+    BY_HANDLE_FILE_INFORMATION legacy{};
+    // FileIdInfo is unavailable on some removable/exFAT volumes. The legacy
+    // handle query still provides the real volume serial for a locked directory.
+    const auto fallback=!modern&&GetFileInformationByHandle(handle,&legacy)&&
+        (legacy.dwFileAttributes&FILE_ATTRIBUTE_DIRECTORY)&&!(legacy.dwFileAttributes&FILE_ATTRIBUTE_REPARSE_POINT);
     CloseHandle(handle);
-    if(ok)return id.VolumeSerialNumber;
+    if(modern)return id.VolumeSerialNumber;
+    if(fallback)return legacy.dwVolumeSerialNumber;
 #else
     struct stat info{};
     if(lstat(path.c_str(),&info)==0&&S_ISDIR(info.st_mode))return static_cast<std::uint64_t>(info.st_dev);

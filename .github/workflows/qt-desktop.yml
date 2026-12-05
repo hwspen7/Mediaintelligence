@@ -3,8 +3,13 @@ on:
   push:
     paths:
       - applications/desktop/**
+      - applications/command_line/main.cpp
       - intelligence/library_intelligence/semantic_classification.py
+      - intelligence/library_intelligence/exact_review.py
+      - intelligence/library_intelligence/scale_library_review.py
+      - compute/execution_runtime/platform_resources.cpp
       - tests/library_intelligence/test_semantic_classification.py
+      - tests/library_intelligence/test_exact_review.py
       - infrastructure/system_services/**
       - tests/infrastructure/test_release_package.py
       - validation/release_readiness/qualify_offline_scan.py
@@ -14,8 +19,13 @@ on:
   pull_request:
     paths:
       - applications/desktop/**
+      - applications/command_line/main.cpp
       - intelligence/library_intelligence/semantic_classification.py
+      - intelligence/library_intelligence/exact_review.py
+      - intelligence/library_intelligence/scale_library_review.py
+      - compute/execution_runtime/platform_resources.cpp
       - tests/library_intelligence/test_semantic_classification.py
+      - tests/library_intelligence/test_exact_review.py
       - infrastructure/system_services/**
       - tests/infrastructure/test_release_package.py
       - validation/release_readiness/qualify_offline_scan.py
@@ -35,9 +45,11 @@ jobs:
       - name: Qualify semantic classification and distribution contracts
         shell: pwsh
         run: |
-          python -m py_compile intelligence/library_intelligence/semantic_classification.py infrastructure/system_services/release_package.py infrastructure/system_services/prepare_semantic_bundle.py infrastructure/system_services/build_windows_distribution.py validation/release_readiness/qualify_offline_scan.py
+          python -m py_compile intelligence/library_intelligence/semantic_classification.py intelligence/library_intelligence/exact_review.py intelligence/library_intelligence/scale_library_review.py infrastructure/system_services/release_package.py infrastructure/system_services/prepare_semantic_bundle.py infrastructure/system_services/build_windows_distribution.py validation/release_readiness/qualify_offline_scan.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m unittest discover -s tests/library_intelligence -p test_semantic_classification.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m unittest discover -s tests/library_intelligence -p test_exact_review.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m unittest discover -s tests/infrastructure -p test_release_package.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

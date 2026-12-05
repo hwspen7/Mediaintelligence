@@ -35,6 +35,7 @@ DESKTOP_REQUIRED={"media_desktop.exe","media_quick_scan_worker.exe"}
 SCAN_REQUIRED={
     "runtime/python/python.exe",
     "intelligence/library_intelligence/semantic_classification.py",
+    "intelligence/library_intelligence/exact_review.py",
     "intelligence/library_intelligence/scale_library_review.py",
     "intelligence/library_intelligence/edit_library_index.py",
     "models/semantic/manifest.sha256",

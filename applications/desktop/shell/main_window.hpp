@@ -42,6 +42,7 @@ class Window final : public QMainWindow {
     QPlainTextEdit* log_=new QPlainTextEdit;
     QProcess process_;
     bool semantic_running_=false,semantic_cancel_requested_=false,semantic_close_pending_=false;
+    bool semantic_timeout_=false,semantic_retried_cpu_=false;
     void* semantic_job_=nullptr;
     QString semantic_staging_;
     QPushButton* semantic_cancel_=nullptr;
@@ -100,7 +101,7 @@ class Window final : public QMainWindow {
     bool use_current_path_=false,scan_active_=false;
     QString scan_source_,scan_database_,scan_result_source_;
     QLabel *scan_title_=nullptr,*scan_path_=nullptr,*scan_status_=nullptr;
-    QComboBox* scan_mode_=nullptr;
+    QComboBox* scan_mode_=nullptr,*scan_category_=nullptr;
     QPushButton *scan_start_=nullptr,*scan_results_=nullptr;
     QProgressBar* scan_progress_=nullptr;
     QTreeWidget* scan_evidence_=nullptr;
@@ -111,6 +112,7 @@ class Window final : public QMainWindow {
     QPushButton *scan_export_=nullptr,*scan_previous_=nullptr,*scan_next_=nullptr;
     QLabel* scan_page_label_=nullptr;
     void change_scan_page(int delta);
+    void change_scan_category(const QString& category);
     QJsonObject scan_reports_[4];
     void render_scan_report();
     void scan_problem(const QString& title,const QString& message);
