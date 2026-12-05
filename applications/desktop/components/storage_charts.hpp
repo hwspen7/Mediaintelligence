@@ -15,13 +15,16 @@
 
 namespace storage_charts {
 inline const std::array<QColor,3> media_category_colors{QColor("#771719"),QColor("#527b91"),QColor("#b58b49")};
+// Home uses the application brand exclusively; preserve other chart consumers.
+inline const std::array<QColor,3> home_media_category_colors{QColor("#771719"),QColor("#b26d76"),QColor("#d0abae")};
 class Distribution final:public QWidget{
     std::array<double,3> values_{};
     QString center_,caption_;
     bool scanned_{};
+    std::array<QColor,3> colors_;
 public:
-    Distribution(const std::array<double,3>& values,const QString& center,const QString& caption,bool scanned,QWidget* owner=nullptr):
-        QWidget(owner),values_(values),center_(center),caption_(caption),scanned_(scanned){
+    Distribution(const std::array<double,3>& values,const QString& center,const QString& caption,bool scanned,QWidget* owner=nullptr,const std::array<QColor,3>& colors=media_category_colors):
+        QWidget(owner),values_(values),center_(center),caption_(caption),scanned_(scanned),colors_(colors){
         setObjectName("storageDistributionChart");setMinimumSize(112,104);
         setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Expanding);
         setAccessibleName(scanned?center+" "+caption:"Media not scanned");
@@ -40,7 +43,7 @@ protected:
             int consumed=0;
             for(std::size_t i=0;i<values_.size();++i){
                 const auto angle=i+1==values_.size()?5760-consumed:qBound(0,qRound(5760.0*values_[i]/total),5760-consumed);
-                if(angle>0){pen.setColor(storage_charts::media_category_colors[i]);painter.setPen(pen);painter.drawArc(ring,1440-consumed,-angle);}
+                if(angle>0){pen.setColor(colors_[i]);painter.setPen(pen);painter.drawArc(ring,1440-consumed,-angle);}
                 consumed+=angle;
             }
         }

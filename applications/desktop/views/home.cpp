@@ -214,7 +214,7 @@ public:
         auto* text=new QVBoxLayout;text->setSpacing(6);text->addStretch();
         auto* name=plain_label("MediaIntelligence");auto titleFont=name->font();titleFont.setPixelSize(31);titleFont.setBold(true);name->setFont(titleFont);text->addWidget(name);
         auto* lead=plain_label("Discover, understand and organize your media.");auto leadFont=lead->font();leadFont.setPixelSize(16);lead->setFont(leadFont);lead->setWordWrap(true);text->addWidget(lead);
-        auto* detail=plain_label("Analyze images, video and audio. Explore your library, identify duplicates and manage storage with confidence.");detail->setWordWrap(true);auto detailFont=detail->font();detailFont.setPixelSize(12);detail->setFont(detailFont);detail->setStyleSheet("color:#dedce9;");text->addWidget(detail);
+        auto* detail=plain_label("Analyze images, video and audio. Explore your library, identify duplicates and manage storage with confidence.");detail->setWordWrap(true);auto detailFont=detail->font();detailFont.setPixelSize(12);detail->setFont(detailFont);detail->setStyleSheet("color:#eddfdf;");text->addWidget(detail);
         text->addStretch();content->addLayout(text,6);content->addStretch(4);
         setAccessibleName("MediaIntelligence introduction");
     }
@@ -224,18 +224,18 @@ protected:
         const QRectF bounds=QRectF(rect()).adjusted(.5,.5,-.5,-.5);
         QPainterPath clip;clip.addRoundedRect(bounds,7,7);p.setClipPath(clip);
         QLinearGradient bg(bounds.topLeft(),bounds.bottomRight());
-        bg.setColorAt(0,QColor("#22263e"));bg.setColorAt(.55,QColor("#393454"));bg.setColorAt(1,QColor("#64536c"));p.fillPath(clip,bg);
+        bg.setColorAt(0,QColor("#601013"));bg.setColorAt(.55,QColor("#771719"));bg.setColorAt(1,QColor("#944044"));p.fillPath(clip,bg);
         const qreal w=bounds.width(),h=bounds.height(),cx=w*.83,cy=h*.52,scale=qMin(w*.31,h*1.45);
         // Decorative orbital lines and translucent media tiles; not a data visualization.
         p.setBrush(Qt::NoBrush);
-        for(int i=0;i<4;++i){QPen pen(QColor(211,206,239,34-i*5),1.);p.setPen(pen);const qreal r=scale*(.39+.19*i);p.drawEllipse(QPointF(cx,cy),r,r*.72);}
+        for(int i=0;i<4;++i){QPen pen(QColor(237,223,223,34-i*5),1.);p.setPen(pen);const qreal r=scale*(.39+.19*i);p.drawEllipse(QPointF(cx,cy),r,r*.72);}
         p.save();p.translate(cx,cy);p.rotate(-13);
-        const auto tile=[&](QRectF r,const QColor& color){p.setPen(QPen(QColor(230,228,248,110),1.));p.setBrush(color);p.drawRoundedRect(r,8,8);};
+        const auto tile=[&](QRectF r,const QColor& color){p.setPen(QPen(QColor(255,255,255,110),1.));p.setBrush(color);p.drawRoundedRect(r,8,8);};
         const qreal unit=scale*.34;
-        tile(QRectF(-unit*1.55,-unit*.72,unit*1.24,unit*1.0),QColor(141,136,193,87));
-        tile(QRectF(-unit*.72,-unit*.95,unit*1.43,unit*1.13),QColor(168,160,210,116));
-        tile(QRectF(unit*.12,-unit*.32,unit*1.37,unit*1.07),QColor(126,116,174,110));
-        p.setPen(QPen(QColor(244,241,255,210),qMax(1.,unit*.025),Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));p.setBrush(Qt::NoBrush);
+        tile(QRectF(-unit*1.55,-unit*.72,unit*1.24,unit*1.0),QColor(181,126,133,87));
+        tile(QRectF(-unit*.72,-unit*.95,unit*1.43,unit*1.13),QColor(216,185,189,116));
+        tile(QRectF(unit*.12,-unit*.32,unit*1.37,unit*1.07),QColor(155,66,75,110));
+        p.setPen(QPen(QColor(255,255,255,210),qMax(1.,unit*.025),Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));p.setBrush(Qt::NoBrush);
         QPainterPath mountain;mountain.moveTo(-unit*.52,-unit*.05);mountain.lineTo(-unit*.23,-unit*.42);mountain.lineTo(-unit*.02,-unit*.18);mountain.lineTo(unit*.16,-unit*.37);mountain.lineTo(unit*.43,-unit*.04);p.drawPath(mountain);
         p.drawEllipse(QPointF(unit*.31,-unit*.59),unit*.075,unit*.075);
         QPainterPath play;play.moveTo(unit*.58,-unit*.02);play.lineTo(unit*.58,unit*.48);play.lineTo(unit*.96,unit*.23);play.closeSubpath();p.drawPath(play);
@@ -286,7 +286,7 @@ QFrame* fixed_footprint_panel(const QJsonObject& observed,const std::function<vo
         auto* name=new QPushButton(label);name->setObjectName("dashboardRankLocation");name->setFlat(true);
         name->setMinimumWidth(0);name->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);name->setMaximumHeight(22);
         name->setToolTip(root.path);QObject::connect(name,&QPushButton::clicked,frame,[open,path=root.path]{if(open)open(path);});
-        rows->addWidget(name,row,0);auto* bar=new QProgressBar;bar->setObjectName("homeFootprintBar");bar->setStyleSheet("QProgressBar {background:#ece9e9; border:0; border-radius:4px;} QProgressBar::chunk {background:#527b91; border-radius:4px;}");bar->setRange(0,1000);bar->setTextVisible(false);bar->setFixedHeight(8);bar->setProperty("capacityPressure","normal");
+        rows->addWidget(name,row,0);auto* bar=new QProgressBar;bar->setObjectName("homeFootprintBar");bar->setStyleSheet("QProgressBar {background:#ece9e9; border:0; border-radius:4px;} QProgressBar::chunk {background:#944044; border-radius:4px;}");bar->setRange(0,1000);bar->setTextVisible(false);bar->setFixedHeight(8);bar->setProperty("capacityPressure","normal");
         bar->setValue(display.front().bytes?qRound(1000.*static_cast<double>(root.bytes)/static_cast<double>(display.front().bytes)):0);bar->setToolTip(count_text(root.files)+" files · "+bytes_text(root.bytes));rows->addWidget(bar,row,1);
         rows->addWidget(plain_label(bytes_text(root.bytes),"storageLegendValue"),row,2,Qt::AlignRight);
     }
@@ -865,10 +865,10 @@ void HomePage::render(){
     auto* chart=new QWidget;chart->setObjectName("storageDistributionChart");auto* body=new QHBoxLayout(chart);body->setContentsMargins(0,0,0,0);body->setSpacing(6);
     std::array<double,3> values{};qint64 media_bytes=0;bool size_known=true;
     if(scanned)for(int i=0;i<3;++i){const auto bytes=types[i].toObject().value("bytes").toInteger();values[static_cast<std::size_t>(i)]=static_cast<double>(bytes);if(bytes>std::numeric_limits<qint64>::max()-media_bytes)size_known=false;else media_bytes+=bytes;}
-    auto* ring=new storage_charts::Distribution(values,scanned&&size_known?bytes_text(media_bytes):QString("—"),QString(),scanned);ring->setObjectName("homeMediaRing");ring->setMinimumSize(52,48);ring->setMaximumSize(90,90);body->addWidget(ring,0,Qt::AlignVCenter);
+    auto* ring=new storage_charts::Distribution(values,scanned&&size_known?bytes_text(media_bytes):QString("—"),QString(),scanned,nullptr,storage_charts::home_media_category_colors);ring->setObjectName("homeMediaRing");ring->setMinimumSize(52,48);ring->setMaximumSize(90,90);body->addWidget(ring,0,Qt::AlignVCenter);
     auto* legend=new QGridLayout;legend->setHorizontalSpacing(5);legend->setVerticalSpacing(1);legend->setColumnStretch(1,1);
     const QStringList categories{"Images","Videos","Audio"};
-    for(int i=0;i<3;++i){auto* swatch=new QFrame;swatch->setFixedSize(8,8);swatch->setStyleSheet("background:"+storage_charts::media_category_colors[static_cast<std::size_t>(i)].name()+";border-radius:4px;");
+    for(int i=0;i<3;++i){auto* swatch=new QFrame;swatch->setFixedSize(8,8);swatch->setStyleSheet("background:"+storage_charts::home_media_category_colors[static_cast<std::size_t>(i)].name()+";border-radius:4px;");
         legend->addWidget(swatch,i,0);legend->addWidget(plain_label(categories[i],"storageSubtle"),i,1);
         auto* amount=plain_label(scanned?bytes_text(types[i].toObject().value("bytes").toInteger()):QString("—"),"storageLegendValue");amount->setObjectName("storageFamilyBytes"+QString::number(i));legend->addWidget(amount,i,2,Qt::AlignRight);
         auto* count=plain_label(scanned?count_text(types[i].toObject().value("files").toInteger()):QString("—"),"storageSubtle");count->setObjectName("storageFamilyCount"+QString::number(i));legend->addWidget(count,i,3,Qt::AlignRight);}

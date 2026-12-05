@@ -63,11 +63,11 @@ class Plot final:public QWidget{
         QPainterPath path;path.moveTo(plot.bottomLeft());p.setPen(QPen(track,1));p.drawLine(plot.bottomLeft(),plot.bottomRight());
         for(std::size_t i=0;i<N;++i){const qreal x=plot.left()+static_cast<qreal>(i)*step,h=maximum?plot.height()*static_cast<qreal>(values[i])/static_cast<qreal>(maximum):0.;
             if(area){path.lineTo(x,plot.bottom()-h);path.lineTo(x+step,plot.bottom()-h);}
-            else{p.setPen(Qt::NoPen);p.setBrush(gold);p.drawRoundedRect(QRectF(x+step*.2,plot.bottom()-h,step*.6,h),2,2);}
+            else{p.setPen(Qt::NoPen);p.setBrush(QColor("#b26d76"));p.drawRoundedRect(QRectF(x+step*.2,plot.bottom()-h,step*.6,h),2,2);}
             label(p,QRectF(x,0,step,13),dashboard_charts_qt::compact_count(values[i]));label(p,QRectF(x,plot.bottom()+1,step,14),QString::fromLatin1(names[i]));
             hit(QRectF(x,0,step,height()),QString::fromLatin1(names[i])+"\n"+dashboard_charts_qt::files_label(values[i])+(area?" media files":" folders"));
         }
-        if(area){path.lineTo(plot.bottomRight());path.closeSubpath();QColor fill=blue;fill.setAlpha(55);p.fillPath(path,fill);p.setPen(QPen(blue,1.4));p.drawPath(path);}
+        if(area){path.lineTo(plot.bottomRight());path.closeSubpath();QColor fill=wine;fill.setAlpha(55);p.fillPath(path,fill);p.setPen(QPen(wine,1.4));p.drawPath(path);}
     }
     void allocation(QPainter& p){
         std::vector<Volume> known;U maximum=0;

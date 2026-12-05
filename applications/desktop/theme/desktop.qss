@@ -263,8 +263,8 @@ QWidget#homePage QLabel#pageTitle { font-size: 23px; font-weight: 600; }
 QWidget#homePage QFrame[dashboardPanel] { background: #fcfbfb; border: 1px solid #e8e3e3; border-radius: 7px; }
 QWidget#homePage QLabel#storageSection { font-size: 13px; font-weight: 600; }
 QWidget#homePage QLabel#homeBalanceValue { font-size: 19px; font-weight: 600; }
-QWidget#homePage QProgressBar#homeCapacityBar[capacityPressure="normal"]::chunk { background: #527b91; }
-QWidget#homePage QProgressBar#homeCapacityBar[capacityPressure="medium"]::chunk { background: #b58b49; }
+QWidget#homePage QProgressBar#homeCapacityBar[capacityPressure="normal"]::chunk { background: #b26d76; }
+QWidget#homePage QProgressBar#homeCapacityBar[capacityPressure="medium"]::chunk { background: #944044; }
 QWidget#homePage QProgressBar#homeCapacityBar[capacityPressure="high"]::chunk { background: #771719; }
 QWidget#homePage QProgressBar#storageByteBar { background: #e6ebef; border: 0; border-radius: 3px; }
 QWidget#homePage QProgressBar#storageByteBar::chunk { background: #527b91; border-radius: 3px; }
