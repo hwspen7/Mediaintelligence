@@ -253,7 +253,7 @@ struct Totals{
         QJsonArray types;
         for(unsigned i=0;i<3;++i)types.append(QJsonObject{{"files",static_cast<qint64>(files[i])},{"bytes",static_cast<qint64>(bytes[i])}});
         return {{"types",types},{"skipped",static_cast<qint64>(skipped)},{"errors",static_cast<qint64>(errors)},
-            {"complete",!bounded&&errors==0},{"limited",bounded},
+            {"complete",!bounded&&errors==0},{"limited",bounded},{"visited",static_cast<qint64>(visited)},{"elapsed_ms",clock.isValid()?clock.elapsed():0},
             {"large_files",static_cast<qint64>(large_files)},{"large_bytes",static_cast<qint64>(large_bytes)},{"size_distribution",distribution.json()},{"metadata_profile",storage_profile_qt::json(profile)}};
     }
 };
@@ -573,10 +573,24 @@ inline QJsonObject scan(const QStringList& roots,const QJsonObject& request={},
             {"metadata_profile",storage_profile_qt::json(volume_profile)},{"root_footprint",local_roots},
             {"skipped",volume.value("skipped").toInteger()+static_cast<qint64>(local.skipped)},
             {"errors",volume.value("errors").toInteger()+static_cast<qint64>(local.errors)},
+            {"visited",volume.value("visited").toInteger()+static_cast<qint64>(local.visited)},{"elapsed_ms",volume.value("elapsed_ms").toInteger()+local.clock.elapsed()},
             {"large_files",volume.value("large_files").toInteger()+static_cast<qint64>(local.large_files)},
             {"large_bytes",prior_large+static_cast<qint64>(local.large_bytes)},
             {"complete",local.errors==0&&!local.bounded&&(volume.isEmpty()||volume.value("complete").toBool())}});
         processed_roots<<root;
+        if(!quick_scan_authority::live(generation,run_id))return {};
+        auto provisional=overall.json();auto provisional_volumes=volumes;
+        for(auto it=provisional_volumes.begin();it!=provisional_volumes.end();++it){
+            auto row=it.value().toObject();row["complete"]=false;it.value()=row;
+        }
+        provisional["complete"]=false;provisional["volumes"]=provisional_volumes;
+        provisional["generation"]=generation;provisional["run_id"]=run_id;provisional["root_footprint"]=root_footprint;
+        provisional["metadata_operations"]=static_cast<qint64>(overall.io->operations);
+        provisional["directory_query_bytes"]=static_cast<qint64>(overall.io->query_bytes);
+        if(!valid_volume_distributions(provisional)||!storage_profile_qt::valid_volumes(provisional)||!storage_profile_qt::valid_footprints(provisional,processed_roots))return {};
+        const auto frame=QByteArray("MI_SCAN_SNAPSHOT ")+QJsonDocument(provisional).toJson(QJsonDocument::Compact)+"\n";
+        if(frame.size()<=256*1024&&std::fwrite(frame.constData(),1,static_cast<std::size_t>(frame.size()),stderr)!=static_cast<std::size_t>(frame.size()))return {};
+        if(std::fflush(stderr)!=0)return {};
         if(overall.visited>=overall.remaining||overall.clock.elapsed()>=overall.milliseconds){overall.bounded=true;break;}
     }
     if(overall.revoked||!quick_scan_authority::live(generation,run_id)||!classifier->finish())return {};

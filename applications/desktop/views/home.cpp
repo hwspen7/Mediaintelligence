@@ -3,6 +3,7 @@
 #include "../components/storage_charts.hpp"
 #include "../services/quick_scan.hpp"
 #include "../services/dashboard_charts_qt.hpp"
+#include "../services/dashboard_history_qt.hpp"
 #include <QSaveFile>
 #include <QMouseEvent>
 #include <array>
@@ -209,6 +210,11 @@ QFrame* metadata_profile_card(const QJsonObject& observed,bool age){
     else layout->addWidget(new dashboard_charts_qt::FormatTreemap(observed),1);
     return card;
 }
+QFrame* history_card(const QJsonArray& points){
+    QVBoxLayout* layout{};auto* card=dashboard_card("storagePanel",layout);card->setObjectName("storageHistory");
+    section_heading(layout,"Media history",DesktopGlyph::Files);
+    layout->addWidget(new dashboard_history_qt::Trend(points),1);return card;
+}
 QFrame* folder_footprint_card(const QJsonObject& observed){
     QVBoxLayout* layout{};auto* card=dashboard_card("storagePanel",layout);card->setObjectName("storageDirectoryFootprint");
     section_heading(layout,"Approved folders",DesktopGlyph::Folder);
@@ -270,6 +276,9 @@ QFrame* scan_health_card(bool complete,const QJsonObject& observed,const QString
     add("Coverage",complete?"Complete":"Partial");
     add("Excluded",count_text(observed.value("skipped").toInteger()));
     add("Errors",count_text(observed.value("errors").toInteger()));
+    const auto visited=observed.value("visited").toInteger(-1),elapsed=observed.value("elapsed_ms").toInteger(-1);
+    add("Entries",visited<0?QString("—"):count_text(visited));
+    add("Rate",elapsed>0&&visited>=0?QString::number(1000.0*static_cast<double>(visited)/static_cast<double>(elapsed),'f',0)+"/s":QString("—"));
     add("Scanned",last_scan);
     layout->addLayout(summary);
     return card;
@@ -320,20 +329,31 @@ HomePage::HomePage(QWidget* parent):QWidget(parent){
         output_+=chunk;
     });
     connect(&task_,&QProcess::readyReadStandardError,this,[this]{
-        // Use complete bounded telemetry lines only; never render worker diagnostics or file names.
-        auto pending=task_.property("scanTelemetry").toByteArray();pending+=task_.readAllStandardError();
-        if(pending.size()>8192){task_.setProperty("scanTelemetry",QByteArray{});return;}
-        const auto end=pending.lastIndexOf('\n');if(end<0){task_.setProperty("scanTelemetry",pending);return;}
-        const auto lines=pending.left(end).split('\n');task_.setProperty("scanTelemetry",pending.mid(end+1));
-        if(mode_!="scan"||discarded_||!quick_scan_authority::active(scan_generation_))return;
-        auto last=task_.property("scanVisited").toULongLong();
-        for(const auto& line:lines){
-            if(!line.startsWith("MI_SCAN_PROGRESS "))continue;
-            bool ok=false;const auto count=line.mid(QByteArray("MI_SCAN_PROGRESS ").size()).trimmed().toULongLong(&ok);
-            if(ok&&count>=last&&count<=2000000)last=count;
-        }
-        task_.setProperty("scanVisited",QVariant::fromValue(last));
-        if(last)scan_status_->setText("Scanning · "+count_text(static_cast<qint64>(last))+" entries");
+        const auto chunk=task_.readAllStandardError();
+        scan_lines_.feed(std::string_view(chunk.constData(),static_cast<std::size_t>(chunk.size())),[this](bool snapshot,std::string_view payload){
+            if(mode_!="scan"||discarded_||!quick_scan_authority::live(scan_generation_,scan_run_))return;
+            const QByteArray bytes(payload.data(),static_cast<qsizetype>(payload.size()));
+            if(!snapshot){
+                bool ok=false;const auto count=bytes.toULongLong(&ok);
+                const auto last=task_.property("scanVisited").toULongLong();
+                if(ok&&count>=last&&count<=2000000){
+                    task_.setProperty("scanVisited",QVariant::fromValue(count));
+                    scan_status_->setText("Scanning · "+count_text(static_cast<qint64>(count))+" entries");
+                }
+                return;
+            }
+            const auto report=QJsonDocument::fromJson(bytes).object();
+            if(!report.value("complete").isBool()||report.value("complete").toBool()||!validate_scan_report(report))return;
+            const auto roots=report.value("root_footprint").toObject();
+            const auto previous=scan_result_.value("run_id").toString()==scan_run_?scan_result_.value("root_footprint").toObject():QJsonObject{};
+            if(roots.isEmpty()||roots.size()<=previous.size())return;
+            for(auto it=previous.begin();it!=previous.end();++it)if(roots.value(it.key())!=it.value())return;
+            const auto volumes=report.value("volumes").toObject();
+            for(auto it=volumes.begin();it!=volumes.end();++it)if(it.value().toObject().value("complete").toBool())return;
+            if(!quick_scan_authority::live(scan_generation_,scan_run_))return;
+            scan_result_=report;last_scan_time_="In progress";render();
+            scan_status_->setText("Scanning · "+QString::number(roots.size())+" / "+QString::number(scan_requested_roots_.size())+" roots");
+        });
     });
     timeout_.setSingleShot(true);
     connect(&timeout_,&QTimer::timeout,this,[this]{discarded_=true;task_.kill();
@@ -377,7 +397,7 @@ bool HomePage::busy()const{return task_.state()!=QProcess::NotRunning;}
 void HomePage::launch(const QString& mode,const QStringList& arguments){
     if(busy())return;
     mode_=mode;discarded_=false;output_.clear();refresh_->setEnabled(false);cancel_->setVisible(mode=="scan");
-    task_.setProperty("scanTelemetry",QByteArray{});task_.setProperty("scanVisited",QVariant::fromValue<qulonglong>(0));
+    scan_lines_.reset();task_.setProperty("scanVisited",QVariant::fromValue<qulonglong>(0));
     task_.setStandardErrorFile(QString());
     timeout_.start(mode=="scan"?75000:12000);
     task_.start(QCoreApplication::applicationFilePath(),arguments);
@@ -546,10 +566,49 @@ void HomePage::scan_authorized(bool automatic){
     const auto request=quick_scan_authority::request(grant,distinct);
     if(request.isEmpty()||!quick_scan_authority::issue(request)){scan_status_->setText("Could not issue scan permission");return;}
     scan_generation_=request.value("generation").toString();scan_run_=request.value("run_id").toString();
+    scan_requested_roots_=distinct;
     request_=QJsonDocument(request).toJson(QJsonDocument::Compact);
     scan_result_={};last_scan_time_.clear();render();scan_status_->setText("Scanning...");
     scan_status_->setToolTip(unavailable?"Scanning available approved locations":"Scanning approved locations");
     launch("scan",{"--quick-scan"});
+}
+bool HomePage::validate_scan_report(const QJsonObject& report) const{
+        const auto volumes=report.value("volumes").toObject();
+        bool valid=report.value("run_id").toString()==scan_run_&&report.value("generation").toString()==scan_generation_&&valid_types(report.value("types").toArray())&&report.value("complete").isBool()&&
+            report.value("errors").toInteger(-1)>=0&&report.value("skipped").toInteger(-1)>=0&&
+            report.value("large_files").toInteger(-1)>=0&&report.value("large_bytes").toInteger(-1)>=0&&quick_scan::valid_volume_distributions(report)&&storage_profile_qt::valid_volumes(report)&&storage_profile_qt::valid_footprints(report,scan_requested_roots_);
+        for(auto it=volumes.begin();it!=volumes.end();++it){
+            bool authorized=false;
+            for(const auto& path:approved_)if(path.left(3).compare(it.key(),Qt::CaseInsensitive)==0){authorized=true;break;}
+            valid=valid&&authorized&&!it.value().toObject().value("volume_id").toString().isEmpty()&&
+#ifdef Q_OS_WIN
+                it.value().toObject().value("volume_id").toString()==quick_scan::volume_key(it.key())&&
+#endif
+
+                valid_types(it.value().toObject().value("types").toArray())&&
+                it.value().toObject().value("large_files").toInteger(-1)>=0&&
+                it.value().toObject().value("large_bytes").toInteger(-1)>=0&&it.value().toObject().value("complete").isBool()&&quick_scan::valid_size_distribution(it.value().toObject());
+        }
+        if(!valid)return false;
+#ifdef Q_OS_WIN
+        const auto current_grant=quick_scan_authority::load();
+        const auto current_roots=current_grant.value("roots").toObject();
+        const auto published_roots=report.value("root_footprint").toObject();
+        if(current_grant.value("generation").toString()!=scan_generation_)return false;
+        for(auto it=published_roots.begin();it!=published_roots.end();++it){
+            if(!current_roots.contains(it.key())||current_roots.value(it.key()).toString()!=quick_scan::root_identity(it.key())){
+                return false;
+            }
+        }
+#endif
+        const auto visited=report.value("visited").toInteger(-1),elapsed=report.value("elapsed_ms").toInteger(-1);
+        if(visited<0||visited>2000000||elapsed<0||elapsed>75000)return false;
+        if(report.value("complete").toBool()){
+            const auto roots=report.value("root_footprint").toObject();
+            if(roots.size()!=scan_requested_roots_.size())return false;
+            for(const auto& root:scan_requested_roots_)if(!roots.contains(root)||!roots.value(root).toObject().value("complete").toBool())return false;
+        }
+        return true;
 }
 void HomePage::finish(bool success){
     timeout_.stop();
@@ -560,13 +619,13 @@ void HomePage::finish(bool success){
     refresh_->setEnabled(true);cancel_->hide();
     const bool live=mode_!="scan"||quick_scan_authority::live(scan_generation_,scan_run_);
     if(mode_=="scan")quick_scan_authority::release(scan_run_);
-    if(discarded_)return;
+    if(discarded_){if(mode_=="scan"){clear_scan_results();render();}return;}
     if(!live){
         clear_scan_results();render();scan_status_->setText("Scan access revoked");return;
     }
     const auto report=QJsonDocument::fromJson(response_payload).object();
     if(!success||response_payload.size()>256*1024||report.isEmpty()){
-        if(mode_=="scan")scan_status_->setText("Quick Scan failed; no results published");
+        if(mode_=="scan"){clear_scan_results();render();scan_status_->setText("Quick Scan failed; no results published");}
         else scan_status_->setText("Storage refresh failed; displayed values may be stale");
         return;
     }
@@ -610,34 +669,9 @@ void HomePage::finish(bool success){
         };
         if((nav_signature(prior_devices)!=nav_signature(devices_)||prior_selection!=selected_volume_)&&navigation_changed_)navigation_changed_();
     }else{
-        const auto volumes=report.value("volumes").toObject();
-        bool valid=report.value("run_id").toString()==scan_run_&&report.value("generation").toString()==scan_generation_&&valid_types(report.value("types").toArray())&&report.value("complete").isBool()&&
-            report.value("errors").toInteger(-1)>=0&&report.value("skipped").toInteger(-1)>=0&&
-            report.value("large_files").toInteger(-1)>=0&&report.value("large_bytes").toInteger(-1)>=0&&quick_scan::valid_volume_distributions(report)&&storage_profile_qt::valid_volumes(report)&&storage_profile_qt::valid_footprints(report,approved_);
-        for(auto it=volumes.begin();it!=volumes.end();++it){
-            bool authorized=false;
-            for(const auto& path:approved_)if(path.left(3).compare(it.key(),Qt::CaseInsensitive)==0){authorized=true;break;}
-            valid=valid&&authorized&&!it.value().toObject().value("volume_id").toString().isEmpty()&&
-#ifdef Q_OS_WIN
-                it.value().toObject().value("volume_id").toString()==quick_scan::volume_key(it.key())&&
-#endif
-
-                valid_types(it.value().toObject().value("types").toArray())&&
-                it.value().toObject().value("large_files").toInteger(-1)>=0&&
-                it.value().toObject().value("large_bytes").toInteger(-1)>=0&&it.value().toObject().value("complete").isBool()&&quick_scan::valid_size_distribution(it.value().toObject());
+        if(!validate_scan_report(report)){
+            clear_scan_results();render();scan_status_->setText("Invalid scan result; no results published");return;
         }
-        if(!valid){scan_status_->setText("Invalid scan result; no results published");return;}
-#ifdef Q_OS_WIN
-        const auto current_grant=quick_scan_authority::load();
-        const auto current_roots=current_grant.value("roots").toObject();
-        const auto published_roots=report.value("root_footprint").toObject();
-        if(current_grant.value("generation").toString()!=scan_generation_){clear_scan_results();render();scan_status_->setText("Scan access revoked");return;}
-        for(auto it=published_roots.begin();it!=published_roots.end();++it){
-            if(!current_roots.contains(it.key())||current_roots.value(it.key()).toString()!=quick_scan::root_identity(it.key())){
-                clear_scan_results();render();scan_status_->setText("Scan scope changed; no results published");return;
-            }
-        }
-#endif
         scan_result_=report;
 #ifdef Q_OS_WIN
         for(const auto& root:approved_)if(quick_scan_authority::load().value("roots").toObject().value(root).toString()!=quick_scan::root_identity(root)){
@@ -645,6 +679,14 @@ void HomePage::finish(bool success){
         }
 #endif
         last_scan_time_=QDateTime::currentDateTime().toString("yyyy-MM-dd HH:mm");
+        const auto grant=quick_scan_authority::load();
+        const auto scope=dashboard_history_qt::token(grant,devices_);
+        if(!scope.isEmpty()&&scan_result_.value("complete").toBool())dashboard_history_qt::record(scope,scan_result_,grant,devices_);
+        for(const auto& item:devices_){
+            const auto drive=item.toObject().value("root").toString();
+            const auto local_scope=dashboard_history_qt::token(grant,devices_,drive);
+            if(!local_scope.isEmpty())dashboard_history_qt::record(local_scope,scan_result_,grant,devices_,drive);
+        }
         render();
         scan_status_->setText(scan_result_.value("complete").toBool()?"Scan complete":"Partial scan");
         scan_status_->setToolTip(count_text(report.value("skipped").toInteger())+" excluded · "+count_text(report.value("errors").toInteger())+" unavailable");
@@ -804,6 +846,7 @@ void HomePage::render(){
             auto* dimensions=new QTabWidget;dimensions->setObjectName("storageGlobalDimensions");
             dimensions->addTab(folder_footprint_card(observed),"Folders");
             dimensions->addTab(metadata_profile_card(observed,true),"Age");
+            dimensions->addTab(history_card(dashboard_history_qt::load(dashboard_history_qt::token(quick_scan_authority::load(),devices_))),"History");
             middle->addWidget(dimensions,4);
         }
         if(middle)devices_layout_->addLayout(middle,1);
@@ -871,6 +914,7 @@ void HomePage::render(){
         auto* dimensions=new QTabWidget;dimensions->setObjectName("storageDimensions");
         dimensions->addTab(metadata_profile_card(observed,true),"Media age");
         dimensions->addTab(folder_footprint_card(observed),"Folders");
+        dimensions->addTab(history_card(dashboard_history_qt::load(dashboard_history_qt::token(quick_scan_authority::load(),devices_,selected_volume_))),"History");
         profiles->addWidget(dimensions,1);
         devices_layout_->addLayout(profiles,1);
         devices_layout_->addWidget(scan_health_card(complete,observed,last_scan_time_),0);

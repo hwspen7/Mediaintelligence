@@ -6,6 +6,7 @@
 #include <QTimer>
 #include <functional>
 #include <utility>
+#include "../services/dashboard_scan_stream.hpp"
 
 class HomePage final : public QWidget{
     QProcess task_;
@@ -26,7 +27,9 @@ class HomePage final : public QWidget{
     std::function<void()> navigation_changed_,open_library_,open_review_,open_access_;
     void clear_scan_results();
     void show_large_files();
-    QStringList approved_;
+    QStringList approved_,scan_requested_roots_;
+    dashboard_scan_stream::Lines scan_lines_;
+    bool validate_scan_report(const QJsonObject& report) const;
     QPointer<QWidget> access_panel_;
     QString mode_,scan_generation_,scan_run_;
     QByteArray request_,output_;

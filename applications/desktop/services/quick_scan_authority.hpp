@@ -63,8 +63,9 @@ inline QJsonObject load(){
     return grant;
 }
 inline bool clear(){
-    auto prefs=preferences();prefs.remove(grant_key);prefs.remove(lease_key);prefs.remove("quickScan/locations");
+    auto prefs=preferences();prefs.remove(grant_key);prefs.remove(lease_key);prefs.remove("quickScan/locations");prefs.remove("quickScan/protectedDashboardHistory");
     prefs.setValue("quickScan/configured",true);prefs.setValue("quickScan/autoPrompted",true);prefs.sync();
+    for(const auto& key:prefs.allKeys())if(key.startsWith("quickScan/protectedDashboardHistory/",Qt::CaseInsensitive))return false;
     return prefs.status()==QSettings::NoError&&!prefs.contains(grant_key)&&!prefs.contains(lease_key);
 }
 inline bool automatic(const QJsonObject& grant){
@@ -78,7 +79,7 @@ inline bool save(const QJsonObject& roots,bool automatic_scan=false){
     const QJsonObject grant{{"schema",1},{"generation",QUuid::createUuid().toString(QUuid::WithoutBraces)},{"roots",roots},{"automatic",automatic_scan}};
     const auto blob=protect(QJsonDocument(grant).toJson(QJsonDocument::Compact),true);
     if(blob.isEmpty())return false;
-    auto prefs=preferences();prefs.remove("quickScan/locations");prefs.remove(lease_key);prefs.setValue(grant_key,blob);
+    auto prefs=preferences();prefs.remove("quickScan/locations");prefs.remove(lease_key);prefs.remove("quickScan/protectedDashboardHistory");prefs.setValue(grant_key,blob);
     prefs.setValue("quickScan/configured",true);prefs.setValue("quickScan/autoPrompted",true);prefs.sync();
     return prefs.status()==QSettings::NoError&&load()==grant;
 }
