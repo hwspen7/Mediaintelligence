@@ -112,8 +112,8 @@ Window::Window(){
             const bool loading=QStringList{"Verifying model","Loading model","Initializing inference","Checking inference"}.contains(semantic_stage_);
             if(loading&&semantic_clock_.elapsed()>300000){
                 semantic_timeout_=true;
-                semantic_stderr_="Model initialization exceeded five minutes at "+semantic_stage_+
-                    ". Check the local inference runtime and GPU driver, then retry.";
+                semantic_stderr_=(QString("Model initialization exceeded five minutes at ")+semantic_stage_+
+                    ". Check the local inference runtime and GPU driver, then retry.").toUtf8();
 #ifdef Q_OS_WIN
                 if(semantic_job_)TerminateJobObject(static_cast<HANDLE>(semantic_job_),125);
 #endif

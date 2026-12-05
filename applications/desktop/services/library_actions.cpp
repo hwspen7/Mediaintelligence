@@ -116,9 +116,9 @@ QJsonObject scan_sql_preview(QJsonObject result,const QString& database,bool sem
                     const QStringList allowed{"People","Nature","City","Animals","Food","Travel","Sports","Documents","Screenshots","Objects","Uncertain","Unsupported","Failed"};
                     if(!categories.exec("SELECT category,count(*) FROM classification GROUP BY category"))error=categories.lastError().text();
                     else while(categories.next()){
-                        const auto category=categories.value(0).toString();const auto count=categories.value(1).toLongLong();
-                        if(!allowed.contains(category)||count<0||count>expected-sum){error="Invalid classification counts";break;}
-                        counts.insert(category,count);sum+=count;
+                        const auto countedCategory=categories.value(0).toString();const auto count=categories.value(1).toLongLong();
+                        if(!allowed.contains(countedCategory)||count<0||count>expected-sum){error="Invalid classification counts";break;}
+                        counts.insert(countedCategory,count);sum+=count;
                     }
                     if(error.isEmpty()&&(sum!=expected||counts!=result.value("counts").toObject()))error="Classification coverage mismatch";
                 }
@@ -149,10 +149,10 @@ QJsonObject scan_sql_preview(QJsonObject result,const QString& database,bool sem
                             if(!score.isNull())row.insert("score",score.toDouble());
                             rows.append(row);
                         }else{
-                            const auto category=query.value(0).toString(),source=query.value(2).toString(),keeper=query.value(3).toString();
-                            if(!QStringList{"exact","near","sequence"}.contains(category)||!scan_relative_path(source)||!scan_relative_path(keeper)||
+                            const auto matchCategory=query.value(0).toString(),source=query.value(2).toString(),keeper=query.value(3).toString();
+                            if(!QStringList{"exact","near","sequence"}.contains(matchCategory)||!scan_relative_path(source)||!scan_relative_path(keeper)||
                                 !analysis_review::digest(query.value(4).toString())||!analysis_review::digest(query.value(5).toString())){error="Invalid match record";break;}
-                            rows.append(QJsonObject{{"category",category},{"group",query.value(1).toString()},{"path",source},{"keeper",keeper}});
+                            rows.append(QJsonObject{{"category",matchCategory},{"group",query.value(1).toString()},{"path",source},{"keeper",keeper}});
                         }
                     }
                     if(error.isEmpty()&&rows.size()!=qMin<qint64>(200,total-offset))error="Result page coverage mismatch";
