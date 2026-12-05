@@ -79,21 +79,21 @@ public:
 protected:
     void paintEvent(QPaintEvent*)override{
         QPainter painter(this);painter.setRenderHint(QPainter::Antialiasing);
-        const auto side=qMax(1.0,static_cast<double>(qMin(width(),height()))-24.0);
+        const auto side=qMax(1.,static_cast<double>(qMin(width(),height()))*.80);
         const QRectF ring((width()-side)/2.0,(height()-side)/2.0,side,side);
-        QPen pen(QColor("#eae5e5"),qMax(12.0,side*0.16),Qt::SolidLine,Qt::FlatCap);
+        QPen pen(QColor("#eae5e5"),qMax(5.0,side*0.14),Qt::SolidLine,Qt::FlatCap);
         painter.setPen(pen);painter.drawEllipse(ring);
         if(capacity_>0){
             pen.setColor(QColor("#771719"));painter.setPen(pen);
             const auto angle=qBound(0,qRound(5760.0*static_cast<double>(capacity_-free_)/static_cast<double>(capacity_)),5760);
             if(angle>0)painter.drawArc(ring,1440,-angle);
         }
-        auto number_font=font();number_font.setBold(true);number_font.setPixelSize(side>=155?20:side>=110?16:13);
+        const auto inner=qMax(1.,side-qMax(5.,side*.14)-4.);
+        auto number_font=font();number_font.setBold(true);int pixels=qBound(8,qRound(inner*.25),16);number_font.setPixelSize(pixels);
+        while(pixels>8&&QFontMetrics(number_font).horizontalAdvance(label_)>inner)number_font.setPixelSize(--pixels);
         painter.setFont(number_font);painter.setPen(QColor("#30292a"));
-        painter.drawText(QRectF(0,height()/2.0-22,width(),28),Qt::AlignCenter,label_);
-        auto detail_font=font();detail_font.setPixelSize(11);painter.setFont(detail_font);painter.setPen(QColor("#655b5c"));
-        if(capacity_>0)painter.drawText(QRectF(0,height()/2.0+3,width(),18),Qt::AlignCenter,
-            QString::number(100.0*static_cast<double>(capacity_-free_)/static_cast<double>(capacity_),'f',1)+"% used");
+        painter.drawText(QRectF((width()-inner)/2.,height()/2.-10,inner,20),Qt::AlignCenter,QFontMetrics(number_font).elidedText(label_,Qt::ElideRight,qFloor(inner)));
+
     }
 };
 }

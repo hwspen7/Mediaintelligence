@@ -195,3 +195,7 @@ Native execution now refills freed slots without a wave barrier, applies conserv
 ## Windows build correction — Qt keyword macro
 
 The owner supplied the complete filtered MSVC log for 296bcab. All reported errors originate in dashboard_scheduler_qt.hpp, beginning with C2440 at line 54 and cascading syntax/type errors at lines 68–117. The C++ identifier `slots` conflicts with Qt's keyword macro. Renamed every C++ use to `concurrency_limit`, preserving the JSON protocol key `"slots"` and all scheduler limits. Verified no bare `slots` tokens remain outside the protocol string. No warning suppression or disabled acceleration. Windows rebuild pending.
+
+## Separate eight-panel storage dashboards
+
+Home now displays distinct global and single-volume metadata layouts. Global: utilization, composition, format landscape, size distribution, volume ranking, approved-folder coverage, age heatmap, scan intelligence. Single volume: utilization ring, composition, format landscape, size distribution, directory footprint, age heatmap, space hotspots, scan intelligence. Removed Quality/Redundancy rendering and the bottom status strip. Full native content analysis is no longer automatically dispatched by Home, because these panels need only metadata. Existing native engine, Go scheduler, protected consent and Library workflows remain in source. Scan coverage is complete authorized roots, not invented disk percentages. Rankings use bounded observed metadata, not whole disk claims. Windows compilation and visual tests pending.

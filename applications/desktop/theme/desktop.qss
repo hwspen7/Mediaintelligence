@@ -231,3 +231,7 @@ QWidget#homePage QProgressBar#dashboardFolderRank { background: #f0e8e8; border:
 QWidget#homePage QProgressBar#dashboardFolderRank::chunk { background: #aa6264; border-radius: 3px; }
 QWidget#homePage QFrame#storageScanHealth { border: 1px solid #e7dfdf; background: #faf6f6; border-radius: 5px; }
 QWidget#homePage QComboBox#storageSizeFilter, QWidget#homePage QComboBox#storageSizeShare { min-width: 55px; padding: 1px 4px; }
+
+/* Compact storage rankings and the full-width scan intelligence card. */
+QWidget#homePage QPushButton#dashboardRankLocation {text-align:left; padding:1px 2px; border:0; background:transparent; font-size:11px; color:#30292a;}
+QWidget#homePage QPushButton#dashboardRankLocation:hover {background:#f3e7e7; color:#771719;}
