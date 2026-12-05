@@ -271,10 +271,12 @@ QFrame* fixed_footprint_panel(const QJsonObject& observed,const std::function<vo
     }
     std::sort(ranked.begin(),ranked.end(),[](const Root& a,const Root& b){return a.bytes==b.bytes?a.path<b.path:a.bytes>b.bytes;});
     std::vector<Root> display;
+    bool subfolders_limited=false;
     if(!ranked.empty()){
         display.push_back(ranked.front());
         directory_footprint::Tree tree;
         if(directory_footprint::parse(roots.value(ranked.front().path).toObject(),tree)){
+            subfolders_limited=tree.nodes.front().truncated;
             std::vector<Root> children;
             for(std::size_t index=1;index<tree.nodes.size();++index){const auto& node=tree.nodes[index];
                 if(node.parent!=0)continue;
@@ -292,7 +294,7 @@ QFrame* fixed_footprint_panel(const QJsonObject& observed,const std::function<vo
     const auto limit=display.size();
     for(std::size_t i=0;i<limit;++i){
         const auto& root=display[i];const int row=static_cast<int>(i);
-        const auto label=i==0?QDir::toNativeSeparators(root.path):QFileInfo(root.path).fileName();
+        const auto label=i==0?(all?access_folder_name(root.path):QDir::toNativeSeparators(root.path)):QFileInfo(root.path).fileName();
         auto* name=new QPushButton(label);name->setObjectName("dashboardRankLocation");name->setFlat(true);
         name->setMinimumWidth(0);name->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);name->setMaximumHeight(22);
         name->setToolTip(root.path);QObject::connect(name,&QPushButton::clicked,frame,[open,path=root.path]{if(open)open(path);});
@@ -300,7 +302,9 @@ QFrame* fixed_footprint_panel(const QJsonObject& observed,const std::function<vo
         rows->addWidget(plain_label(bytes_text(root.bytes),"storageLegendValue"),row,2,Qt::AlignRight);
     }
     if(ranked.empty())rows->addWidget(plain_label("No indexed folders","storageSubtle"),0,0,1,3);
-    layout->addLayout(rows);layout->addStretch();return frame;
+    layout->addLayout(rows);
+    if(!all&&display.size()==1)layout->addWidget(plain_label(subfolders_limited?"Subfolder detail limited":"No indexed subfolders","storageSubtle"));
+    layout->addStretch();return frame;
 }
 QFrame* scan_coverage_panel(const QJsonObject& observed,const QStringList& approved,const QString& selected,bool all,int id,const QJsonArray& volumes={}){
     QVBoxLayout* layout{};auto* frame=dashboard_card("storageScanCoverage",layout);frame->setProperty("dashboardPanel",id);
@@ -948,7 +952,9 @@ void HomePage::render(){
     QVBoxLayout* distribution_layout{};
     auto* distribution=dashboard_card("storagePanel",distribution_layout);
     distribution->setObjectName("storageComposition");distribution->setProperty("dashboardPanel",2);
-    section_heading(distribution_layout,all?"Media library":"Indexed media",DesktopGlyph::Image);
+    auto* composition_heading=new QHBoxLayout;composition_heading->addWidget(plain_label(all?"Media library":"Indexed media","storageSection"));
+    composition_heading->addStretch();composition_heading->addWidget(plain_label(scanned?(all?size_text+" indexed":count_text(file_count)+" files"):"Not indexed","storageSubtle"));
+    distribution_layout->addLayout(composition_heading);
     auto* chart=new QWidget;chart->setObjectName("storageDistributionChart");chart->setAccessibleName(scanned?size_text+" indexed media":"Media not indexed");
     chart->setToolTip(scanned&&!size_overflow&&used>0?"Media density · "+QString::number(100.0*static_cast<double>(logical_bytes)/static_cast<double>(used),'f',1)+"%":"Media density unavailable");
     auto* composition=new QVBoxLayout(chart);composition->setContentsMargins(0,1,0,0);composition->setSpacing(5);
@@ -963,7 +969,7 @@ void HomePage::render(){
         for(int i=0;i<3;++i){auto* cell=new QVBoxLayout;
             cell->addWidget(plain_label(category_names[i],"storageLegendValue"));
             auto* amount=plain_label(scanned?count_text(types[i].toObject().value("files").toInteger())+" files":"—","storageSubtle");amount->setObjectName("storageFamilyCount"+QString::number(i));cell->addWidget(amount);
-            auto* bytes=plain_label(scanned?bytes_text(types[i].toObject().value("bytes").toInteger()):"—","storageSubtle");bytes->setObjectName("storageFamilyBytes"+QString::number(i));bytes->setToolTip(bytes->text());cell->addWidget(bytes);legend->addLayout(cell,1);}
+            auto* bytes=plain_label(scanned?bytes_text(types[i].toObject().value("bytes").toInteger()):"—","storageSubtle");bytes->setObjectName("storageFamilyBytes"+QString::number(i));bytes->setToolTip(bytes->text());bytes->hide();cell->addWidget(bytes);legend->addLayout(cell,1);}
         composition->addLayout(legend,2);
     }else{
         auto* legend=new QGridLayout;legend->setHorizontalSpacing(6);legend->setVerticalSpacing(5);
@@ -1035,7 +1041,7 @@ void HomePage::render(){
             const auto name=item.toObject().value("filesystem").toString("Unknown");++filesystem_counts[name];
         }
         for(auto it=filesystem_counts.begin();it!=filesystem_counts.end();++it){auto* row=new QHBoxLayout;
-            row->addWidget(plain_label(it.key(),"storageSubtle"));auto* bar=new QProgressBar;bar->setRange(0,visible_volumes.size());bar->setValue(it.value());bar->setTextVisible(false);bar->setFixedHeight(8);row->addWidget(bar,1);
+            row->addWidget(plain_label(it.key(),"storageSubtle"));auto* bar=new QProgressBar;bar->setRange(0,static_cast<int>(visible_volumes.size()));bar->setValue(it.value());bar->setTextVisible(false);bar->setFixedHeight(8);row->addWidget(bar,1);
             row->addWidget(plain_label(QString::number(it.value())+" volumes","storageSubtle"));file_layout->addLayout(row);}
         file_layout->addStretch();add(filesystems,3,5,1,4);
         add(fixed_footprint_panel(observed,open_folder,6,true),2,9,1,3);
