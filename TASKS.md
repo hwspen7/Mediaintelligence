@@ -209,3 +209,7 @@ Consolidated nine sections into six: Privacy & access, Storage locations, Model 
 ## Home visual hierarchy and analysis-only redesign
 
 Both Home scopes now have eight fixed-viewport panels. Removed workspace shortcuts, duplicate actions, and the filesystem count panel; global view uses cross-drive media composition, format treemap and age heatmap, while individual volume uses capacity ring, format lollipop, stacked age columns and subfolder hotspots. Root and child totals are shown separately. Media colors remain consistent, zero-byte families receive no fabricated share, file size bars display both file-count and byte shares, and all age categories remain included. Scan coverage replaces standalone scan and action cards. Existing scan permissions and metadata budgets unchanged. Updated Home layout self-test; Windows build and visual acceptance remain pending.
+
+## Unified twelve-chart Home
+
+Home hides the sidebar and displays one 24-column mosaic with 12 charts and vertical spans. Added calendar hover, depth, density, allocation comparison, attributes, exceptions and restored authenticated history. Inventory is populated by the existing secure metadata pass, not content decoding. Allocation totals are paired entry-level filesystem reports, not unique physical allocation. Partial data remains partial. Updated Home layout and real-fixture assertions. Windows build and visual acceptance pending.

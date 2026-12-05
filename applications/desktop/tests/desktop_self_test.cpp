@@ -369,7 +369,7 @@ if(!library_view_||library_view_->mode()!=LibraryView::Mode::All||folders->curre
             if((i==0||i==1||i==4||i==9||i==11)&&button->menu())return fail(__LINE__,"direct command behavior");
         }
         findChild<QToolButton*>("commandHome")->click();
-        if(pages->currentIndex()!=7||folders->count()!=2||folders->item(1)->text()!="All Storage")
+        if(pages->currentIndex()!=7||folders->count()!=0||folders->isVisible())
             return fail(__LINE__,"home storage navigation");
         pages->setCurrentIndex(6);
         auto* hover_button=dynamic_cast<RibbonButton*>(commands.first());
