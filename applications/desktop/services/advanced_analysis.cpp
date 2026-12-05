@@ -51,11 +51,12 @@ void Window::build_advanced_form(int medium,const QString& root){
     while(workspaceView.results->count()){auto* old=workspaceView.results->widget(0);workspaceView.results->removeTab(0);delete old;}
     workspaceView.results->setProperty("configurationRoot",root);
     workspaceView.summary->setText(workspaceView.operation->currentText());
-    auto* panel=new QWidget;
-    auto* layout=new QVBoxLayout(panel);layout->setContentsMargins(8,8,8,8);
-    auto* scroll=new QScrollArea;scroll->setWidgetResizable(true);scroll->setFrameShape(QFrame::NoFrame);layout->addWidget(scroll,1);
-    auto* fields=new QWidget;scroll->setWidget(fields);
-    auto* form=new QFormLayout(fields);form->setContentsMargins(4,4,4,4);
+    auto* panel=new QWidget;panel->setAutoFillBackground(true);
+    auto* layout=new QVBoxLayout(panel);layout->setContentsMargins(8,8,8,8);layout->setSpacing(6);
+    auto* fields=new QWidget(panel);
+    auto* form=new QFormLayout(fields);form->setContentsMargins(0,0,0,0);
+    form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+    layout->addWidget(fields);
     const auto& workflows=medium==0?image_workflows:medium==1?video_workflows:audio_workflows;
     auto* type=new QComboBox(panel);type->setObjectName("analysisWorkflow");
     const auto selectedKey=workspaceView.operation->currentData().toString();
@@ -76,6 +77,8 @@ void Window::build_advanced_form(int medium,const QString& root){
     };
     const auto primary=file_row("Source");
     const auto secondary=file_row("Reference");
+    primary.second->setObjectName("analysisSourcePath");
+    secondary.second->setObjectName("analysisReferencePath");
     const auto model=file_row("Model or trust bundle");
     const auto manifest=file_row("Manifest");
     const auto decoder=file_row("FFmpeg executable");
@@ -111,6 +114,7 @@ void Window::build_advanced_form(int medium,const QString& root){
     trusted->setObjectName("advancedTrustedInputs");
     layout->addWidget(trusted);
     auto* analyze=new QPushButton("Analyze");analyze->setObjectName("advancedServiceRun");analyze->hide();layout->addWidget(analyze);
+    layout->addStretch(1);
     workspaceView.results->addTab(panel,"Configuration");
     const auto update=[=]{
         const auto key=type->currentData().toString();
@@ -163,6 +167,7 @@ void Window::build_advanced_form(int medium,const QString& root){
             p->setVisible(visible);if(auto* label=form->labelForField(p))label->setVisible(visible);
         }
         trusted->setVisible(key=="spectral");
+        note->setVisible(key=="spectral");
         note->setText(key=="spectral"?"PCM WAV · mono or stereo · 1–120 seconds, subject to the sample budget.":key=="semanticsearch"?"Searches a completed local SQLite evidence index.":
             key=="semanticindex"?"Select the JSON catalog manifest. Reports must already exist and be bound to the library.":
             color?"Only registered RGB16 PNG inputs. Declare each color encoding explicitly; HLG also needs peak luminance and system gamma.":

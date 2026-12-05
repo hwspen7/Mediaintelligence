@@ -92,10 +92,26 @@ void Window::build_services(){
         v.summary=new QLabel;v.summary->setObjectName("scanSectionHeading");v.summary->setTextFormat(Qt::PlainText);v.summary->setWordWrap(true);resultsLayout->addWidget(v.summary);
         v.results=new QTabWidget;v.results->setObjectName("service"+service_names[kind]+"Results");resultsLayout->addWidget(v.results,1);column->addWidget(resultPanel,1);
         if(kind>=ImageService&&kind<=AudioService){
+            resultPanel->setAutoFillBackground(true);
+            v.results->setAutoFillBackground(true);
             v.summary->hide();v.results->tabBar()->setAutoHide(true);
             resultsLayout->setContentsMargins(6,6,6,6);
         }
-        connect(sync,&QPushButton::clicked,this,[this,kind]{sync_service_input(kind);});
+        connect(sync,&QPushButton::clicked,this,[this,kind]{
+            sync_service_input(kind);
+            if(kind==VideoService||kind==AudioService){
+                auto& view=services_[kind];
+                if(view.results->count()==0||view.results->property("configurationRoot").toString()!=view.root)
+                    build_advanced_form(kind==VideoService?1:2,view.root);
+                else if(auto* config=view.results->widget(0)){
+                    if(auto* source=config->findChild<QLineEdit*>("analysisSourcePath"))
+                        source->setText(view.source->text());
+                    if(auto* reference=config->findChild<QLineEdit*>("analysisReferencePath"))
+                        reference->setText(view.reference->text());
+                    view.results->setCurrentWidget(config);
+                }
+            }
+        });
         connect(v.operation,qOverload<int>(&QComboBox::currentIndexChanged),this,[this,kind](int){configure_service(kind);});
         const auto reset=[this,kind]{auto& view=services_[kind];view.approval={};refresh_service_controls();};
         for(auto* field:{v.source,v.reference,v.parameter})connect(field,&QLineEdit::textChanged,this,reset);

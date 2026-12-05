@@ -130,31 +130,15 @@ Window::Window(){
         auto* pages=new QStackedWidget;
         pages->setObjectName("desktopPages");
         work_layout->addWidget(pages,1);
-        // Fade the incoming page without moving or relaying out its controls.
-        auto* fade=new QPropertyAnimation(pages);
-        fade->setPropertyName("opacity");
-        fade->setDuration(140);
-        fade->setEasingCurve(QEasingCurve::OutCubic);
-        connect(fade,&QPropertyAnimation::finished,pages,[fade]{
-            if(auto* effect=qobject_cast<QGraphicsOpacityEffect*>(fade->targetObject())){effect->setOpacity(1.0);effect->setEnabled(false);}
-        });
-        connect(pages,&QStackedWidget::currentChanged,pages,[pages,fade](int index){
+        // Evidence and configuration pages must never be composited with a
+        // previous page. Native stack switching is immediate and opaque.
+        pages->setAutoFillBackground(true);
+        connect(pages,&QStackedWidget::currentChanged,pages,[pages](int index){
             if(index<0||index>=pages->count())return;
-            fade->stop();
-            if(auto* prior=qobject_cast<QGraphicsOpacityEffect*>(fade->targetObject())){prior->setOpacity(1.0);prior->setEnabled(false);}
-            if(!pages->isVisible()||QApplication::arguments().contains("--self-test"))return;
-            auto* current=pages->currentWidget();
-            auto* effect=qobject_cast<QGraphicsOpacityEffect*>(current->graphicsEffect());
-            if(!effect){
-                if(current->graphicsEffect())return;
-                effect=new QGraphicsOpacityEffect(current);
-                current->setGraphicsEffect(effect);
-            }
-            effect->setEnabled(true);
-            fade->setTargetObject(effect);
-            fade->setStartValue(0.86);
-            fade->setEndValue(1.0);
-            fade->start();
+            auto* current=pages->widget(index);
+            current->setAutoFillBackground(true);
+            current->update();
+            pages->update();
         });
         setCentralWidget(panel_);
         pages_=pages;

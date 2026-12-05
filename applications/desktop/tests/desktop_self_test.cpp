@@ -774,6 +774,32 @@ bool Window::self_test(){
         if(services_[ImageService].operation->count()!=1||findChild<QPushButton*>("imagePrecision")||
             findChild<QPushButton*>("audioQuality")||findChild<QPushButton*>("advancedImage"))
             return fail(__LINE__,"Analysis excludes duplicate or generic Image entries");
+        // Real navigation must not leave a fading graphics effect on the
+        // destination page or expose a preceding image evidence surface.
+        {
+            auto& imageService=services_[ImageService];
+            auto* marker=new QLabel("Image paint isolation");
+            marker->setStyleSheet("background:#ff00ff;color:#ff00ff;");
+            imageService.results->addTab(marker,"Paint isolation");
+            imageService.results->setCurrentWidget(marker);
+            QCoreApplication::processEvents();
+            for(int row:{3,8,1,3,1,8}){
+                folders->setCurrentRow(row);QCoreApplication::processEvents();
+                if(pages->currentWidget()->graphicsEffect()||
+                    !pages->currentWidget()->autoFillBackground()||
+                    marker->isVisible()!=(row==1))
+                    return fail(__LINE__,"opaque Analysis page isolation");
+                const auto frame=pages->currentWidget()->grab().toImage().convertToFormat(QImage::Format_RGB32);
+                if(frame.isNull())return fail(__LINE__,"Analysis page paint");
+                if(row!=1){
+                    int residue=0;
+                    for(int y=0;y<frame.height();y+=4)for(int x=0;x<frame.width();x+=4)
+                        if(frame.pixelColor(x,y)==QColor("#ff00ff"))++residue;
+                    if(residue>0)return fail(__LINE__,"previous image leaked into Analysis page");
+                }
+            }
+            imageService.results->removeTab(imageService.results->indexOf(marker));delete marker;
+        }
         findChild<QToolButton*>("commandSettings")->click();
         if(pages->currentIndex()!=5)return fail(__LINE__, "settings navigation");
         pages->setCurrentIndex(0);
