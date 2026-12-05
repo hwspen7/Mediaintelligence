@@ -162,31 +162,17 @@ Window::Window(){
         connect(pages,&QStackedWidget::currentChanged,this,[this](int index){if(index==7)refresh_dashboard();});
         connect_navigation(folders,folder_title);
         build_ribbon(ribbon_layout);
-        // The source picker belongs to the Home command ribbon, not to the
-        // periodically rebuilt dashboard or the Library navigation command.
-        auto* openFolder=new QPushButton("Open folder",ribbon);
-        openFolder->setObjectName("homeOpenLibrary");
-        openFolder->setAccessibleName("Open media folder");
-        openFolder->setToolTip("Select a folder or media file to browse in Library");
-        openFolder->setIcon(desktop_icon(DesktopGlyph::Folder,QColor("#771719")));
-        openFolder->setFixedHeight(34);openFolder->setMinimumWidth(112);
-        openFolder->setCursor(Qt::PointingHandCursor);
-        connect(openFolder,&QPushButton::clicked,this,[this]{choose_library_source();});
-        ribbon_layout->addWidget(openFolder,0,Qt::AlignRight|Qt::AlignVCenter);
         auto* libraryTools=library_view_->footer();
-        ribbon_layout->addWidget(libraryTools,0,Qt::AlignRight|Qt::AlignVCenter);
-        const auto updateLibraryTools=[ribbon_layout,libraryTools,openFolder](int index){
-            const bool library=index==6;
-            for(int i=0;i<ribbon_layout->count();++i){
-                auto* item=ribbon_layout->itemAt(i);
-                auto* command=item?qobject_cast<QToolButton*>(item->widget()):nullptr;
-                if(!command)continue;
-                if(library){command->setMinimumWidth(57);command->setMaximumWidth(76);command->setSizePolicy(QSizePolicy::Preferred,QSizePolicy::Fixed);}
-                else{command->setFixedWidth(76);command->setSizePolicy(QSizePolicy::Fixed,QSizePolicy::Fixed);}
-            }
-            libraryTools->setVisible(library);
-            openFolder->setVisible(index==7);
-        };
+        // Keep identical command geometry on every page; reserve only the
+        // trailing space for contextual Library controls.
+        auto* contextTools=new QWidget(ribbon);contextTools->setFixedWidth(184);
+        auto* contextLayout=new QHBoxLayout(contextTools);contextLayout->setContentsMargins(0,0,0,0);contextLayout->setSpacing(0);contextLayout->addWidget(libraryTools);
+        ribbon_layout->addWidget(contextTools,0,Qt::AlignRight|Qt::AlignVCenter);
+        for(int i=0;i<ribbon_layout->count();++i){
+            auto* item=ribbon_layout->itemAt(i);auto* command=item?qobject_cast<QToolButton*>(item->widget()):nullptr;
+            if(command){command->setMinimumWidth(57);command->setMaximumWidth(76);command->setSizePolicy(QSizePolicy::Preferred,QSizePolicy::Fixed);}
+        }
+        const auto updateLibraryTools=[libraryTools](int index){libraryTools->setVisible(index==6);};
         connect(pages,&QStackedWidget::currentChanged,this,updateLibraryTools);
         updateLibraryTools(pages->currentIndex());
         pages->setCurrentIndex(7);

@@ -27,7 +27,7 @@ void Window::connect_navigation(QListWidget* folders,QLabel* folder_title){
     folders->setProperty("libraryDiskPage",0);
     const auto syncLibrary=[this,folders]{
         if(pages_->currentIndex()!=6)return;
-        const auto path=disk_path(library_->text());
+        const auto path=disk_path(library_view_->automatic_mode()?library_view_->disk_scope():library_->text());
         for(int row=0;row<folders->count();++row){
             auto* item=folders->item(row);
             if(!item->flags().testFlag(Qt::ItemIsSelectable))continue;
@@ -189,7 +189,7 @@ void Window::connect_navigation(QListWidget* folders,QLabel* folder_title){
             break;
         }
         previousVolumes=currentVolumes;
-        if(pages_->currentIndex()==6)rebuild(6);
+        if(pages_->currentIndex()==6){if(library_view_->automatic_mode()){QStringList roots;for(const auto& value:currentVolumes){const auto root=value.toObject().value("root").toString();if(!root.isEmpty())roots<<root;}library_view_->browse_disks(roots);}rebuild(6);}
     });
     connect(library_,&QLineEdit::textChanged,this,[syncLibrary](const QString&){syncLibrary();});
     connect(pages_,&QStackedWidget::currentChanged,this,[this,rebuild](int index){
@@ -202,6 +202,7 @@ void Window::connect_navigation(QListWidget* folders,QLabel* folder_title){
         const auto* item=folders->item(row);if(!item->flags().testFlag(Qt::ItemIsSelectable))return;
         const auto root=item->data(diskRootRole).toString();
         if(!root.isEmpty()){
+            if(library_view_->automatic_mode()){library_view_->select_disk(root);syncLibrary();return;}
             if(!QFileInfo(root).isDir())return;
             library_->setText(root);library_view_->set_library(root);
         }else{

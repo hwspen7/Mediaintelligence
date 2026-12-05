@@ -41,7 +41,7 @@ void Window::build_ribbon(QHBoxLayout* ribbon_layout){
         auto* home_command=command("Home","commandHome",DesktopGlyph::Home,"Storage overview");
         connect(home_command,&QToolButton::clicked,this,[this]{pages_->setCurrentIndex(7);});
         auto* library_command=command("Library","commandLibrary",DesktopGlyph::Folder,"Browse the selected media library");
-        connect(library_command,&QToolButton::clicked,this,[this]{pages_->setCurrentIndex(6);});
+        connect(library_command,&QToolButton::clicked,this,[this]{choose_library_source();});
         auto* scan_menu=popup(command("Scan","commandScan",DesktopGlyph::Scan,"Start a media analysis"));
         connect(scan_menu->addAction("Quick Scan"),&QAction::triggered,this,[this]{pages_->setCurrentIndex(7);home_->scan();});
         entry(scan_menu,"Library scan...",1,"scanLibrary");

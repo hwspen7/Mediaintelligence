@@ -424,10 +424,9 @@ bool Window::self_test(){
             if(i!=0&&i!=1&&i!=4&&i!=9&&i!=11&&(!button->menu()||button->menu()->actions().isEmpty()||button->popupMode()!=QToolButton::InstantPopup))return fail(__LINE__, "ribbon popup contents");
             if((i==0||i==1||i==4||i==9||i==11)&&button->menu())return fail(__LINE__,"direct command behavior");
         }
-        auto* sourcePicker=ribbon->findChild<QPushButton*>("homeOpenLibrary",Qt::FindDirectChildrenOnly);
-        if(!sourcePicker||!sourcePicker->isHidden()||home_->findChild<QPushButton*>("homeOpenLibrary"))return fail(__LINE__,"folder picker belongs to Home ribbon");
+        if(findChild<QPushButton*>("homeOpenLibrary"))return fail(__LINE__,"no folder picker control");
         findChild<QToolButton*>("commandHome")->click();
-        if(pages->currentIndex()!=7||folders->count()!=0||folders->isVisible()||!libraryTools->isHidden()||sourcePicker->isHidden())
+        if(pages->currentIndex()!=7||folders->count()!=0||folders->isVisible()||!libraryTools->isHidden())
             return fail(__LINE__,"home storage navigation");
         pages->setCurrentIndex(6);
         auto* hover_button=dynamic_cast<RibbonButton*>(commands.first());
@@ -468,43 +467,22 @@ bool Window::self_test(){
         });
         findChild<QToolButton*>("commandLibrary")->click();QCoreApplication::processEvents();
         if(pages->currentIndex()!=6||picker_opened)return fail(__LINE__,"Library navigation without picker");
-        QTemporaryDir picker_fixture;
-        if(!picker_fixture.isValid()||!QDir(picker_fixture.path()).mkdir("selected-folder"))return fail(__LINE__,"folder picker fixture");
-        const auto picker_expected=QFileInfo(picker_fixture.filePath("selected-folder")).canonicalFilePath();
-        bool selected_folder=false;
-        QTimer::singleShot(0,this,[&]{
-            for(auto* top:QApplication::topLevelWidgets()){
-                auto* dialog=qobject_cast<QFileDialog*>(top);
-                if(!dialog||dialog->objectName()!="libraryPicker")continue;
-                dialog->setDirectory(picker_fixture.path());
-                auto* poll=new QTimer(dialog);
-                poll->setInterval(25);
-                connect(poll,&QTimer::timeout,dialog,[&,dialog,poll]{
-                    for(auto* view:dialog->findChildren<QAbstractItemView*>()){
-                        if(!view->isVisible()||(view->objectName()!="listView"&&view->objectName()!="treeView"))continue;
-                        const auto root=view->rootIndex();
-                        for(int row=0;row<view->model()->rowCount(root);++row){
-                            const auto index=view->model()->index(row,0,root);
-                            if(index.data().toString()!="selected-folder")continue;
-                            view->selectionModel()->setCurrentIndex(index,QItemSelectionModel::ClearAndSelect|QItemSelectionModel::Rows);
-                            if(auto* button=dialog->findChild<QPushButton*>("libraryPickFolder")){
-                                selected_folder=true;poll->stop();button->click();return;
-                            }
-                        }
-                    }
-                });
-                QTimer::singleShot(4000,dialog,&QDialog::reject);
-                poll->start();
-            }
-        });
-        pages->setCurrentIndex(7);
-        if(sourcePicker->isHidden()||!sourcePicker->isEnabled())return fail(__LINE__,"Home ribbon folder selection entry");
-        sourcePicker->click();
-        if(!selected_folder||QFileInfo(library_->text()).canonicalFilePath()!=picker_expected)return fail(__LINE__,"select highlighted empty folder without entering");
-        pages->setCurrentIndex(7);bool reopened=false;
-        QTimer::singleShot(0,this,[&reopened]{for(auto* top:QApplication::topLevelWidgets())if(top->objectName()=="libraryPicker"){reopened=true;if(auto* dialog=qobject_cast<QDialog*>(top))dialog->reject();}});
-        findChild<QToolButton*>("commandLibrary")->click();QCoreApplication::processEvents();
-        if(reopened||pages->currentIndex()!=6||!sourcePicker->isHidden()||QFileInfo(library_->text()).canonicalFilePath()!=picker_expected)return fail(__LINE__,"retain selected folder without reopening picker");
+        if(!library_view_->automatic_mode())return fail(__LINE__,"automatic Library discovery");
+        QTemporaryDir autoFixture,secondFixture;
+        if(!autoFixture.isValid()||!secondFixture.isValid()||!QDir(autoFixture.path()).mkpath("nested/deep"))return fail(__LINE__,"recursive library fixtures");
+        for(const auto& path:QStringList{autoFixture.filePath("nested/deep/one.PNG"),autoFixture.filePath("nested/two.mp4"),autoFixture.filePath("notes.txt"),secondFixture.filePath("three.wav")}){
+            QFile file(path);if(!file.open(QIODevice::WriteOnly))return fail(__LINE__,"recursive media fixture",path);
+        }
+        library_view_->browse_disks({autoFixture.path(),secondFixture.path()});
+        auto* autoGrid=library_view_->findChild<QListView*>("libraryItems");
+        QElapsedTimer discover;discover.start();
+        while(library_view_->discovery_running()&&discover.elapsed()<5000){QEventLoop loop;QTimer::singleShot(25,&loop,&QEventLoop::quit);loop.exec();}
+        if(!autoGrid||library_view_->discovery_running()||autoGrid->model()->rowCount()!=3)return fail(__LINE__,"recursive automatic media discovery");
+        library_view_->select_disk(autoFixture.path());if(autoGrid->model()->rowCount()!=2)return fail(__LINE__,"automatic disk scope");
+        library_view_->select_mode(LibraryView::Mode::Images);if(autoGrid->model()->rowCount()!=1)return fail(__LINE__,"automatic category scope");
+        library_view_->select_disk({});library_view_->select_mode(LibraryView::Mode::All);
+        if(autoGrid->model()->rowCount()!=3)return fail(__LINE__,"all disks media scope");
+        library_view_->set_library({});
         library_->clear();
         findChild<QToolButton*>("commandReview")->menu()->actions().first()->trigger();
         if(pages->currentIndex()!=1)return fail(__LINE__, "review navigation");
