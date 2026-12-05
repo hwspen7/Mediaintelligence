@@ -151,6 +151,12 @@ Window::Window(){
         build_settings();
         build_library();
         pages->addWidget(home_);
+        home_->bind_directory([this](const QString& folder){
+            if(!library_view_)return;
+            library_->setText(folder);library_view_->set_library(folder);library_view_->select_mode(LibraryView::Mode::All);
+            pages_->setCurrentIndex(6);
+            if(auto* sidebar=findChild<QListWidget*>("folderNavigation"))sidebar->setCurrentRow(1);
+        });
         home_->bind_actions([this]{choose_library_source();},[this]{pages_->setCurrentIndex(0);},
             [this]{pages_->setCurrentIndex(5);settings_pages_->setCurrentIndex(0);});
         connect(pages,&QStackedWidget::currentChanged,this,[this](int index){if(index==7)refresh_dashboard();});

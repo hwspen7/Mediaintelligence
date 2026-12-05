@@ -25,6 +25,8 @@ class HomePage final : public QWidget{
     QString last_scan_time_;
     qint64 exact_groups_=-1,review_candidates_=-1,review_candidate_bytes_=-1;
     std::function<void()> navigation_changed_,open_library_,open_review_,open_access_;
+    std::function<void(const QString&)> open_directory_;
+    void open_approved_directory(const QString& path);
     void clear_scan_results();
     void show_large_files();
     QStringList approved_,scan_requested_roots_;
@@ -59,6 +61,7 @@ public:
     void select_volume(const QString& root);
     void bind_navigation(std::function<void()> callback){navigation_changed_=std::move(callback);}
     void bind_actions(std::function<void()> library,std::function<void()> review,std::function<void()> access);
+    void bind_directory(std::function<void(const QString&)> callback){open_directory_=std::move(callback);}
     void set_review_summary(qint64 exact_groups,qint64 candidates=-1,qint64 candidate_bytes=-1);
     void scan();
     void revoke();

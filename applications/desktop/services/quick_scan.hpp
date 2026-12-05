@@ -3,6 +3,7 @@
 #include "quick_scan_process.hpp"
 #include "quick_scan_network.hpp"
 #include "storage_profile_qt.hpp"
+#include "directory_footprint.hpp"
 #include <QCoreApplication>
 #include <QThread>
 #include <QStandardPaths>
@@ -149,6 +150,9 @@ struct Totals{
     std::array<quint64,3> files{},bytes{};
     SizeDistribution distribution;
     storage_profile_qt::Profile profile;
+    directory_footprint::Tree directories;
+    QString directory_root;
+    int directory_index=-1;
     quint64 reference_time{};
     quint64 skipped{},errors{},visited{},queries{},large_files{},large_bytes{};
     static constexpr quint64 large_threshold=1024ull*1024*1024;
@@ -162,6 +166,7 @@ struct Totals{
     const quick_scan_process::ClassifierPipe* classifier{};
     media::quick_scan_wire::Request pending{};
     std::array<quint64,media::quick_scan_wire::batch_limit> pending_sizes{},pending_modified{};
+    std::array<int,media::quick_scan_wire::batch_limit> pending_directories{};
 #endif
     QElapsedTimer clock;
     IoAdmission owned_io;
@@ -203,13 +208,13 @@ struct Totals{
         ++distribution.counts[i][band];distribution.sizes[i][band]+=size;
         if(size>=large_threshold){++large_files;large_bytes+=size;}
     }
-    bool record_media(unsigned family,quint64 size,const std::u8string_view extension,quint64 modified){
+    bool record_media(unsigned family,quint64 size,const std::u8string_view extension,quint64 modified,int directory){
         if(!family)return true;
         const auto* entry=media::find_format(extension);
         if(!entry||family>3||storage_profile_qt::family(*entry)!=family){classifier_failed=true;bounded=true;return false;}
         const auto before=files[family-1];accumulate(family,size);
         if(files[family-1]==before)return false;
-        if(!profile.add(static_cast<std::size_t>(entry-media::media_formats.data()),family-1,size,modified,reference_time)){
+        if(!profile.add(static_cast<std::size_t>(entry-media::media_formats.data()),family-1,size,modified,reference_time)||!directories.add(directory,family-1,size)){
             classifier_failed=true;bounded=true;return false;
         }
         return true;
@@ -223,7 +228,7 @@ struct Totals{
             if(reply.family[i]>3){classifier_failed=true;bounded=true;return false;}
             const auto& ext=pending.extensions[i];
             std::size_t length=0;while(length<ext.size()&&ext[length])++length;
-            if(!record_media(reply.family[i],pending_sizes[i],std::u8string_view(reinterpret_cast<const char8_t*>(ext.data()),length),pending_modified[i]))return false;
+            if(!record_media(reply.family[i],pending_sizes[i],std::u8string_view(reinterpret_cast<const char8_t*>(ext.data()),length),pending_modified[i],pending_directories[i]))return false;
         }
         pending={};
 #endif
@@ -239,7 +244,7 @@ struct Totals{
             pending.signature=media::quick_scan_wire::magic;
             const auto index=pending.count++;
             std::memcpy(pending.extensions[index].data(),utf8.constData(),static_cast<std::size_t>(utf8.size()));
-            pending_sizes[index]=size;pending_modified[index]=modified;
+            pending_sizes[index]=size;pending_modified[index]=modified;pending_directories[index]=directory_index;
             if(pending.count==media::quick_scan_wire::batch_limit)flush();
             return;
         }
@@ -247,7 +252,7 @@ struct Totals{
         // In-process classification is used only by the synthetic self-test,
         // never by a real authorized scan request.
         const auto* f=media::find_format(std::u8string_view(reinterpret_cast<const char8_t*>(utf8.constData()),static_cast<std::size_t>(utf8.size())));
-        if(f)record_media(storage_profile_qt::family(*f),size,std::u8string_view(reinterpret_cast<const char8_t*>(utf8.constData()),static_cast<std::size_t>(utf8.size())),modified);
+        if(f)record_media(storage_profile_qt::family(*f),size,std::u8string_view(reinterpret_cast<const char8_t*>(utf8.constData()),static_cast<std::size_t>(utf8.size())),modified,directory_index);
     }
     QJsonObject json()const{
         QJsonArray types;
@@ -347,6 +352,13 @@ inline void enumerate_handle(HANDLE handle,const QString& path,Totals& totals,un
     if(depth==0&&!totals.root_identity.isEmpty()&&directory_identity(handle,path)!=totals.root_identity){
         totals.identity_changed=true;totals.bounded=true;return;
     }
+    const auto prior_directory=totals.directory_index;
+    if(!totals.directory_root.isEmpty()){
+        const auto relative=depth==0?QString():path.mid(totals.directory_root.size()+(totals.directory_root.endsWith('/')?0:1));
+        totals.directory_index=depth==0?0:totals.directories.enter(relative,prior_directory);
+        if(totals.directory_index<0){totals.bounded=true;return;}
+    }
+    struct RestoreDirectory{Totals& totals;int prior;~RestoreDirectory(){totals.directory_index=prior;}} restore{totals,prior_directory};
     // Enumerate through the validated directory handle rather than a wildcard
     // path. This avoids a second path traversal and never opens file contents.
     std::vector<std::uint64_t> buffer(8192);
@@ -528,7 +540,7 @@ inline QJsonObject scan(const QStringList& roots,const QJsonObject& request={},
     qsizetype roots_remaining=unique.size();
     QStringList processed_roots;
     for(const auto& root:unique){
-        Totals local;local.clock.start();local.generation=generation;local.run_id=run_id;
+        Totals local;local.clock.start();local.generation=generation;local.run_id=run_id;local.directory_root=root;
         local.root_identity=grants.value(root).toString();local.io=overall.io;local.classifier=classifier;local.reference_time=overall.reference_time;
         local.prior_visited=overall.visited;
         local.remaining=(overall.remaining-overall.visited)/static_cast<quint64>(roots_remaining);
@@ -565,7 +577,8 @@ inline QJsonObject scan(const QStringList& roots,const QJsonObject& request={},
         auto& volume_distribution=volume_distributions[drive];
         if(!overall.distribution.merge(local.distribution)||!volume_distribution.merge(local.distribution))return {};
         auto local_roots=volume.value("root_footprint").toObject();
-        const QJsonObject root_record{{"types",local.json().value("types")},{"complete",local.errors==0&&!local.bounded}};
+        const QJsonObject root_record{{"types",local.json().value("types")},{"complete",local.errors==0&&!local.bounded},{"directories",local.directories.json()}};
+        directory_footprint::Tree checked;if(!directory_footprint::parse(root_record,checked))return {};
         local_roots.insert(root,root_record);root_footprint.insert(root,root_record);
         auto& volume_profile=volume_profiles[drive];
         if(!overall.profile.merge(local.profile)||!volume_profile.merge(local.profile))return {};
