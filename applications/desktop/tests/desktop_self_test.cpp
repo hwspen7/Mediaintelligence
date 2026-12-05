@@ -464,8 +464,8 @@ bool Window::self_test(){
                 }
             }
         });
-        findChild<QToolButton*>("commandLibrary")->click();
-        if(pages->currentIndex()!=6||!picker_opened)return fail(__LINE__,"direct library picker");
+        findChild<QToolButton*>("commandLibrary")->click();QCoreApplication::processEvents();
+        if(pages->currentIndex()!=6||picker_opened)return fail(__LINE__,"Library navigation without picker");
         QTemporaryDir picker_fixture;
         if(!picker_fixture.isValid()||!QDir(picker_fixture.path()).mkdir("selected-folder"))return fail(__LINE__,"folder picker fixture");
         const auto picker_expected=QFileInfo(picker_fixture.filePath("selected-folder")).canonicalFilePath();
@@ -495,8 +495,14 @@ bool Window::self_test(){
                 poll->start();
             }
         });
-        findChild<QToolButton*>("commandLibrary")->click();
+        pages->setCurrentIndex(7);
+        auto* openFolder=home_->findChild<QPushButton*>("homeOpenLibrary");if(!openFolder)return fail(__LINE__,"Home folder selection entry");
+        openFolder->click();
         if(!selected_folder||QFileInfo(library_->text()).canonicalFilePath()!=picker_expected)return fail(__LINE__,"select highlighted empty folder without entering");
+        pages->setCurrentIndex(7);bool reopened=false;
+        QTimer::singleShot(0,this,[&reopened]{for(auto* top:QApplication::topLevelWidgets())if(top->objectName()=="libraryPicker"){reopened=true;if(auto* dialog=qobject_cast<QDialog*>(top))dialog->reject();}});
+        findChild<QToolButton*>("commandLibrary")->click();QCoreApplication::processEvents();
+        if(reopened||pages->currentIndex()!=6||QFileInfo(library_->text()).canonicalFilePath()!=picker_expected)return fail(__LINE__,"retain selected folder without reopening picker");
         library_->clear();
         findChild<QToolButton*>("commandReview")->menu()->actions().first()->trigger();
         if(pages->currentIndex()!=1)return fail(__LINE__, "review navigation");
@@ -583,13 +589,13 @@ bool Window::self_test(){
             return visible_names()==expected;
         };
         library_view_->select_mode(LibraryView::Mode::All);
-        if(!expect_names({"nested","sample.png","sample.mp4","sample.wav"}))return fail(__LINE__,"all media listing");
+        if(!expect_names({"sample.png","sample.mp4","sample.wav"}))return fail(__LINE__,"all media listing");
         library_view_->select_mode(LibraryView::Mode::Images);
-        if(!expect_names({"nested","sample.png"}))return fail(__LINE__,"image listing");
+        if(!expect_names({"sample.png"}))return fail(__LINE__,"image listing");
         library_view_->select_mode(LibraryView::Mode::Videos);
-        if(!expect_names({"nested","sample.mp4"}))return fail(__LINE__,"video listing");
+        if(!expect_names({"sample.mp4"}))return fail(__LINE__,"video listing");
         library_view_->select_mode(LibraryView::Mode::Audio);
-        if(!expect_names({"nested","sample.wav"}))return fail(__LINE__,"audio listing");
+        if(!expect_names({"sample.wav"}))return fail(__LINE__,"audio listing");
         const auto* compact_audio=library_view_->findChild<QListView*>("libraryItems");
         if(!compact_audio||compact_audio->iconSize().width()>82||
             compact_audio->gridSize().height()!=compact_audio->iconSize().height()+52)
@@ -598,9 +604,9 @@ bool Window::self_test(){
         if(!expect_names({"nested"}))return fail(__LINE__,"folder listing");
         library_view_->select_mode(LibraryView::Mode::FileTypes);
         file_types->setCurrentIndex(file_types->findText("PNG"));
-        if(!expect_names({"nested","sample.png"}))return fail(__LINE__,"extension listing");
+        if(!expect_names({"sample.png"}))return fail(__LINE__,"extension listing");
         library_view_->select_mode(LibraryView::Mode::All);
-        if(!expect_names({"nested","sample.png","sample.mp4","sample.wav"}))return fail(__LINE__,"restore all files");
+        if(!expect_names({"sample.png","sample.mp4","sample.wav"}))return fail(__LINE__,"restore all files");
         auto* details=library_view_->findChild<QFrame*>("libraryDetails");
         auto* arrangement=findChild<QToolButton*>("libraryArrangement");
         auto* sort_control=findChild<QToolButton*>("librarySort");
@@ -694,7 +700,7 @@ bool Window::self_test(){
             const auto tilePath=temp.filePath(QString("tile-%1.png").arg(row,2,10,QChar('0')));
             if(!QFile::copy(temp.filePath("sample.png"),tilePath))return fail(__LINE__,"grid geometry PNG fixture",tilePath);
         }
-        QStringList gridNames{"nested","sample.png","sample.mp4","sample.wav"};
+        QStringList gridNames{"sample.png","sample.mp4","sample.wav"};
         for(int row=0;row<12;++row)gridNames<<QString("tile-%1.png").arg(row,2,10,QChar('0'));
         if(!expect_names(gridNames))return fail(__LINE__,"grid fixtures visible under All media",visible_names().join(", "));
         const auto wait_grid=[items](int columns){

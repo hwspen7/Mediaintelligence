@@ -4,6 +4,7 @@
 #include "../components/library_thumbnails.hpp"
 #include "../components/icons.hpp"
 #include <QAbstractProxyModel>
+#include <QSortFilterProxyModel>
 #include <QShortcut>
 #include <QClipboard>
 #include <QKeySequence>
@@ -18,6 +19,34 @@
 #include <utility>
 
 namespace {
+// Hide directory rows at the current scope without removing the internal
+// ancestor chain required by QFileSystemModel and persistent root indexes.
+class LibraryMediaProxy final:public QSortFilterProxyModel{
+    QString directory_;
+    bool foldersOnly_{};
+public:
+    using QSortFilterProxyModel::QSortFilterProxyModel;
+    void set_scope(const QString& directory,bool foldersOnly){
+        if(directory_==directory&&foldersOnly_==foldersOnly)return;
+        directory_=directory;foldersOnly_=foldersOnly;invalidate();
+    }
+protected:
+    bool filterAcceptsRow(int row,const QModelIndex& parent)const override{
+        const auto* fs=qobject_cast<const QFileSystemModel*>(sourceModel());
+        if(!fs||directory_.isEmpty()||!parent.isValid())return true;
+        const auto parentPath=QDir::cleanPath(QDir::fromNativeSeparators(fs->filePath(parent)));
+#ifdef Q_OS_WIN
+        constexpr auto comparison=Qt::CaseInsensitive;
+#else
+        constexpr auto comparison=Qt::CaseSensitive;
+#endif
+        if(parentPath.compare(QDir::cleanPath(QDir::fromNativeSeparators(directory_)),comparison)!=0)return true;
+        const auto entry=fs->index(row,0,parent);
+        if(!entry.isValid())return false;
+        const auto info=fs->fileInfo(entry);
+        return !info.isSymLink()&&(foldersOnly_?info.isDir():info.isFile());
+    }
+};
 class LibraryPathLabel final:public QLabel{
 public:
     using QLabel::QLabel;
@@ -83,9 +112,10 @@ LibraryView::LibraryView(QWidget* parent):QWidget(parent){
     model_->setOption(QFileSystemModel::DontUseCustomDirectoryIcons,true);
     model_->setResolveSymlinks(false);
     model_->setNameFilterDisables(false);
+    proxy_=new LibraryMediaProxy(this);proxy_->setSourceModel(model_);
     tree_=new QTreeView;
     tree_->setObjectName("libraryFiles");
-    tree_->setModel(model_);
+    tree_->setModel(proxy_);
     tree_->setRootIsDecorated(false);
     tree_->setItemsExpandable(false);
     tree_->setEditTriggers(QAbstractItemView::NoEditTriggers);
@@ -111,7 +141,7 @@ LibraryView::LibraryView(QWidget* parent):QWidget(parent){
     views->addWidget(tree_);
     items_=new QListView;
     items_->setObjectName("libraryItems");
-    items_->setModel(model_);
+    items_->setModel(proxy_);
     items_->setModelColumn(0);
     items_->setEditTriggers(QAbstractItemView::NoEditTriggers);
     items_->setDragEnabled(false);
@@ -177,7 +207,6 @@ LibraryView::LibraryView(QWidget* parent):QWidget(parent){
     location_->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Fixed);
     location_->setAccessibleName("Current path");
     location_->setContextMenuPolicy(Qt::CustomContextMenu);
-    connect(location_,&QWidget::customContextMenuRequested,this,[this](const QPoint& pos){QMenu menu(location_);auto* copy=menu.addAction("Copy path");copy->setEnabled(!current_.isEmpty());connect(copy,&QAction::triggered,this,[this]{QApplication::clipboard()->setText(QDir::toNativeSeparators(current_));});menu.exec(location_->mapToGlobal(pos));});
     pathRow->addWidget(location_,1);footer_layout->addLayout(pathRow);footer_layout->addLayout(controls);
     items_->setViewMode(QListView::IconMode);
     items_->setFlow(QListView::LeftToRight);
@@ -223,7 +252,7 @@ LibraryView::LibraryView(QWidget* parent):QWidget(parent){
     apply_view();
     connect(selection_,&QItemSelectionModel::selectionChanged,this,[this]{update_selection();});
     connect(model_,&QFileSystemModel::directoryLoaded,this,[this](const QString&){focus_pending_file();});
-    connect(model_,&QAbstractItemModel::rowsInserted,this,[this]{focus_pending_file();});
+    connect(proxy_,&QAbstractItemModel::rowsInserted,this,[this]{focus_pending_file();});
     connect(details_->findChild<QPushButton*>("libraryDetailsClose"),&QPushButton::clicked,this,[this]{clear_selection();});
     auto* index_panel=new QWidget;
     auto* index_layout=new QVBoxLayout(index_panel);
@@ -257,7 +286,7 @@ LibraryView::LibraryView(QWidget* parent):QWidget(parent){
         connect(parent,&QAction::triggered,this,parent_folder);
         menu.exec(location_->mapToGlobal(point));
     });
-    const auto enter=[this](const QModelIndex& entry){if(model_->isDir(entry))navigate(model_->filePath(entry));};
+    const auto enter=[this](const QModelIndex& entry){const auto source=proxy_->mapToSource(entry);if(source.isValid()&&model_->isDir(source))navigate(model_->filePath(source));};
     connect(tree_,&QTreeView::doubleClicked,this,enter);
     connect(items_,&QListView::doubleClicked,this,enter);
     connect(types_,qOverload<int>(&QComboBox::currentIndexChanged),this,[this](int){apply_filters();});
@@ -283,7 +312,8 @@ void LibraryView::navigate(const QString& path){
     if(!within_root(root_,path)||!QFileInfo(path).isDir())return;
     clear_selection();
     current_=QFileInfo(path).canonicalFilePath();
-    const auto index=model_->setRootPath(current_);
+    static_cast<LibraryMediaProxy*>(proxy_)->set_scope(current_,mode_==Mode::Folders);
+    const auto index=proxy_->mapFromSource(model_->setRootPath(current_));
     tree_->setRootIndex(index);
     items_->setRootIndex(index);
     location_->setText(QDir::toNativeSeparators(current_));
@@ -298,6 +328,8 @@ void LibraryView::apply_filters(){
     thumbnails_->set_active(mode_!=Mode::Indexed&&!root_.isEmpty());
     model_->setNameFilters(mode_==Mode::Indexed||mode_==Mode::Folders?QStringList():
         mode_==Mode::FileTypes&&!extension.isEmpty()?QStringList{extension}:patterns(mode_));
+    static_cast<LibraryMediaProxy*>(proxy_)->set_scope(current_,mode_==Mode::Folders);
+    if(!current_.isEmpty()){const auto index=proxy_->mapFromSource(model_->index(current_));tree_->setRootIndex(index);items_->setRootIndex(index);}
     update_grid();
 }
 
@@ -368,8 +400,9 @@ void LibraryView::update_selection(){
     if(indexes.isEmpty()){details_->clear();return;}
     const auto entry=indexes.first().siblingAtColumn(0);
     for(const auto& index:indexes)if(index.siblingAtColumn(0)!=entry){details_->clear();return;}
-    const auto source=model_->filePath(entry);
-    if(!within_root(root_,source)||model_->isDir(entry)){details_->clear();return;}
+    const auto nativeIndex=proxy_->mapToSource(entry);
+    const auto source=model_->filePath(nativeIndex);
+    if(!nativeIndex.isValid()||!within_root(root_,source)||model_->isDir(nativeIndex)){details_->clear();return;}
     details_->select_file(source);
     QTimer::singleShot(0,this,[this]{update_grid();});
 }
@@ -385,7 +418,7 @@ void LibraryView::select_file(const QString& source){
 
 void LibraryView::focus_pending_file(){
     if(pending_file_.isEmpty())return;
-    const auto index=model_->index(pending_file_);
+    const auto index=proxy_->mapFromSource(model_->index(pending_file_));
     if(!index.isValid()||index.parent()!=tree_->rootIndex())return;
     pending_file_.clear();
     selection_->setCurrentIndex(index,QItemSelectionModel::ClearAndSelect|QItemSelectionModel::Rows);

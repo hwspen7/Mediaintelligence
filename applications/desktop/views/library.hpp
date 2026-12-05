@@ -6,6 +6,7 @@
 #include "../components/library_details.hpp"
 
 class QFileSystemModel;
+class QSortFilterProxyModel;
 class QTreeView;
 class QListView;
 class QItemSelectionModel;
@@ -39,6 +40,7 @@ private:
     void update_grid();
     bool eventFilter(QObject* watched,QEvent* event) override;
     QFileSystemModel* model_=nullptr;
+    QSortFilterProxyModel* proxy_=nullptr;
     QTreeView* tree_=nullptr;
     QListView* items_=nullptr;
     QItemSelectionModel* selection_=nullptr;

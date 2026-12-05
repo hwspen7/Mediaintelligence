@@ -7,6 +7,7 @@
 #include <QDir>
 #include "../views/library.hpp"
 #include <QFileSystemModel>
+#include <QAbstractProxyModel>
 #include <QFileInfo>
 #include <QDateTime>
 #include <QPainter>
@@ -34,6 +35,23 @@
 #endif
 #include <windows.h>
 #endif
+
+namespace {
+QModelIndex native_index(QModelIndex index){
+    while(index.isValid()){
+        const auto* proxy=qobject_cast<const QAbstractProxyModel*>(index.model());
+        if(!proxy)break;
+        index=proxy->mapToSource(index);
+    }
+    return index;
+}
+QModelIndex presentation_index(const QAbstractItemModel* viewModel,const QModelIndex& source){
+    if(!source.isValid()||!viewModel)return {};
+    if(viewModel==source.model())return source;
+    const auto* proxy=qobject_cast<const QAbstractProxyModel*>(viewModel);
+    return proxy?proxy->mapFromSource(presentation_index(proxy->sourceModel(),source)):QModelIndex{};
+}
+}
 
 LibraryThumbnails::LibraryThumbnails(QListView* view,QFileSystemModel* model)
     :QStyledItemDelegate(view),view_(view),visible_view_(view),model_(model){
@@ -89,11 +107,11 @@ LibraryThumbnails::LibraryThumbnails(QListView* view,QFileSystemModel* model)
             if(index.isValid()){if(first<0||index.row()<first)first=index.row();last=qMax(last,index.row());}
         }
         if(first<0)return;
-        const auto count=model_->rowCount(visible_view_->rootIndex());
+        const auto count=visible_view_->model()->rowCount(visible_view_->rootIndex());
         const auto begin=qMax(0,first-16),end=qMin(count,last+17);
         for(int row=begin;row<end;++row){
             if(row>=first&&row<=last)continue;
-            const auto index=model_->index(row,0,visible_view_->rootIndex());
+            const auto index=visible_view_->model()->index(row,0,visible_view_->rootIndex());
             if(index.isValid())static_cast<void>(visible_thumbnail(index));
         }
     });
@@ -122,7 +140,7 @@ int LibraryThumbnails::parallelism()const{
     }
     // Avoid device queries on the GUI thread; the asynchronous native
     // topology probe owns storage detection. UNC paths stay conservative.
-    if(visible_view_&&QDir::fromNativeSeparators(model_->filePath(visible_view_->rootIndex())).startsWith("//"))
+    if(visible_view_&&QDir::fromNativeSeparators(model_->filePath(native_index(visible_view_->rootIndex()))).startsWith("//"))
         count=std::min(count,2);
 #endif
     return std::clamp(std::min(count,storage_limit_),1,6);
@@ -130,7 +148,7 @@ int LibraryThumbnails::parallelism()const{
 
 void LibraryThumbnails::refresh_storage_profile(){
     if(!visible_view_)return;
-    const auto root=model_->filePath(visible_view_->rootIndex());
+    const auto root=model_->filePath(native_index(visible_view_->rootIndex()));
     if(root.isEmpty()||root==storage_root_||storage_probe_.state()!=QProcess::NotRunning)return;
     storage_root_=root;storage_limit_=2;
     const auto cli=QDir(QCoreApplication::applicationDirPath()).filePath("media_cli.exe");
@@ -258,7 +276,7 @@ void LibraryThumbnails::remember(const QString& source,const QPixmap& pixmap){
 
 void LibraryThumbnails::repaint_file(const QString& source){
     if(!visible_view_||!visible_view_->isVisible())return;
-    const auto index=model_->index(source);
+    const auto index=presentation_index(visible_view_->model(),model_->index(source));
     if(index.isValid()&&index.parent()==visible_view_->rootIndex())visible_view_->viewport()->update(visible_view_->visualRect(index));
 }
 
@@ -289,7 +307,7 @@ QPixmap LibraryThumbnails::visible_thumbnail(const QModelIndex& index)const{
     if(!active_||!command_||!allow_||index.column()!=0||!index.isValid())return {};
     // QFileSystemModel already owns this metadata. Do not resolve filesystem
     // paths or query external drives for every paint / mouse-wheel event.
-    const auto info=model_->fileInfo(index);
+    const auto info=model_->fileInfo(native_index(index));
     static const auto patterns=LibraryView::patterns(LibraryView::Mode::Images)+LibraryView::patterns(LibraryView::Mode::Videos)+LibraryView::patterns(LibraryView::Mode::Audio);
     if(!patterns.contains("*."+info.suffix().toLower()))return {};
     const auto key=cached_identity(info);
@@ -333,7 +351,7 @@ void LibraryThumbnails::paint(QPainter* painter,const QStyleOptionViewItem& opti
     QStyleOptionViewItem item(option);
     initStyleOption(&item,index);
     const auto cached=visible_thumbnail(index);
-    const auto cover=audio_cover(model_->fileInfo(index));
+    const auto cover=audio_cover(model_->fileInfo(native_index(index)));
     const bool audio=!cover.isNull();
     painter->save();
     painter->setRenderHint(QPainter::Antialiasing);
@@ -402,7 +420,7 @@ void LibraryThumbnails::paint(QPainter* painter,const QStyleOptionViewItem& opti
 
 bool LibraryThumbnails::visible(const Request& request,bool margin)const{
     if(!visible_view_||!visible_view_->isVisible())return false;
-    const auto index=model_->index(request.path);
+    const auto index=presentation_index(visible_view_->model(),model_->index(request.path));
     if(!index.isValid()||index.parent()!=visible_view_->rootIndex())return false;
     auto rect=visible_view_->viewport()->rect();
     if(margin)rect.adjust(0,-rect.height(),0,rect.height());
@@ -508,8 +526,8 @@ void LibraryDetailsRows::paint(QPainter* painter,const QStyleOptionViewItem& opt
     QStyleOptionViewItem item(option);initStyleOption(&item,index);
     const auto preview=thumbnails_->visible_thumbnail(index);
     if(!preview.isNull())item.icon=QIcon(preview.scaled(32,32,Qt::KeepAspectRatio,Qt::SmoothTransformation));
-    else if(const auto* model=qobject_cast<const QFileSystemModel*>(index.model());model){
-        const auto cover=LibraryThumbnails::audio_cover(model->fileInfo(index));
+    else if(const auto* model=qobject_cast<const QFileSystemModel*>(native_index(index).model());model){
+        const auto cover=LibraryThumbnails::audio_cover(model->fileInfo(native_index(index)));
         if(!cover.isNull())item.icon=cover;
     }
     if(preview.isNull()&&!item.icon.isNull()){
