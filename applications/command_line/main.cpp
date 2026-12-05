@@ -1077,6 +1077,8 @@ int run(const std::vector<fs::path>& args) {
         media::PerceptualDiagnostics diagnostics;
         std::array<std::array<std::uint64_t,101>,3> quality_hist{};
         unsigned color_profile{};bool have_profile=false;
+        auto source_codec=media::SourceCodec::unknown;auto source_tags=media::SourceTagPresence::unknown;
+        unsigned transfer_mask{},source_hdr_metadata{},source_depth{};bool have_source_metadata=false,depth_mixed=false;
         media::TemporalAnalyzer temporal;media::NaturalStatistics nss;
         const bool stream_quality=args[0]=="video-quality-all-frames-stream-appcontainer";
         const bool all_frames=stream_quality||args[0]=="video-quality-all-frames-appcontainer";
@@ -1099,6 +1101,10 @@ int run(const std::vector<fs::path>& args) {
                     luma+=q.mean_luma;contrast+=q.luma_stddev;pixels+=q.pixels;
                     if(q.noise_samples){noise+=q.flat_noise;++noise_frames;}
                     if(q.block_samples){block+=q.block_ratio;block_excess+=media::normalized_block_excess(q.block_ratio);++block_frames;}
+                    if(!have_source_metadata){source_codec=sample.source_codec;source_tags=sample.container_tags;source_depth=sample.source_bit_depth;have_source_metadata=true;}
+                    if(source_codec!=sample.source_codec||source_tags!=sample.container_tags)throw std::runtime_error("Video source codec or tags changed");
+                    transfer_mask|=1u<<static_cast<unsigned>(sample.source_transfer);source_hdr_metadata|=sample.source_hdr_metadata;
+                    if(source_depth!=sample.source_bit_depth)depth_mixed=true;
                     if(!have_profile){color_profile=sample.color_profile;have_profile=true;}
                     if(color_profile!=sample.color_profile)throw std::runtime_error("Video color pipeline changed");
                     temporal.append(sample);
@@ -1171,6 +1177,11 @@ int run(const std::vector<fs::path>& args) {
             <<",\"duration_estimate_seconds\":"<<duration<<",\"perceptual\":";
         print_perceptual(diagnostics);std::cout<<",\"natural_statistics\":";print_nss(nss);
         const auto td=temporal.finish();
+        std::cout<<",\"source_codec\":";json_string(media::source_codec_name(source_codec));
+        std::cout<<",\"source_tags\":"<<static_cast<unsigned>(source_tags)
+            <<",\"source_transfer_mask\":"<<transfer_mask
+            <<",\"source_hdr_metadata_mask\":"<<source_hdr_metadata
+            <<",\"source_bit_depth\":"<<(depth_mixed?0u:source_depth);
         std::cout<<",\"color_profile\":"<<color_profile
             <<",\"quality_sample_domain\":\""<<(color_profile>=4?"professional_rgb16_review_luma":color_profile?"native_normalized_y_prime":"decoded_sdr_luma")<<"\""
             <<",\"visual_sample_domain\":\""<<((color_profile==2||color_profile==3||color_profile>=5)?"hdr_tone_mapped_srgb16_grid":color_profile==4?"professional_sdr_rgb16_review_grid":color_profile?"p010_sdr_rgb16_grid":"decoded_sdr_rgb8_grid")<<"\""

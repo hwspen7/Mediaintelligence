@@ -1,5 +1,6 @@
 #pragma once
 #include "image_processing/visual_features.hpp"
+#include "storage_engine/media_codec.hpp"
 #include "image_processing/image_detail.hpp"
 #include "image_processing/local_geometry.hpp"
 #include "perceptual_quality/quality_analysis.hpp"
@@ -24,9 +25,14 @@ inline constexpr std::size_t video_quality_offset=video_color_offset+4;
 inline constexpr std::size_t video_precise_offset=video_quality_offset+68;
 inline constexpr std::size_t video_precise_channels=detail_side*detail_side*3;
 inline constexpr std::size_t video_precise_visual_offset=video_precise_offset+2*video_precise_channels;
-inline constexpr std::size_t video_sample_wire_bytes=video_precise_visual_offset+2*visual_dimensions;
+inline constexpr std::size_t video_codec_offset=video_precise_visual_offset+2*visual_dimensions;
+inline constexpr std::size_t video_tags_offset=video_codec_offset+4;
+inline constexpr std::size_t video_transfer_offset=video_tags_offset+4;
+inline constexpr std::size_t video_hdr_metadata_offset=video_transfer_offset+4;
+inline constexpr std::size_t video_source_depth_offset=video_hdr_metadata_offset+4;
+inline constexpr std::size_t video_sample_wire_bytes=video_source_depth_offset+4;
 // Versioned worker request: stale workers cannot silently produce the old wire shape.
-inline constexpr std::uint32_t video_wire_version=13;
+inline constexpr std::uint32_t video_wire_version=14;
 inline constexpr unsigned video_geometry_side=96;
 inline constexpr std::size_t video_geometry_point_limit=48;
 inline constexpr std::size_t video_geometry_point_bytes=76;
@@ -47,6 +53,11 @@ struct VideoSample {
     std::optional<PixelQuality> pixel_quality{};
     std::optional<LocalFeatures> geometry{};
     std::optional<QualityPyramid> quality_pyramid{};
+    SourceCodec source_codec{SourceCodec::unknown};
+    SourceTagPresence container_tags{SourceTagPresence::unknown};
+    SourceTransfer source_transfer{SourceTransfer::unknown};
+    unsigned source_hdr_metadata{}; // observed mastering display, CLL, HDR10+ and Dolby Vision side data; not format certification
+    unsigned source_bit_depth{};
 };
 // Only high-depth qualified packets carry independent 16-bit review values.
 inline std::vector<double> video_precise_rgb(const VideoSample& sample){

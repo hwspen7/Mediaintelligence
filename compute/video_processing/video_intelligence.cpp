@@ -33,6 +33,14 @@ std::vector<VideoSample> parse_video_samples(std::span<const std::byte> payload,
             if(expected!=std::to_integer<unsigned>(item[video_detail_offset+k]))
                 throw std::invalid_argument("Inconsistent video detail channels");
         }
+        sample.source_codec=static_cast<SourceCodec>(wire_read(item,video_codec_offset));
+        sample.container_tags=static_cast<SourceTagPresence>(wire_read(item,video_tags_offset));
+        sample.source_transfer=static_cast<SourceTransfer>(wire_read(item,video_transfer_offset));
+        sample.source_hdr_metadata=wire_read(item,video_hdr_metadata_offset);
+        sample.source_bit_depth=wire_read(item,video_source_depth_offset);
+        if(!video_codec_id(sample.source_codec)||!tag_presence_valid(sample.container_tags)||!source_transfer_valid(sample.source_transfer)||
+            sample.source_hdr_metadata>15||sample.source_bit_depth>32)
+            throw std::invalid_argument("Invalid original video stream metadata");
         sample.color_profile=wire_read(item,video_color_offset);
         if(sample.color_profile>6)throw std::invalid_argument("Invalid video color profile");
         for(std::size_t k=0;k<sample.precise_rgb16.size();++k){
