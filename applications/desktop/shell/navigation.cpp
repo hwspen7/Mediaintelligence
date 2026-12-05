@@ -1,5 +1,14 @@
 #include "main_window.hpp"
 
+namespace {
+QIcon home_dot(bool selected){
+    QPixmap pixmap(18,18);pixmap.fill(Qt::transparent);QPainter painter(&pixmap);
+    painter.setRenderHint(QPainter::Antialiasing);painter.setPen(Qt::NoPen);
+    painter.setBrush(QColor(selected?"#771719":"#b9afb0"));painter.drawEllipse(QRectF(4,4,10,10));
+    return QIcon(pixmap);
+}
+}
+
 void Window::connect_navigation(QListWidget* folders,QLabel* folder_title){
     // The ribbon owns global navigation. The single sidebar shows only the
     // active workspace's local filters and section links.
@@ -83,7 +92,11 @@ void Window::connect_navigation(QListWidget* folders,QLabel* folder_title){
             add("Cross-volume transfer",DesktopGlyph::Archive,"crossVolumePlan");
             break;
         case 7: {
-            folder_title->setText("Home");
+            folder_title->setText("MediaIntelligence");
+            auto* caption=new QListWidgetItem("HOME",folders);
+            caption->setFlags(Qt::NoItemFlags);
+            caption->setSizeHint(QSize(0,29));
+            auto caption_font=caption->font();caption_font.setPointSize(8);caption_font.setWeight(QFont::Medium);caption->setFont(caption_font);
             add("All Storage",DesktopGlyph::Home,QString());
             for(const auto& entry:home_->volumes()){
                 const auto volume=entry.toObject();
@@ -91,10 +104,12 @@ void Window::connect_navigation(QListWidget* folders,QLabel* folder_title){
                 auto name=volume.value("label").toString();if(name.isEmpty())name="Local disk";
                 add(name+" ("+root.left(2)+")",DesktopGlyph::Archive,root);
             }
-            int selected=0;
-            for(int row=1;row<folders->count();++row)
+            for(int row=1;row<folders->count();++row)folders->item(row)->setIcon(home_dot(false));
+            int selected=1;
+            for(int row=2;row<folders->count();++row)
                 if(folders->item(row)->data(Qt::UserRole).toString()==home_->selected_volume())selected=row;
             folders->setCurrentRow(selected);
+            folders->item(selected)->setIcon(home_dot(true));
             break;
         }
         case 5:
@@ -128,7 +143,10 @@ void Window::connect_navigation(QListWidget* folders,QLabel* folder_title){
         if(pages_->currentIndex()==6){
             library_view_->select_mode(static_cast<LibraryView::Mode>(filter));return;
         }
-        if(pages_->currentIndex()==7){home_->select_volume(folders->item(row)->data(Qt::UserRole).toString());return;}
+        if(pages_->currentIndex()==7){
+            for(int index=1;index<folders->count();++index)folders->item(index)->setIcon(home_dot(index==row));
+            home_->select_volume(folders->item(row)->data(Qt::UserRole).toString());return;
+        }
         if(pages_->currentIndex()==5){settings_pages_->setCurrentIndex(row);return;}
         if(pages_->currentIndex()!=0)return;
         if(filter>=0&&filter<overview_filter_->count())overview_filter_->setCurrentIndex(filter);

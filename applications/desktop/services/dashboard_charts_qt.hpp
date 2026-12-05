@@ -113,9 +113,9 @@ protected:
 class FormatRanking final:public QWidget{
     struct Entry{QString name;quint64 bytes{},files{};};
     std::vector<Entry> entries_;
-    bool valid_{},has_bytes_{};
+    bool valid_{},has_bytes_{},dots_{};
 public:
-    explicit FormatRanking(const QJsonObject& observed,QWidget* parent=nullptr):QWidget(parent){
+    explicit FormatRanking(const QJsonObject& observed,QWidget* parent=nullptr,bool dots=false):QWidget(parent),dots_(dots){
         setObjectName("storageFormatRanking");setMinimumSize(160,78);setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Expanding);
         storage_profile_qt::Profile profile;valid_=storage_profile_qt::parse(observed,profile);
         if(valid_)for(std::size_t i=0;i<profile.formats.size();++i){
@@ -155,9 +155,12 @@ protected:
             p.drawText(QRectF(2,top,label_width-4,row_height),Qt::AlignLeft|Qt::AlignVCenter,
                 p.fontMetrics().elidedText(row.name,Qt::ElideRight,static_cast<int>(label_width-5)));
             const QRectF track(label_width,top+row_height/2-4,bar_width,8);
-            p.setPen(Qt::NoPen);p.setBrush(QColor("#eee8e8"));p.drawRoundedRect(track,4,4);
+            p.setPen(dots_?QPen(QColor("#d5babb"),2):Qt::NoPen);p.setBrush(dots_?Qt::NoBrush:QBrush(QColor("#eee8e8")));
+            if(dots_)p.drawLine(QPointF(track.left(),track.center().y()),QPointF(track.right(),track.center().y()));else p.drawRoundedRect(track,4,4);
             if(max_weight&&weight){const auto length=qMax<qreal>(5,bar_width*static_cast<qreal>(weight)/static_cast<qreal>(max_weight));
-                p.setBrush(colors[i]);p.drawRoundedRect(QRectF(track.x(),track.y(),length,track.height()),4,4);}
+                p.setPen(Qt::NoPen);p.setBrush(colors[i]);
+                if(dots_)p.drawEllipse(QPointF(track.x()+length,track.center().y()),4,4);
+                else p.drawRoundedRect(QRectF(track.x(),track.y(),length,track.height()),4,4);}
             p.setPen(QColor("#30292a"));
             p.drawText(QRectF(label_width+bar_width+5,top,value_width-5,row_height),Qt::AlignRight|Qt::AlignVCenter,
                 has_bytes_?bytes_label(row.bytes):files_label(row.files));
@@ -166,11 +169,11 @@ protected:
 };
 class MediaAgeHeatmap final:public QWidget{
     storage_profile_qt::Profile profile_;
-    bool valid_{};std::array<std::array<QRectF,storage_profile::age_count>,3> cells_{};
+    bool valid_{},bars_{};std::array<std::array<QRectF,storage_profile::age_count>,3> cells_{};
     inline static const std::array<const char*,7> age_labels{"<7d","7–30d","30–90d","90–365d","1–3y","3y+","Unknown"};
     inline static const std::array<const char*,3> family_labels{"Images","Videos","Audio"};
 public:
-    explicit MediaAgeHeatmap(const QJsonObject& observed,QWidget* parent=nullptr):QWidget(parent){
+    explicit MediaAgeHeatmap(const QJsonObject& observed,QWidget* parent=nullptr,bool bars=false):QWidget(parent),bars_(bars){
         valid_=storage_profile_qt::parse(observed,profile_);setObjectName("storageAgeHeatmap");
         setMinimumSize(240,94);setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Expanding);
         setAccessibleName("Media age by last modification and family");
@@ -185,6 +188,21 @@ protected:
     void paintEvent(QPaintEvent*)override{
         QPainter p(this);
         if(!valid_){p.setPen(QColor("#655b5c"));p.drawText(rect(),Qt::AlignCenter,"Not indexed");return;}
+        if(bars_){
+            p.setRenderHint(QPainter::Antialiasing);
+            auto f=font();f.setPixelSize(10);p.setFont(f);
+            quint64 max_count=0;for(std::size_t i=0;i<6;++i)max_count=std::max(max_count,static_cast<quint64>(profile_.ages[0][i].files));
+            const std::array<const char*,6> labels{"<7 days","7–30 days","30–90 days","3–12 months","1–3 years","3+ years"};
+            const qreal row=static_cast<qreal>(height())/6.;
+            for(std::size_t i=0;i<6;++i){const qreal y=static_cast<qreal>(i)*row;
+                p.setPen(QColor("#655b5c"));p.drawText(QRectF(2,y,width()-4,row*.38),Qt::AlignLeft|Qt::AlignVCenter,QString::fromUtf8(labels[i]));
+                const QRectF track(2,y+row*.48,width()-5,qMax<qreal>(3,row*.20));p.setPen(Qt::NoPen);p.setBrush(QColor("#eee8e8"));p.drawRoundedRect(track,3,3);
+                const auto count=profile_.ages[0][i].files;
+                if(count&&max_count){p.setBrush(tint(.35+.65*static_cast<double>(count)/static_cast<double>(max_count)));
+                    p.drawRoundedRect(QRectF(track.left(),track.top(),qMax<qreal>(4,track.width()*static_cast<qreal>(count)/static_cast<qreal>(max_count)),track.height()),3,3);}
+            }
+            return;
+        }
         auto chart_font=font();chart_font.setPixelSize(10);p.setFont(chart_font);
         const double label=43,top=15,footer=13;
         const auto w=(width()-label-2)/static_cast<double>(storage_profile::age_count),h=(height()-top-footer)/3.0;

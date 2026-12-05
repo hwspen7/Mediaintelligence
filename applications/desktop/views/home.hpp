@@ -15,7 +15,9 @@ class HomePage final : public QWidget{
     QTimer timeout_,access_monitor_,device_monitor_,startup_scan_,rescan_;
     QVBoxLayout* devices_layout_{};
     QLabel* heading_{};
+    QLabel* subtitle_{};
     QLabel* scan_status_{};
+    QPushButton* refresh_button_{};
     QPushButton* cancel_{};
     bool scans_paused_{},automatic_cycle_{},automatic_started_{};
     std::unique_ptr<dashboard_evidence_qt::Controller> deep_;
