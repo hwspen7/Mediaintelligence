@@ -85,9 +85,9 @@ QString scan_size(const QJsonValue& value){
     return value.isDouble()?QLocale().formattedDataSize(value.toInteger(),1):QString("—");
 }
 QString scan_filename(const QString& name){return QFileInfo(name).fileName();}
-QJsonObject scan_sql_preview(QJsonObject result,const QString& database,bool semantic){
+QJsonObject scan_sql_preview(QJsonObject result,const QString& database,bool semantic,qint64 offset=0){
     const auto connection="scan-preview-"+QUuid::createUuid().toString(QUuid::WithoutBraces);
-    QJsonArray rows;QString error;
+    QJsonArray rows;QString error;qint64 total=0;
     {
         auto db=QSqlDatabase::addDatabase("QSQLITE",connection);
         db.setConnectOptions("QSQLITE_OPEN_READONLY");db.setDatabaseName(database);
@@ -97,21 +97,63 @@ QJsonObject scan_sql_preview(QJsonObject result,const QString& database,bool sem
             if(!query.exec("SELECT value FROM metadata WHERE key='status'")||!query.next()||query.value(0).toString()!="complete")error="Incomplete result database";
             else if(!query.exec("SELECT value FROM metadata WHERE key='library'")||!query.next()||
                 QFileInfo(query.value(0).toString()).canonicalFilePath()!=QFileInfo(result.value("library").toString()).canonicalFilePath())error="Result source mismatch";
-            else if(!query.exec(semantic?
-                "SELECT path,media,category,score FROM classification ORDER BY id LIMIT 200":
-                "SELECT g.category,g.representative,f.path,k.path FROM grouped g JOIN file f ON f.id=g.member JOIN file k ON k.id=g.representative WHERE g.member<>g.representative ORDER BY g.category,g.representative,g.member LIMIT 200"))error=query.lastError().text();
-            else while(query.next()){
-                if(semantic){
-                    QJsonObject row{{"path",query.value(0).toString()},{"media",query.value(1).toString()},{"category",query.value(2).toString()}};
-                    if(!query.value(3).isNull())row.insert("score",query.value(3).toDouble());
-                    rows.append(row);
-                }else rows.append(QJsonObject{{"category",query.value(0).toString()},{"group",query.value(1).toString()},{"path",query.value(2).toString()},{"keeper",query.value(3).toString()}});
+            else if(!query.exec(semantic?"SELECT count(*) FROM classification":"SELECT count(*) FROM grouped WHERE member<>representative")||!query.next())error=query.lastError().text();
+            else{
+                total=query.value(0).toLongLong();
+                if(total<0||offset<0||(offset>=total&&offset!=0))error="Invalid result page";
+                else{
+                    query.prepare(semantic?
+                        "SELECT path,media,category,score FROM classification ORDER BY id LIMIT 200 OFFSET ?":
+                        "SELECT g.category,g.representative,f.path,k.path FROM grouped g JOIN file f ON f.id=g.member JOIN file k ON k.id=g.representative WHERE g.member<>g.representative ORDER BY g.category,g.representative,g.member LIMIT 200 OFFSET ?");
+                    query.addBindValue(offset);
+                    if(!query.exec())error=query.lastError().text();
+                    else while(query.next()){
+                        if(semantic){
+                            QJsonObject row{{"path",query.value(0).toString()},{"media",query.value(1).toString()},{"category",query.value(2).toString()}};
+                            if(!query.value(3).isNull())row.insert("score",query.value(3).toDouble());
+                            rows.append(row);
+                        }else rows.append(QJsonObject{{"category",query.value(0).toString()},{"group",query.value(1).toString()},{"path",query.value(2).toString()},{"keeper",query.value(3).toString()}});
+                    }
+                    if(error.isEmpty()&&rows.size()!=qMin<qint64>(200,total-offset))error="Result page coverage mismatch";
+                }
             }
         }
     }
     QSqlDatabase::removeDatabase(connection);
     if(!error.isEmpty())throw std::runtime_error(error.toStdString());
-    result.insert("preview",rows);return result;
+    result.insert("preview",rows);result.insert("row_count",total);result.insert("offset",offset);return result;
+}
+QJsonObject scan_file_page(QJsonObject report,int kind,qint64 offset){
+    const auto total=report.value("row_count").toInteger(-1);
+    const auto offsets=report.value("page_offsets").toArray();
+    if(offset<0||offset%200||offset>=total||offset/200>=offsets.size())throw std::runtime_error("Invalid report page");
+    QFile file(report.value("evidence_path").toString());
+    if(!file.open(QIODevice::ReadOnly)||file.size()!=report.value("report_bytes").toInteger()||
+        QFileInfo(file).lastModified().toMSecsSinceEpoch()!=report.value("report_modified").toInteger())throw std::runtime_error("Report changed; scan again");
+    const auto page=offsets.at(static_cast<int>(offset/200)).toObject();
+    if(!file.seek(page.value("position").toInteger(-1)))throw std::runtime_error("Unable to seek report");
+    const auto limit=qMin<qint64>(200,total-offset);QJsonArray rows;
+    QString prior;int group=page.value("group").toInt(1)-1;
+    for(qint64 i=0;i<limit;++i){
+        const auto line=file.readLine(256*1024+1);
+        if(!line.endsWith('\n')||line.size()>256*1024)throw std::runtime_error("Invalid report record");
+        if(kind==2){
+            const auto doc=QJsonDocument::fromJson(line);
+            const auto row=doc.object();const auto path=row.value("path").toString(),media=row.value("media").toString();
+            if(!doc.isObject()||row.value("kind").toString()!="file"||path.isEmpty()||QDir::isAbsolutePath(path)||
+                QDir::cleanPath(path).startsWith("../")||path.split('/').contains("..")||
+                !QStringList{"image","video","audio"}.contains(media)||row.value("bytes").toInteger(-1)<0||
+                !analysis_review::digest(row.value("sha256").toString()))throw std::runtime_error("Invalid inventory page record");
+            rows.append(QJsonObject{{"path",path},{"media",media},{"bytes",row.value("bytes")}});
+        }else{
+            if(line.size()<68||line.mid(64,2)!="  ")throw std::runtime_error("Invalid duplicate page record");
+            const auto sha=QString::fromLatin1(line.left(64));auto name=QString::fromUtf8(line.mid(66)).trimmed();
+            if(!analysis_review::digest(sha)||name.isEmpty()||(!prior.isEmpty()&&sha<prior))throw std::runtime_error("Invalid duplicate page group");
+            if(sha!=prior){++group;prior=sha;}
+            rows.append(QJsonObject{{"sha256",sha},{"path",name},{"group",group}});
+        }
+    }
+    report.insert("preview",rows);report.insert("offset",offset);return report;
 }
 }
 void Window::build_scan(){
@@ -131,7 +173,7 @@ void Window::build_scan(){
     scan_path_->setObjectName("scanSourcePath");sourceRow->addWidget(scan_path_,1);
     auto* scope=new QLabel("Includes subfolders");scope->setObjectName("scanScope");sourceRow->addWidget(scope);column->addWidget(source);
     auto* statusRow=new QHBoxLayout;statusRow->setSpacing(8);
-    scan_status_=new QLabel("No scan yet");scan_status_->setObjectName("scanStatus");scan_status_->setTextFormat(Qt::PlainText);statusRow->addWidget(scan_status_,1);
+    scan_status_=new QLabel("No scan yet");scan_status_->setObjectName("scanStatus");scan_status_->setTextFormat(Qt::PlainText);scan_status_->setWordWrap(true);statusRow->addWidget(scan_status_,1);
     scan_progress_=new QProgressBar;scan_progress_->setObjectName("scanProgress");scan_progress_->setRange(0,0);scan_progress_->hide();statusRow->addWidget(scan_progress_,1);
     column->addLayout(statusRow);
     scan_metrics_=new QHBoxLayout;scan_metrics_->setSpacing(8);column->addLayout(scan_metrics_);
@@ -150,7 +192,11 @@ void Window::build_scan(){
     scan_evidence_->setEditTriggers(QAbstractItemView::NoEditTriggers);scan_evidence_->setUniformRowHeights(true);scan_evidence_->setAlternatingRowColors(true);
     scan_evidence_->setSelectionBehavior(QAbstractItemView::SelectRows);scan_evidence_->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
     resultColumn->addWidget(scan_evidence_,1);
-    scan_result_caption_=new QLabel;scan_result_caption_->setObjectName("scanResultCaption");resultColumn->addWidget(scan_result_caption_);
+    auto* footer=new QHBoxLayout;scan_result_caption_=new QLabel;scan_result_caption_->setObjectName("scanResultCaption");footer->addWidget(scan_result_caption_,1);
+    scan_previous_=new QPushButton("‹");scan_previous_->setObjectName("scanPreviousPage");scan_previous_->setAccessibleName("Previous results page");scan_previous_->setFixedWidth(34);
+    scan_next_=new QPushButton("›");scan_next_->setObjectName("scanNextPage");scan_next_->setAccessibleName("Next results page");scan_next_->setFixedWidth(34);
+    scan_page_label_=new QLabel;scan_page_label_->setObjectName("scanPageIndicator");footer->addWidget(scan_previous_);footer->addWidget(scan_page_label_);footer->addWidget(scan_next_);resultColumn->addLayout(footer);
+    connect(scan_previous_,&QPushButton::clicked,this,[this]{change_scan_page(-1);});connect(scan_next_,&QPushButton::clicked,this,[this]{change_scan_page(1);});
     resultArea->addWidget(resultPanel,3);column->addLayout(resultArea,1);
     connect(scan_start_,&QPushButton::clicked,this,[this]{begin_scan();});
     connect(scan_results_,&QPushButton::clicked,this,[this]{
@@ -175,16 +221,16 @@ void Window::render_scan_report(){
     };
     const auto section=[this](const QString& title){auto* label=new QLabel(title);label->setObjectName("scanSectionHeading");scan_distribution_->addWidget(label);};
     const auto bar=[this](const QString& title,qint64 count,qint64 total){
-        auto* row=new QHBoxLayout;auto* label=new QLabel(title);label->setTextFormat(Qt::PlainText);row->addWidget(label,1);row->addWidget(new QLabel(QLocale().toString(count)));scan_distribution_->addLayout(row);
+        auto* row=new QHBoxLayout;auto* label=new QLabel(title);label->setTextFormat(Qt::PlainText);label->setMinimumWidth(76);row->addWidget(label);
         auto* progress=new QProgressBar;progress->setObjectName("scanDistributionBar");progress->setTextVisible(false);progress->setRange(0,1000);
         progress->setValue(total>0?qBound(0,qRound(1000.0*static_cast<double>(count)/static_cast<double>(total)),1000):0);
-        scan_distribution_->addWidget(progress);
+        row->addWidget(progress,1);auto* amount=new QLabel(QLocale().toString(count));amount->setAlignment(Qt::AlignRight|Qt::AlignVCenter);amount->setMinimumWidth(38);row->addWidget(amount);scan_distribution_->addLayout(row);
     };
     const auto number=[&](const char* key){return scan_number(report.value(QLatin1String(key)));};
     const auto n=[&](const char* key){return report.value(QLatin1String(key)).toInteger();};
     const auto countText=[ready](qint64 value){return ready?QLocale().toString(value):QString("—");};
     const auto preview=report.value("preview").toArray();
-    scan_evidence_->clear();
+    scan_evidence_->clear();scan_evidence_->setColumnCount(4);
     QStringList headers;QString caption;
     if(scan_kind_==0){
         metric("Duplicate groups",number("groups"));metric("Matching files",number("members"));
@@ -193,7 +239,7 @@ void Window::render_scan_report(){
         scan_result_heading_->setText("Duplicate files");headers={"Group","File","Location"};
         QString last;int group=0;
         for(const auto& item:preview){const auto row=item.toObject();const auto sha=row.value("sha256").toString();if(sha!=last){last=sha;++group;}
-            const auto path=row.value("path").toString();auto* entry=new QTreeWidgetItem(scan_evidence_,{QString::number(group),scan_filename(path),QDir::toNativeSeparators(path)});entry->setToolTip(2,path);}
+            const auto path=row.value("path").toString();auto* entry=new QTreeWidgetItem(scan_evidence_,{QString::number(row.value("group").toInt(group)),scan_filename(path),QDir::toNativeSeparators(path)});entry->setToolTip(2,path);}
         caption=ready?QString("%1 of %2 matching files · full report on disk").arg(preview.size()).arg(n("members")):QString();
     }else if(scan_kind_==1){
         metric("Media scanned",number("files"));metric("Similar groups",number("review_groups"));metric("Exact groups",number("exact_groups"));metric("Matched pairs",number("edges"));
@@ -226,12 +272,37 @@ void Window::render_scan_report(){
         caption=ready?QString("%1 of %2 files · relative scores; video representative frame only").arg(preview.size()).arg(n("files")):QString();
     }
     scan_distribution_->addStretch(1);
-    scan_evidence_->setColumnCount(headers.size());scan_evidence_->setHeaderLabels(headers);
+    scan_evidence_->setColumnCount(static_cast<int>(headers.size()));scan_evidence_->setHeaderLabels(headers);
     for(int i=0;i<headers.size();++i)scan_evidence_->header()->setSectionResizeMode(i,i==headers.size()-1?QHeaderView::Stretch:QHeaderView::ResizeToContents);
+    const auto offset=report.value("offset").toInteger(),total=report.value("row_count").toInteger();
+    if(ready){caption=QString("%1–%2 of %3").arg(total?offset+1:0).arg(offset+preview.size()).arg(total);if(scan_kind_==3)caption+=" · Relative model scores";}
     scan_result_caption_->setText(caption);scan_result_caption_->setVisible(!caption.isEmpty());
+    const auto reportSource=report.value("library").toString();
+    scan_result_heading_->setToolTip(reportSource);
+    if(ready&&library_view_&&reportSource!=library_view_->current_directory())scan_result_caption_->setText(caption+" · "+QDir::toNativeSeparators(reportSource));
+    scan_page_label_->setText(ready?QString("%1 / %2").arg(offset/200+1).arg(qMax<qint64>(1,(total+199)/200)):QString());
+    scan_previous_->setVisible(ready);scan_next_->setVisible(ready);scan_page_label_->setVisible(ready);
     scan_distribution_panel_->setVisible(ready);
     scan_results_->setVisible(scan_kind_==1);
     scan_export_->setVisible(ready);
+}
+void Window::change_scan_page(int delta){
+    if(scan_active_||scan_worker_||process_.state()!=QProcess::NotRunning||delta==0)return;
+    const int kind=scan_kind_;const auto report=scan_reports_[kind];const auto next=report.value("offset").toInteger()+200ll*delta;
+    if(next<0||next>=report.value("row_count").toInteger())return;
+    auto result=std::make_shared<QJsonObject>();auto error=std::make_shared<QString>();
+    auto* worker=QThread::create([kind,report,next,result,error]{
+        try{*result=(kind==0||kind==2)?scan_file_page(report,kind,next):scan_sql_preview(report,report.value("database").toString(),kind==3,next);}
+        catch(const std::exception& exc){*error=QString::fromUtf8(exc.what());}catch(...){*error="Unable to load result page";}
+    });
+    scan_worker_=worker;refresh_scan_controls();
+    connect(worker,&QThread::finished,this,[this,worker,kind,result,error]{
+        scan_worker_=nullptr;worker->deleteLater();
+        if(error->isEmpty()&&!result->isEmpty()){scan_reports_[kind]=*result;if(scan_kind_==kind)render_scan_report();}
+        else if(scan_kind_==kind)scan_status_->setText(*error);
+        refresh_scan_controls();
+    });
+    worker->start();
 }
 void Window::scan_problem(const QString& title,const QString& message){
     if(scan_active_){append(title+": "+message);finish_scan(message);}
@@ -261,10 +332,13 @@ void Window::update_scan_path(){
 }
 void Window::refresh_scan_controls(){
     if(!scan_start_)return;
-    scan_start_->setEnabled(!scan_active_&&process_.state()==QProcess::NotRunning&&use_current_path_&&library_view_&&!library_view_->current_directory().isEmpty());
+    scan_start_->setEnabled(!scan_active_&&!scan_worker_&&process_.state()==QProcess::NotRunning&&use_current_path_&&library_view_&&!library_view_->current_directory().isEmpty());
     scan_mode_->setEnabled(!scan_active_&&scan_kind_==1);
     scan_results_->setEnabled(!scan_active_&&!scan_database_.isEmpty()&&scan_kind_==1);
     scan_export_->setEnabled(!scan_active_&&!scan_reports_[scan_kind_].isEmpty());
+    const auto report=scan_reports_[scan_kind_];const auto offset=report.value("offset").toInteger(),total=report.value("row_count").toInteger();
+    scan_previous_->setEnabled(!scan_active_&&!scan_worker_&&offset>0);
+    scan_next_->setEnabled(!scan_active_&&!scan_worker_&&offset+200<total);
 }
 void Window::select_scan_kind(int kind){
     if(kind<0||kind>=4)return;
@@ -280,7 +354,7 @@ void Window::select_scan_kind(int kind){
     refresh_scan_controls();
 }
 void Window::begin_scan(){
-    if(scan_active_||process_.state()!=QProcess::NotRunning||!use_current_path_||!library_view_)return;
+    if(scan_active_||scan_worker_||process_.state()!=QProcess::NotRunning||!use_current_path_||!library_view_)return;
     const auto current=library_view_->current_directory();
     if(current.isEmpty()||!QFileInfo(current).isDir())return;
     scan_source_=current;scan_result_source_=current;scan_database_.clear();scan_reports_[scan_kind_]=QJsonObject();render_scan_report();
@@ -396,9 +470,10 @@ void Window::inspect_read_only_inventory(){
         QFile input(partial);
         if(!input.open(QIODevice::ReadOnly)){throw std::runtime_error("Inventory evidence unavailable");}
         qint64 count=0,images=0,videos=0,audio=0,logicalBytes=0;
-        QHash<QString,qint64> formatCounts;QJsonArray preview;
+        QHash<QString,qint64> formatCounts;QJsonArray preview,offsets;
         QJsonObject footer;bool ended=false;
         while(!input.atEnd()){
+            const auto position=input.pos();
             const auto line=input.readLine(256*1024+1);
             if(line.isEmpty()||!line.endsWith('\n')||line.size()>256*1024){throw std::runtime_error("Incomplete inventory record");}
             const auto row=Window::json(line);
@@ -424,6 +499,7 @@ void Window::inspect_read_only_inventory(){
             if(bytes>std::numeric_limits<qint64>::max()-logicalBytes)throw std::runtime_error("Inventory size overflow");
             logicalBytes+=bytes;
             const auto ext=QFileInfo(relative).suffix().toUpper();formatCounts[ext.isEmpty()?QString("Other"):ext.left(24)]++;
+            if(count%200==0)offsets.append(QJsonObject{{"position",position}});
             if(preview.size()<200)preview.append(QJsonObject{{"path",relative},{"media",media},{"bytes",bytes}});
             ++count;
             if(media=="image")++images;else if(media=="video")++videos;else ++audio;
@@ -437,7 +513,8 @@ void Window::inspect_read_only_inventory(){
         QList<QPair<QString,qint64>> formats;for(auto it=formatCounts.begin();it!=formatCounts.end();++it)formats.append({it.key(),it.value()});
         std::sort(formats.begin(),formats.end(),[](const auto& x,const auto& y){return x.second>y.second||(x.second==y.second&&x.first<y.first);});
         QJsonArray leading;for(int i=0;i<qMin<qsizetype>(4,formats.size());++i)leading.append(QJsonObject{{"name",formats[i].first},{"count",formats[i].second}});
-        footer.insert("formats",leading);return footer;
+        footer.insert("formats",leading);footer.insert("row_count",count);footer.insert("offset",0);footer.insert("page_offsets",offsets);
+        footer.insert("report_bytes",QFileInfo(out).size());footer.insert("report_modified",QFileInfo(out).lastModified().toMSecsSinceEpoch());return footer;
         });
     },{},partial);
 }
@@ -468,8 +545,9 @@ void Window::inspect_exact_duplicates(){
         const auto expected_groups=groups.captured(1).toLongLong(&groups_ok),expected_members=members.captured(1).toLongLong(&members_ok);
         if(!groups_ok||!members_ok){throw std::runtime_error("Invalid exact review counts");}
         qint64 count=0,group_count=0,group_members=0;QString prior;
-        QJsonArray preview;
+        QJsonArray preview,offsets;
         while(!file.atEnd()){
+            const auto position=file.pos();
             const auto line=file.readLine(256*1024+1);
             if(!line.endsWith('\n')||line.size()>256*1024||line.size()<68||line.mid(64,2)!="  "){
                 throw std::runtime_error("Invalid exact duplicate record");
@@ -483,15 +561,17 @@ void Window::inspect_exact_duplicates(){
                 if(!prior.isEmpty()&&group_members<2){throw std::runtime_error("Incomplete exact duplicate group");}
                 prior=sha;++group_count;group_members=0;
             }
+            if(count%200==0)offsets.append(QJsonObject{{"position",position},{"group",group_count}});
             ++count;++group_members;
-            if(preview.size()<200)preview.append(QJsonObject{{"sha256",sha},{"path",filename}});
+            if(preview.size()<200)preview.append(QJsonObject{{"sha256",sha},{"path",filename},{"group",group_count}});
         }
         if(count!=expected_members||group_count!=expected_groups||(group_count&&group_members<2)){
             throw std::runtime_error("Exact review coverage mismatch");
         }
         file.close();
         if(!QFile::rename(partial,out)){throw std::runtime_error("Unable to publish exact duplicate evidence");}
-        return QJsonObject{{"library",root},{"groups",group_count},{"members",count},{"preview",preview},{"evidence_path",out},{"review_only",true},{"mutation_authorized",false}};
+        return QJsonObject{{"library",root},{"groups",group_count},{"members",count},{"preview",preview},{"evidence_path",out},{"review_only",true},{"mutation_authorized",false},
+            {"row_count",count},{"offset",0},{"page_offsets",offsets},{"report_bytes",QFileInfo(out).size()},{"report_modified",QFileInfo(out).lastModified().toMSecsSinceEpoch()}};
         });
     },{},partial);
 }

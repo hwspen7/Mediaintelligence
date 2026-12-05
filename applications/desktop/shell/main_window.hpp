@@ -87,7 +87,9 @@ class Window final : public QMainWindow {
     QHBoxLayout* scan_metrics_=nullptr;
     QVBoxLayout* scan_distribution_=nullptr;
     QWidget* scan_distribution_panel_=nullptr;
-    QPushButton* scan_export_=nullptr;
+    QPushButton *scan_export_=nullptr,*scan_previous_=nullptr,*scan_next_=nullptr;
+    QLabel* scan_page_label_=nullptr;
+    void change_scan_page(int delta);
     QJsonObject scan_reports_[4];
     void render_scan_report();
     void scan_problem(const QString& title,const QString& message);
