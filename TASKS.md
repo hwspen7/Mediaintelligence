@@ -151,3 +151,7 @@ The non-USN enumeration path now arms a subtree change notification before trave
 ## Windows build feedback — 2026-12-04
 
 Owner reported MSVC C4456 at dashboard_evidence_qt.hpp:717, promoted to C2220 by /WX, while building 0d050fea. Renamed the inner allocation verification flag to `allocation_verified` to eliminate shadowing of the outer verified duplicate buckets. No algorithm or compiler warning policy changed. Rebuild pending; no acceptance status upgraded.
+
+## Windows build feedback — Qt member shadowing
+
+Owner reported a diagnostic referencing QWidget::data while compiling 58f3cb5. Source inspection found FormatTreemap's local `data` shadowing inherited QWidget::data. Renamed it to `format_profile`; compiler warning policy unchanged. Build wrapper requests English toolchain diagnostics via VSLANG=1033. Exact diagnostic was not included in the submitted excerpt; rebuild is needed to confirm this fix and reveal any further errors. No acceptance status upgraded.

@@ -51,9 +51,9 @@ class FormatTreemap final:public QWidget{
 public:
     explicit FormatTreemap(const QJsonObject& observed,QWidget* parent=nullptr):QWidget(parent){
         setObjectName("storageFormatTreemap");setMinimumSize(120,76);setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Expanding);
-        storage_profile_qt::Profile data;valid_=storage_profile_qt::parse(observed,data);
-        if(valid_)for(std::size_t i=0;i<data.formats.size();++i){
-            const auto& v=data.formats[i];
+        storage_profile_qt::Profile format_profile;valid_=storage_profile_qt::parse(observed,format_profile);
+        if(valid_)for(std::size_t i=0;i<format_profile.formats.size();++i){
+            const auto& v=format_profile.formats[i];
             if(v.files){entries_.push_back({storage_profile_qt::extension(i).toUpper(),v.bytes,v.files});has_bytes_=has_bytes_||v.bytes!=0;}
         }
         setAccessibleName("File extension treemap");

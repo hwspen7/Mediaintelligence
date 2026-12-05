@@ -5,6 +5,8 @@ param(
     [switch]$RunTests
 )
 $ErrorActionPreference = "Stop"
+# Request English MSVC/MSBuild diagnostics to avoid localized console mojibake.
+$env:VSLANG = "1033"
 Set-Location (Resolve-Path (Join-Path $PSScriptRoot "../.."))
 function Invoke-Checked {
     param([string]$Program,[string[]]$Arguments,[string]$Log)
