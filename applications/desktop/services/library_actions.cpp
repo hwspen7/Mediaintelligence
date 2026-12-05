@@ -7,6 +7,7 @@
 #include <QUrl>
 #include <QPainter>
 #include <limits>
+#include <cmath>
 
 void Window::bind_library_actions(){
         connect(required_control("openReview"),&QPushButton::clicked,this,[this]{
@@ -85,6 +86,8 @@ QString scan_size(const QJsonValue& value){
     return value.isDouble()?QLocale().formattedDataSize(value.toInteger(),1):QString("—");
 }
 QString scan_filename(const QString& name){return QFileInfo(name).fileName();}
+bool scan_relative_path(const QString& path){return !path.isEmpty()&&!QDir::isAbsolutePath(path)&&!path.contains('\\')&&!path.contains(':')&&!path.split('/').contains("..")&&QDir::cleanPath(path)!=".";}
+
 QJsonObject scan_sql_preview(QJsonObject result,const QString& database,bool semantic,qint64 offset=0){
     const auto connection="scan-preview-"+QUuid::createUuid().toString(QUuid::WithoutBraces);
     QJsonArray rows;QString error;qint64 total=0;
@@ -97,22 +100,54 @@ QJsonObject scan_sql_preview(QJsonObject result,const QString& database,bool sem
             if(!query.exec("SELECT value FROM metadata WHERE key='status'")||!query.next()||query.value(0).toString()!="complete")error="Incomplete result database";
             else if(!query.exec("SELECT value FROM metadata WHERE key='library'")||!query.next()||
                 QFileInfo(query.value(0).toString()).canonicalFilePath()!=QFileInfo(result.value("library").toString()).canonicalFilePath())error="Result source mismatch";
-            else if(!query.exec(semantic?"SELECT count(*) FROM classification":"SELECT count(*) FROM grouped WHERE member<>representative")||!query.next())error=query.lastError().text();
-            else{
+            else if(semantic){
+                QSqlQuery metadata(db);QHash<QString,QString> values;
+                if(!metadata.exec("SELECT key,value FROM metadata LIMIT 32"))error=metadata.lastError().text();
+                else while(metadata.next())values.insert(metadata.value(0).toString(),metadata.value(1).toString());
+                bool validCount=false;const auto expected=values.value("files").toLongLong(&validCount);
+                if(error.isEmpty()&&(values.value("schema")!="1"||values.value("review_only")!="true"||
+                    values.value("mutation_authorized")!="false"||values.value("qualified_accuracy")!="false"||
+                    !analysis_review::digest(values.value("model_sha256"))||!validCount||expected!=result.value("files").toInteger(-1)))
+                    error="Invalid classification metadata";
+                if(error.isEmpty()){
+                    QSqlQuery categories(db);QJsonObject counts;qint64 sum=0;
+                    const QStringList allowed{"People","Nature","City","Animals","Food","Travel","Sports","Documents","Screenshots","Objects","Uncertain","Unsupported","Failed"};
+                    if(!categories.exec("SELECT category,count(*) FROM classification GROUP BY category"))error=categories.lastError().text();
+                    else while(categories.next()){
+                        const auto category=categories.value(0).toString();const auto count=categories.value(1).toLongLong();
+                        if(!allowed.contains(category)||count<0||count>expected-sum){error="Invalid classification counts";break;}
+                        counts.insert(category,count);sum+=count;
+                    }
+                    if(error.isEmpty()&&(sum!=expected||counts!=result.value("counts").toObject()))error="Classification coverage mismatch";
+                }
+            }
+            if(error.isEmpty()&&(!query.exec(semantic?"SELECT count(*) FROM classification":"SELECT count(*) FROM grouped WHERE member<>representative")||!query.next()))
+                error=query.lastError().text().isEmpty()?QString("Missing result count"):query.lastError().text();
+            if(error.isEmpty()){
                 total=query.value(0).toLongLong();
                 if(total<0||offset<0||(offset>=total&&offset!=0))error="Invalid result page";
                 else{
                     query.prepare(semantic?
-                        "SELECT path,media,category,score FROM classification ORDER BY id LIMIT 200 OFFSET ?":
-                        "SELECT g.category,g.representative,f.path,k.path FROM grouped g JOIN file f ON f.id=g.member JOIN file k ON k.id=g.representative WHERE g.member<>g.representative ORDER BY g.category,g.representative,g.member LIMIT 200 OFFSET ?");
+                        "SELECT path,media,category,score,sha FROM classification ORDER BY id LIMIT 200 OFFSET ?":
+                        "SELECT g.category,g.representative,f.path,k.path,f.sha,k.sha FROM grouped g JOIN file f ON f.id=g.member JOIN file k ON k.id=g.representative WHERE g.member<>g.representative ORDER BY g.category,g.representative,g.member LIMIT 200 OFFSET ?");
                     query.addBindValue(offset);
                     if(!query.exec())error=query.lastError().text();
                     else while(query.next()){
                         if(semantic){
-                            QJsonObject row{{"path",query.value(0).toString()},{"media",query.value(1).toString()},{"category",query.value(2).toString()}};
-                            if(!query.value(3).isNull())row.insert("score",query.value(3).toDouble());
+                            const auto name=query.value(0).toString(),medium=query.value(1).toString(),theme=query.value(2).toString();
+                            const auto score=query.value(3);
+                            if(!scan_relative_path(name)||!QStringList{"image","video","audio"}.contains(medium)||
+                                !result.value("counts").toObject().contains(theme)||!analysis_review::digest(query.value(4).toString())||
+                                (!score.isNull()&&(!std::isfinite(score.toDouble())||score.toDouble()<0||score.toDouble()>1))){error="Invalid classification record";break;}
+                            QJsonObject row{{"path",name},{"media",medium},{"category",theme}};
+                            if(!score.isNull())row.insert("score",score.toDouble());
                             rows.append(row);
-                        }else rows.append(QJsonObject{{"category",query.value(0).toString()},{"group",query.value(1).toString()},{"path",query.value(2).toString()},{"keeper",query.value(3).toString()}});
+                        }else{
+                            const auto category=query.value(0).toString(),source=query.value(2).toString(),keeper=query.value(3).toString();
+                            if(!QStringList{"exact","near","sequence"}.contains(category)||!scan_relative_path(source)||!scan_relative_path(keeper)||
+                                !analysis_review::digest(query.value(4).toString())||!analysis_review::digest(query.value(5).toString())){error="Invalid match record";break;}
+                            rows.append(QJsonObject{{"category",category},{"group",query.value(1).toString()},{"path",source},{"keeper",keeper}});
+                        }
                     }
                     if(error.isEmpty()&&rows.size()!=qMin<qint64>(200,total-offset))error="Result page coverage mismatch";
                 }
@@ -140,14 +175,14 @@ QJsonObject scan_file_page(QJsonObject report,int kind,qint64 offset){
         if(kind==2){
             const auto doc=QJsonDocument::fromJson(line);
             const auto row=doc.object();const auto path=row.value("path").toString(),media=row.value("media").toString();
-            if(!doc.isObject()||row.value("kind").toString()!="file"||path.isEmpty()||QDir::isAbsolutePath(path)||
-                QDir::cleanPath(path).startsWith("../")||path.split('/').contains("..")||
+            if(!doc.isObject()||row.value("kind").toString()!="file"||!scan_relative_path(path)||
+                !row.value("review_only").toBool()||row.value("mutation_authorized").toBool(true)||
                 !QStringList{"image","video","audio"}.contains(media)||row.value("bytes").toInteger(-1)<0||
                 !analysis_review::digest(row.value("sha256").toString()))throw std::runtime_error("Invalid inventory page record");
             rows.append(QJsonObject{{"path",path},{"media",media},{"bytes",row.value("bytes")}});
         }else{
             if(line.size()<68||line.mid(64,2)!="  ")throw std::runtime_error("Invalid duplicate page record");
-            const auto sha=QString::fromLatin1(line.left(64));auto name=QString::fromUtf8(line.mid(66)).trimmed();
+            const auto sha=QString::fromLatin1(line.left(64));auto name=QString::fromUtf8(line.mid(66));name.chop(1);if(name.endsWith('\r'))name.chop(1);
             if(!analysis_review::digest(sha)||name.isEmpty()||(!prior.isEmpty()&&sha<prior))throw std::runtime_error("Invalid duplicate page group");
             if(sha!=prior){++group;prior=sha;}
             rows.append(QJsonObject{{"sha256",sha},{"path",name},{"group",group}});
@@ -192,7 +227,7 @@ void Window::build_scan(){
     scan_evidence_->setEditTriggers(QAbstractItemView::NoEditTriggers);scan_evidence_->setUniformRowHeights(true);scan_evidence_->setAlternatingRowColors(true);
     scan_evidence_->setSelectionBehavior(QAbstractItemView::SelectRows);scan_evidence_->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
     resultColumn->addWidget(scan_evidence_,1);
-    auto* footer=new QHBoxLayout;scan_result_caption_=new QLabel;scan_result_caption_->setObjectName("scanResultCaption");footer->addWidget(scan_result_caption_,1);
+    auto* footer=new QHBoxLayout;scan_result_caption_=new QLabel;scan_result_caption_->setObjectName("scanResultCaption");scan_result_caption_->setTextFormat(Qt::PlainText);scan_result_caption_->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);footer->addWidget(scan_result_caption_,1);
     scan_previous_=new QPushButton("‹");scan_previous_->setObjectName("scanPreviousPage");scan_previous_->setAccessibleName("Previous results page");scan_previous_->setFixedWidth(34);
     scan_next_=new QPushButton("›");scan_next_->setObjectName("scanNextPage");scan_next_->setAccessibleName("Next results page");scan_next_->setFixedWidth(34);
     scan_page_label_=new QLabel;scan_page_label_->setObjectName("scanPageIndicator");footer->addWidget(scan_previous_);footer->addWidget(scan_page_label_);footer->addWidget(scan_next_);resultColumn->addLayout(footer);
@@ -279,7 +314,7 @@ void Window::render_scan_report(){
     scan_result_caption_->setText(caption);scan_result_caption_->setVisible(!caption.isEmpty());
     const auto reportSource=report.value("library").toString();
     scan_result_heading_->setToolTip(reportSource);
-    if(ready&&library_view_&&reportSource!=library_view_->current_directory())scan_result_caption_->setText(caption+" · "+QDir::toNativeSeparators(reportSource));
+    if(ready){scan_result_caption_->setText(caption+" · "+QDir::toNativeSeparators(reportSource));scan_result_caption_->setToolTip(scan_result_caption_->text());}
     scan_page_label_->setText(ready?QString("%1 / %2").arg(offset/200+1).arg(qMax<qint64>(1,(total+199)/200)):QString());
     scan_previous_->setVisible(ready);scan_next_->setVisible(ready);scan_page_label_->setVisible(ready);
     scan_distribution_panel_->setVisible(ready);

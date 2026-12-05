@@ -33,7 +33,7 @@ bool Window::business_self_test(){
     // the private workspace is deliberately different from the selected child.
     library_->setText(fixture.path());
     library_view_->select_file(image);
-    const auto expectedRoot=QFileInfo(source_dir).canonicalFilePath();
+    auto expectedRoot=QFileInfo(source_dir).canonicalFilePath();
     if(library_view_->current_directory()!=expectedRoot)return fail("Library child path selection");
     auto* libraryCommand=findChild<QToolButton*>("commandLibrary");
     auto* scanCommand=findChild<QToolButton*>("commandScan");
@@ -130,6 +130,34 @@ bool Window::business_self_test(){
         if(!report.open(QIODevice::ReadOnly)||report.readLine().trimmed()!="Verified groups: 1"||
             report.readLine().trimmed()!="Members: 2")return fail("exact duplicate counts");
     }
+    // Cross a real on-disk page boundary, including a duplicate group
+    // that spans pages. The original two-file evidence remains intact.
+    const auto pagingDir=fixture.filePath("paging");
+    if(!QDir().mkpath(pagingDir))return fail("Scan paging fixture");
+    for(int i=0;i<205;++i){
+        const auto destination=QDir(pagingDir).filePath(QString("media-%1.png").arg(i,3,10,QChar('0')));
+        if(!QFile::copy(image,destination))return fail("Scan paging media fixture");
+    }
+    library_view_->select_file(QDir(pagingDir).filePath("media-000.png"));
+    expectedRoot=QFileInfo(pagingDir).canonicalFilePath();
+    if(library_view_->current_directory()!=expectedRoot)return fail("Scan paging source");
+    const auto pageCheck=[&](int kind){
+        if(!scan_operation(kind)||scan_reports_[kind].value("row_count").toInteger()!=205||
+            scan_evidence_->topLevelItemCount()!=200||!scan_next_->isEnabled()||scan_previous_->isEnabled())return false;
+        const auto move=[&](int direction){
+            QEventLoop loop;QTimer poll,deadline;poll.setInterval(15);deadline.setSingleShot(true);
+            connect(&poll,&QTimer::timeout,&loop,[&]{if(!scan_worker_)loop.quit();});
+            connect(&deadline,&QTimer::timeout,&loop,&QEventLoop::quit);poll.start();deadline.start(10000);
+            (direction>0?scan_next_:scan_previous_)->click();loop.exec();
+            if(scan_worker_){scan_worker_->wait();QCoreApplication::processEvents();return false;}
+            return true;
+        };
+        if(!move(1)||scan_reports_[kind].value("offset").toInteger()!=200||scan_evidence_->topLevelItemCount()!=5||
+            !scan_previous_->isEnabled()||scan_next_->isEnabled())return false;
+        if(kind==0&&scan_evidence_->topLevelItem(0)->text(0)!="1")return false;
+        return move(-1)&&scan_reports_[kind].value("offset").toInteger()==0&&scan_evidence_->topLevelItemCount()==200;
+    };
+    if(!pageCheck(2)||!pageCheck(0))return fail("asynchronous Scan pagination and group continuity");
     library_->setText(source_dir);
     if(!operation("Installed image capabilities",[this]{inspect_format_capabilities();}))
         return fail("installed image capability query");
