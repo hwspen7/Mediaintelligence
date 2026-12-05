@@ -3,7 +3,8 @@
 #include <string>
 #include <string_view>
 namespace dashboard_scan_stream {
-inline constexpr std::size_t max_payload=256u*1024u;
+// Bounded metadata protocol; annual aggregates can exceed the former 256 KiB limit.
+inline constexpr std::size_t max_payload=16u*1024u*1024u;
 inline constexpr std::string_view snapshot_prefix="MI_SCAN_SNAPSHOT ";
 inline constexpr std::string_view progress_prefix="MI_SCAN_PROGRESS ";
 class Lines {

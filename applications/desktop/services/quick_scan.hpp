@@ -4,6 +4,7 @@
 #include "quick_scan_network.hpp"
 #include "storage_profile_qt.hpp"
 #include "home_inventory_qt.hpp"
+#include "dashboard_scan_stream.hpp"
 #include "directory_footprint.hpp"
 #include <QCoreApplication>
 #include <QThread>
@@ -621,7 +622,7 @@ inline QJsonObject scan(const QStringList& roots,const QJsonObject& request={},
         provisional["directory_query_bytes"]=static_cast<qint64>(overall.io->query_bytes);
         if(!valid_volume_distributions(provisional)||!storage_profile_qt::valid_volumes(provisional)||!storage_profile_qt::valid_footprints(provisional,processed_roots))return {};
         const auto frame=QByteArray("MI_SCAN_SNAPSHOT ")+QJsonDocument(provisional).toJson(QJsonDocument::Compact)+"\n";
-        if(frame.size()<=256*1024&&std::fwrite(frame.constData(),1,static_cast<std::size_t>(frame.size()),stderr)!=static_cast<std::size_t>(frame.size()))return {};
+        if(frame.size()<=static_cast<qsizetype>(dashboard_scan_stream::max_payload+dashboard_scan_stream::snapshot_prefix.size()+1)&&std::fwrite(frame.constData(),1,static_cast<std::size_t>(frame.size()),stderr)!=static_cast<std::size_t>(frame.size()))return {};
         if(std::fflush(stderr)!=0)return {};
         if(overall.visited>=overall.remaining||overall.clock.elapsed()>=overall.milliseconds){overall.bounded=true;break;}
     }

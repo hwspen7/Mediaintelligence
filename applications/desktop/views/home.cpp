@@ -245,7 +245,7 @@ QFrame* fixed_footprint_panel(const QJsonObject& observed,const std::function<vo
         auto* name=new QPushButton(label);name->setObjectName("dashboardRankLocation");name->setFlat(true);
         name->setMinimumWidth(0);name->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);name->setMaximumHeight(22);
         name->setToolTip(root.path);QObject::connect(name,&QPushButton::clicked,frame,[open,path=root.path]{if(open)open(path);});
-        rows->addWidget(name,row,0);auto* bar=new QProgressBar;bar->setObjectName("homeCapacityBar");bar->setRange(0,1000);bar->setTextVisible(false);bar->setFixedHeight(8);bar->setProperty("capacityPressure","normal");
+        rows->addWidget(name,row,0);auto* bar=new QProgressBar;bar->setObjectName("homeFootprintBar");bar->setStyleSheet("QProgressBar {background:#ece9e9; border:0; border-radius:4px;} QProgressBar::chunk {background:#527b91; border-radius:4px;}");bar->setRange(0,1000);bar->setTextVisible(false);bar->setFixedHeight(8);bar->setProperty("capacityPressure","normal");
         bar->setValue(display.front().bytes?qRound(1000.*static_cast<double>(root.bytes)/static_cast<double>(display.front().bytes)):0);bar->setToolTip(count_text(root.files)+" files · "+bytes_text(root.bytes));rows->addWidget(bar,row,1);
         rows->addWidget(plain_label(bytes_text(root.bytes),"storageLegendValue"),row,2,Qt::AlignRight);
     }
@@ -298,7 +298,7 @@ HomePage::HomePage(QWidget* parent):QWidget(parent),
     });
     connect(&task_,&QProcess::readyReadStandardOutput,this,[this]{
         const auto chunk=task_.readAllStandardOutput();
-        if(output_.size()+chunk.size()>256*1024){discarded_=true;task_.kill();scan_status_->setText("Response exceeded limit");return;}
+        if(output_.size()+chunk.size()>static_cast<qsizetype>(dashboard_scan_stream::max_payload)){discarded_=true;task_.kill();scan_status_->setText("Response exceeded limit");return;}
         output_+=chunk;
     });
     connect(&task_,&QProcess::readyReadStandardError,this,[this]{
@@ -599,7 +599,7 @@ bool HomePage::validate_scan_report(const QJsonObject& report) const{
 void HomePage::finish(bool success){
     timeout_.stop();
     const auto tail=task_.readAllStandardOutput();
-    if(output_.size()+tail.size()>256*1024)discarded_=true;else output_+=tail;
+    if(output_.size()+tail.size()>static_cast<qsizetype>(dashboard_scan_stream::max_payload))discarded_=true;else output_+=tail;
     const auto response_payload=std::exchange(output_,QByteArray{});
     request_.fill(0);request_.clear();
     update_deep_controls();
@@ -618,7 +618,7 @@ void HomePage::finish(bool success){
         clear_scan_results();render();scan_status_->setText("Scan access revoked");return;
     }
     const auto report=QJsonDocument::fromJson(response_payload).object();
-    if(!success||response_payload.size()>256*1024||report.isEmpty()){
+    if(!success||response_payload.size()>static_cast<qsizetype>(dashboard_scan_stream::max_payload)||report.isEmpty()){
         if(mode_=="scan"){clear_scan_results();render();scan_status_->setText("Quick Scan failed; no results published");}
         else scan_status_->setText("Storage refresh failed; displayed values may be stale");
         return;
@@ -886,11 +886,11 @@ bool HomePage::storage_dashboard_self_test(){
     quick_scan::Totals fixture;fixture.reference_time=storage_profile::day*155000;
     fixture.folder_files.push_back(0);fixture.folder_slot=0;
     fixture.add("first.png",100,fixture.reference_time-storage_profile::day,0,4096,1,true);
-    fixture.add("second.mp4",quick_scan::gib,fixture.reference_time-2*storage_profile::day,2,static_cast<qint64>(quick_scan::gib),0x200,true);
+    fixture.add("second.mp4",quick_scan::gib,fixture.reference_time-800*storage_profile::day,2,static_cast<qint64>(quick_scan::gib),0x200,true);
     fixture.add("third.flac",0,0,6,0,0,true);
     const QJsonObject root{{"types",fixture.json().value("types")},{"complete",true},{"inventory",fixture.inventory_json()}};
     home_inventory_qt::Inventory inventory;
-    if(!home_inventory_qt::parse(root,inventory)||inventory.files!=3||inventory.calendar[1]!=1||inventory.calendar[2]!=1||
+    if(!home_inventory_qt::parse(root,inventory)||inventory.files!=3||inventory.calendar[1]!=1||inventory.calendar[2]!=0||
         inventory.depth[0]!=1||inventory.depth[2]!=1||inventory.depth[6]!=1||inventory.density[1]!=1||
         inventory.logical!=quick_scan::gib+100||inventory.allocated!=quick_scan::gib+4096||inventory.attributes[0]!=1||inventory.attributes[2]!=1||
         inventory.exceptions[0]!=1||inventory.exceptions[1]!=1)return false;
@@ -909,6 +909,11 @@ bool HomePage::storage_dashboard_self_test(){
         const auto id=widget->property("dashboardPanel").toInt();if(id<1||id>8||ids.contains(id))return false;ids.insert(id);
         std::array<int,4> actual{};mosaic->getItemPosition(i,&actual[0],&actual[1],&actual[2],&actual[3]);if(actual!=expected[static_cast<std::size_t>(id-1)])return false;}
     auto* yearBox=page.findChild<QComboBox*>("homeCalendarYear");auto* heat=page.findChild<QWidget*>("storageAgeHeatmap");if(!yearBox||!heat||heat->property("calendarYear").toInt()!=yearBox->currentData().toInt())return false;
+    auto* previous=page.findChild<QToolButton*>("homeCalendarPrevious");auto* next=page.findChild<QToolButton*>("homeCalendarNext");
+    if(!previous||!next||yearBox->count()<3||!previous->isEnabled()||next->isEnabled())return false;
+    const int latest=yearBox->currentData().toInt();previous->click();if(heat->property("calendarYear").toInt()!=latest-1||!next->isEnabled())return false;
+    yearBox->setCurrentIndex(yearBox->count()-1);if(previous->isEnabled()||heat->property("calendarYear").toInt()!=yearBox->currentData().toInt())return false;
+    yearBox->setCurrentIndex(0);if(next->isEnabled()||heat->property("calendarYear").toInt()!=latest)return false;
     page.resize(1100,650);page.show();QCoreApplication::processEvents();
     const QStringList plots{"storageAgeHeatmap","storageDirectoryDepth","storageFolderDensity"};
     for(const auto& name:plots){auto* plot=page.findChild<QWidget*>(name);if(!plot||plot->accessibleDescription()=="Not indexed"||plot->grab().isNull())return false;}
@@ -1117,7 +1122,7 @@ bool HomePage::metadata_dashboard_e2e(const QString& name){
             found=actual==expected;
         }
         if(!found)return fail("Nested directory oracle");
-        if(!findChildren<QTabWidget*>().isEmpty()||!findChildren<QComboBox*>().isEmpty())return fail("Directory controls");
+        if(!findChildren<QTabWidget*>().isEmpty()||findChildren<QComboBox*>().size()!=1||!findChild<QComboBox*>("homeCalendarYear"))return fail("Directory controls");
         const auto* panel=findChild<QWidget*>("storageDirectoryFootprint");
         bool found_root=false;
         if(panel)for(const auto* button:panel->findChildren<QPushButton*>())
