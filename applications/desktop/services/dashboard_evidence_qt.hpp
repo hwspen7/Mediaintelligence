@@ -2,6 +2,7 @@
 #include "quick_scan.hpp"
 #include "library_preview_runtime.hpp"
 #include "dashboard_image_evidence.hpp"
+#include "dashboard_mos_qt.hpp"
 #include <QtWidgets>
 #include <QtSql>
 #include <QCryptographicHash>
@@ -119,6 +120,11 @@ inline void aggregate(Summary& s,const QJsonObject& f,unsigned family){
         scope=="decoded_primary_audio"?"Primary audio decoded":scope=="single_full_image"?"Image decoded":"Reported scope unknown");
     double clip{};
     s.add("Quality",medium+" · clipping "+diagnostic(f.value("clipped_fraction")));
+    const auto mos=f.value("mos").toObject();const auto score=mos.value("score").toDouble(-1);
+    if(score>=0&&score<=100){
+        const auto category=score<20?"0–20":score<40?"20–40":score<60?"40–60":score<80?"60–80":"80–100";
+        s.add("Calibrated quality",medium+" · "+category);s.add("Calibration domain",mos.value("domain").toString());
+    }else s.add("Calibrated quality",medium+" · unqualified / outside support");
     if(family!=2){
         const bool supported=fraction(f.value("blur_support"),clip)&&clip>=.002;
         s.add("Blur evidence",medium+" · "+(supported?diagnostic(f.value("blur")):QString("Insufficient support")));
@@ -312,6 +318,7 @@ class Runner{
     QString generation_,bin_;QJsonObject roots_;std::atomic_bool& stop_;std::function<void(State)> notify_;
     State state_;QElapsedTimer throttle_,grant_timer_;bool revoked_{},limited_{},grant_valid_{true};
     LibraryPreviewRuntime runtime_;std::unique_ptr<Cache> cache_;std::vector<Entry> entries_;
+    dashboard_mos_qt::Model visual_model_,audio_model_;
     QHash<QString,QString> binary_hashes_;
     bool live(){
         if(stop_.load()||revoked_)return false;
@@ -367,7 +374,7 @@ class Runner{
             binary_hashes_.insert(cli,QString::fromLatin1(hash.result().toHex()));
         }
         if(!valid_sha(cmd[5]))return {};
-        return binary_hashes_.value(cli)+":"+cmd[5]+":dashboard-facts-v3";
+        return binary_hashes_.value(cli)+":"+cmd[5]+":dashboard-facts-v4:"+visual_model_.digest()+":"+audio_model_.digest();
     }
     QStringList command(const Entry& e,const QString& mode){
         auto cmd=runtime_.command(e.path,e.family!=0,bin_);
@@ -386,7 +393,12 @@ class Runner{
             evidence=cache_->read("proofs",key);
             if(evidence.value("sha").toString()==e.sha&&evidence.value("complete").toBool())reused=true;
             else{
-                evidence=facts(QJsonDocument::fromJson(invoke(cmd.first(),cmd.mid(1))).object(),e.sha,e.family);
+                const auto raw=QJsonDocument::fromJson(invoke(cmd.first(),cmd.mid(1))).object();
+                evidence=facts(raw,e.sha,e.family);
+                if(!evidence.isEmpty()){
+                    const auto prediction=(e.family==2?audio_model_:visual_model_).predict(dashboard_mos_qt::features(raw,e.family));
+                    if(prediction)evidence["mos"]=QJsonObject{{"score",prediction->score},{"lower",prediction->lower},{"upper",prediction->upper},{"domain",prediction->domain}};
+                }
                 if(!evidence.isEmpty()&&evidence.value("complete").toBool())cache_->put("proofs",key,evidence);
             }
         }
@@ -573,6 +585,8 @@ public:
             if(grant.value("generation").toString()!=generation_||roots_.isEmpty())return;
             for(auto it=roots_.begin();it!=roots_.end();++it)if(approved.value(it.key())!=it.value())return;
             for(auto it=roots_.begin();it!=roots_.end();++it){const auto drive=it.key().left(3).toUpper();if(!state_.scanned_drives.contains(drive))state_.scanned_drives<<drive;}
+            visual_model_.load(qEnvironmentVariable("MEDIA_DASHBOARD_VISUAL_MOS_MODEL"),qEnvironmentVariable("MEDIA_DASHBOARD_VISUAL_MOS_SHA256"),false);
+            audio_model_.load(qEnvironmentVariable("MEDIA_DASHBOARD_AUDIO_MOS_MODEL"),qEnvironmentVariable("MEDIA_DASHBOARD_AUDIO_MOS_SHA256"),true);
             cache_=std::make_unique<Cache>(generation_);
             if(!cache_->begin()){state_.error="Private analysis index unavailable";publish("Analysis unavailable",true);return;}
             for(auto it=roots_.begin();it!=roots_.end();++it){
@@ -647,7 +661,7 @@ inline QWidget* panel(const State& state,const QString& drive,int tab,const std:
         QObject::connect(previous,&QPushButton::clicked,page,[=]{--*offset;render();});QObject::connect(next,&QPushButton::clicked,page,[=]{++*offset;render();});render();
         tabs->addTab(page,title);
     };
-    add("Quality",{"Quality","Blur evidence","Noise evidence"},{{"Rating scope","Objective diagnostics; subjective MOS requires qualified calibration"}});
+    add("Quality",{"Calibrated quality","Calibration domain","Quality","Blur evidence","Noise evidence"},{{"Rating scope","Corpus-calibrated MOS estimate or explicit abstention; objective diagnostics independent"}});
     add("Media",{"Resolution","Source codec","Source depth","Duration estimate","Decoded audio duration","Audio rate","Audio channels"});
     add("HDR / Integrity",{"HDR transfer","HDR side data","Integrity","Container integrity","Metadata"});
     add("Redundancy",{},{{"Exact groups",count_text(summary.exact_groups)},{"Verified members",count_text(summary.duplicate_members)},

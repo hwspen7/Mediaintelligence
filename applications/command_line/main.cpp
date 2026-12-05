@@ -17,6 +17,7 @@
 #include "video_processing/frame_cadence.hpp"
 #include "perceptual_quality/natural_statistics.hpp"
 #include "audio_processing/audio_intelligence.hpp"
+#include "audio_processing/audio_mos_features.hpp"
 #include "perceptual_quality/quality_analysis.hpp"
 #include "perceptual_quality/perceptual_reference.hpp"
 #include "system_security/path_policy.hpp"
@@ -1051,6 +1052,10 @@ int run(const std::vector<fs::path>& args) {
             std::cout<<"{\"review_only\":true,\"complete\":true,\"mutation_authorized\":false,\"source_sha256\":\""<<source.sha256<<"\",\"audio\":";print_audio(media::analyze_audio(audio));
             std::cout<<",\"source_codec\":";json_string(media::source_codec_name(audio.source_codec));
             std::cout<<",\"source_bit_depth\":"<<audio.source_bit_depth<<",\"source_tags\":"<<static_cast<unsigned>(audio.source_tags);
+            std::cout<<",\"mos_features\":";
+            if(const auto features=media::audio_mos_features(audio)){
+                std::cout<<'[';for(std::size_t i=0;i<features->size();++i){if(i)std::cout<<',';std::cout<<(*features)[i];}std::cout<<']';
+            }else std::cout<<"null";
             std::cout<<",\"audio_sample_domain\":\""<<(audio.sample_domain==media::AudioSampleDomain::bounded_float64?"bounded_float64":"unit_normalized_float64")<<"\"";
             const auto& cq=audio.channel_quality;
             std::cout<<",\"channel_quality\":{\"scope\":\"decoded_normalized_pcm_diagnostics_not_subjective_mos\",\"frames\":"<<cq.frames
