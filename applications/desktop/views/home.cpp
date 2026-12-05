@@ -1107,7 +1107,7 @@ bool HomePage::metadata_dashboard_e2e(const QString& name){
         if(file.value==INVALID_HANDLE_VALUE||!GetFileInformationByHandleEx(file.value,FileStandardInfo,&standard,sizeof(standard))||!GetFileInformationByHandle(file.value,&info))return fail("Independent inventory oracle");
         const auto modified=(static_cast<quint64>(info.ftLastWriteTime.dwHighDateTime)<<32)|info.ftLastWriteTime.dwLowDateTime;
         const bool nested=input.path.startsWith("nested/");if(nested)++nested_files;else ++root_files;
-        if(!expected_inventory.add(nested?1u:0u,input.size,modified,midnight,standard.AllocationSize.QuadPart,info.dwFileAttributes,true))return fail("Inventory oracle overflow");
+        if(!expected_inventory.add(nested?1u:0u,input.size,modified,midnight,standard.AllocationSize.QuadPart,info.dwFileAttributes,true,static_cast<unsigned>(input.family)+1u))return fail("Inventory oracle overflow");
     }
     expected_inventory.folder(root_files);expected_inventory.folder(nested_files);
     if(home_inventory_qt::json(expected_inventory)!=home_inventory_qt::json(measured))return fail("Inventory calendar, depth, density, allocation, attributes or exceptions differ from independent oracle");
