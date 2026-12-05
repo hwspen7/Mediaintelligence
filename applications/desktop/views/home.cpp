@@ -815,9 +815,11 @@ void HomePage::start_deep(){
     const auto roots=grant.value("roots").toObject();
     QJsonObject selected;
 #ifdef Q_OS_WIN
-    for(auto it=roots.begin();it!=roots.end();++it){
-        if(!quick_scan::fixed_path(it.key())||quick_scan::root_identity(it.key())!=it.value().toString())continue;
-        bool nested=false;for(auto other=roots.begin();other!=roots.end();++other)
+    QJsonObject available;
+    for(auto it=roots.begin();it!=roots.end();++it)
+        if(quick_scan::fixed_path(it.key())&&quick_scan::root_identity(it.key())==it.value().toString())available.insert(it.key(),it.value());
+    for(auto it=available.begin();it!=available.end();++it){
+        bool nested=false;for(auto other=available.begin();other!=available.end();++other)
             if(other.key().compare(it.key(),Qt::CaseInsensitive)!=0&&quick_scan::contains_path(other.key(),it.key())){nested=true;break;}
         if(!nested)selected.insert(it.key(),it.value());
     }
@@ -1124,7 +1126,7 @@ bool HomePage::storage_dashboard_self_test(){
     QSet<int> panels;
     for(int section=0;section<5;++section){
         page.select_dashboard_section(section);QCoreApplication::processEvents();
-        if(!page.findChildren<QTabWidget*>().isEmpty()||!page.findChildren<QScrollArea*>().isEmpty())return false;
+        if(!page.findChildren<QTabWidget*>().isEmpty()||!page.findChildren<QScrollArea*>().isEmpty()||page.findChild<QPushButton*>("homeRefresh")||page.findChild<QPushButton*>("homeIntelligenceStart"))return false;
         for(const auto* widget:page.findChildren<QWidget*>()){
             const auto id=widget->property("dashboardPanel");if(id.isValid()){if(panels.contains(id.toInt()))return false;panels.insert(id.toInt());}
         }

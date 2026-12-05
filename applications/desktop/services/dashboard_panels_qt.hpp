@@ -30,9 +30,9 @@ inline QColor shade(int index){
 }
 class Chart final:public QWidget{
     struct Row{QString name;Count count;};
-    std::vector<Row> rows_;int page_{};Shape shape_;
+    std::vector<Row> rows_;Shape shape_;
     double total_{};bool available_{};
-    static constexpr int per_page=4;
+    static constexpr std::size_t visible_categories=6;
 public:
     Chart(const QMap<QString,Count>& values,Shape shape,bool available,QWidget* parent=nullptr):QWidget(parent),shape_(shape),available_(available){
         setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Expanding);setMinimumSize(72,38);
@@ -40,16 +40,18 @@ public:
         for(auto it=values.cbegin();it!=values.cend();++it){rows_.push_back({it.key(),it.value()});total_+=static_cast<double>(it.value());descriptions<<it.key()+": "+number(it.value());}
         std::sort(rows_.begin(),rows_.end(),[](const Row& lhs,const Row& rhs){return lhs.count==rhs.count?lhs.name<rhs.name:lhs.count>rhs.count;});
         setAccessibleDescription(descriptions.join("; "));setToolTip(descriptions.join("\n").left(1600));
+        if(rows_.size()>visible_categories){
+            Count remainder{};for(std::size_t i=visible_categories-1;i<rows_.size();++i){const auto n=rows_[i].count;remainder=n>std::numeric_limits<Count>::max()-remainder?std::numeric_limits<Count>::max():remainder+n;}
+            rows_.resize(visible_categories-1);rows_.push_back({"Other",remainder});
+        }
     }
-    int pages()const{return qMax(1,(static_cast<int>(rows_.size())+per_page-1)/per_page);}
-    void set_page(int page){page_=qBound(0,page,pages()-1);update();}
 protected:
     void paintEvent(QPaintEvent*)override{
         QPainter painter(this);painter.setRenderHint(QPainter::Antialiasing);
         auto small_font=font();small_font.setPixelSize(11);painter.setFont(small_font);painter.setPen(QColor("#756b6c"));
         if(rows_.empty()){painter.drawText(rect(),Qt::AlignCenter,available_?"No observations":"Not analyzed");return;}
-        const int first=page_*per_page,last=qMin(static_cast<int>(rows_.size()),first+per_page);
-        const int n=last-first;const double maximum=static_cast<double>(rows_.front().count);
+        const int first=0,last=static_cast<int>(rows_.size());
+        const int n=last;double maximum=0;for(const auto& row:rows_)maximum=qMax(maximum,static_cast<double>(row.count));
         const double w=static_cast<double>(width()),h=static_cast<double>(height());
         if(shape_==Shape::columns&&w>=170&&h>=75){
             const double chart_h=h-35,slot=w/static_cast<double>(n);
@@ -83,29 +85,77 @@ protected:
     }
 };
 struct Dimension{QString title,key;Shape shape{Shape::bars};};
-inline QWidget* chart_group(const Summary& summary,const Dimension& dim,bool available){
-    auto* group=new QWidget;auto* col=new QVBoxLayout(group);col->setContentsMargins(0,0,0,0);col->setSpacing(2);
-    auto* header=new QHBoxLayout;header->setSpacing(3);auto* title=label(dim.title,"storageSubtle");title->setMinimumWidth(0);title->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);title->setToolTip(dim.title);header->addWidget(title,1);
-    auto* chart=new Chart(summary.distributions.value(dim.key),dim.shape,available);
-    chart->setObjectName("dashboardChart");chart->setProperty("dimension",dim.key);
-    if(chart->pages()>1){
-        auto* prev=new QToolButton;prev->setText("‹");prev->setFixedSize(18,18);prev->setAccessibleName("Previous "+dim.title);
-        auto* next=new QToolButton;next->setText("›");next->setFixedSize(18,18);next->setAccessibleName("Next "+dim.title);
-        auto* index=label(QString("1/%1").arg(chart->pages()),"storageSubtle");
-        auto current=std::make_shared<int>(0);
-        const auto sync=[=]{chart->set_page(*current);index->setText(QString("%1/%2").arg(*current+1).arg(chart->pages()));prev->setEnabled(*current>0);next->setEnabled(*current+1<chart->pages());};
-        QObject::connect(prev,&QToolButton::clicked,group,[=]{if(*current>0)--*current;sync();});
-        QObject::connect(next,&QToolButton::clicked,group,[=]{if(*current+1<chart->pages())++*current;sync();});
-        header->addWidget(prev);header->addWidget(index);header->addWidget(next);sync();
+// Multiple independent evidence dimensions are rendered in one fixed
+// composition chart, not nested cards or pages. Segment widths use the
+// observation count within each dimension, never a common file denominator.
+class EvidenceMatrix final:public QWidget{
+    struct Segment{QString name;Count count;};
+    struct Lane{QString title;std::vector<Segment> segments;double total{};};
+    std::vector<Lane> lanes_;bool available_{};
+public:
+    EvidenceMatrix(const Summary& summary,std::initializer_list<Dimension> dimensions,bool available,QWidget* parent=nullptr):QWidget(parent),available_(available){
+        setObjectName("dashboardEvidenceMatrix");setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Expanding);setMinimumSize(72,48);
+        QStringList descriptions;
+        for(const auto& dim:dimensions){
+            Lane lane;lane.title=dim.title;
+            const auto values=summary.distributions.value(dim.key);
+            for(auto it=values.cbegin();it!=values.cend();++it){
+                lane.segments.push_back({it.key(),it.value()});lane.total+=static_cast<double>(it.value());
+                descriptions<<dim.title+" / "+it.key()+": "+number(it.value());
+            }
+            std::sort(lane.segments.begin(),lane.segments.end(),[](const Segment& lhs,const Segment& rhs){return lhs.count==rhs.count?lhs.name<rhs.name:lhs.count>rhs.count;});
+            if(lane.segments.size()>4){
+                Count remainder{};for(std::size_t i=3;i<lane.segments.size();++i){const auto n=lane.segments[i].count;remainder=n>std::numeric_limits<Count>::max()-remainder?std::numeric_limits<Count>::max():remainder+n;}
+                lane.segments.resize(3);lane.segments.push_back({"Other",remainder});
+            }
+            lanes_.push_back(std::move(lane));
+        }
+        setAccessibleDescription(descriptions.join("; "));setToolTip(descriptions.join("\n").left(4000));
     }
-    col->addLayout(header);col->addWidget(chart,1);return group;
+protected:
+    void paintEvent(QPaintEvent*)override{
+        QPainter painter(this);painter.setRenderHint(QPainter::Antialiasing);
+        auto small_font=font();small_font.setPixelSize(11);painter.setFont(small_font);
+        const auto has_evidence=std::any_of(lanes_.begin(),lanes_.end(),[](const Lane& lane){return !lane.segments.empty();});
+        if(!has_evidence){painter.setPen(QColor("#756b6c"));painter.drawText(rect(),Qt::AlignCenter,available_?"Awaiting observations":"Not analyzed");return;}
+        if(lanes_.empty())return;
+        const double w=static_cast<double>(width()),h=static_cast<double>(height()),lane_h=h/static_cast<double>(lanes_.size());
+        const double name_w=qMin(110.,w*.23),plot_w=qMax(1.,w-name_w-8.);
+        for(std::size_t i=0;i<lanes_.size();++i){
+            const auto& lane=lanes_[i];const double y=static_cast<double>(i)*lane_h;
+            painter.setPen(QColor("#514849"));
+            painter.drawText(QRectF(0,y,name_w-4,lane_h),Qt::AlignLeft|Qt::AlignVCenter,painter.fontMetrics().elidedText(lane.title,Qt::ElideRight,qMax(0,qFloor(name_w-4))));
+            const double bar_h=qMin(12.,lane_h*.32),bar_y=y+qMax(2.,(lane_h-bar_h-14.)*.5);
+            painter.setPen(Qt::NoPen);painter.setBrush(QColor("#eee8e8"));painter.drawRoundedRect(QRectF(name_w,bar_y,plot_w,bar_h),3,3);
+            if(lane.total<=0){painter.setPen(QColor("#756b6c"));painter.drawText(QRectF(name_w,y,plot_w,lane_h),Qt::AlignCenter,"No observations");continue;}
+            double x=name_w;
+            for(std::size_t j=0;j<lane.segments.size();++j){
+                const double span=plot_w*static_cast<double>(lane.segments[j].count)/lane.total;
+                painter.setBrush(shade(static_cast<int>(j)));painter.drawRect(QRectF(x,bar_y,span,bar_h));x+=span;
+            }
+            if(lane_h>=26.){
+                const double slot=plot_w/static_cast<double>(lane.segments.size());
+                for(std::size_t j=0;j<lane.segments.size();++j){
+                    const double start=name_w+static_cast<double>(j)*slot;
+                    painter.setPen(Qt::NoPen);painter.setBrush(shade(static_cast<int>(j)));painter.drawEllipse(QRectF(start,bar_y+bar_h+5,5,5));
+                    painter.setPen(QColor("#514849"));
+                    const auto display=lane.segments[j].name+" "+number(lane.segments[j].count);
+                    painter.drawText(QRectF(start+8,bar_y+bar_h+1,slot-10,14),Qt::AlignLeft|Qt::AlignVCenter,painter.fontMetrics().elidedText(display,Qt::ElideRight,qMax(0,qFloor(slot-10))));
+                }
+            }
+        }
+    }
+};
+inline QWidget* chart_group(const Summary& summary,const Dimension& dim,bool available){
+    auto* chart=new Chart(summary.distributions.value(dim.key),dim.shape,available);
+    chart->setObjectName("dashboardChart");chart->setProperty("dimension",dim.key);return chart;
 }
 inline QWidget* distributions(int id,const QString& title,const Summary& summary,bool available,std::initializer_list<Dimension> dimensions,int columns=1){
-    QVBoxLayout* col{};auto* panel=card(id,title,col);auto* grid=new QGridLayout;grid->setContentsMargins(0,0,0,0);grid->setSpacing(6);
-    int index=0;for(const auto& dim:dimensions){grid->addWidget(chart_group(summary,dim,available),index/columns,index%columns);++index;}
-    for(int c=0;c<columns;++c)grid->setColumnStretch(c,1);
-    for(int r=0;r<(index+columns-1)/columns;++r)grid->setRowStretch(r,1);
-    col->addLayout(grid,1);return panel;
+    Q_UNUSED(columns);
+    QVBoxLayout* col{};auto* panel=card(id,title,col);
+    if(dimensions.size()==1)col->addWidget(chart_group(summary,*dimensions.begin(),available),1);
+    else col->addWidget(new EvidenceMatrix(summary,dimensions,available),1);
+    return panel;
 }
 inline void stats(QVBoxLayout* col,const QList<QPair<QString,QString>>& values,int columns=2){
     auto* grid=new QGridLayout;grid->setSpacing(5);int index=0;
