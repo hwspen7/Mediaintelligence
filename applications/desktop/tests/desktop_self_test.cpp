@@ -107,7 +107,7 @@ bool Window::self_test(){
                 return fail(__LINE__,"rounded window fallback geometry");
         }
         auto* pages=findChild<QStackedWidget*>("desktopPages");
-        if(!pages||pages->count()!=8||pages->currentIndex()!=7||findChild<QListWidget*>("desktopNavigation")||findChild<QWidget*>("rail"))return fail(__LINE__, "single sidebar startup");
+        if(!pages||pages->count()!=9||pages->currentIndex()!=7||findChild<QListWidget*>("desktopNavigation")||findChild<QWidget*>("rail"))return fail(__LINE__, "single sidebar startup");
         const QStringList page_names{"overviewPage","duplicateReviewPage","imageAnalysisPage","audioAnalysisPage","fileOperationsPage","workspacePage","libraryPage","homePage"};
         const QList<QStringList> action_names{
             {"chooseLibrary","openSettings","openDashboardReview","overviewArchive"},
@@ -449,8 +449,8 @@ bool Window::self_test(){
                 (bounds.width()<=button->width()-12&&scale!=1.0)||
                 (bounds.width()>button->width()-12&&qAbs(actualWidth-(button->width()-12))>0.01))
                 return fail(__LINE__,"full ribbon label fits actual paint rectangle",diagnostic+QString(" rawWidth=%1 fittedWidth=%2 textHeight=%3 scale=%4 available=%5x%6").arg(bounds.width()).arg(actualWidth).arg(bounds.height()).arg(scale).arg(button->width()-12).arg(button->height()-button->iconSize().height()-22));
-            if(i!=0&&i!=1&&i!=4&&i!=9&&i!=11&&(!button->menu()||button->menu()->actions().isEmpty()||button->popupMode()!=QToolButton::InstantPopup))return fail(__LINE__, "ribbon popup contents");
-            if((i==0||i==1||i==4||i==9||i==11)&&button->menu())return fail(__LINE__,"direct command behavior");
+            if(i!=0&&i!=1&&i!=2&&i!=4&&i!=9&&i!=11&&(!button->menu()||button->menu()->actions().isEmpty()||button->popupMode()!=QToolButton::InstantPopup))return fail(__LINE__, "ribbon popup contents");
+            if((i==0||i==1||i==2||i==4||i==9||i==11)&&button->menu())return fail(__LINE__,"direct command behavior");
         }
         // Force the fallback-fit path even on a machine with normal fonts.
         {
@@ -477,6 +477,36 @@ bool Window::self_test(){
             if(folders->item(i)->text()!=scanNames[i])return fail(__LINE__,"Scan sidebar command");
             folders->setCurrentRow(i);
             if(scan_kind_!=i||scan_title_->text()!=scanNames[i])return fail(__LINE__,"Scan sidebar dispatch");
+        }
+        {
+            QTemporaryDir source;QTemporaryDir other;
+            if(!source.isValid()||!other.isValid())return fail(__LINE__,"scan responsiveness fixtures");
+            const auto saved=library_->text();
+            const auto savedScope=use_current_path_;
+            library_->setText(source.path());
+            use_current_path_=true;update_scan_path();
+            if(!scan_start_->isEnabled()||scan_path_->toolTip()!=QFileInfo(source.path()).canonicalFilePath())
+                return fail(__LINE__,"Scan uses Library selection");
+            scan_source_=library_view_->current_directory();scan_active_=true;update_scan_path();
+            bool heartbeat=false,completed=false,responsive=false;
+            QEventLoop loop;QTimer deadline;deadline.setSingleShot(true);
+            connect(&deadline,&QTimer::timeout,&loop,&QEventLoop::quit);deadline.start(10000);
+            start(QCoreApplication::applicationFilePath(),{"--scan-responsiveness-probe"},[&](const QByteArray&){
+                completed=true;finish_scan("Completed");loop.quit();
+            },[&](const QString&){loop.quit();});
+            QTimer::singleShot(80,&loop,[&]{
+                heartbeat=true;
+                commands[1]->click();library_->setText(other.path());commands[2]->click();
+                responsive=panel_->isEnabled()&&commands[1]->isEnabled()&&commands[2]->isEnabled()&&
+                    process_.state()!=QProcess::NotRunning&&pages->currentIndex()==scan_page_index_&&
+                    scan_root()==QFileInfo(source.path()).canonicalFilePath()&&
+                    scan_path_->toolTip()==scan_root()&&!scan_start_->isEnabled();
+            });
+            loop.exec();
+            if(process_.state()!=QProcess::NotRunning){process_.kill();process_.waitForFinished(5000);}
+            if(scan_active_)finish_scan("Probe ended");
+            library_->setText(saved);use_current_path_=savedScope;update_scan_path();
+            if(!heartbeat||!completed||!responsive||!panel_->isEnabled())return fail(__LINE__,"responsive scan and immutable source");
         }
         pages->setCurrentIndex(6);
         const auto* runtimeSettings=setting_sections->widget(3);

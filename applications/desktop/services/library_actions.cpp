@@ -99,11 +99,16 @@ void Window::update_scan_path(){
     if(!library_view_)return;
     const auto current=library_view_->current_directory();
     if(current.isEmpty())use_current_path_=false;
-    if(auto* label=findChild<QLabel*>("libraryScopePath")){
+    auto* sidebar=findChild<QListWidget*>("folderNavigation");
+    auto* scopeWidget=sidebar&&sidebar->count()>0?sidebar->itemWidget(sidebar->item(sidebar->count()-1)):nullptr;
+    if(auto* label=scopeWidget?scopeWidget->findChild<QLabel*>("libraryScopePath"):nullptr){
         label->setText(label->fontMetrics().elidedText(QDir::toNativeSeparators(current),Qt::ElideMiddle,170));label->setToolTip(current);
     }
-    if(auto* toggle=findChild<QPushButton*>("libraryUseCurrentPath")){
+    if(auto* toggle=scopeWidget?scopeWidget->findChild<QPushButton*>("libraryUseCurrentPath"):nullptr){
         const QSignalBlocker block(toggle);toggle->setChecked(use_current_path_);toggle->setEnabled(!current.isEmpty());
+        QPixmap mark(32,18);mark.fill(Qt::transparent);QPainter painter(&mark);painter.setRenderHint(QPainter::Antialiasing);
+        painter.setPen(Qt::NoPen);painter.setBrush(use_current_path_?QColor("#771719"):QColor("#c9c3c3"));painter.drawRoundedRect(QRectF(1,2,30,14),7,7);
+        painter.setBrush(Qt::white);painter.drawEllipse(QRectF(use_current_path_?17:3,3,12,12));painter.end();toggle->setIcon(QIcon(mark));
     }
     if(scan_path_){
         const auto source=scan_active_?scan_source_:current;
@@ -345,8 +350,7 @@ void Window::scan_library(bool advanced){
     if(process_.state()!=QProcess::NotRunning)return;
     if(!(scan_active_?QFileInfo(path(python_)).isFile()&&QFileInfo(path(repo_)).isDir()&&QFileInfo(path(model_)).isFile()&&analysis_review::digest(sha_->text()):config())){QMessageBox::warning(this,"Similar Media","The verified default similarity model or inference runtime is missing. Check Model inference in Settings.");return;}
     QStringList options{"--mode","sparse"};
-    if(advanced&&scan_active_){options={"--mode","reference"};}
-    else if(advanced){
+    if(advanced){
         bool ok=false;
         const auto mode=QInputDialog::getItem(this,"Library retrieval","Search mode",{"sparse","reference"},0,false,&ok);
         if(!ok)return;
@@ -358,7 +362,7 @@ void Window::scan_library(bool advanced){
             const auto model=QFileDialog::getOpenFileName(this,"Secondary ONNX model",path(library_),"ONNX (*.onnx)");
             if(model.isEmpty())return;
             const auto digest=QInputDialog::getText(this,"Secondary model","Expected trusted SHA-256",QLineEdit::Normal,{},&ok);
-            if(!ok||!analysis_review::digest(digest)||evidence_hash(model,128ll*1024*1024)!=digest){
+            if(!ok||!analysis_review::digest(digest)){
                 append("Secondary model digest mismatch");return;
             }
             const auto dimensions=QInputDialog::getItem(this,"Secondary model","Output dimensions",{"512","576","768","960"},1,false,&ok);
@@ -380,7 +384,7 @@ void Window::scan_library(bool advanced){
                 const auto prior=QFileDialog::getOpenFileName(this,"Trusted prior precision database",{},"SQLite (*.sqlite)");
                 if(prior.isEmpty())return;
                 const auto digest=QInputDialog::getText(this,"Prior precision database","Expected SHA-256",QLineEdit::Normal,{},&ok);
-                if(!ok||!analysis_review::digest(digest)||evidence_hash(prior,8ll*1024*1024*1024)!=digest){
+                if(!ok||!analysis_review::digest(digest)){
                     append("Prior precision database identity mismatch");return;
                 }
                 options<<"--image-precision-prior"<<prior<<"--image-precision-prior-sha256"<<digest;
@@ -569,7 +573,7 @@ void Window::run_semantic_classification(){
         }
         if(scan_active_){scan_database_=out;scan_result_source_=root;auto summary=result;summary.insert("library",root);show_scan_evidence(summary);}
         else show_semantic_classification(out);
-    },[this](const QString& error){QMessageBox::warning(this,"Semantic classification",error);});
+    },[this](const QString& error){if(scan_active_)append(error);else QMessageBox::warning(this,"Semantic classification",error);});
 }
 
 void Window::show_semantic_classification(const QString& database){

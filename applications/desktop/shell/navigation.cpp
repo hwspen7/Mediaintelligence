@@ -58,7 +58,7 @@ void Window::connect_navigation(QListWidget* folders,QLabel* folder_title){
             auto* label=new QLabel;label->setObjectName("libraryScopePath");label->setTextFormat(Qt::PlainText);
             label->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Fixed);label->setFixedHeight(20);layout->addWidget(label);
             auto* toggle=new QPushButton("Use current path");toggle->setObjectName("libraryUseCurrentPath");toggle->setCheckable(true);
-            toggle->setAccessibleName("Use current Library path for Scan");toggle->setFixedHeight(28);
+            toggle->setAccessibleName("Use current Library path for Scan");toggle->setFixedHeight(28);toggle->setIconSize(QSize(32,18));
             toggle->setChecked(use_current_path_);layout->addWidget(toggle);
             folders->setItemWidget(row,holder);
             connect(toggle,&QPushButton::toggled,this,[this](bool checked){use_current_path_=checked;update_scan_path();});

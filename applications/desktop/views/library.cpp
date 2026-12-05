@@ -211,7 +211,7 @@ LibraryView::LibraryView(QWidget* parent):QWidget(parent){
     content_->addWidget(browser);
     footer_=new QWidget(this);
     footer_->setObjectName("libraryToolbar");footer_->setFixedWidth(184);
-    auto* footer_layout=new QHBoxLayout(footer_);
+    auto* footer_layout=new QVBoxLayout(footer_);
     footer_layout->setContentsMargins(0,1,0,1);
     footer_layout->setSpacing(1);
     auto* controls=new QVBoxLayout;
@@ -220,7 +220,9 @@ LibraryView::LibraryView(QWidget* parent):QWidget(parent){
     const auto control=[](const QString& label,const QString& key,DesktopGlyph glyph){
         auto* button=new RibbonButton;
         button->set_compact();
-        button->setFixedSize(82,30);
+        button->setFixedSize(90,21);
+        button->setIconSize(QSize(12,12));
+        auto compact_font=button->font();compact_font.setPixelSize(11);button->setFont(compact_font);
         button->setText(label);
         button->setObjectName(key);
         button->setAccessibleName(label);
@@ -231,8 +233,9 @@ LibraryView::LibraryView(QWidget* parent):QWidget(parent){
     sort_=control("Sort","librarySort",DesktopGlyph::Sort);
     arrangement_=control("View","libraryArrangement",DesktopGlyph::View);
     arrangement_->setPopupMode(QToolButton::DelayedPopup);
-    controls->addWidget(sort_);
-    controls->addWidget(arrangement_);
+    controls->addWidget(sort_,0,Qt::AlignRight);
+    controls->addWidget(arrangement_,0,Qt::AlignRight);
+    controls->setSpacing(1);
     auto* pathRow=new QHBoxLayout;pathRow->setContentsMargins(4,0,4,0);pathRow->setSpacing(5);
     auto* path_title=new QLabel("Path");
     path_title->setObjectName("libraryFooterCaption");
@@ -246,7 +249,7 @@ LibraryView::LibraryView(QWidget* parent):QWidget(parent){
     location_->setAccessibleName("Current path");
     location_->setContextMenuPolicy(Qt::CustomContextMenu);
     pathRow->addWidget(location_,1);
-    up_=new QToolButton;up_->setObjectName("libraryParentFolder");up_->setText(QString::fromUtf8("\xe2\x86\x91"));up_->setToolTip("Parent folder (Alt+Up)");up_->setAccessibleName("Parent folder");up_->setFixedSize(20,20);up_->setAutoRaise(true);up_->setEnabled(false);pathRow->addWidget(up_);footer_layout->addLayout(pathRow,1);footer_layout->addLayout(controls);
+    up_=new QToolButton;up_->setObjectName("libraryParentFolder");up_->setText(QString::fromUtf8("\xe2\x86\x91"));up_->setToolTip("Parent folder (Alt+Up)");up_->setAccessibleName("Parent folder");up_->setFixedSize(20,20);up_->setAutoRaise(true);up_->setEnabled(false);pathRow->addWidget(up_);footer_layout->addLayout(pathRow);footer_layout->addLayout(controls);
     items_->setViewMode(QListView::IconMode);
     items_->setFlow(QListView::LeftToRight);
     items_->setWrapping(true);

@@ -52,6 +52,9 @@ void initialize_offscreen_font(){
 
 int main(int argc,char** argv){
     configure_offscreen_fonts();
+    if(argc>1&&std::strcmp(argv[1],"--scan-responsiveness-probe")==0){
+        QCoreApplication probe(argc,argv);QTimer::singleShot(600,&probe,&QCoreApplication::quit);return probe.exec();
+    }
     if(argc>1&&(std::strcmp(argv[1],"--storage-overview")==0||std::strcmp(argv[1],"--quick-scan")==0||std::strcmp(argv[1],"--quick-scan-worker")==0||std::strcmp(argv[1],"--quick-scan-isolation-probe")==0||
         std::strcmp(argv[1],"--quick-scan-probe-worker")==0)){
         QCoreApplication helper(argc,argv);return quick_scan::run(helper.arguments());

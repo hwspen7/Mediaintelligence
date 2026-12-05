@@ -122,7 +122,7 @@ void RibbonButton::paintEvent(QPaintEvent*){
     const bool pressed=enabled&&(isDown()||(menu()&&menu()->isVisible()));
     const qreal hover=enabled?hover_progress_:0.0;
     const qreal elevation=pressed?0.0:hover;
-    const QRectF face=QRectF(rect()).adjusted(3.0,3.0, -3.0,-4.0).translated(0.0,-elevation);
+    const QRectF face=(compact_&&height()<=24?QRectF(rect()).adjusted(1.0,1.0,-1.0,-1.0):QRectF(rect()).adjusted(3.0,3.0,-3.0,-4.0)).translated(0.0,-elevation);
     if(elevation>0.0){
         painter.setPen(Qt::NoPen);
         for(int layer=3;layer>=1;--layer){
