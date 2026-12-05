@@ -377,8 +377,9 @@ bool Window::self_test(){
             for(qsizetype i=0;i<slice.size();++i){
                 if(folders->item(static_cast<int>(i)+6)->data(Qt::UserRole+2).toString()!=slice[i].toObject().value("root").toString())return fail(__LINE__,"disk sidebar matches storage worker");
             }
-            auto* pagerNext=folders->findChild<QToolButton*>("libraryDiskNext");
-            auto* pagerPrevious=folders->findChild<QToolButton*>("libraryDiskPrevious");
+            auto* pager=folders->itemWidget(folders->item(5));
+            auto* pagerNext=pager?pager->findChild<QToolButton*>("libraryDiskNext"):nullptr;
+            auto* pagerPrevious=pager?pager->findChild<QToolButton*>("libraryDiskPrevious"):nullptr;
             if(totalPages==1){if(pagerNext||pagerPrevious)return fail(__LINE__,"hide disk pager for a single page");}
             else{
                 if(!pagerNext||!pagerPrevious||pagerNext->isEnabled()!=(diskPage+1<totalPages)||pagerPrevious->isEnabled()!=(diskPage>0))return fail(__LINE__,"live disk pager endpoints");
@@ -386,7 +387,8 @@ bool Window::self_test(){
             }
         }
         for(int diskPage=totalPages-1;diskPage>0;--diskPage){
-            auto* pagerPrevious=folders->findChild<QToolButton*>("libraryDiskPrevious");
+            auto* pager=folders->itemWidget(folders->item(5));
+            auto* pagerPrevious=pager?pager->findChild<QToolButton*>("libraryDiskPrevious"):nullptr;
             if(!pagerPrevious||!pagerPrevious->isEnabled())return fail(__LINE__,"return to first disk page");
             pagerPrevious->click();QCoreApplication::processEvents();
         }

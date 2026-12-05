@@ -938,7 +938,6 @@ void HomePage::render(){
         bar->setToolTip(bands[i]+"\n"+n->text()+" files\n"+(distribution?bytes_text(amounts[index]):QString("Not indexed")));histogram->addWidget(bar,i,1);
     }
     auto* sizeBody=new QWidget;sizeBody->setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Expanding);auto* sizeBodyLayout=new QVBoxLayout(sizeBody);sizeBodyLayout->setContentsMargins(0,0,0,0);sizeBodyLayout->setSpacing(0);sizeBodyLayout->addLayout(histogram);sizeBodyLayout->addStretch(1);sizes->addWidget(sizeBody,1);
-    const auto plot=[&](int id,const QString& title,home_visuals_qt::Kind kind,int row,int col,int rows,int cols){auto* layout=panel(id,title,"storageAnalyticsPanel",row,col,rows,cols);layout->addWidget(new home_visuals_qt::Plot(kind,observed),1);};
     QVBoxLayout* calendarLayout{};auto* calendarFrame=dashboard_card("storageAgePanel",calendarLayout);calendarFrame->setProperty("dashboardPanel",5);
     auto* calendarHeaderWidget=new QWidget;calendarHeaderWidget->setObjectName("homePanelHeader");calendarHeaderWidget->setFixedHeight(20);auto* calendarHeader=new QHBoxLayout(calendarHeaderWidget);calendarHeader->setContentsMargins(0,0,0,0);calendarHeader->setSpacing(4);
     auto* calendarTitle=plain_label("Media age","storageSection");QFont titleFont=calendarTitle->font();titleFont.setBold(true);calendarTitle->setFont(titleFont);calendarHeader->addWidget(calendarTitle);calendarHeader->addStretch();
@@ -955,8 +954,42 @@ void HomePage::render(){
     sync();calendarHeader->addWidget(previous);calendarHeader->addWidget(years);calendarHeader->addWidget(next);
     calendarLayout->addWidget(calendarHeaderWidget);calendarLayout->addWidget(calendar,1);grid->addWidget(calendarFrame,1,0,1,24);
     auto* folders=fixed_footprint_panel(observed,[this](const QString& path){open_approved_directory(path);},6,true);grid->addWidget(folders,2,7,1,7);
-    plot(7,"Media by folder level",home_visuals_qt::Kind::Depth,2,14,1,5);
-    plot(8,"Media per folder",home_visuals_qt::Kind::Density,2,19,1,5);
+    auto* averages=panel(7,"Average file size","storageAverageSizePanel",2,14,1,5);
+    auto* averageBody=new QWidget;averageBody->setObjectName("storageAverageMediaSize");auto* averageRows=new QGridLayout(averageBody);
+    averageRows->setContentsMargins(0,0,0,0);averageRows->setHorizontalSpacing(5);averageRows->setVerticalSpacing(3);averageRows->setColumnStretch(1,1);
+    const std::array<DesktopGlyph,3> familyGlyphs{DesktopGlyph::Image,DesktopGlyph::Video,DesktopGlyph::Audio};
+    for(int i=0;i<3;++i){
+        auto* glyph=new QLabel;glyph->setPixmap(desktop_icon(familyGlyphs[static_cast<std::size_t>(i)],QColor("#771719")).pixmap(18,18));glyph->setFixedSize(18,18);
+        averageRows->addWidget(glyph,i,0,Qt::AlignVCenter);averageRows->addWidget(plain_label(categories[i],"storageSubtle"),i,1);
+        const auto record=scanned?types[i].toObject():QJsonObject{};
+        const auto files=record.value("files").toInteger(-1),bytes=record.value("bytes").toInteger(-1);
+        const bool known=files>0&&bytes>=0;
+        const auto average=known?bytes/files:qint64(-1);
+        auto* value=plain_label(known?bytes_text(average):QString("—"),"storageLegendValue");
+        value->setObjectName("homeAverageFamily"+QString::number(i));value->setProperty("averageBytes",average);value->setAlignment(Qt::AlignRight|Qt::AlignVCenter);
+        if(known)value->setToolTip(count_text(files)+" files · "+bytes_text(bytes)+(observed.value("complete").toBool()?QString():QString("\nPartial scan")));
+        averageRows->addWidget(value,i,2);
+    }
+    averageBody->setAccessibleDescription(scanned?"Average logical size by media type":"Not indexed");averages->addWidget(averageBody,1);
+    auto* impact=panel(8,"Large file impact","storageLargeMediaPanel",2,19,1,5);
+    auto* impactBody=new QWidget;impactBody->setObjectName("storageLargeMediaImpact");auto* impactRows=new QVBoxLayout(impactBody);impactRows->setContentsMargins(0,0,0,0);impactRows->setSpacing(3);
+    const auto largeCount=observed.value("large_files").toInteger(-1),largeBytes=observed.value("large_bytes").toInteger(-1);
+    const bool impactKnown=distribution&&size_known&&largeCount>=0&&largeCount<=count_total&&largeBytes>=0&&largeBytes<=media_bytes;
+    auto* amount=plain_label(impactKnown?bytes_text(largeBytes):QString("—"),"dashboardCompactValue");amount->setObjectName("homeLargeMediaBytes");amount->setProperty("logicalBytes",impactKnown?largeBytes:qint64(-1));
+    impactRows->addWidget(amount);
+    auto* detail=plain_label(impactKnown?count_text(largeCount)+" files ≥ 1 GiB":QString("Files ≥ 1 GiB"),"storageSubtle");impactRows->addWidget(detail);
+    const auto share=[&](const QString& title,qint64 numerator,qint64 denominator,const QString& key){
+        auto* line=new QHBoxLayout;line->setSpacing(4);
+        line->addWidget(plain_label(title,"storageSubtle"));
+        auto* bar=new QProgressBar;bar->setObjectName(key);bar->setRange(0,1000);bar->setTextVisible(false);bar->setFixedHeight(8);bar->setStyleSheet("QProgressBar{background:#ece9e9;border:0;border-radius:4px;} QProgressBar::chunk{background:#944044;border-radius:4px;}");
+        const bool known=impactKnown&&denominator>0;const double fraction=known?static_cast<double>(numerator)/static_cast<double>(denominator):0.;
+        bar->setValue(qRound(1000.*fraction));bar->setProperty("numerator",known?numerator:qint64(-1));bar->setProperty("denominator",known?denominator:qint64(-1));
+        line->addWidget(bar,1);line->addWidget(plain_label(known?QString::number(100.*fraction,'f',1)+"%":QString("—"),"storageLegendValue"));impactRows->addLayout(line);
+    };
+    share("Files",largeCount,count_total,"homeLargeMediaCountShare");share("Space",largeBytes,media_bytes,"homeLargeMediaByteShare");impactRows->addStretch(1);
+    impactBody->setAccessibleDescription(impactKnown?"Large media share of indexed files and logical media bytes":"Not indexed");
+    if(impactKnown&&!observed.value("complete").toBool())impactBody->setToolTip("Partial scan · shares refer only to indexed media.");
+    impact->addWidget(impactBody,1);
     for(int i=0;i<24;++i)grid->setColumnStretch(i,1);
     grid->setRowStretch(0,4);grid->setRowStretch(1,4);grid->setRowStretch(2,4);
     devices_layout_->addLayout(grid,3);
@@ -1016,8 +1049,11 @@ bool HomePage::storage_dashboard_self_test(){
         const int y=header->mapTo(&page,QPoint(0,0)).y();if(rowTitleY.contains(row)&&rowTitleY.value(row)!=y)return false;rowTitleY.insert(row,y);
     }
     page.resize(1100,650);QCoreApplication::processEvents();
-    const QStringList plots{"storageAgeHeatmap","storageDirectoryDepth","storageFolderDensity"};
+    const QStringList plots{"storageAgeHeatmap","storageAverageMediaSize","storageLargeMediaImpact"};
     for(const auto& name:plots){auto* plot=page.findChild<QWidget*>(name);if(!plot||plot->accessibleDescription()=="Not indexed"||plot->grab().isNull())return false;}
+    const auto* avgImage=page.findChild<QLabel*>("homeAverageFamily0");const auto* avgVideo=page.findChild<QLabel*>("homeAverageFamily1");const auto* avgAudio=page.findChild<QLabel*>("homeAverageFamily2");
+    const auto* largeAmount=page.findChild<QLabel*>("homeLargeMediaBytes");const auto* fileShare=page.findChild<QProgressBar*>("homeLargeMediaCountShare");const auto* byteShare=page.findChild<QProgressBar*>("homeLargeMediaByteShare");
+    if(!avgImage||!avgVideo||!avgAudio||avgImage->property("averageBytes").toLongLong()!=100||avgVideo->property("averageBytes").toLongLong()!=static_cast<qint64>(quick_scan::gib)||avgAudio->property("averageBytes").toLongLong()!=0||!largeAmount||largeAmount->property("logicalBytes").toLongLong()!=static_cast<qint64>(quick_scan::gib)||!fileShare||fileShare->property("numerator").toLongLong()!=1||fileShare->property("denominator").toLongLong()!=3||fileShare->value()!=333||!byteShare||byteShare->property("denominator").toLongLong()!=static_cast<qint64>(quick_scan::gib+100)||byteShare->value()!=1000)return false;
     const auto* content=page.findChild<QWidget*>("homeStorageContent");
     if(!content||page.height()>650||content->geometry().bottom()>page.height())return false;
     page.clear_scan_results();return page.scan_result_.isEmpty();
