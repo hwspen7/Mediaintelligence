@@ -319,7 +319,7 @@ bool Window::self_test(){
         if(!pages->widget(1)->isAncestorOf(groups_)||!log_->isReadOnly()||!panel_->isAncestorOf(log_)||
             !diagnostics||!diagnostics->isAncestorOf(log_)||diagnostics->isVisible()||findChild<QDialog*>("diagnosticsDialog")||
             !task_state_->isHidden()||findChild<QStatusBar*>()||!queue||!folders||!folders->isVisible()||
-            folders->count()!=6+home_->volumes().size()||findChildren<QListWidget*>("folderNavigation").size()!=1||
+            folders->count()!=8+home_->volumes().size()||findChildren<QListWidget*>("folderNavigation").size()!=1||
             !(windowFlags()&Qt::FramelessWindowHint)||!findChild<QFrame*>("appHeader")||
             !findChild<QToolButton*>("windowMinimize")||!findChild<QToolButton*>("windowMaximize")||
             !findChild<QToolButton*>("windowClose")||findChild<QLineEdit*>("overviewSearch")||
@@ -337,11 +337,13 @@ bool Window::self_test(){
             return fail(__LINE__,"Diagnostics workspace visibility");
 
         if(!library_view_||library_view_->mode()!=LibraryView::Mode::All||folders->currentRow()!=1||
-            folders->count()!=6+home_->volumes().size())return fail(__LINE__,"library sidebar structure");
+            folders->count()!=8+home_->volumes().size())return fail(__LINE__,"library sidebar structure");
         const QStringList library_labels{"COLLECTION","All media","Images","Videos","Audio","DISKS"};
         for(qsizetype row=0;row<library_labels.size();++row){
             if(folders->item(static_cast<int>(row))->text()!=library_labels[row])return fail(__LINE__,"library sidebar labels");
         }
+        const int filterRow=folders->count()-2;
+        if(folders->item(filterRow)->text()!="FILTER"||folders->item(filterRow+1)->text()!="AI categories"||folders->item(filterRow+1)->flags().testFlag(Qt::ItemIsEnabled))return fail(__LINE__,"AI filter availability");
         for(int row:{2,3,4,1}){
             folders->setCurrentRow(row);
             if(library_view_->mode()!=static_cast<LibraryView::Mode>(folders->item(row)->data(Qt::UserRole+1).toInt())||!folders->item(row)->data(Qt::UserRole+4).toBool())return fail(__LINE__,"library mode dispatch");
@@ -353,7 +355,7 @@ bool Window::self_test(){
         QElapsedTimer diskDeadline;diskDeadline.start();
         while(home_->busy()&&diskDeadline.elapsed()<15000){QEventLoop loop;QTimer::singleShot(25,&loop,&QEventLoop::quit);loop.exec();}
         const auto volumes=home_->volumes();
-        if(home_->busy()||volumes.isEmpty()||folders->count()!=6+volumes.size())return fail(__LINE__,"live disk sidebar discovery");
+        if(home_->busy()||volumes.isEmpty()||folders->count()!=8+volumes.size())return fail(__LINE__,"live disk sidebar discovery");
         for(qsizetype i=0;i<volumes.size();++i){
             if(folders->item(static_cast<int>(i)+6)->data(Qt::UserRole+2).toString()!=volumes[i].toObject().value("root").toString())return fail(__LINE__,"disk sidebar matches storage worker");
         }
@@ -372,6 +374,8 @@ bool Window::self_test(){
         if(!findChild<QFrame*>("workspaceSurface")||!findChild<QWidget*>("workspaceBand"))return fail(__LINE__,"rounded workspace surface");
         auto* ribbon=findChild<QFrame*>("commandRibbon");
         if(!ribbon||findChild<QFrame*>("menuRow"))return fail(__LINE__, "single ribbon");
+        auto* libraryTools=findChild<QWidget*>("libraryToolbar");
+        if(!libraryTools||!ribbon->isAncestorOf(libraryTools)||libraryTools->isHidden()||!libraryTools->findChild<QLabel*>("libraryCurrentPath")||!libraryTools->findChild<QToolButton*>("librarySort")||!libraryTools->findChild<QToolButton*>("libraryArrangement"))return fail(__LINE__,"Library ribbon controls");
         const QStringList command_names{"Home","Library","Scan","Review","Compare","Image","Video","Audio","Archive","Rename","Recovery","Settings"};
         QList<QToolButton*> commands;
         if(!ribbon->layout())return fail(__LINE__,"ribbon layout");
@@ -383,12 +387,12 @@ bool Window::self_test(){
         for(int i=0;i<command_names.size();++i){
             auto* button=commands[i];
             if(button->text()!=command_names[i]||button->icon().isNull()||button->iconSize()!=QSize(26,26))return fail(__LINE__, "ribbon label and icon");
-            if(!dynamic_cast<RibbonButton*>(button)||button->size()!=QSize(76,66)||button->focusPolicy()!=Qt::StrongFocus)return fail(__LINE__,"rounded ribbon component");
+            if(!dynamic_cast<RibbonButton*>(button)||button->width()<57||button->width()>76||button->height()!=66||button->focusPolicy()!=Qt::StrongFocus)return fail(__LINE__,"rounded ribbon component");
             if(i!=0&&i!=1&&i!=4&&i!=9&&i!=11&&(!button->menu()||button->menu()->actions().isEmpty()||button->popupMode()!=QToolButton::InstantPopup))return fail(__LINE__, "ribbon popup contents");
             if((i==0||i==1||i==4||i==9||i==11)&&button->menu())return fail(__LINE__,"direct command behavior");
         }
         findChild<QToolButton*>("commandHome")->click();
-        if(pages->currentIndex()!=7||folders->count()!=0||folders->isVisible())
+        if(pages->currentIndex()!=7||folders->count()!=0||folders->isVisible()||!libraryTools->isHidden())
             return fail(__LINE__,"home storage navigation");
         pages->setCurrentIndex(6);
         auto* hover_button=dynamic_cast<RibbonButton*>(commands.first());

@@ -78,6 +78,9 @@ void Window::connect_navigation(QListWidget* folders,QLabel* folder_title){
                 item->setData(diskIdentityRole,disk.value("volume_id").toString());
                 item->setToolTip(QDir::toNativeSeparators(root));
             }
+            caption("FILTER");
+            add("AI categories",DesktopGlyph::Scan,QString());
+            auto* aiFilter=folders->item(folders->count()-1);aiFilter->setFlags(Qt::NoItemFlags);aiFilter->setToolTip("AI categories require a supported recognition model.");
             for(int row=0;row<folders->count();++row){
                 auto* item=folders->item(row);
                 if(item->flags().testFlag(Qt::ItemIsSelectable)&&item->data(diskRootRole).toString().isEmpty()&&item->data(Qt::UserRole+1).toInt()==static_cast<int>(library_view_->mode())){

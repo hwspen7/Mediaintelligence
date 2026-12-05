@@ -160,11 +160,23 @@ Window::Window(){
         home_->bind_actions([this]{choose_library_source();},[this]{pages_->setCurrentIndex(0);},
             [this]{pages_->setCurrentIndex(5);settings_pages_->setCurrentIndex(0);});
         connect(pages,&QStackedWidget::currentChanged,this,[this](int index){if(index==7)refresh_dashboard();});
-        folder_layout->addWidget(library_view_->footer());
-        connect(pages,&QStackedWidget::currentChanged,this,[this](int index){library_view_->footer()->setVisible(index==6);});
-        library_view_->footer()->setVisible(pages->currentIndex()==6);
         connect_navigation(folders,folder_title);
         build_ribbon(ribbon_layout);
+        auto* libraryTools=library_view_->footer();
+        ribbon_layout->addWidget(libraryTools,0,Qt::AlignRight|Qt::AlignVCenter);
+        const auto updateLibraryTools=[ribbon_layout,libraryTools](int index){
+            const bool library=index==6;
+            for(int i=0;i<ribbon_layout->count();++i){
+                auto* item=ribbon_layout->itemAt(i);
+                auto* command=item?qobject_cast<QToolButton*>(item->widget()):nullptr;
+                if(!command)continue;
+                if(library){command->setMinimumWidth(57);command->setMaximumWidth(76);command->setSizePolicy(QSizePolicy::Preferred,QSizePolicy::Fixed);}
+                else{command->setFixedWidth(76);command->setSizePolicy(QSizePolicy::Fixed,QSizePolicy::Fixed);}
+            }
+            libraryTools->setVisible(library);
+        };
+        connect(pages,&QStackedWidget::currentChanged,this,updateLibraryTools);
+        updateLibraryTools(pages->currentIndex());
         pages->setCurrentIndex(7);
         const auto test=QCoreApplication::arguments();
         if(!test.contains("--self-test")&&!test.contains("--business-self-test")&&!test.contains("--thumbnail-self-test")&&!test.contains("--smoke")&&!test.contains("--dashboard-e2e"))

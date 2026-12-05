@@ -13,7 +13,22 @@
 #include <QFileInfo>
 #include <QMouseEvent>
 #include <QKeyEvent>
+#include <QPainter>
+#include <QStyleOption>
 #include <utility>
+
+namespace {
+class LibraryPathLabel final:public QLabel{
+public:
+    using QLabel::QLabel;
+protected:
+    void paintEvent(QPaintEvent*)override{
+        QPainter painter(this);painter.setFont(font());
+        painter.setPen(QColor("#514849"));
+        painter.drawText(contentsRect(),Qt::AlignLeft|Qt::AlignVCenter,fontMetrics().elidedText(text(),Qt::ElideMiddle,contentsRect().width()));
+    }
+};
+}
 
 QStringList LibraryView::patterns(Mode mode){
     QStringList result;
@@ -128,10 +143,10 @@ LibraryView::LibraryView(QWidget* parent):QWidget(parent){
     details_->installEventFilter(this);
     content_->addWidget(browser);
     footer_=new QWidget(this);
-    footer_->setObjectName("libraryFooter");
+    footer_->setObjectName("libraryToolbar");footer_->setFixedWidth(184);
     auto* footer_layout=new QVBoxLayout(footer_);
-    footer_layout->setContentsMargins(0,8,0,0);
-    footer_layout->setSpacing(5);
+    footer_layout->setContentsMargins(0,1,0,1);
+    footer_layout->setSpacing(1);
     auto* controls=new QHBoxLayout;
     controls->setContentsMargins(0,0,0,0);
     controls->setSpacing(2);
@@ -150,18 +165,20 @@ LibraryView::LibraryView(QWidget* parent):QWidget(parent){
     arrangement_->setPopupMode(QToolButton::DelayedPopup);
     controls->addWidget(sort_);
     controls->addWidget(arrangement_);
-    footer_layout->addLayout(controls);
-    auto* path_title=new QLabel("Current path");
+    auto* pathRow=new QHBoxLayout;pathRow->setContentsMargins(4,0,4,0);pathRow->setSpacing(5);
+    auto* path_title=new QLabel("Path");
     path_title->setObjectName("libraryFooterCaption");
-    footer_layout->addWidget(path_title);
-    location_=new QLabel("No library selected");
+    pathRow->addWidget(path_title);
+    location_=new LibraryPathLabel("No library selected");
     location_->setObjectName("libraryCurrentPath");
     location_->setTextFormat(Qt::PlainText);
-    location_->setWordWrap(true);
-    location_->setMaximumHeight(48);
-    location_->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    location_->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);
-    footer_layout->addWidget(location_);
+    location_->setWordWrap(false);
+    location_->setFixedHeight(20);
+    location_->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Fixed);
+    location_->setAccessibleName("Current path");
+    location_->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(location_,&QWidget::customContextMenuRequested,this,[this](const QPoint& pos){QMenu menu(location_);auto* copy=menu.addAction("Copy path");copy->setEnabled(!current_.isEmpty());connect(copy,&QAction::triggered,this,[this]{QApplication::clipboard()->setText(QDir::toNativeSeparators(current_));});menu.exec(location_->mapToGlobal(pos));});
+    pathRow->addWidget(location_,1);footer_layout->addLayout(pathRow);footer_layout->addLayout(controls);
     items_->setViewMode(QListView::IconMode);
     items_->setFlow(QListView::LeftToRight);
     items_->setWrapping(true);
