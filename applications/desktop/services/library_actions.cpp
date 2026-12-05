@@ -35,6 +35,76 @@ void Window::bind_library_actions(){
 }
 
 
+void Window::configure_default_runtime(){
+    const QDir application(QCoreApplication::applicationDirPath());
+    if(bin_->text().trimmed().isEmpty())bin_->setText(application.absolutePath());
+    if(python_->text().trimmed().isEmpty())python_->setText(semantic_runtime());
+    if(repo_->text().trimmed().isEmpty()){
+        const auto script=semantic_script();
+        if(!script.isEmpty()){
+            QDir root(QFileInfo(script).absolutePath());
+            if(root.cdUp()&&root.cdUp())repo_->setText(root.absolutePath());
+        }
+    }
+    if(model_->text().trimmed().isEmpty()&&sha_->text().trimmed().isEmpty()){
+        const auto model=application.filePath("models/similarity/mobilenet_v3_large.onnx");
+        QFile receipt(application.filePath("models/similarity/manifest.json"));
+        if(QFileInfo(model).isFile()&&receipt.open(QIODevice::ReadOnly)&&receipt.size()<=65536){
+            const auto record=json(receipt.readAll());
+            const auto sha=record.value("sha256").toString();
+            const auto dimensions=record.value("dimensions").toInt();
+            if(record.value("schema").toInt()==1&&record.value("native_verified").toBool()&&
+                record.value("model").toString()=="mobilenet_v3_large.onnx"&&dimensions==960&&analysis_review::digest(sha)){
+                model_->setText(model);sha_->setText(sha);model_dimensions_->setCurrentText("960");
+            }
+        }
+    }
+    update_semantic_settings();
+}
+
+void Window::ensure_scan_environment(std::function<void()> continuation){
+    if(process_.state()!=QProcess::NotRunning)return;
+    configure_default_runtime();
+    if(library_->text().trimmed().isEmpty()||!QFileInfo(path(library_)).isDir()){
+        const auto root=QFileDialog::getExistingDirectory(this,"Select media library");
+        if(root.isEmpty())return;
+        library_->setText(root);
+    }
+    if(!QFileInfo(exe("media_cli")).isFile()){
+        QMessageBox::warning(this,"Scan","The native engine is missing from the application package.");return;
+    }
+    const auto library=QFileInfo(path(library_)).canonicalFilePath();
+    if(library.isEmpty()){QMessageBox::warning(this,"Scan","Library unavailable.");return;}
+    if(workspace_->text().trimmed().isEmpty()){
+        const auto parent=QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation);
+        if(parent.isEmpty()||!QDir().mkpath(parent)){
+            QMessageBox::warning(this,"Scan","Private application storage is unavailable.");return;
+        }
+        workspace_->setText(QDir(parent).filePath("MediaIntelligence-Workspace"));
+    }
+    const auto target=QFileInfo(path(workspace_)).absoluteFilePath();
+    if(LibraryView::within_root(library,target)||library.compare(target,Qt::CaseInsensitive)==0){
+        QMessageBox::warning(this,"Scan","The private workspace must be outside the selected media library.");return;
+    }
+    const auto validate=[this,target,continuation]{
+        start(exe("media_cli"),{"workspace-settings",target},[this,continuation](const QByteArray& raw){
+            if(!QRegularExpression("^Generation: [0-9]+\\r?\\nWorkers: [0-9]+\\r?\\nGlobal I/O: [0-9]+\\r?\\nPer-volume I/O: [0-9]+\\r?\\nDatabase pages: [0-9]+\\s*$").match(QString::fromUtf8(raw)).hasMatch()){
+                QMessageBox::warning(this,"Scan","Private workspace validation failed.");return;
+            }
+            continuation();
+        },[this](const QString& error){QMessageBox::warning(this,"Scan",error);});
+    };
+    if(!QFileInfo::exists(target)){
+        start(exe("media_cli"),{"workspace-init",target},[validate](const QByteArray&){validate();},
+            [this](const QString& error){QMessageBox::warning(this,"Scan",error);});
+        return;
+    }
+    if(!QFileInfo(target).isDir()||QFileInfo(target).isSymLink()){
+        QMessageBox::warning(this,"Scan","Invalid private workspace.");return;
+    }
+    validate();
+}
+
 void Window::inspect_read_only_inventory(){
     if(process_.state()!=QProcess::NotRunning)return;
     const auto root=QFileInfo(path(library_)).canonicalFilePath();
@@ -148,7 +218,7 @@ void Window::inspect_exact_duplicates(){
 
 void Window::scan_library(bool advanced){
     if(process_.state()!=QProcess::NotRunning)return;
-    if(!config()){QMessageBox::warning(this,"Configuration","Configure the native runtime and trusted primary model digest.");return;}
+    if(!config()||evidence_hash(path(model_),128ll*1024*1024)!=sha_->text()){QMessageBox::warning(this,"Similar Media","The verified default similarity model or inference runtime is missing. Check Model inference in Settings.");return;}
     QStringList options{"--mode","sparse"};
     if(advanced){
         bool ok=false;
@@ -191,8 +261,8 @@ void Window::scan_library(bool advanced){
             }
         }
     }
-    const auto out=QFileDialog::getSaveFileName(this,"New review database",{},"SQLite (*.sqlite)");
-    if(out.isEmpty()||QFileInfo::exists(out))return;
+    const auto out=QDir(path(workspace_)).filePath("review-"+QUuid::createUuid().toString(QUuid::WithoutBraces)+".sqlite");
+    if(QFileInfo::exists(out))return;
     const auto script=QDir(path(repo_)).filePath("intelligence/library_intelligence/scale_library_review.py");
     if(!QFileInfo(script).isFile()){append("Library analysis module missing");return;}
     groups_->clear();clear_dashboard();database_=out;review_root_=path(library_);page_offset_=0;
@@ -347,22 +417,7 @@ void Window::inspect_semantic_classification(){
         if(!database.isEmpty())show_semantic_classification(database);return;
     }
     if(operation!=1)return;
-    if(library_->text().trimmed().isEmpty()||!QFileInfo(path(library_)).isDir()){
-        const auto root=QFileDialog::getExistingDirectory(this,"Select library to classify");
-        if(root.isEmpty())return;library_->setText(root);
-    }
-    if(workspace_->text().trimmed().isEmpty()){
-        const auto parent=QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation);
-        const auto target=QDir(parent).filePath("MediaIntelligence-Workspace");
-        if(!QFileInfo::exists(target)){
-            start(exe("media_cli"),{"workspace-init",target},[this,target](const QByteArray&){
-                if(!QFileInfo(target).isDir()){QMessageBox::warning(this,"Semantic classification","Private workspace initialization failed.");return;}
-                workspace_->setText(target);prepare_semantic_model([this]{run_semantic_classification();});
-            });return;
-        }
-        if(QFileInfo(target).isDir()&&!QFileInfo(target).isSymLink())workspace_->setText(target);
-    }
-    prepare_semantic_model([this]{run_semantic_classification();});
+    ensure_scan_environment([this]{prepare_semantic_model([this]{run_semantic_classification();});});
 }
 void Window::run_semantic_classification(){
     const auto root=QFileInfo(path(library_)).canonicalFilePath();

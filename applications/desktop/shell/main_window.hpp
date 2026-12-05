@@ -91,6 +91,8 @@ class Window final : public QMainWindow {
     void build_ribbon(QHBoxLayout* ribbon_layout);
     void bind_tasks();
     void bind_library_actions();
+    void configure_default_runtime();
+    void ensure_scan_environment(std::function<void()> continuation);
     void inspect_read_only_inventory();
     QString semantic_runtime()const;
     QString semantic_script()const;

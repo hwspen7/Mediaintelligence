@@ -124,11 +124,25 @@ def resolve_device(device):
     return device
 
 
-def verify_configuration(manifest, expected, device):
+def ready_predictor(manifest, expected, device):
     selected = resolve_device(device)
-    predict = predictor(manifest, expected, selected)
+    try:
+        predict = predictor(manifest, expected, selected)
+        choose(predict(bytes(32 * 32 * 3), 32, 32))
+    except RuntimeError:
+        if device != "auto" or selected != "cuda":
+            raise
+        # A driver may expose CUDA but fail during kernel initialization.
+        # Retry before any media is processed; explicit CUDA never falls back.
+        selected = "cpu"
+        predict = predictor(manifest, expected, selected)
+        choose(predict(bytes(32 * 32 * 3), 32, 32))
+    return selected, predict
+
+
+def verify_configuration(manifest, expected, device):
+    selected, _ = ready_predictor(manifest, expected, device)
     # Execute a real forward pass; imports alone are not readiness.
-    choose(predict(bytes(32 * 32 * 3), 32, 32))
     verify_model(manifest, expected)
     return {"verified": True, "manifest_sha256": expected, "device": selected}
 
@@ -304,8 +318,7 @@ def scan(args):
     verify_model(manifest, args.manifest_sha256)
     cli, image, video = (p.resolve(strict=True) for p in (args.cli, args.image_worker, args.video_worker))
     runtime = {p: digest(p) for p in (cli, image, video)}
-    selected_device = resolve_device(args.device)
-    predict = predictor(manifest, args.manifest_sha256, selected_device)
+    selected_device, predict = ready_predictor(manifest, args.manifest_sha256, args.device)
 
     def decode(source, sha, media):
         worker = video if media == "video" else image

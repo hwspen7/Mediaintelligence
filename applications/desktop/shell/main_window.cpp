@@ -149,6 +149,8 @@ Window::Window(){
         build_file_operations();
         home_=new HomePage;
         build_settings();
+        const auto launchArguments=QCoreApplication::arguments();
+        if(!launchArguments.contains("--self-test")&&!launchArguments.contains("--business-self-test")&&!launchArguments.contains("--thumbnail-self-test")&&!launchArguments.contains("--smoke")&&!launchArguments.contains("--dashboard-e2e"))configure_default_runtime();
         build_library();
         pages->addWidget(home_);
         home_->bind_directory([this](const QString& folder){
