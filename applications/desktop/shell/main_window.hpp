@@ -41,7 +41,13 @@ class Window final : public QMainWindow {
     QTreeWidget* groups_=new QTreeWidget;
     QPlainTextEdit* log_=new QPlainTextEdit;
     QProcess process_;
-    bool semantic_running_=false;
+    bool semantic_running_=false,semantic_cancel_requested_=false,semantic_close_pending_=false;
+    void* semantic_job_=nullptr;
+    QString semantic_staging_;
+    QPushButton* semantic_cancel_=nullptr;
+    void cancel_semantic_job();
+    void release_semantic_job();
+    void complete_semantic_close();
     QProcess* semantic_process_=nullptr;
     QThread* semantic_validation_=nullptr;
     QLabel* semantic_activity_=new QLabel;

@@ -139,9 +139,9 @@ void Window::build_settings(){
     semantic_model->addStretch();semantic_model->addWidget(settings_label("CLIP ViT-B/32","settingsSemanticModel"));
     auto* semantic_device=settings_row(semantic,"Inference device",DesktopGlyph::Settings);
     semantic_device->addStretch();auto* device=new QComboBox;device->setObjectName("settingsSemanticDevice");
-    device->addItems({"Automatic","CPU","CUDA"});
+    device->addItems({"Automatic (CUDA preferred)","CPU","CUDA"});
     QSettings preferences(QSettings::IniFormat,QSettings::UserScope,"MediaIntelligence","Desktop");
-    const auto saved=preferences.value("semantic/device","Automatic").toString();
+    const auto saved=preferences.value("semantic/device","Automatic (CUDA preferred)").toString();
     device->setCurrentIndex(qMax(0,device->findText(saved)));semantic_device->addWidget(device);
     connect(device,&QComboBox::currentTextChanged,this,[](const QString& value){
         QSettings config(QSettings::IniFormat,QSettings::UserScope,"MediaIntelligence","Desktop");

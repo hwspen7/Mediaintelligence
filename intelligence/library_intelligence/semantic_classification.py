@@ -43,6 +43,27 @@ THEMES = {
 GROUPS = tuple(THEMES) + ("Uncertain", "Unsupported", "Failed")
 MAX_RECORDS = 2_000_000
 MAX_RECORD = 262144
+CANCELLED = threading.Event()
+
+
+class ScanCancelled(RuntimeError):
+    pass
+
+
+def check_cancelled():
+    if CANCELLED.is_set():
+        raise ScanCancelled("Classification cancelled")
+
+
+def desktop_control():
+    # The desktop assigns our process to its Windows job before sending G.
+    require(sys.stdin.buffer.read(1) == b"G", "Desktop process authorization missing")
+    def watch():
+        try:
+            sys.stdin.buffer.read(1)
+        finally:
+            CANCELLED.set()
+    threading.Thread(target=watch, daemon=True, name="desktop-cancel").start()
 
 
 def require(condition, message):
@@ -272,13 +293,27 @@ def source_path(root, relative):
 
 
 def native_preview(cli, worker, workspace, source, expected, media, worker_sha):
+    check_cancelled()
     require(digest(source) == expected, "Source changed before preview")
     command = "video-preview-appcontainer" if media == "video" else "image-preview-appcontainer"
     with tempfile.TemporaryFile() as output, tempfile.TemporaryFile() as errors:
-        result = subprocess.run([str(cli), command, str(workspace), str(worker),
-                                 str(worker.stat().st_size), worker_sha, str(source)],
-                                stdout=output, stderr=errors, timeout=150)
-        require(result.returncode == 0 and output.tell() <= 1024 * 1024,
+        with subprocess.Popen([str(cli), command, str(workspace), str(worker),
+                               str(worker.stat().st_size), worker_sha, str(source)],
+                              stdin=subprocess.DEVNULL, stdout=output, stderr=errors) as proc:
+            deadline = time.monotonic()+150
+            try:
+                while proc.poll() is None:
+                    check_cancelled()
+                    if time.monotonic() >= deadline:
+                        raise subprocess.TimeoutExpired(proc.args,150)
+                    CANCELLED.wait(.05)
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+                proc.wait()
+            result_code = proc.returncode
+        check_cancelled()
+        require(result_code == 0 and output.tell() <= 1024 * 1024,
                 "Isolated preview decoder failed or exceeded output budget")
         output.seek(0)
         record = json.load(output)
@@ -328,6 +363,7 @@ def classify_rows(db, rows, root, predict, decode, *, workers=1, batch_size=1, p
 
     with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="isolated-preview") as pool:
         while True:
+            check_cancelled()
             chunk = list(islice(rows, batch_size))
             if not chunk:
                 break
@@ -351,6 +387,7 @@ def classify_rows(db, rows, root, predict, decode, *, workers=1, batch_size=1, p
                 require(len(scores) == len(indices), "Batch inference coverage mismatch")
                 for i, vector in zip(indices, scores):
                     predictions[i] = choose(vector)
+            check_cancelled()
             for i, row in enumerate(chunk):
                 preview, label, evidence = prepared[i]
                 media = row["media"]
@@ -386,7 +423,7 @@ def discover_inventory(cli, root, discovery, device):
     # discovery progress, not guessed percentages.
     with tempfile.TemporaryFile() as errors:
         with subprocess.Popen([str(cli), "review-inventory-jsonl", str(root)],
-                              stdout=subprocess.PIPE, stderr=errors) as proc:
+                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=errors) as proc:
             timer = threading.Timer(1800, proc.kill)
             timer.daemon = True
             timer.start()
@@ -394,6 +431,7 @@ def discover_inventory(cli, root, discovery, device):
             last_report = time.monotonic()
             try:
                 while True:
+                    check_cancelled()
                     raw = proc.stdout.readline(MAX_RECORD + 1)
                     if not raw:
                         break
@@ -449,9 +487,14 @@ def scan(args):
                 "Native runtime changed")
         return native_preview(cli, worker, workspace, source, sha, media, runtime[worker])
 
-    fd, name = tempfile.mkstemp(prefix=".semantic-", suffix=".sqlite", dir=workspace)
+    check_cancelled()
+    if getattr(args, "desktop_controlled", False):
+        staging = output.with_name(output.name+".partial")
+        fd = os.open(staging, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    else:
+        fd, name = tempfile.mkstemp(prefix=".semantic-", suffix=".sqlite", dir=workspace)
+        staging = Path(name)
     os.close(fd)
-    staging = Path(name)
     try:
         with tempfile.TemporaryFile() as discovery:
             discovery_started = time.monotonic()
@@ -480,6 +523,7 @@ def scan(args):
                         "Classification database integrity failure")
             finally:
                 db.close()
+        check_cancelled()
         if os.name == "nt":
             os.rename(staging, output)  # Windows rename does not replace an existing file.
         else:
@@ -511,6 +555,7 @@ def main():
         run.add_argument("--" + name, type=Path, required=True)
     run.add_argument("--manifest-sha256", required=True)
     run.add_argument("--device", choices=("auto", "cpu", "cuda"), default="auto")
+    run.add_argument("--desktop-controlled", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
     if args.command == "provision":
         result = provision(args.model_dir.absolute())
@@ -519,7 +564,12 @@ def main():
     elif args.command == "verify":
         result = verify_configuration(args.manifest, args.manifest_sha256, args.device)
     else:
-        result = scan(args)
+        if args.desktop_controlled:
+            desktop_control()
+        try:
+            result = scan(args)
+        except ScanCancelled:
+            raise SystemExit(125) from None
     print(json.dumps(result, allow_nan=False))
 
 

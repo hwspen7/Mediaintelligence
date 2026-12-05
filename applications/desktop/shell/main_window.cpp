@@ -244,8 +244,22 @@ bool Window::nativeEvent(const QByteArray& event_type,void* message,qintptr* res
     }
 #endif
 void Window::closeEvent(QCloseEvent* event){
-        if(process_.state()!=QProcess::NotRunning||scan_active_||scan_worker_||semantic_running_){
-            append("Active task: close is disabled until completion; do not interrupt an active operation.");
+        // A read-only classification is cancellable. Only foreground work
+        // with an independent transaction lifecycle retains the close guard.
+        if(semantic_running_||(scan_active_&&scan_kind_==3)){
+            if(process_.state()!=QProcess::NotRunning&&!scan_active_){
+                cancel_semantic_job();
+                append("Close after the active foreground operation finishes.");
+                event->ignore();return;
+            }
+            semantic_close_pending_=true;
+            event->ignore();hide();
+            if(semantic_running_)cancel_semantic_job();
+            else complete_semantic_close();
+            return;
+        }
+        if(process_.state()!=QProcess::NotRunning||scan_active_||scan_worker_){
+            append("Active foreground task: close is disabled until completion.");
             event->ignore();return;
         }
         QMainWindow::closeEvent(event);

@@ -8,6 +8,12 @@
 #include <QPainter>
 #include <limits>
 #include <cmath>
+#ifdef Q_OS_WIN
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 
 void Window::bind_library_actions(){
         connect(required_control("openReview"),&QPushButton::clicked,this,[this]{
@@ -200,6 +206,8 @@ void Window::build_scan(){
     scan_mode_->setToolTip("Advanced uses the search strategy configured in Settings.");
     heading->addWidget(scan_mode_);
     scan_start_=new QPushButton("Start scan");scan_start_->setObjectName("scanStart");mark_primary(scan_start_);heading->addWidget(scan_start_);
+    semantic_cancel_=new QPushButton("Cancel");semantic_cancel_->setObjectName("semanticCancel");semantic_cancel_->hide();heading->addWidget(semantic_cancel_);
+    connect(semantic_cancel_,&QPushButton::clicked,this,[this]{cancel_semantic_job();});
     column->addLayout(heading);
     auto* source=new QFrame;source->setObjectName("scanSourceBand");auto* sourceRow=new QHBoxLayout(source);
     sourceRow->setContentsMargins(10,6,10,6);sourceRow->setSpacing(8);
@@ -370,6 +378,7 @@ void Window::update_scan_path(){
 }
 void Window::refresh_scan_controls(){
     if(!scan_start_)return;
+    semantic_cancel_->setVisible(scan_kind_==3&&semantic_running_);semantic_cancel_->setEnabled(semantic_running_&&!semantic_cancel_requested_);
     scan_start_->setEnabled(!semantic_running_&&!scan_active_&&!scan_worker_&&process_.state()==QProcess::NotRunning&&use_current_path_&&library_view_&&!library_view_->current_directory().isEmpty());
     scan_mode_->setEnabled(!scan_active_&&scan_kind_==1);
     scan_results_->setEnabled(!scan_active_&&!scan_database_.isEmpty()&&scan_kind_==1);
@@ -426,7 +435,7 @@ void Window::finish_scan(const QString& status){
     if(scan_status_)scan_status_->setText(status);
     update_semantic_activity();
     update_overview_detail();
-    update_scan_path();
+    update_scan_path();complete_semantic_close();
 }
 void Window::show_scan_evidence(const QJsonObject& result){
     scan_reports_[scan_kind_]=result;scan_database_=result.value("database").toString();scan_result_source_=result.value("library").toString();
@@ -815,7 +824,7 @@ void Window::update_semantic_activity(){
     if(!semantic_activity_)return;
     QString detail;
     if(semantic_running_){
-        detail=semantic_stage_.isEmpty()?QString("Starting"):semantic_stage_;
+        detail=semantic_cancel_requested_?QString("Cancelling"):semantic_stage_.isEmpty()?QString("Starting"):semantic_stage_;
         if(semantic_total_>=0){
             detail+=QString(" · %1 / %2").arg(QLocale().toString(semantic_done_),QLocale().toString(semantic_total_));
         }
@@ -862,18 +871,57 @@ void Window::read_semantic_progress(const QByteArray& bytes){
     }
     update_semantic_activity();
 }
+void Window::complete_semantic_close(){
+    if(semantic_close_pending_&&!semantic_running_&&!scan_active_&&!scan_worker_&&
+        process_.state()==QProcess::NotRunning){
+        QTimer::singleShot(0,this,[this]{if(semantic_close_pending_)QCoreApplication::quit();});
+    }
+}
+void Window::release_semantic_job(){
+#ifdef Q_OS_WIN
+    if(semantic_job_){CloseHandle(static_cast<HANDLE>(semantic_job_));semantic_job_=nullptr;}
+#endif
+}
+void Window::cancel_semantic_job(){
+    if(!semantic_running_||semantic_cancel_requested_)return;
+    semantic_cancel_requested_=true;update_semantic_activity();refresh_scan_controls();
+    if(semantic_process_){
+        // Close the private control pipe. The Python worker first attempts a
+        // cooperative exit, including its normal SQLite cleanup.
+        semantic_process_->closeWriteChannel();
+        const QPointer<QProcess> child=semantic_process_;
+        QTimer::singleShot(1500,this,[this,child]{
+            if(!child||semantic_process_!=child.data()||!semantic_cancel_requested_)return;
+#ifdef Q_OS_WIN
+            // No breakaway is enabled: the job contains the classifier and
+            // every native decoder descendant, not unrelated Python processes.
+            if(semantic_job_)TerminateJobObject(static_cast<HANDLE>(semantic_job_),125);
+#endif
+            child->kill();
+        });
+    }
+}
 void Window::finish_semantic_job(const QString& status,const QJsonObject& result){
-    semantic_running_=false;semantic_timer_.stop();
-    semantic_status_=status;semantic_stage_.clear();
-    if(!result.isEmpty())scan_reports_[3]=result;
+    semantic_running_=false;semantic_timer_.stop();release_semantic_job();
+    const bool cancelled=semantic_cancel_requested_;semantic_cancel_requested_=false;
+    const auto finalStatus=cancelled?QString("Cancelled"):status;
+    // Only the job-specific unpublished SQLite staging file may be removed.
+    if(cancelled&&!semantic_staging_.isEmpty()){
+        for(const auto& name:{semantic_staging_,semantic_staging_+"-journal",semantic_staging_+"-wal",semantic_staging_+"-shm"}){
+            const QFileInfo file(name);if(file.isFile()&&!file.isSymLink()&&!QFile::remove(name))append("Unpublished classification staging retained: "+name);
+        }
+    }
+    semantic_staging_.clear();semantic_status_=finalStatus;semantic_stage_.clear();
+    if(!cancelled&&!result.isEmpty())scan_reports_[3]=result;
     if(scan_kind_==3){
         const auto report=scan_reports_[3];scan_database_=report.value("database").toString();scan_result_source_=report.value("library").toString();
-        render_scan_report();scan_status_->setText(status);
+        render_scan_report();scan_status_->setText(finalStatus);
     }
-    update_semantic_activity();update_scan_path();update_overview_detail();
+    update_semantic_activity();update_scan_path();update_overview_detail();complete_semantic_close();
 }
 void Window::start_semantic_job(const QString& program,const QStringList& arguments,const QString& source,const QString& database,const QString& sha){
-    if(semantic_running_)return;
+    if(semantic_running_||semantic_close_pending_)return;
+    semantic_cancel_requested_=false;
     semantic_running_=true;semantic_source_=source;semantic_stage_="Starting";semantic_status_="Starting";
     semantic_done_=0;semantic_total_=-1;semantic_actual_device_.clear();semantic_output_.clear();semantic_stderr_.clear();semantic_line_.clear();semantic_output_overflow_=false;
     semantic_clock_.start();semantic_timer_.start(1000);
@@ -888,8 +936,30 @@ void Window::start_semantic_job(const QString& program,const QStringList& argume
     environment.insert("PYTHONNOUSERSITE","1");environment.remove("PYTHONPATH");environment.remove("PYTHONHOME");
     child->setProcessEnvironment(environment);
     child->setProgram(program);
-    // The executable probe in qualification is native; production uses Python.
-    child->setArguments(QFileInfo(program).fileName().startsWith("python",Qt::CaseInsensitive)?QStringList{"-B","-u"}+arguments:arguments);
+    // A production Python process must wait for the desktop's authorization
+    // byte before reading media or spawning any children.
+    const bool python=QFileInfo(program).fileName().startsWith("python",Qt::CaseInsensitive);
+    if(python)semantic_staging_=database+".partial";
+    child->setArguments(python?QStringList{"-B","-u"}+arguments+QStringList{"--desktop-controlled"}:arguments);
+    connect(child,&QProcess::started,this,[this,child,python]{
+        if(semantic_process_!=child)return;
+        if(semantic_cancel_requested_){child->kill();return;}
+#ifdef Q_OS_WIN
+        const HANDLE job=CreateJobObjectW(nullptr,nullptr);
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
+        limits.BasicLimitInformation.LimitFlags=JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        const HANDLE process=OpenProcess(PROCESS_SET_QUOTA|PROCESS_TERMINATE,FALSE,static_cast<DWORD>(child->processId()));
+        const bool assigned=job&&process&&SetInformationJobObject(job,JobObjectExtendedLimitInformation,&limits,static_cast<DWORD>(sizeof(limits)))&&AssignProcessToJobObject(job,process);
+        if(process)CloseHandle(process);
+        if(!assigned){
+            if(job)CloseHandle(job);
+            semantic_stderr_="Unable to contain the classification process tree";
+            child->kill();return;
+        }
+        semantic_job_=job;
+#endif
+        if(python&&child->write("G",1)!=1){semantic_stderr_="Unable to authorize the classification process";child->kill();}
+    });
     connect(child,&QProcess::readyReadStandardOutput,this,[this,child]{
         const auto bytes=child->readAllStandardOutput();
         if(semantic_output_.size()+bytes.size()>16*1024*1024){semantic_output_overflow_=true;child->kill();return;}
@@ -905,7 +975,8 @@ void Window::start_semantic_job(const QString& program,const QStringList& argume
         const auto tail=child->readAllStandardOutput();
         if(semantic_output_.size()+tail.size()>16*1024*1024)semantic_output_overflow_=true;else semantic_output_+=tail;
         read_semantic_progress(child->readAllStandardError());
-        semantic_process_=nullptr;child->deleteLater();
+        semantic_process_=nullptr;child->deleteLater();release_semantic_job();
+        if(semantic_cancel_requested_){finish_semantic_job("Cancelled");return;}
         if(code!=0||status!=QProcess::NormalExit||semantic_output_overflow_){
             const auto diagnostic=QString::fromUtf8(semantic_stderr_+semantic_line_).trimmed();
             append("Semantic classification failed: "+diagnostic);
@@ -929,6 +1000,7 @@ void Window::start_semantic_job(const QString& program,const QStringList& argume
         semantic_validation_=validator;
         connect(validator,&QThread::finished,this,[this,validator,evidence,error]{
             semantic_validation_=nullptr;validator->deleteLater();
+            if(semantic_cancel_requested_){finish_semantic_job("Cancelled");return;}
             if(!error->isEmpty()||evidence->isEmpty()){append(*error);finish_semantic_job("Classification evidence verification failed");return;}
             finish_semantic_job("Completed",*evidence);
         });
@@ -938,6 +1010,7 @@ void Window::start_semantic_job(const QString& program,const QStringList& argume
     child->start();
 }
 void Window::run_semantic_classification(){
+    if(semantic_close_pending_){finish_scan("Cancelled");return;}
     if(semantic_running_)return;
     const auto root=scan_root();
     const auto workspace=QFileInfo(path(workspace_)).canonicalFilePath();
