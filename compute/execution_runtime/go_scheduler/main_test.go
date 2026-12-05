@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"runtime"
 	"testing"
 )
 
@@ -31,6 +32,18 @@ func TestSchedule(t *testing.T) {
 			}
 			if len(seen) != n { t.Fatal("missing job") }
 		}
+	}
+}
+func TestRequestedSlotsNotLimitedByPlannerThreads(t *testing.T) {
+	previous := runtime.GOMAXPROCS(1)
+	defer runtime.GOMAXPROCS(previous)
+	r := Request{Schema: 1, Slots: 4, Budget: 4}
+	for i := 0; i < 4; i++ {
+		r.Jobs = append(r.Jobs, Job{ID: i, Volume: fmt.Sprint(i), Weight: 1})
+	}
+	waves, err := schedule(r)
+	if err != nil || len(waves) != 1 || len(waves[0]) != 4 {
+		t.Fatalf("expected four native worker slots despite GOMAXPROCS=1, got %v, %v", waves, err)
 	}
 }
 func TestInvalidRequests(t *testing.T) {

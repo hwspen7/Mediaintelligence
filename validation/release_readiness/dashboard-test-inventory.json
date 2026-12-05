@@ -76,7 +76,7 @@
     "dashboard_e2e_01_volume_utilization",
     "dashboard_e2e_02_media_composition",
     "dashboard_e2e_03_file_size_distribution",
-    "dashboard_e2e_04_file_format_treemap",
+    "dashboard_e2e_04_file_format_ranking",
     "dashboard_e2e_05_directory_footprint",
     "dashboard_e2e_06_media_age_heatmap",
     "dashboard_e2e_21_media_density"

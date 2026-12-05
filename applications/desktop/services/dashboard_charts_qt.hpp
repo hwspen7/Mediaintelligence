@@ -110,6 +110,60 @@ protected:
         return QWidget::event(e);
     }
 };
+class FormatRanking final:public QWidget{
+    struct Entry{QString name;quint64 bytes{},files{};};
+    std::vector<Entry> entries_;
+    bool valid_{},has_bytes_{};
+public:
+    explicit FormatRanking(const QJsonObject& observed,QWidget* parent=nullptr):QWidget(parent){
+        setObjectName("storageFormatRanking");setMinimumSize(160,78);setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Expanding);
+        storage_profile_qt::Profile profile;valid_=storage_profile_qt::parse(observed,profile);
+        if(valid_)for(std::size_t i=0;i<profile.formats.size();++i){
+            const auto& row=profile.formats[i];
+            if(row.files){entries_.push_back({storage_profile_qt::extension(i).toUpper(),row.bytes,row.files});has_bytes_|=row.bytes>0;}
+        }
+        std::sort(entries_.begin(),entries_.end(),[this](const Entry& a,const Entry& b){
+            const auto lhs=has_bytes_?a.bytes:a.files,rhs=has_bytes_?b.bytes:b.files;
+            return lhs==rhs?a.name<b.name:lhs>rhs;
+        });
+        QStringList descriptions;
+        for(const auto& row:entries_)descriptions<<row.name+": "+files_label(row.files)+" files, "+bytes_label(row.bytes);
+        setAccessibleName("File formats ranked by media size");
+        setAccessibleDescription(valid_?descriptions.join("; "):QString("Not indexed"));
+        setToolTip("Ranked by logical media bytes; zero-byte results use file count.");
+    }
+    quint64 bytes_for(const QString& extension)const{
+        for(const auto& row:entries_)if(row.name==extension)return row.bytes;
+        return 0;
+    }
+protected:
+    void paintEvent(QPaintEvent*)override{
+        QPainter p(this);p.setRenderHint(QPainter::Antialiasing);
+        if(!valid_||entries_.empty()){
+            p.setPen(QColor("#655b5c"));p.drawText(rect(),Qt::AlignCenter,valid_?"No media":"Not indexed");return;
+        }
+        auto title=font();title.setPixelSize(11);p.setFont(title);
+        const auto count=std::min<std::size_t>(5,entries_.size());
+        const qreal row_height=static_cast<qreal>(height())/static_cast<qreal>(count);
+        const qreal label_width=57,value_width=83,bar_width=qMax<qreal>(18,width()-label_width-value_width-16);
+        const auto max_weight=has_bytes_?entries_.front().bytes:entries_.front().files;
+        const QColor colors[]{QColor("#771719"),QColor("#9b424b"),QColor("#b26d76"),QColor("#c3949a"),QColor("#d0abae")};
+        for(std::size_t i=0;i<count;++i){
+            const auto& row=entries_[i];const qreal top=static_cast<qreal>(i)*row_height;
+            const auto weight=has_bytes_?row.bytes:row.files;
+            p.setPen(QColor("#30292a"));
+            p.drawText(QRectF(2,top,label_width-4,row_height),Qt::AlignLeft|Qt::AlignVCenter,
+                p.fontMetrics().elidedText(row.name,Qt::ElideRight,static_cast<int>(label_width-5)));
+            const QRectF track(label_width,top+row_height/2-4,bar_width,8);
+            p.setPen(Qt::NoPen);p.setBrush(QColor("#eee8e8"));p.drawRoundedRect(track,4,4);
+            if(max_weight&&weight){const auto length=qMax<qreal>(5,bar_width*static_cast<qreal>(weight)/static_cast<qreal>(max_weight));
+                p.setBrush(colors[i]);p.drawRoundedRect(QRectF(track.x(),track.y(),length,track.height()),4,4);}
+            p.setPen(QColor("#30292a"));
+            p.drawText(QRectF(label_width+bar_width+5,top,value_width-5,row_height),Qt::AlignRight|Qt::AlignVCenter,
+                has_bytes_?bytes_label(row.bytes):files_label(row.files));
+        }
+    }
+};
 class MediaAgeHeatmap final:public QWidget{
     storage_profile_qt::Profile profile_;
     bool valid_{};std::array<std::array<QRectF,storage_profile::age_count>,3> cells_{};

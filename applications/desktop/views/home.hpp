@@ -28,8 +28,6 @@ class HomePage final : public QWidget{
     QJsonArray devices_;
     QJsonObject scan_result_;
     QString selected_volume_;
-    int size_family_{};
-    bool size_by_count_{};
     QString last_scan_time_;
     qint64 exact_groups_=-1,review_candidates_=-1,review_candidate_bytes_=-1;
     std::function<void()> navigation_changed_,open_library_,open_review_,open_access_;

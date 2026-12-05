@@ -526,7 +526,7 @@ if(MEDIA_BUILD_QT)
 
   if(BUILD_TESTING)
     target_compile_definitions(media_desktop PRIVATE MEDIA_DASHBOARD_QUALIFICATION=1)
-    foreach(case IN ITEMS 01_volume_utilization 02_media_composition 03_file_size_distribution 04_file_format_treemap 05_directory_footprint 06_media_age_heatmap 21_media_density)
+    foreach(case IN ITEMS 01_volume_utilization 02_media_composition 03_file_size_distribution 04_file_format_ranking 05_directory_footprint 06_media_age_heatmap 21_media_density)
       add_test(NAME dashboard_e2e_${case} COMMAND media_desktop --dashboard-e2e ${case})
       set_tests_properties(dashboard_e2e_${case} PROPERTIES
         TIMEOUT 110

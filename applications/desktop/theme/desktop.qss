@@ -192,7 +192,6 @@ QWidget#homePage QLabel#homeScanStatus { font-size: 11px; }
 /* Per-volume size distribution. */
 QWidget#homePage QProgressBar#storageSizeBar { background: #eee8e8; border: 0; border-radius: 3px; }
 QWidget#homePage QProgressBar#storageSizeBar::chunk { background: #771719; border-radius: 3px; }
-QWidget#homePage QComboBox#storageSizeFilter { min-width: 86px; padding: 3px 8px; }
 
 QWidget#homePage QPushButton[storageAction="true"] { text-align: left; padding: 5px 9px; min-height: 21px; }
 
@@ -215,7 +214,6 @@ QFrame[dashboardPanel] QTableWidget { border: 0; gridline-color: #eee9e9; }
 QFrame[dashboardPanel] QHeaderView::section { padding: 2px 4px; font-size: 11px; }
 QFrame[dashboardPanel] QProgressBar { border: 0; border-radius: 3px; background: #eee8e8; }
 QFrame[dashboardPanel] QProgressBar::chunk { border-radius: 3px; background: #771719; }
-QFrame[dashboardPanel] QComboBox { min-height: 19px; padding: 2px 5px; }
 QFrame[dashboardPanel] QPushButton { padding: 3px 7px; }
 QFrame[dashboardPanel] QToolButton { border: 0; color: #771719; background: #f4eeee; border-radius: 3px; }
 QFrame[dashboardPanel] QToolButton:disabled { color: #b7adad; background: transparent; }
@@ -230,8 +228,6 @@ QWidget#homePage QLabel#storageLegendValue { font-size: 11px; }
 QWidget#homePage QProgressBar#dashboardFolderRank { background: #f0e8e8; border: 0; border-radius: 3px; }
 QWidget#homePage QProgressBar#dashboardFolderRank::chunk { background: #aa6264; border-radius: 3px; }
 QWidget#homePage QFrame#storageScanHealth { border: 1px solid #e7dfdf; background: #faf6f6; border-radius: 5px; }
-QWidget#homePage QComboBox#storageSizeFilter, QWidget#homePage QComboBox#storageSizeShare { min-width: 55px; padding: 1px 4px; }
-
-/* Compact storage rankings and the full-width scan intelligence card. */
+/* Compact storage rankings and scan session cards. */
 QWidget#homePage QPushButton#dashboardRankLocation {text-align:left; padding:1px 2px; border:0; background:transparent; font-size:11px; color:#30292a;}
 QWidget#homePage QPushButton#dashboardRankLocation:hover {background:#f3e7e7; color:#771719;}

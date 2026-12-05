@@ -103,8 +103,9 @@ public:
         // immediately. A slow job must not hold up an entire wave.
         Wave queue;for(const auto& wave:waves)queue.insert(queue.end(),wave.begin(),wave.end());
         std::vector<Active> active;active.reserve(static_cast<std::size_t>(concurrency_limit));
-        int planned_slots=1;for(const auto& wave:waves)planned_slots=qMax(planned_slots,static_cast<int>(wave.size()));
-        const auto effective_slots=accelerated()?qMin(concurrency_limit,planned_slots):1;
+        // A missing or failed planner still uses the same bounded admission
+        // loop. The fallback supplies a stable FIFO order, not a serial mode.
+        const auto effective_slots=concurrency_limit;
         while(!queue.empty()||!active.empty()){
             const bool permitted=live();
             if(!permitted)queue.clear();

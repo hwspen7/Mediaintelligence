@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"runtime"
 )
 
 const maxJobs = 64
@@ -41,7 +40,10 @@ func schedule(r Request) ([][]int, error) {
 		}
 		seen[j.ID] = true
 	}
-	slots := min(r.Slots, max(1, runtime.GOMAXPROCS(0)))
+	// The caller sets the process admission limit using the available memory
+	// and CPU count. GOMAXPROCS only limits this planner's own Go threads and
+	// must not silently reduce the native worker concurrency it is planning.
+	slots := r.Slots
 	left := append([]Job(nil), r.Jobs...)
 	waves := make([][]int, 0)
 	for len(left) > 0 {
