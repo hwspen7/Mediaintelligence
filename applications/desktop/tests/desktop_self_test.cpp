@@ -17,6 +17,7 @@
 #include <QKeyEvent>
 #include <QImage>
 #include <QSet>
+#include <QScrollBar>
 
 #include <cstdio>
 
@@ -756,6 +757,41 @@ bool Window::self_test(){
             }while(timer.elapsed()<2000);
             return false;
         };
+        // Exercise a directory larger than two of the former 128-item
+        // layout batches. Repainting and idle thumbnail work must not move
+        // the scrollbar or change its range after discovery has settled.
+        {
+            QTemporaryDir scrollFixture;
+            if(!scrollFixture.isValid())return fail(__LINE__,"scroll stability fixture");
+            for(int i=0;i<300;++i){
+                QFile file(scrollFixture.filePath(QString("entry-%1.txt").arg(i,4,10,QChar('0'))));
+                if(!file.open(QIODevice::WriteOnly))return fail(__LINE__,"scroll stability file fixture");
+            }
+            LibraryView isolated;
+            isolated.resize(960,480);isolated.show();isolated.set_library(scrollFixture.path());
+            auto* grid=isolated.findChild<QListView*>("libraryItems");
+            if(!grid||grid->layoutMode()!=QListView::SinglePass||grid->verticalScrollMode()!=QAbstractItemView::ScrollPerPixel||
+                grid->verticalScrollBarPolicy()!=Qt::ScrollBarAlwaysOn)return fail(__LINE__,"stable pixel scrolling configuration");
+            auto* scroll=grid->verticalScrollBar();
+            QElapsedTimer deadline;deadline.start();
+            while((grid->model()->rowCount(grid->rootIndex())!=300||scroll->maximum()==0)&&deadline.elapsed()<5000){
+                QEventLoop loop;QTimer::singleShot(25,&loop,&QEventLoop::quit);loop.exec();
+            }
+            if(grid->model()->rowCount(grid->rootIndex())!=300||scroll->maximum()==0)return fail(__LINE__,"scroll fixture layout complete");
+            {QEventLoop loop;QTimer::singleShot(200,&loop,&QEventLoop::quit);loop.exec();}
+            scroll->setValue(scroll->maximum()/2);QCoreApplication::processEvents();
+            const auto range=scroll->maximum(),position=scroll->value(),step=scroll->pageStep();
+            const auto geometry=grid->gridSize();int rangeChanges=0,valueChanges=0;
+            QObject::connect(scroll,&QScrollBar::rangeChanged,&isolated,[&](int,int){++rangeChanges;});
+            QObject::connect(scroll,&QScrollBar::valueChanged,&isolated,[&](int){++valueChanges;});
+            for(int i=0;i<5;++i){
+                grid->viewport()->update();QEventLoop loop;QTimer::singleShot(40,&loop,&QEventLoop::quit);loop.exec();
+            }
+            if(rangeChanges||valueChanges||scroll->maximum()!=range||scroll->value()!=position||scroll->pageStep()!=step||grid->gridSize()!=geometry)
+                return fail(__LINE__,"idle grid repaint preserves scrollbar geometry");
+            QObject::disconnect(scroll,nullptr,&isolated,nullptr);
+            isolated.hide();
+        }
         if(!wait_grid(8))return fail(__LINE__,"eight columns without details",QString("rows=%1 viewport=%2 grid=%3 detailsHidden=%4").arg(items->model()->rowCount(items->rootIndex())).arg(items->viewport()->width()).arg(items->gridSize().width()).arg(details->isHidden()));
         library_view_->select_file(temp.filePath("sample.png"));
         if(!wait_grid(6))return fail(__LINE__,"six columns with details");

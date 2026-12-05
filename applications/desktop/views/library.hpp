@@ -40,6 +40,8 @@ private:
     void focus_pending_file();
     void clear_selection();
     void update_grid();
+    void schedule_grid_update();
+    bool grid_update_pending_=false;
     bool eventFilter(QObject* watched,QEvent* event) override;
     QFileSystemModel* model_=nullptr;
     QSortFilterProxyModel* proxy_=nullptr;

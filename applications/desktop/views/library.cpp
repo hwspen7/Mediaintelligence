@@ -14,6 +14,7 @@
 #include <QFileInfo>
 #include <QHash>
 #include <QMouseEvent>
+#include <QResizeEvent>
 #include <QKeyEvent>
 #include <QPainter>
 #include <QStyleOption>
@@ -184,8 +185,11 @@ LibraryView::LibraryView(QWidget* parent):QWidget(parent){
     items_->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOn);
     items_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     items_->setSpacing(0);
-    items_->setLayoutMode(QListView::Batched);
-    items_->setBatchSize(128);
+    // Complete the uniform grid geometry in one pass. Batched layout
+    // progressively changes the scroll range even when the model is stable.
+    // Thumbnail decoding remains asynchronous and viewport-prioritized.
+    items_->setLayoutMode(QListView::SinglePass);
+    items_->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
     items_->setWordWrap(true);
     items_->setUniformItemSizes(true);
     thumbnails_=new LibraryThumbnails(items_,model_);
@@ -409,6 +413,12 @@ void LibraryView::set_preview_command(LibraryDetails::PreviewCommand command){
     });
 }
 
+void LibraryView::schedule_grid_update(){
+    if(grid_update_pending_)return;
+    grid_update_pending_=true;
+    QTimer::singleShot(0,this,[this]{grid_update_pending_=false;update_grid();});
+}
+
 void LibraryView::update_grid(){
     if(!thumbnail_view_||!items_||!details_)return;
     const int columns=details_->isHidden()?8:6;
@@ -426,7 +436,7 @@ void LibraryView::clear_selection(){
     selection_->clearSelection();
     selection_->clearCurrentIndex();
     details_->clear();
-    QTimer::singleShot(0,this,[this]{update_grid();});
+    schedule_grid_update();
     items_->viewport()->update();
     tree_->viewport()->update();
 }
@@ -440,7 +450,7 @@ void LibraryView::update_selection(){
     const auto source=model_->filePath(nativeIndex);
     if(!nativeIndex.isValid()||!within_root(root_,source)||model_->isDir(nativeIndex)||!matches_media(QFileInfo(source).fileName(),Mode::All)){details_->clear();return;}
     details_->select_file(source);
-    QTimer::singleShot(0,this,[this]{update_grid();});
+    schedule_grid_update();
 }
 
 void LibraryView::select_file(const QString& source){
@@ -463,9 +473,12 @@ void LibraryView::focus_pending_file(){
 }
 
 bool LibraryView::eventFilter(QObject* watched,QEvent* event){
-    if((watched==items_->viewport()&&event->type()==QEvent::Resize)||
-        (watched==details_&&(event->type()==QEvent::Show||event->type()==QEvent::Hide)))
-        QTimer::singleShot(0,this,[this]{update_grid();});
+    // A height-only viewport change must not trigger another grid layout.
+    if(watched==items_->viewport()&&event->type()==QEvent::Resize){
+        const auto* resizeEvent=static_cast<QResizeEvent*>(event);
+        if(resizeEvent->size().width()!=resizeEvent->oldSize().width())schedule_grid_update();
+    }else if(watched==details_&&(event->type()==QEvent::Show||event->type()==QEvent::Hide))
+        schedule_grid_update();
     if(event->type()==QEvent::MouseButtonPress){
         const auto* mouse=static_cast<QMouseEvent*>(event);
         if((watched==tree_->viewport()&&!tree_->indexAt(mouse->position().toPoint()).isValid())||
