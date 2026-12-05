@@ -25,8 +25,8 @@ const QStringList service_names{"Compare","Image","Video","Audio","Archive","Ren
 const QList<QStringList> service_operations{
     {"Compare selected pair"},
     {"Evidence heatmaps","Advanced analysis"},
-    {"Video quality","Dense video analysis","Advanced analysis"},
-    {"Audio quality","Audio library review","Advanced analysis"},
+    {"Advanced analysis"},
+    {"Audio library review","Advanced analysis"},
     {"Archive reviewed candidate"},
     {"Batch rename"},
     {"Operation status","Undo archive","Undo rename"}
@@ -97,13 +97,14 @@ void Window::build_services(){
 }
 void Window::configure_service(int kind){
     auto& v=services_[kind];const int op=v.operation->currentIndex();
-    v.heading->setText(v.operation->currentText());v.approval={};
+    v.heading->setText(kind==VideoService?QString("Video analysis"):v.operation->currentText());v.approval={};
     auto* form=qobject_cast<QFormLayout*>(v.source->parentWidget()->layout());
     const bool advanced=(kind==ImageService||kind==VideoService||kind==AudioService)&&v.operation->currentText()=="Advanced analysis";
     const auto visible=[form](QWidget* widget,bool show){
         widget->setVisible(show);if(form)if(auto* label=form->labelForField(widget))label->setVisible(show);
     };
-    visible(v.source,!advanced&&(kind==CompareService||kind==ArchiveService||kind==ImageService||kind==VideoService||(kind==AudioService&&op==0)));
+    visible(v.operation,kind!=VideoService);
+    visible(v.source,!advanced&&(kind==CompareService||kind==ArchiveService||kind==ImageService));
     visible(v.reference,kind==CompareService||kind==ArchiveService);
     v.source->setReadOnly(kind==ArchiveService);v.reference->setReadOnly(kind==ArchiveService);
     visible(v.files,kind==RenameService);
@@ -131,9 +132,11 @@ void Window::sync_service_input(int kind){
 void Window::select_service(int kind){
     if(kind<0||kind>=ServiceCount)return;
     const int index=first_service_page_+kind;
+    const int previous=pages_->currentIndex()-first_service_page_;
+    const bool withinAnalysis=kind>=ImageService&&kind<=AudioService&&previous>=ImageService&&previous<=AudioService;
     if(pages_->currentIndex()!=index)pages_->setCurrentIndex(index);
     if(!service_active_||service_owner_!=kind){
-        if(services_[kind].root!=library_view_->current_directory()||!library_view_->selected_files().isEmpty())
+        if(services_[kind].root!=library_view_->current_directory()||(!withinAnalysis&&!library_view_->selected_files().isEmpty()))
             sync_service_input(kind);
     }
 }
@@ -276,24 +279,6 @@ void Window::service_run(int kind){
         const auto source=image_service_source(root,v.source->text());
         if(source.isEmpty()){service_status(kind,"Choose a supported local image");return;}
         inspect_image_maps(source);return;
-    }
-    if(kind==VideoService||(kind==AudioService&&op==0)){
-        const auto source=service_source(root,v.source->text()),actual=LibraryDetails::media_kind(source);
-        const auto mode=kind==VideoService?(op==1?QString("video-dense"):QString("video")):QString("audio");
-        if(source.isEmpty()||(kind==VideoService&&actual!="video")||
-            (kind==AudioService&&actual!="audio"&&actual!="video")){service_status(kind,"Select supported media in the current folder");return;}
-        const QFileInfo original(source);const auto size=original.size();const auto modified=original.lastModified();
-        configure_default_runtime();
-        service_start(kind,QCoreApplication::applicationFilePath(),{"--library-analysis",source,mode,path(bin_)},
-            [this,kind,source,size,modified](const QByteArray& raw){
-                const auto result=json(raw);const QFileInfo after(source);
-                if(!after.isFile()||after.size()!=size||after.lastModified()!=modified||
-                    !analysis_review::accepted(result,result.value("source_sha256").toString())){
-                    service_status(kind,"Invalid native evidence or changed source");return;
-                }
-                service_report(kind,result);
-            });
-        return;
     }
     if(kind==AudioService){
         service_workspace(kind,root,[this,kind,root]{

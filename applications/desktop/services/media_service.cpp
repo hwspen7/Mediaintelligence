@@ -274,12 +274,6 @@ void Window::bind_media_actions(){
         });
 #endif
         connect(required_control("imageHeatmaps"),&QPushButton::clicked,this,[this]{inspect_image_maps();});
-        connect(required_control("audioQuality"),&QPushButton::clicked,this,[this]{
-            if(workspace_->text().trimmed().isEmpty())return;
-            const auto source=QFileDialog::getOpenFileName(this,"Audio quality review",path(library_),"Audio (*.wav *.mp3 *.m4a);;Video (*.mp4 *.mov *.m4v)");
-            if(source.isEmpty())return;
-            inspect_native_report(source,{},true);
-        });
 }
 
 

@@ -68,6 +68,13 @@ void Window::connect_navigation(QListWidget* folders,QLabel* folder_title){
             const int kind=index-first_service_page_;
             static const QStringList names{"Compare","Image","Video","Audio","Archive","Rename","Recovery"};
             static const QList<DesktopGlyph> icons{DesktopGlyph::Compare,DesktopGlyph::Image,DesktopGlyph::Video,DesktopGlyph::Audio,DesktopGlyph::Archive,DesktopGlyph::Rename,DesktopGlyph::Recovery};
+            if(kind>=ImageService&&kind<=AudioService){
+                analysis_kind_=kind;folder_title->setText("Analysis");
+                for(int medium=ImageService;medium<=AudioService;++medium)
+                    add(names[medium],icons[medium],{},medium);
+                folders->setCurrentRow(kind-ImageService);
+                return;
+            }
             folder_title->setText(names[kind]);
             auto* operation=services_[kind].operation;
             for(int i=0;i<operation->count();++i)add(operation->itemText(i),icons[kind],{},i);
@@ -160,7 +167,6 @@ void Window::connect_navigation(QListWidget* folders,QLabel* folder_title){
             folder_title->setText("Audio");
             add("Similarity review",DesktopGlyph::Audio,"scanAudioLibrary");
             add("Review evidence",DesktopGlyph::Review,"openAudioEvidence");
-            add("Quality assessment",DesktopGlyph::Audio,"audioQuality");
 #ifdef MEDIA_AUDIO_PLAYBACK
             add("A/B audition",DesktopGlyph::Audio,"audioAudition");
 #endif
@@ -248,7 +254,12 @@ void Window::connect_navigation(QListWidget* folders,QLabel* folder_title){
             selectLibrary(row);return;
         }
         if(pages_->currentIndex()>=first_service_page_&&pages_->currentIndex()<first_service_page_+ServiceCount){
-            auto* operation=services_[pages_->currentIndex()-first_service_page_].operation;
+            const int kind=pages_->currentIndex()-first_service_page_;
+            if(kind>=ImageService&&kind<=AudioService){
+                if(filter>=ImageService&&filter<=AudioService&&filter!=kind)select_service(filter);
+                return;
+            }
+            auto* operation=services_[kind].operation;
             if(filter>=0&&filter<operation->count()&&operation->isEnabled())operation->setCurrentIndex(filter);
             return;
         }

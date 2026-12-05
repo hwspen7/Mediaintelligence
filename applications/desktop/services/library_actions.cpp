@@ -27,15 +27,11 @@ void Window::bind_library_actions(){
             const auto* item=groups_->currentItem();if(!item)return;
             const auto source=item->data(0,Qt::UserRole).toString();
             const auto medium=LibraryDetails::media_kind(source);
-            if(medium=="image"){
-                const QFileInfo info(source);
-                if(!info.isFile()||info.isSymLink()||!LibraryView::within_root(library_->text(),source)){
-                    QMessageBox::warning(this,"Image quality","The selected image is no longer available in Library.");return;
-                }
-                pages_->setCurrentIndex(6);library_view_->select_file(source);return;
+            const QFileInfo info(source);
+            if(medium.isEmpty()||!info.isFile()||info.isSymLink()||!LibraryView::within_root(library_->text(),source)){
+                QMessageBox::warning(this,"Media quality","The selected media is no longer available in Library.");return;
             }
-            const int kind=medium=="video"?VideoService:AudioService;
-            select_service(kind);sync_service_input(kind);services_[kind].source->setText(source);service_run(kind);
+            pages_->setCurrentIndex(6);library_view_->select_file(source);
         });
         connect(required_control("keeperRecommendations"),&QPushButton::clicked,this,[this]{
             if(database_.isEmpty()||!review_runtime())return;

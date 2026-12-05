@@ -143,6 +143,7 @@ class Window final : public QMainWindow {
         QString root;
     };
     ServiceView services_[ServiceCount];
+    int analysis_kind_=ImageService;
     bool service_active_=false;
     int service_owner_=-1;
     void build_services();

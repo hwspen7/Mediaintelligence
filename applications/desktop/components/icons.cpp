@@ -70,6 +70,11 @@ QIcon desktop_icon(DesktopGlyph glyph,const QColor& ink,const QColor& background
         break;
     case DesktopGlyph::Compare:
         rect(3,4,18,16);line(12,4,12,20);break;
+    case DesktopGlyph::Analysis:
+        line(3,3,3,21);line(3,21,21,21);
+        line(7,16,11,10);line(11,10,15,13);line(15,13,21,5);
+        painter.drawEllipse(QPointF(11,10),1.25,1.25);
+        painter.drawEllipse(QPointF(21,5),1.25,1.25);break;
     case DesktopGlyph::Video:
         rect(3,3,18,18);line(7,3,7,21);line(17,3,17,21);
         for(int y=8;y<=16;y+=4){line(3,y,7,y);line(17,y,21,y);}break;
