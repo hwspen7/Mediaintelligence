@@ -112,6 +112,12 @@ void Window::build_settings(){
     auto* resources=settings_group(environment,"Engine resources");
     action_row(resources,"Worker and I/O limits","Configure",DesktopGlyph::Settings,[this]{inspect_engine_settings();});
     action_row(resources,"Installed image capabilities","View",DesktopGlyph::Image,[this]{inspect_format_capabilities();});
+    auto* index_group=settings_group(environment,"Library index");
+    auto* index_row=settings_row(index_group,"Native index",DesktopGlyph::Files);index_row->addStretch();
+    auto* refresh_index=settings_button(index_row,"Refresh","settingsRefreshNativeIndex");
+    auto* rebuild_index=settings_button(index_row,"Rebuild","settingsRebuildNativeIndex");
+    connect(refresh_index,&QPushButton::clicked,this,[this]{refresh_native_index(false);});
+    connect(rebuild_index,&QPushButton::clicked,this,[this]{refresh_native_index(true);});
     environment->addStretch(1);
 
     auto* history=section("Transaction history","settingsHistoryPage",DesktopGlyph::Recovery);

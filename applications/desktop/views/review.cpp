@@ -3,12 +3,9 @@
 void Window::build_review(){
         auto* review=create_page("Duplicate Review","duplicateReviewPage",DesktopGlyph::Duplicate);
         auto* review_actions=create_section(review,"Library evidence");
-        auto* scan=create_action_button(review_actions,"Scan and review","scanLibrary",0,0);
-        mark_primary(scan);
-        auto* reopen=create_action_button(review_actions,"Open review database","openReview",0,1);
-        auto* start_review=required_control("startDashboardReview");
+        auto* reopen=create_action_button(review_actions,"Open review database","openReview",0,0);
+        mark_primary(reopen);
         auto* open_report=required_control("openDashboardReview");
-        connect(start_review,&QPushButton::clicked,this,[this,scan]{pages_->setCurrentIndex(1);scan->click();});
         connect(open_report,&QPushButton::clicked,this,[this,reopen]{pages_->setCurrentIndex(1);reopen->click();});
         create_action_button(review_actions,"Compare previews","comparePreviews",1,0);
         create_action_button(review_actions,"Selected file quality","selectedQuality",1,1);

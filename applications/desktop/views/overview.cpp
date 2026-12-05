@@ -101,12 +101,8 @@ void Window::build_overview(){
         detail_layout->addWidget(dashboard_chart_);
         detail_layout->addStretch(1);
         auto* home_review_actions=new QHBoxLayout;
-        auto* start_review=new QPushButton("Scan library");
-        start_review->setObjectName("startDashboardReview");
-        mark_primary(start_review);
         auto* open_report=new QPushButton("Open review");
         open_report->setObjectName("openDashboardReview");
-        home_review_actions->addWidget(start_review);
         home_review_actions->addWidget(open_report);
         home_review_actions->addStretch();
         detail_layout->addLayout(home_review_actions);
@@ -186,7 +182,6 @@ void Window::refresh_overview_rows(){
         else groups_->setCurrentItem(nullptr);
         overview_previous_->setEnabled(valid&&previous_->isEnabled());
         overview_next_->setEnabled(valid&&next_->isEnabled());
-        if(auto* button=findChild<QPushButton*>("startDashboardReview"))button->setVisible(!valid);
         if(auto* button=findChild<QPushButton*>("openDashboardReview"))button->setVisible(!valid);
         update_overview_detail();
     }

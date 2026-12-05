@@ -110,12 +110,12 @@ bool Window::self_test(){
         if(!pages||pages->count()!=8||pages->currentIndex()!=7||findChild<QListWidget*>("desktopNavigation")||findChild<QWidget*>("rail"))return fail(__LINE__, "single sidebar startup");
         const QStringList page_names{"overviewPage","duplicateReviewPage","imageAnalysisPage","audioAnalysisPage","fileOperationsPage","workspacePage","libraryPage","homePage"};
         const QList<QStringList> action_names{
-            {"chooseLibrary","openSettings","startDashboardReview","openDashboardReview","overviewArchive"},
-            {"scanLibrary","openReview","comparePreviews","selectedQuality","keeperRecommendations","archiveSelected","archiveExactGroup"},
+            {"chooseLibrary","openSettings","openDashboardReview","overviewArchive"},
+            {"openReview","comparePreviews","selectedQuality","keeperRecommendations","archiveSelected","archiveExactGroup"},
             {"imageHeatmaps","imagePrecision","advancedImage"},
             {"scanAudioLibrary","openAudioEvidence","audioQuality","advancedAudio"},
             {"batchRename","undoRename","undoArchive","recoveryStatus","crossVolumePlan","crossVolumeOperation"},
-            {"initializeWorkspace","initializeQuarantine","openDiagnostics"},
+            {"initializeWorkspace","initializeQuarantine","openDiagnostics","settingsRefreshNativeIndex","settingsRebuildNativeIndex"},
             {},
             {"homeRefreshDashboard","homeCancelScan"}
         };
@@ -463,6 +463,19 @@ bool Window::self_test(){
             QPixmap rendered(wideLabel.size());rendered.fill(Qt::transparent);wideLabel.render(&rendered);
             if(rendered.isNull())return fail(__LINE__,"wide fallback label paint");
         }
+        const auto* scanMenu=commands[2]->menu();
+        if(!scanMenu||scanMenu->actions().size()!=3)return fail(__LINE__,"deduplicated Scan menu count");
+        const QStringList scanNames{"Exact Duplicates","Similar Media","Media Inventory"};
+        const QStringList scanIds{"commandExactDuplicates","commandSimilarMedia","commandMediaInventory"};
+        for(int i=0;i<scanNames.size();++i){
+            const auto* action=scanMenu->actions()[i];
+            if(action->text()!=scanNames[i]||action->objectName()!=scanIds[i]||!action->isEnabled())
+                return fail(__LINE__,"deduplicated Scan command",action->text());
+        }
+        const auto* runtimeSettings=setting_sections->widget(3);
+        if(!runtimeSettings->findChild<QPushButton*>("settingsRefreshNativeIndex")||
+            !runtimeSettings->findChild<QPushButton*>("settingsRebuildNativeIndex"))
+            return fail(__LINE__,"native index maintenance in Runtime & resources");
         if(findChild<QPushButton*>("homeOpenLibrary"))return fail(__LINE__,"no folder picker control");
         QCoreApplication::processEvents();QList<QRect> commandGeometry;for(auto* button:commands)commandGeometry<<button->geometry();
         findChild<QToolButton*>("commandHome")->click();
@@ -554,8 +567,9 @@ bool Window::self_test(){
         findChild<QToolButton*>("commandSettings")->click();
         if(pages->currentIndex()!=5)return fail(__LINE__, "settings navigation");
         pages->setCurrentIndex(0);
-        if(!pages->widget(0)->findChild<QPushButton*>("startDashboardReview")||
-            !pages->widget(0)->findChild<QPushButton*>("openDashboardReview")||!dashboard_chart_)return fail(__LINE__, "dashboard controls");
+        if(pages->widget(0)->findChild<QPushButton*>("startDashboardReview")||
+            pages->widget(1)->findChild<QPushButton*>("scanLibrary")||
+            !pages->widget(0)->findChild<QPushButton*>("openDashboardReview")||!dashboard_chart_)return fail(__LINE__, "review-only dashboard controls");
         pages->widget(0)->findChild<QPushButton*>("openSettings")->click();
         if(pages->currentIndex()!=5)return fail(__LINE__, "dashboard settings navigation");
         const auto* sidebar_title=findChild<QLabel*>("folderTitle");

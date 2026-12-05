@@ -2,7 +2,6 @@
 #include "../analysis_review.hpp"
 
 void Window::bind_library_actions(){
-        connect(required_control("scanLibrary"),&QPushButton::clicked,this,[this]{scan_library(false);});
         connect(required_control("openReview"),&QPushButton::clicked,this,[this]{
             if(library_->text().trimmed().isEmpty())return;
             const auto selected=QFileDialog::getOpenFileName(this,"Open completed review",{},"SQLite (*.sqlite)");
