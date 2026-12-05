@@ -16,6 +16,9 @@
 #include <memory>
 #include <optional>
 #include <vector>
+#ifdef Q_OS_WIN
+#include <winioctl.h>
+#endif
 
 namespace dashboard_evidence_qt {
 using Count=quint64;
@@ -221,6 +224,7 @@ struct Entry{
     QString path,root,drive,volume,object,sha;unsigned family{};Count bytes{},allocated{},modified{};
     Count changed_time{};
     bool allocation_known{},decoded{},stable_identity{};
+    std::vector<std::pair<quint64,quint64>> allocation_extents;
 };
 inline bool observe(Entry& e,HANDLE h){
     BY_HANDLE_FILE_INFORMATION info{};FILE_STANDARD_INFO standard{};
@@ -249,40 +253,97 @@ inline bool observe(Entry& e,HANDLE h){
     }
     return true;
 }
-inline QString cache_path(){return QDir(QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation)).filePath("dashboard-evidence.sqlite");}
-class Cache{
-    QString connection_,generation_;QSqlDatabase db_;bool transaction_{};QString revision_;
-public:
-    explicit Cache(QString generation):connection_("dashboard-"+QUuid::createUuid().toString(QUuid::WithoutBraces)),generation_(std::move(generation)){
-        const auto path=cache_path();const QFileInfo parent(QFileInfo(path).absolutePath());
-        if(parent.filePath().isEmpty()||!QDir().mkpath(parent.filePath())||QFileInfo(parent.filePath()).isSymLink()||QFileInfo(path).isSymLink())return;
-        db_=QSqlDatabase::addDatabase("QSQLITE",connection_);db_.setDatabaseName(path);db_.setConnectOptions("QSQLITE_BUSY_TIMEOUT=2000");
-        if(!db_.open())return;QSqlQuery q(db_);
-        if(!q.exec("PRAGMA trusted_schema=OFF")||!q.exec("PRAGMA secure_delete=ON")||
-           !q.exec("CREATE TABLE IF NOT EXISTS proofs(scope TEXT,k TEXT,body BLOB NOT NULL,PRIMARY KEY(scope,k)) WITHOUT ROWID")||
-           !q.exec("CREATE TABLE IF NOT EXISTS inventory(scope TEXT,k TEXT,rev TEXT,body BLOB NOT NULL,PRIMARY KEY(scope,k)) WITHOUT ROWID")){db_.close();return;}
-        for(const auto* table:{"proofs","inventory"}){
-            q.prepare(QString("DELETE FROM ")+QString::fromLatin1(table)+" WHERE scope<>?");q.addBindValue(generation_);if(!q.exec()){db_.close();return;}
+inline bool physical_extents(Entry& e,HANDLE h){
+    e.allocation_extents.clear();
+    if(!e.allocation_known)return false;
+    if(!e.allocated)return true;
+    DWORD sectors{},bytes_per_sector{},free_clusters{},total_clusters{};
+    const auto root=QDir::toNativeSeparators(e.drive).toStdWString();
+    if(!GetDiskFreeSpaceW(root.c_str(),&sectors,&bytes_per_sector,&free_clusters,&total_clusters)||!sectors||!bytes_per_sector)return false;
+    const auto cluster=static_cast<quint64>(sectors)*bytes_per_sector;
+    if(!cluster||e.allocated%cluster)return false;
+    STARTING_VCN_INPUT_BUFFER input{};quint64 count=0;
+    alignas(RETRIEVAL_POINTERS_BUFFER) std::array<std::byte,65536> buffer{};
+    for(unsigned calls=0;calls<4096;++calls){
+        DWORD actual{};const BOOL ok=DeviceIoControl(h,FSCTL_GET_RETRIEVAL_POINTERS,&input,sizeof(input),buffer.data(),static_cast<DWORD>(buffer.size()),&actual,nullptr);
+        const auto error=ok?ERROR_SUCCESS:GetLastError();
+        constexpr auto header=offsetof(RETRIEVAL_POINTERS_BUFFER,Extents);
+        if((!ok&&error!=ERROR_MORE_DATA)||actual<header)return false;
+        const auto* data=reinterpret_cast<const RETRIEVAL_POINTERS_BUFFER*>(buffer.data());
+        if(!data->ExtentCount||data->ExtentCount>(actual-header)/sizeof(data->Extents[0])||data->StartingVcn.QuadPart!=input.StartingVcn.QuadPart)return false;
+        auto prior=data->StartingVcn.QuadPart;
+        for(DWORD i=0;i<data->ExtentCount;++i){
+            const auto next=data->Extents[i].NextVcn.QuadPart,lcn=data->Extents[i].Lcn.QuadPart;
+            if(next<=prior||lcn<0)return false;
+            const auto clusters=static_cast<quint64>(next-prior),start=static_cast<quint64>(lcn);
+            if(clusters>std::numeric_limits<quint64>::max()-start||clusters>std::numeric_limits<quint64>::max()-count||e.allocation_extents.size()>=65536)return false;
+            e.allocation_extents.emplace_back(start,start+clusters);count+=clusters;prior=next;
         }
+        if(ok){
+            if(count!=e.allocated/cluster)return false;
+            std::sort(e.allocation_extents.begin(),e.allocation_extents.end());
+            for(std::size_t i=1;i<e.allocation_extents.size();++i)if(e.allocation_extents[i-1].second>e.allocation_extents[i].first)return false;
+            return true;
+        }
+        input.StartingVcn.QuadPart=prior;
     }
-    ~Cache(){if(transaction_)db_.rollback();if(db_.isValid()){db_.close();db_=QSqlDatabase();QSqlDatabase::removeDatabase(connection_);}}
-    QJsonObject read(const QString& table,const QString& key){
-        if(!db_.isOpen())return {};QSqlQuery q(db_);
-        q.prepare("SELECT body FROM "+table+" WHERE scope=? AND k=?");q.addBindValue(generation_);q.addBindValue(key);
-        if(!q.exec()||!q.next())return {};
-        const auto envelope=QJsonDocument::fromJson(quick_scan_authority::protect(q.value(0).toByteArray(),false)).object();
+    return false;
+}
+inline QString cache_path(){
+    const auto parent=QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
+    if(parent.isEmpty())return {};
+    return QDir(parent).filePath("dashboard-evidence-"+quick_scan_authority::settings_application()+".sqlite");
+}
+class Cache{
+    QString connection_,generation_;QSqlDatabase db_;QString revision_;std::unique_ptr<QLockFile> lock_;
+    bool active_{},write_failed_{};
+    static QString root_key(const QString& root){return QString::fromLatin1(hash_bytes(root.toUtf8()));}
+    QJsonObject read_body(const QByteArray& body,const QString& key){
+        const auto envelope=QJsonDocument::fromJson(quick_scan_authority::protect(body,false)).object();
         if(envelope.value("scope")!=generation_||envelope.value("key")!=key)return {};
         return envelope.value("data").toObject();
     }
+public:
+    explicit Cache(QString generation):connection_("dashboard-"+QUuid::createUuid().toString(QUuid::WithoutBraces)),generation_(std::move(generation)){
+        const auto path=cache_path();if(path.isEmpty())return;
+        const QFileInfo parent(QFileInfo(path).absolutePath());
+        if(parent.filePath().isEmpty()||!QDir().mkpath(parent.filePath())||QFileInfo(parent.filePath()).isSymLink()||QFileInfo(path).isSymLink())return;
+        lock_=std::make_unique<QLockFile>(path+".lock");if(!lock_->tryLock(0))return;
+        db_=QSqlDatabase::addDatabase("QSQLITE",connection_);db_.setDatabaseName(path);db_.setConnectOptions("QSQLITE_BUSY_TIMEOUT=2000");
+        if(!db_.open())return;QSqlQuery q(db_);
+        if(!q.exec("PRAGMA trusted_schema=OFF")||!q.exec("PRAGMA secure_delete=ON")||!q.exec("PRAGMA synchronous=FULL")||
+           !q.exec("CREATE TABLE IF NOT EXISTS proofs(scope TEXT,k TEXT,body BLOB NOT NULL,PRIMARY KEY(scope,k)) WITHOUT ROWID")||
+           !q.exec("CREATE TABLE IF NOT EXISTS inventory_v2(scope TEXT,k TEXT,root TEXT,body BLOB NOT NULL,PRIMARY KEY(scope,k)) WITHOUT ROWID")||
+           !q.exec("CREATE TABLE IF NOT EXISTS pending_v2(scope TEXT,k TEXT,root TEXT,rev TEXT,body BLOB NOT NULL,PRIMARY KEY(scope,k)) WITHOUT ROWID")||
+           !q.exec("CREATE INDEX IF NOT EXISTS inventory_root ON inventory_v2(scope,root)")||
+           !q.exec("CREATE INDEX IF NOT EXISTS pending_revision ON pending_v2(scope,rev,root)")){db_.close();return;}
+        for(const auto* table:{"proofs","inventory_v2","pending_v2"}){
+            q.prepare(QString("DELETE FROM ")+QString::fromLatin1(table)+" WHERE scope<>?");q.addBindValue(generation_);
+            if(!q.exec()){db_.close();return;}
+        }
+        if(!q.exec("DROP TABLE IF EXISTS inventory"))db_.close();
+    }
+    ~Cache(){if(db_.isValid()){db_.close();db_=QSqlDatabase();QSqlDatabase::removeDatabase(connection_);}}
+    QJsonObject read(const QString& table,const QString& key){
+        if(!db_.isOpen()||(table!="proofs"&&table!="inventory_v2"&&table!="pending_v2"))return {};
+        QSqlQuery q(db_);q.prepare("SELECT body FROM "+table+" WHERE scope=? AND k=?");q.addBindValue(generation_);q.addBindValue(key);
+        if(!q.exec()||!q.next())return {};
+        return read_body(q.value(0).toByteArray(),key);
+    }
     bool put(const QString& table,const QString& key,const QJsonObject& data){
-        if(!db_.isOpen()||!quick_scan_authority::active(generation_))return false;
+        if(!active_||!db_.isOpen()||!quick_scan_authority::active(generation_)||(table!="proofs"&&table!="pending_v2"))return false;
         const auto sealed=quick_scan_authority::protect(QJsonDocument(QJsonObject{{"scope",generation_},{"key",key},{"data",data}}).toJson(QJsonDocument::Compact),true);
         if(sealed.isEmpty())return false;
         QSqlQuery q(db_);
-        q.prepare(table=="inventory"?"INSERT OR REPLACE INTO inventory VALUES(?,?,?,?)":"INSERT OR REPLACE INTO proofs VALUES(?,?,?)");
-        q.addBindValue(generation_);q.addBindValue(key);if(table=="inventory")q.addBindValue(revision_);q.addBindValue(sealed);return q.exec();
+        q.prepare(table=="pending_v2"?"INSERT OR REPLACE INTO pending_v2 VALUES(?,?,?,?,?)":"INSERT OR REPLACE INTO proofs VALUES(?,?,?)");
+        q.addBindValue(generation_);q.addBindValue(key);
+        if(table=="pending_v2"){q.addBindValue(root_key(data.value("root").toString()));q.addBindValue(revision_);}
+        q.addBindValue(sealed);return q.exec();
     }
-    bool begin(){if(db_.isOpen()){revision_=QUuid::createUuid().toString(QUuid::WithoutBraces);transaction_=db_.transaction();}return transaction_;}
+    bool begin(){
+        if(!db_.isOpen()||!quick_scan_authority::active(generation_))return false;
+        revision_=QUuid::createUuid().toString(QUuid::WithoutBraces);active_=true;return true;
+    }
     static QString inventory_key(const Entry& e){return QString::fromLatin1(hash_bytes(e.path.toUtf8()));}
     static QJsonObject identity(const Entry& e){
         return {{"path",e.path},{"root",e.root},{"object",e.object},{"volume",e.volume},{"bytes",static_cast<qint64>(e.bytes)},
@@ -290,27 +351,40 @@ public:
     }
     QString prior_digest(const Entry& e){
         if(!e.stable_identity)return {};
-        auto old=read("inventory",inventory_key(e));const auto sha=old.take("sha").toString();
-        return old==identity(e)&&valid_sha(sha)?sha:QString();
+        for(const auto& table:QStringList{"pending_v2","inventory_v2"}){
+            auto old=read(table,inventory_key(e));const auto sha=old.take("sha").toString();
+            if(old==identity(e)&&valid_sha(sha))return sha;
+        }
+        return {};
     }
     void inventory(const Entry& e,State& state){
-        if(!transaction_)return;
-        const auto key=inventory_key(e);const auto old=read("inventory",key);
+        if(!active_)return;
+        const auto key=inventory_key(e);const auto old=read("inventory_v2",key);
         auto row=identity(e);row.insert("sha",e.sha);
         if(old.isEmpty())++state.added;else if(old==row)++state.unchanged;else ++state.changed;
-        if(!put("inventory",key,row)){db_.rollback();transaction_=false;}
+        // Each pending row is durable, but is never a published inventory.
+        // Restart reconciles current directory entries and identity before reuse.
+        if(!put("pending_v2",key,row))write_failed_=true;
     }
-    void finish(bool complete,State& state){
-        if(!transaction_)return;
-        if(!complete||!quick_scan_authority::active(generation_)){db_.rollback();transaction_=false;return;}
-        QSqlQuery q(db_);q.prepare("DELETE FROM inventory WHERE scope=? AND rev<>?");q.addBindValue(generation_);q.addBindValue(revision_);
-        if(!q.exec()){db_.rollback();transaction_=false;return;}
-        const auto removed=q.numRowsAffected();if(removed>=0)state.removed=static_cast<Count>(removed);
-        if(!db_.commit()){state.removed=0;db_.rollback();}else state.index_published=true;transaction_=false;
+    void finish(bool complete,const QStringList& roots,State& state){
+        if(!active_||write_failed_||!complete||roots.isEmpty()||!quick_scan_authority::active(generation_)||!db_.transaction())return;
+        QSqlQuery q(db_);Count removed=0;bool ok=true;
+        for(const auto& root:roots){
+            const auto key=root_key(root);
+            q.prepare("DELETE FROM inventory_v2 WHERE scope=? AND root=? AND k NOT IN (SELECT k FROM pending_v2 WHERE scope=? AND root=? AND rev=?)");
+            q.addBindValue(generation_);q.addBindValue(key);q.addBindValue(generation_);q.addBindValue(key);q.addBindValue(revision_);
+            if(!q.exec()){ok=false;break;}if(q.numRowsAffected()>0)removed+=static_cast<Count>(q.numRowsAffected());
+            q.prepare("INSERT OR REPLACE INTO inventory_v2 SELECT scope,k,root,body FROM pending_v2 WHERE scope=? AND root=? AND rev=?");
+            q.addBindValue(generation_);q.addBindValue(key);q.addBindValue(revision_);if(!q.exec()){ok=false;break;}
+            q.prepare("DELETE FROM pending_v2 WHERE scope=? AND root=?");q.addBindValue(generation_);q.addBindValue(key);if(!q.exec()){ok=false;break;}
+        }
+        if(!ok||!quick_scan_authority::active(generation_)||!db_.commit()){db_.rollback();return;}
+        state.removed=removed;state.index_published=true;
     }
 };
 inline void purge(){
-    const auto path=cache_path();
+    const auto path=cache_path();if(path.isEmpty())return;
+    QLockFile lock(path+".lock");if(!lock.tryLock(0))return;
     if(QFileInfo(path).isFile()&&!QFileInfo(path).isSymLink())QFile::remove(path);
     for(const auto* suffix:{"-journal","-wal","-shm"}){const auto p=path+QString::fromLatin1(suffix);if(QFileInfo(p).isFile()&&!QFileInfo(p).isSymLink())QFile::remove(p);}
 }
@@ -495,6 +569,7 @@ class Runner{
     }
     std::vector<qsizetype> exact(){
         QMap<QString,std::vector<qsizetype>> groups;
+        QMap<QString,QMap<quint64,quint64>> observed_extents;
         QSet<QString> objects;std::vector<qsizetype> representatives;
         for(qsizetype i=0;i<static_cast<qsizetype>(entries_.size());++i){
             if(!live())break;const auto& e=entries_[static_cast<std::size_t>(i)];
@@ -521,9 +596,18 @@ class Runner{
                 for(std::size_t i=0;i<bucket.size();++i){
                     const auto& e=entries_[static_cast<std::size_t>(bucket[i])];++state_.volumes[e.drive].duplicate_members;if(!i)continue;
                     Locked lock;Entry now=e;now.object.clear();now.allocation_known=false;now.allocated=0;
-                    if(!e.object.isEmpty()&&locked(e,lock)&&observe(now,lock.file->value)&&now.allocation_known){
-                        each(e,[&](Summary& s){if(now.allocated<=std::numeric_limits<Count>::max()-s.allocation_candidates)s.allocation_candidates+=now.allocated;});
-                    }else each(e,[](Summary& s){++s.allocation_unknown;});
+                    bool verified=!e.object.isEmpty()&&locked(e,lock)&&observe(now,lock.file->value)&&physical_extents(now,lock.file->value);
+                    if(verified){
+                        auto& extents=observed_extents[e.volume];
+                        for(const auto& extent:now.allocation_extents){
+                            auto next=extents.lowerBound(extent.first);
+                            if(next!=extents.end()&&next.key()<extent.second){verified=false;break;}
+                            if(next!=extents.begin()){auto prior=next;--prior;if(prior.value()>extent.first){verified=false;break;}}
+                        }
+                        if(verified)for(const auto& extent:now.allocation_extents)extents.insert(extent.first,extent.second);
+                    }
+                    if(verified)each(e,[&](Summary& sum){if(now.allocated<=std::numeric_limits<Count>::max()-sum.allocation_candidates)sum.allocation_candidates+=now.allocated;});
+                    else each(e,[](Summary& sum){++sum.allocation_unknown;});
                 }
             }
         }
@@ -622,7 +706,7 @@ public:
             state_.inventory_complete=!limited_&&live()&&!state_.errors;
             // Inventory pruning only for an explicitly complete all-roots
             // session. A single-volume or interrupted scan cannot erase others.
-            cache_->finish(state_.inventory_complete&&roots_.size()==approved.size(),state_);
+            cache_->finish(state_.inventory_complete,roots_.keys(),state_);
             state_.analysis_complete=state_.inventory_complete&&state_.overall.decoded==state_.overall.discovered;
             outliers();const auto reps=exact();publish("Verified exact content groups");
             if(live())similarities(reps);
@@ -690,7 +774,7 @@ inline QWidget* panel(const State& state,const QString& drive,int tab,const std:
     add("Media",{"Resolution","Source codec","Source depth","Duration estimate","Decoded audio duration","Audio rate","Audio channels"});
     add("HDR / Integrity",{"HDR transfer","HDR side data","Integrity","Container integrity","Stream integrity","Stream metadata","Metadata"});
     add("Redundancy",{},{{"Exact groups",count_text(summary.exact_groups)},{"Verified members",count_text(summary.duplicate_members)},
-        {"Cross-volume groups",count_text(summary.cross_volume_groups)},{"Allocation candidates (not guaranteed recovery)",bytes_text(summary.allocation_candidates)},
+        {"Cross-volume groups",count_text(summary.cross_volume_groups)},{"Verified NTFS allocated candidates",bytes_text(summary.allocation_candidates)},
         {"Allocation unknown",count_text(summary.allocation_unknown)},{"Similarity candidate edges",count_text(summary.similarity_edges)},
         {"Candidate clusters",count_text(summary.similarity_clusters)}});
     add("Outliers",{"Size outliers"},{{"Method","Per-family log-size outer Tukey fence (3 IQR)"},{"Outlier files",count_text(summary.outlier_files)},{"Outlier bytes",bytes_text(summary.outlier_bytes)}});
