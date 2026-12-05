@@ -12,6 +12,7 @@ using Counts=std::array<storage_profile::Count,3>;
 inline constexpr std::size_t max_nodes=20;
 inline constexpr qsizetype max_units=1024;
 struct Node{QString path;int parent=-1;Counts counts{};bool truncated{};};
+inline bool component(const QString& s);
 struct Tree{
     std::vector<Node> nodes{{{},-1,{},false}};
     qsizetype units{};
@@ -20,9 +21,10 @@ struct Tree{
         auto& p=nodes[static_cast<std::size_t>(parent)];
         const auto prefix=p.path.isEmpty()?QString():p.path+"/";
         if(nodes.size()>=max_nodes||relative.size()>256||relative.size()>max_units-units||
-           !relative.startsWith(prefix)||relative.mid(prefix.size()).contains('/')){
+           !relative.startsWith(prefix)||!component(relative.mid(prefix.size()))){
             p.truncated=true;return parent;
         }
+        for(const auto& existing:nodes)if(existing.path.compare(relative,Qt::CaseInsensitive)==0){p.truncated=true;return parent;}
         units+=relative.size();nodes.push_back({relative,parent,{},false});
         return static_cast<int>(nodes.size()-1);
     }

@@ -249,7 +249,7 @@ QFrame* folder_footprint_card(const QJsonObject& observed,const std::function<vo
             folders->addItem(QDir::toNativeSeparators(full),full);
         }
     }
-    auto* row=new QHBoxLayout;row->addWidget(folders,1);row->addWidget(navigate);layout->addLayout(row);layout->addWidget(detail);layout->addWidget(children,1);
+    auto* selection_row=new QHBoxLayout;selection_row->addWidget(folders,1);selection_row->addWidget(navigate);layout->addLayout(selection_row);layout->addWidget(detail);layout->addWidget(children,1);
     const auto refresh=[=]{
         const auto full=folders->currentData().toString();const auto v=values.value(full);
         navigate->setEnabled(open&&!full.isEmpty());
