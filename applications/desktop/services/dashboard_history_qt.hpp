@@ -133,7 +133,7 @@ protected:
         if(points_.size()<2){p.drawText(rect(),Qt::AlignCenter,points_.isEmpty()?"No complete snapshots":"One complete snapshot");return;}
         const auto first=points_.first().toArray(),last=points_.last().toArray();
         const auto begin=first[0].toInteger(),end=last[0].toInteger();
-        auto small=font();small.setPixelSize(10);p.setFont(small);
+        auto chart_font=font();chart_font.setPixelSize(10);p.setFont(chart_font);
         p.drawText(QRectF(4,0,width()-8,14),Qt::AlignLeft|Qt::AlignVCenter,"Media / used");
         const QRectF chart=QRectF(rect()).adjusted(4,15,-4,-16);if(chart.width()<=0||chart.height()<=0)return;
         qint64 maximum=0;

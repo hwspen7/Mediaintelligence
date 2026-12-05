@@ -175,3 +175,7 @@ Single-dimension charts show the five largest categories plus an explicit Other 
 ## Single-page Home console
 
 Replaced secondary page switching with eight simultaneous compact panels, original wine accent #771719, vertical file-size histogram, a single media ring, format treemap, heatmap plus history, directory rank, evidence health board and recovery metrics. Professional distributions remain in scoped panel summaries and detailed tooltips; unavailable evidence is not fabricated. Automatic scan lifecycle unchanged. Existing numerical fixture assertions retained; layout assertions now require eight panels and no secondary navigation. Windows build/visual acceptance pending.
+
+## Windows build correction — history chart font
+
+The owner reported MSVC C3530, C2513, C2059, C2144, C2660 and C4091 at dashboard_history_qt.hpp line 136 on e545b75. The local identifier `small` conflicts with the Windows SDK macro expanding to `char`. Renamed it to `chart_font` throughout the statement. Checked the changed Home renderer and dashboard panel header for the same identifier; no other occurrences. No design, functionality or warning-policy change. Windows rebuild pending.
