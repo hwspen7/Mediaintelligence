@@ -18,11 +18,9 @@ class HomePage final : public QWidget{
     QLabel* scan_status_{};
     QPushButton* cancel_{};
     bool scans_paused_{},automatic_cycle_{},automatic_started_{};
-    QButtonGroup* sections_{};int dashboard_section_{};
     std::unique_ptr<dashboard_evidence_qt::Controller> deep_;
     std::unique_ptr<dashboard_evidence_qt::State> deep_state_;
     QString deep_generation_;quint64 deep_serial_{};
-    void select_dashboard_section(int section);
     void start_deep();
     void clear_deep(bool purge);
     void update_deep_controls();
@@ -30,10 +28,8 @@ class HomePage final : public QWidget{
     QJsonArray devices_;
     QJsonObject scan_result_;
     QString selected_volume_;
-    int volume_page_{};
     int size_family_{};
     bool size_by_count_{};
-    static constexpr int volumes_per_page=5;
     QString last_scan_time_;
     qint64 exact_groups_=-1,review_candidates_=-1,review_candidate_bytes_=-1;
     std::function<void()> navigation_changed_,open_library_,open_review_,open_access_;

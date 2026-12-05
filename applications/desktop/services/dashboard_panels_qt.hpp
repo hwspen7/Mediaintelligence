@@ -184,4 +184,90 @@ inline QWidget* recovery(const Summary& summary,bool available){
     col->addWidget(chart_group(summary,{"Size outlier distribution","Size outliers",Shape::bars},available),1);
     panel->setToolTip("Read-only candidates; allocated bytes are not guaranteed physical recovery.");return panel;
 }
+inline QString distribution_detail(const Summary& summary,const QString& key){
+    QStringList lines;const auto values=summary.distributions.value(key);
+    for(auto it=values.cbegin();it!=values.cend();++it)lines<<it.key()+": "+number(it.value());
+    return lines.join("\n");
+}
+inline QString leading(const Summary& summary,const QString& key){
+    const auto values=summary.distributions.value(key);QString name;Count count{};
+    for(auto it=values.cbegin();it!=values.cend();++it)if(name.isEmpty()||it.value()>count){name=it.key();count=it.value();}
+    return name.isEmpty()?QString("—"):name+" · "+number(count);
+}
+inline QLabel* compact_fact(const Summary& summary,const QString& title,const QString& key){
+    auto* result=label(title+": "+leading(summary,key),"storageSubtle");
+    result->setMinimumWidth(0);result->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);
+    result->setToolTip(title+"\n"+distribution_detail(summary,key));return result;
+}
+class HealthBoard final:public QWidget{
+    struct Cell{QString title,value,detail;};
+    std::vector<Cell> cells_;std::vector<QRectF> areas_;
+public:
+    explicit HealthBoard(const Summary& summary,QWidget* parent=nullptr):QWidget(parent){
+        setObjectName("storageHealthBoard");setMinimumSize(120,60);setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Expanding);
+        const std::array<std::pair<const char*,const char*>,8> keys{{
+            {"Quality","Calibrated quality"},{"Clipping","Quality"},{"Blur","Blur evidence"},{"Noise","Noise evidence"},
+            {"HDR","HDR transfer"},{"Decode","Integrity"},{"Container","Container integrity"},{"Metadata","Metadata"}}};
+        QStringList desc;
+        for(const auto& [title,key]:keys){
+            const auto dimension=QString::fromLatin1(key);auto detail=distribution_detail(summary,dimension);
+            if(dimension=="HDR transfer")detail+="\nHDR metadata:\n"+distribution_detail(summary,"HDR side data");
+            if(dimension=="Integrity")detail+="\nStreams:\n"+distribution_detail(summary,"Stream integrity");
+            if(dimension=="Metadata")detail+="\nStream tags:\n"+distribution_detail(summary,"Stream metadata");
+            if(dimension=="Calibrated quality")detail+="\nCalibration domains:\n"+distribution_detail(summary,"Calibration domain");
+            cells_.push_back({QString::fromLatin1(title),leading(summary,dimension),detail});desc<<QString::fromLatin1(title)+": "+detail;
+        }
+        setAccessibleName("Quality and integrity evidence");setAccessibleDescription(desc.join("\n"));
+    }
+protected:
+    void paintEvent(QPaintEvent*)override{
+        QPainter painter(this);painter.setRenderHint(QPainter::Antialiasing);areas_.clear();
+        const double w=static_cast<double>(width())/4.,h=static_cast<double>(height())/2.;
+        for(std::size_t i=0;i<cells_.size();++i){
+            const auto& cell=cells_[i];const bool known=cell.value!="—";
+            const QRectF area(static_cast<double>(i%4)*w+2,static_cast<double>(i/4)*h+2,qMax(1.,w-4),qMax(1.,h-4));areas_.push_back(area);
+            painter.setPen(Qt::NoPen);painter.setBrush(known?QColor("#faf1f1"):QColor("#f6f4f4"));painter.drawRoundedRect(area,4,4);
+            painter.setBrush(known?QColor("#771719"):QColor("#c9bebe"));painter.drawRoundedRect(QRectF(area.x(),area.y()+4,3,qMax(1.,area.height()-8)),1,1);
+            auto f=font();f.setPixelSize(10);painter.setFont(f);painter.setPen(QColor("#655b5c"));
+            painter.drawText(area.adjusted(7,2,-3,0),Qt::AlignTop|Qt::AlignLeft,cell.title);
+            f.setBold(true);f.setPixelSize(11);painter.setFont(f);painter.setPen(QColor("#30292a"));
+            painter.drawText(area.adjusted(7,0,-3,-3),Qt::AlignBottom|Qt::AlignLeft,painter.fontMetrics().elidedText(cell.value,Qt::ElideRight,qMax(0,qFloor(area.width()-10))));
+        }
+    }
+    bool event(QEvent* e)override{
+        if(e->type()==QEvent::ToolTip){
+            auto* help=static_cast<QHelpEvent*>(e);
+            for(std::size_t i=0;i<areas_.size();++i)if(areas_[i].contains(help->pos())){
+                const auto& cell=cells_[i];QToolTip::showText(help->globalPos(),cell.title+"\n"+(cell.detail.trimmed().isEmpty()?QString("No observations"):cell.detail.left(4000)),this);return true;
+            }QToolTip::hideText();return true;
+        }return QWidget::event(e);
+    }
+};
+inline QWidget* health_board(const Summary& summary){
+    QVBoxLayout* column{};auto* frame=card(7,"Quality & integrity",column);
+    column->addWidget(new HealthBoard(summary),1);return frame;
+}
+inline QWidget* recovery_board(const Summary& summary,bool available){
+    QVBoxLayout* column{};auto* frame=card(8,"Redundancy & recovery",column);
+    const auto value=[&](Count n){return available?number(n):QString("—");};
+    const auto bytes=[&](Count n){return available?amount(n):QString("—");};
+    auto* content=new QGridLayout;content->setContentsMargins(0,0,0,0);content->setSpacing(3);
+    const QList<QPair<QString,QString>> entries{{"Exact groups",value(summary.exact_groups)},{"Cross-volume",value(summary.cross_volume_groups)},
+        {"Similarity clusters",value(summary.similarity_clusters)},{"NTFS allocation candidates",bytes(summary.allocation_candidates)},
+        {"Size outliers",value(summary.outlier_files)},{"Outlier bytes",bytes(summary.outlier_bytes)}};
+    int index=0;
+    for(const auto& item:entries){
+        auto* tile=new QWidget;auto* inner=new QVBoxLayout(tile);inner->setContentsMargins(5,0,5,0);inner->setSpacing(0);
+        auto* heading=label(item.first,"storageSubtle");heading->setMinimumWidth(0);heading->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);heading->setToolTip(item.first);
+        auto* metric=label(item.second,"dashboardCompactValue");metric->setMinimumWidth(0);metric->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);metric->setToolTip(item.second);
+        inner->addWidget(heading);inner->addWidget(metric);content->addWidget(tile,index/3,index%3);++index;
+    }
+    for(int i=0;i<3;++i)content->setColumnStretch(i,1);
+    column->addLayout(content,1);
+    auto* detail=label(available?"Verified members "+value(summary.duplicate_members)+" · Similarity edges "+value(summary.similarity_edges)+" · Unknown allocation "+value(summary.allocation_unknown):QString("Awaiting content evidence"),"storageSubtle");
+    detail->setMinimumWidth(0);detail->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);
+    detail->setToolTip(detail->text()+"\n"+distribution_detail(summary,"Size outliers")+"\nAllocation candidates are not guaranteed physical recovery.");
+    column->addWidget(detail);return frame;
+}
+
 }

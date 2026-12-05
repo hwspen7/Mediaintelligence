@@ -121,17 +121,13 @@ class Trend final:public QWidget{
 public:
     explicit Trend(const QJsonArray& points,QWidget* parent=nullptr):QWidget(parent),points_(valid_points(points)?points:QJsonArray{}){
         setObjectName("storageHistoryChart");setMinimumSize(180,75);setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Expanding);
-        setAccessibleName("Historical scanned media bytes; click to switch to used disk capacity");
-        setToolTip("Click to switch Media bytes / Used disk capacity");setCursor(Qt::PointingHandCursor);
+        setAccessibleName("Historical scanned media bytes");
+        setToolTip("Historical media bytes; complete authorized snapshots only.");
         QStringList items;
         for(const auto& v:points_){const auto row=v.toArray();items<<QDateTime::fromMSecsSinceEpoch(row[0].toInteger()).toString(Qt::ISODate)+": "+QString::number(row[2].toInteger())+" bytes";}
         setAccessibleDescription(items.join("; "));
     }
 protected:
-    void mouseReleaseEvent(QMouseEvent* event)override{
-        if(event->button()==Qt::LeftButton){series_=series_==2?4:2;update();event->accept();}
-        else QWidget::mouseReleaseEvent(event);
-    }
     void paintEvent(QPaintEvent*)override{
         QPainter p(this);p.setRenderHint(QPainter::Antialiasing);p.setPen(QColor("#655b5c"));
         if(points_.size()<2){p.drawText(rect(),Qt::AlignCenter,points_.isEmpty()?"No complete snapshots":"One complete snapshot");return;}

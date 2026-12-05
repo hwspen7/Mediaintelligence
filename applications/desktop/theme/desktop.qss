@@ -220,3 +220,14 @@ QFrame[dashboardPanel] QPushButton { padding: 3px 7px; }
 QFrame[dashboardPanel] QToolButton { border: 0; color: #771719; background: #f4eeee; border-radius: 3px; }
 QFrame[dashboardPanel] QToolButton:disabled { color: #b7adad; background: transparent; }
 QWidget#homePage QLabel#storageValue { font-size: 18px; }
+
+/* Single-page Home console; original wine palette. */
+QWidget#homePage QFrame[dashboardPanel] { background: #ffffff; border: 1px solid #e7e1e1; border-radius: 8px; }
+QWidget#homePage QLabel#storageSection { font-size: 13px; font-weight: 600; color: #30292a; }
+QWidget#homePage QLabel#dashboardCompactValue { font-size: 15px; font-weight: 600; color: #30292a; }
+QWidget#homePage QLabel#storageSubtle { font-size: 10px; color: #655b5c; }
+QWidget#homePage QLabel#storageLegendValue { font-size: 11px; }
+QWidget#homePage QProgressBar#dashboardFolderRank { background: #f0e8e8; border: 0; border-radius: 3px; }
+QWidget#homePage QProgressBar#dashboardFolderRank::chunk { background: #aa6264; border-radius: 3px; }
+QWidget#homePage QFrame#storageScanHealth { border: 1px solid #e7dfdf; background: #faf6f6; border-radius: 5px; }
+QWidget#homePage QComboBox#storageSizeFilter, QWidget#homePage QComboBox#storageSizeShare { min-width: 55px; padding: 1px 4px; }

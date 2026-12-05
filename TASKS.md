@@ -171,3 +171,7 @@ Home no longer exposes manual Refresh or Analyze media controls. New Privacy sav
 ## Fixed charts without internal pagination
 
 Single-dimension charts show the five largest categories plus an explicit Other aggregate when necessary. Multi-dimension evidence panels now use a single painted composition matrix with independently normalized observation counts, rather than nested mini charts and page buttons. Full category descriptions remain in accessibility metadata and bounded tooltips. Top-level section navigation and directory navigation are retained. Automatic analysis now collapses nested roots only after identity validation. Local compilation and visual verification pending.
+
+## Single-page Home console
+
+Replaced secondary page switching with eight simultaneous compact panels, original wine accent #771719, vertical file-size histogram, a single media ring, format treemap, heatmap plus history, directory rank, evidence health board and recovery metrics. Professional distributions remain in scoped panel summaries and detailed tooltips; unavailable evidence is not fabricated. Automatic scan lifecycle unchanged. Existing numerical fixture assertions retained; layout assertions now require eight panels and no secondary navigation. Windows build/visual acceptance pending.
