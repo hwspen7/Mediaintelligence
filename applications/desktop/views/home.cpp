@@ -853,6 +853,7 @@ void HomePage::render(){
         for(const auto& root:approved_)if(root.left(3).compare(drive,Qt::CaseInsensitive)==0)return true;
         return false;
     };
+    const QStringList category_names{"Images","Videos","Audio"};
     std::array<double,3> category_sizes{};
     qint64 file_count=0,logical_bytes=0;bool size_overflow=false;
     if(scanned)for(int i=0;i<3;++i){

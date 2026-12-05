@@ -159,3 +159,7 @@ Owner reported a diagnostic referencing QWidget::data while compiling 58f3cb5. S
 ## Compact Home visualization redesign
 
 Removed nested QTabWidget and separate Intelligence toggle from the Home runtime. Five page-level sections provide exactly 18 panel identities: Overview (1,2,6,9), Storage (3,4,5,7,8), Media (10–13), Quality (14–16), Redundancy (17–18). Original metadata scanner and deep scoped evidence are consumed by independent cards. Added chart-level pagination without tab or scroll containers, scope/unknown labels, and full observed directory navigation when available. Existing UI fixture checks were updated to exercise all 18 panel IDs and navigate to the corresponding page without removing count/byte or chart assertions. Windows build/render and runtime tests pending. No release merge or acceptance status upgrade.
+
+## Compact Home build correction
+
+Source review following the reported failed Windows build of b5628ae identified that `category_names` remained in the composition legend after its declaration was inadvertently removed during the render refactor. Restored the declaration. The actual compiler diagnostic was not included in the owner excerpt; additional errors, if any, require the full build log. No warning policy changed.
