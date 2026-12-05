@@ -75,12 +75,12 @@ void Window::show_image_maps(const QString& directory,const QString& expected){
 void Window::show_spectral_report(const QString& directory,const QString& expected){
     QFile input(QDir(directory).filePath("preview.json"));
     if(!input.open(QIODevice::ReadOnly)||input.size()>2*1024*1024){service_status(AudioService,"Spectral evidence unavailable");return;}
-    const auto data=json(input.readAll());
-    const auto wave=data.value("waveform").toArray(),spec=data.value("spectrogram").toArray();
-    const int rate=data.value("rate").toInt(),channels=data.value("channels").toInt();
-    const auto frames=data.value("frames").toInteger();
-    if(!data.value("complete").toBool()||!data.value("review_only").toBool()||data.value("mutation_authorized").toBool(true)||
-        data.value("source_sha256").toString()!=expected||!analysis_review::digest(expected)||rate<8000||rate>96000||
+    const auto spectralEvidence=json(input.readAll());
+    const auto wave=spectralEvidence.value("waveform").toArray(),spec=spectralEvidence.value("spectrogram").toArray();
+    const int rate=spectralEvidence.value("rate").toInt(),channels=spectralEvidence.value("channels").toInt();
+    const auto frames=spectralEvidence.value("frames").toInteger();
+    if(!spectralEvidence.value("complete").toBool()||!spectralEvidence.value("review_only").toBool()||spectralEvidence.value("mutation_authorized").toBool(true)||
+        spectralEvidence.value("source_sha256").toString()!=expected||!analysis_review::digest(expected)||rate<8000||rate>96000||
         channels<1||channels>2||frames<rate||frames>qint64(120)*rate||wave.isEmpty()||wave.size()>512||spec.size()!=128){
         service_status(AudioService,"Invalid spectral evidence");return;
     }
