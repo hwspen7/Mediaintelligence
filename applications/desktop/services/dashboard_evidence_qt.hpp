@@ -4,6 +4,7 @@
 #include "dashboard_image_evidence.hpp"
 #include "dashboard_mos_qt.hpp"
 #include "dashboard_journal_qt.hpp"
+#include "dashboard_scheduler_qt.hpp"
 #include <QtWidgets>
 #include <QtSql>
 #include <QCryptographicHash>
@@ -480,6 +481,7 @@ class Runner{
     QString generation_,bin_;QJsonObject roots_;std::atomic_bool& stop_;std::function<void(State)> notify_;
     State state_;QElapsedTimer throttle_,grant_timer_;bool revoked_{},limited_{},grant_valid_{true};
     LibraryPreviewRuntime runtime_;std::unique_ptr<Cache> cache_;std::vector<Entry> entries_;
+    dashboard_scheduler_qt::Scheduler scheduler_;
     dashboard_mos_qt::Model visual_model_,audio_model_;
     QHash<QString,QString> binary_hashes_;
     std::optional<QSet<quint64>> dirty_directories_;
@@ -497,7 +499,7 @@ class Runner{
     }
     void publish(const QString& stage,bool final=false){
         state_.stage=stage;state_.running=!final;
-        if((final||!throttle_.isValid()||throttle_.elapsed()>=1000)&&live()){throttle_.restart();notify_(state_);}
+        if((final||!throttle_.isValid()||throttle_.elapsed()>=2000)&&live()){throttle_.restart();notify_(state_);}
     }
     template<class F>void each(const Entry& e,F fn){fn(state_.overall);fn(state_.volumes[e.drive]);}
     QString fingerprint(HANDLE h,Count size){
@@ -548,38 +550,72 @@ class Runner{
         auto cmd=runtime_.command(e.path,e.family!=0,bin_);
         if(cmd.size()==7)cmd[1]=mode;return cmd;
     }
-    void analyze(Entry& e,HANDLE h){
-        e.sha=cache_->prior_digest(e);
-        if(e.sha.isEmpty())e.sha=fingerprint(h,e.bytes);else ++state_.hash_reused;
-        if(e.sha.isEmpty()){++state_.errors;each(e,[](Summary& s){++s.unavailable;s.add("Integrity","Source read failed");});return;}
-        each(e,[](Summary& s){++s.hashed;});cache_->inventory(e,state_);
-        auto cmd=command(e,e.family==0?"image-quality-appcontainer":e.family==1?"video-quality-all-frames-appcontainer":"audio-quality-appcontainer");
-        const auto runtime=runtime_key(cmd);
-        QJsonObject evidence;bool reused=false;
-        if(!runtime.isEmpty()){
-            const auto key=QString::fromLatin1(hash_bytes((runtime+":"+QString::number(e.family)+":"+e.sha).toUtf8()));
-            evidence=cache_->read("proofs",key);
-            if(evidence.value("sha").toString()==e.sha&&evidence.value("complete").toBool())reused=true;
-            else{
-                const auto raw=QJsonDocument::fromJson(invoke(cmd.first(),cmd.mid(1))).object();
+    struct Pending{
+        Entry entry;Locked lock;
+        QJsonObject evidence,audit;
+        QString quality_key,audit_key;
+        int quality_job{-1},audit_job{-1};bool reused{},read_failed{};
+    };
+    std::vector<Pending> pending_;
+    void flush_pending(){
+        if(pending_.empty())return;
+        std::vector<dashboard_scheduler_qt::Job> jobs;
+        QHash<QString,int> scheduled;
+        const auto enqueue=[&](const QString& key,const QStringList& cmd,const Entry& e){
+            if(scheduled.contains(key))return scheduled.value(key);
+            const auto index=static_cast<int>(jobs.size());scheduled.insert(key,index);
+            jobs.push_back({cmd,e.volume,e.family==0?1:2});return index;
+        };
+        for(auto& item:pending_){
+            if(!live()){pending_.clear();return;}
+            auto& e=item.entry;
+            e.sha=cache_->prior_digest(e);
+            if(e.sha.isEmpty())e.sha=fingerprint(item.lock.file->value,e.bytes);else ++state_.hash_reused;
+            if(e.sha.isEmpty()){
+                ++state_.errors;each(e,[](Summary& sum){++sum.unavailable;sum.add("Integrity","Source read failed");});
+                item.read_failed=true;continue;
+            }
+            each(e,[](Summary& sum){++sum.hashed;});cache_->inventory(e,state_);
+            const auto cmd=command(e,e.family==0?"image-quality-appcontainer":e.family==1?"video-quality-all-frames-appcontainer":"audio-quality-appcontainer");
+            const auto runtime=runtime_key(cmd);
+            if(runtime.isEmpty())continue;
+            item.quality_key=QString::fromLatin1(hash_bytes((runtime+":"+QString::number(e.family)+":"+e.sha).toUtf8()));
+            item.evidence=cache_->read("proofs",item.quality_key);
+            if(item.evidence.value("sha").toString()==e.sha&&item.evidence.value("complete").toBool())item.reused=true;
+            else{item.evidence={};item.quality_job=enqueue(item.quality_key,cmd,e);}
+            if(e.family!=0){
+                auto audit_cmd=cmd;audit_cmd[1]="av-audit-appcontainer";
+                item.audit_key=QString::fromLatin1(hash_bytes((runtime+":av-audit-v1:"+e.sha).toUtf8()));
+                item.audit=cache_->read("proofs",item.audit_key);
+                if(item.audit.value("source_sha256").toString()!=e.sha){
+                    item.audit={};item.audit_job=enqueue(item.audit_key,audit_cmd,e);
+                }
+            }
+        }
+        const auto results=scheduler_.execute(jobs,bin_,[this]{return live();});
+        if(!live()){pending_.clear();return;}
+        for(auto& item:pending_){
+            if(!live())break;
+            auto& e=item.entry;auto h=item.lock.file->value;
+            if(item.read_failed){entries_.push_back(std::move(e));continue;}
+            auto evidence=item.evidence;const bool reused=item.reused;
+            if(item.quality_job>=0){
+                const auto raw=QJsonDocument::fromJson(results[static_cast<std::size_t>(item.quality_job)]).object();
                 evidence=facts(raw,e.sha,e.family);
                 if(!evidence.isEmpty()){
                     const auto prediction=(e.family==2?audio_model_:visual_model_).predict(dashboard_mos_qt::features(raw,e.family));
                     if(prediction)evidence["mos"]=QJsonObject{{"score",prediction->score},{"lower",prediction->lower},{"upper",prediction->upper},{"domain",prediction->domain}};
                 }
-                if(!evidence.isEmpty()&&evidence.value("complete").toBool())cache_->put("proofs",key,evidence);
+                if(!evidence.isEmpty()&&evidence.value("complete").toBool())cache_->put("proofs",item.quality_key,evidence);
             }
-        }
-        if(e.family!=0&&!runtime.isEmpty()){
-            auto audit_cmd=cmd;audit_cmd[1]="av-audit-appcontainer";
-            const auto audit_key=QString::fromLatin1(hash_bytes((runtime+":av-audit-v1:"+e.sha).toUtf8()));
-            auto audit=cache_->read("proofs",audit_key);
-            if(audit.value("source_sha256").toString()!=e.sha){
-                audit=QJsonDocument::fromJson(invoke(audit_cmd.first(),audit_cmd.mid(1))).object();
-                if(audit.value("source_sha256").toString()==e.sha&&audit.value("review_only").toBool()&&!audit.value("mutation_authorized").toBool(true)&&
-                    audit.value("packet_walk_complete").toBool()&&audit.value("streams").toArray().size()<=32)cache_->put("proofs",audit_key,audit);
-                else audit={};
-            }
+            if(e.family!=0&&!item.audit_key.isEmpty()){
+                auto audit=item.audit;
+                if(item.audit_job>=0){
+                    audit=QJsonDocument::fromJson(results[static_cast<std::size_t>(item.audit_job)]).object();
+                    if(audit.value("source_sha256").toString()==e.sha&&audit.value("review_only").toBool()&&!audit.value("mutation_authorized").toBool(true)&&
+                       audit.value("packet_walk_complete").toBool()&&audit.value("streams").toArray().size()<=32)cache_->put("proofs",item.audit_key,audit);
+                    else audit={};
+                }
             if(audit.isEmpty())each(e,[](Summary& sum){sum.add("Container integrity","AV packet/stream audit unavailable");});
             else{
                 bool all_media=true;Count media_streams=0,packet_only=0;
@@ -610,6 +646,11 @@ class Runner{
         }
         e.decoded=!evidence.isEmpty()&&evidence.value("complete").toBool();
         each(e,[&](Summary& s){if(e.decoded){++s.decoded;if(reused)++s.reused;}aggregate(s,evidence,e.family);});
+
+            entries_.push_back(std::move(e));
+            publish(scheduler_.accelerated()?"Analyzing media · Go scheduler":"Analyzing media · serial runtime");
+        }
+        pending_.clear();
     }
     void walk(const QString& root,const QString& path,const QString& volume,unsigned depth){
         if(!live()||limited_)return;
@@ -655,7 +696,7 @@ class Runner{
             const auto extension=("."+QFileInfo(name).suffix().toLower()).toUtf8();
             const auto* format=media::find_format(std::u8string_view(reinterpret_cast<const char8_t*>(extension.constData()),static_cast<std::size_t>(extension.size())));
             if(!format){++state_.errors;continue;}
-            if(entries_.size()>=2000000){limited_=true;return;}
+            if(entries_.size()+pending_.size()>=2000000){flush_pending();limited_=true;return;}
             Entry e;e.path=child;e.root=root;e.drive=drive;e.volume=volume;e.family=storage_profile_qt::family(*format)-1;
             each(e,[](Summary& sum){++sum.discovered;});
             Locked lock;if(!open_file(child,lock)||!observe(e,lock.file->value)){++state_.errors;each(e,[](Summary& sum){++sum.unavailable;sum.add("Integrity","Source inaccessible");});continue;}
@@ -666,8 +707,10 @@ class Runner{
                 if(folder==root)break;
                 if(!quick_scan::contains_path(root,folder)||folder.size()<=3){++state_.errors;return;}
             }
-            analyze(e,lock.file->value);entries_.push_back(std::move(e));publish("Analyzing authorized media");
+            Pending item;item.entry=std::move(e);item.lock=std::move(lock);pending_.push_back(std::move(item));
+            if(pending_.size()>=12)flush_pending();
         }
+        flush_pending();
         for(const auto& name:listing.folders){
             if(!live()||limited_)return;walk(root,path+(path.endsWith('/')?QString():QString("/"))+name,volume,depth+1);
         }

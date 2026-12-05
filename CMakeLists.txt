@@ -499,6 +499,28 @@ if(MEDIA_BUILD_QT)
   media_deploy_desktop_runtime(media_desktop)
   add_dependencies(media_desktop media_cli media_library_review media_archive_review media_bmp_worker media_video_worker media_quick_scan_worker)
   target_compile_definitions(media_desktop PRIVATE MEDIA_DESKTOP_NATIVE_PREVIEW=1)
+  # A standalone Go planner has no native media authority. Build it when
+  # the Go toolchain is present; absent deployment uses a serial fallback.
+  find_program(MEDIA_GO_EXECUTABLE NAMES go HINTS "$ENV{GOROOT}/bin" "E:/Development/Go/bin" "C:/Program Files/Go/bin")
+  if(MEDIA_GO_EXECUTABLE)
+    set(MEDIA_GO_SCHEDULER_DIR "${CMAKE_CURRENT_SOURCE_DIR}/compute/execution_runtime/go_scheduler")
+    set(MEDIA_GO_SCHEDULER_EXE "${CMAKE_CURRENT_BINARY_DIR}/media_dashboard_scheduler.exe")
+    add_custom_command(OUTPUT "${MEDIA_GO_SCHEDULER_EXE}"
+      COMMAND "${CMAKE_COMMAND}" -E env CGO_ENABLED=0 GOTOOLCHAIN=local "${MEDIA_GO_EXECUTABLE}" build -trimpath -o "${MEDIA_GO_SCHEDULER_EXE}" .
+      WORKING_DIRECTORY "${MEDIA_GO_SCHEDULER_DIR}"
+      DEPENDS "${MEDIA_GO_SCHEDULER_DIR}/main.go" "${MEDIA_GO_SCHEDULER_DIR}/go.mod"
+      VERBATIM)
+    add_custom_target(media_dashboard_scheduler ALL
+      COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${MEDIA_GO_SCHEDULER_EXE}" "$<TARGET_FILE_DIR:media_desktop>/media_dashboard_scheduler.exe"
+      DEPENDS "${MEDIA_GO_SCHEDULER_EXE}" media_desktop VERBATIM)
+    if(BUILD_TESTING)
+      add_test(NAME dashboard_go_scheduler COMMAND "${MEDIA_GO_EXECUTABLE}" test ./...)
+      set_tests_properties(dashboard_go_scheduler PROPERTIES WORKING_DIRECTORY "${MEDIA_GO_SCHEDULER_DIR}" ENVIRONMENT "CGO_ENABLED=0;GOTOOLCHAIN=local" TIMEOUT 120)
+    endif()
+  else()
+    message(STATUS "Go SDK unavailable: dashboard uses serial native execution")
+  endif()
+
   if(BUILD_TESTING)
     target_compile_definitions(media_desktop PRIVATE MEDIA_DASHBOARD_QUALIFICATION=1)
     foreach(case IN ITEMS 01_volume_utilization 02_media_composition 03_file_size_distribution 04_file_format_treemap 05_directory_footprint 06_media_age_heatmap 21_media_density)
