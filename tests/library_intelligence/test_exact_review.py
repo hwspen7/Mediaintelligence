@@ -2,6 +2,7 @@
 import json
 from pathlib import Path
 import io
+import sqlite3
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -64,6 +65,35 @@ class ExactReviewTest(unittest.TestCase):
             with patch("intelligence.library_intelligence.exact_review.subprocess.Popen", return_value=self.fake_process([{"kind":"footer","complete":True,"files":1,"review_only":True,"mutation_authorized":False}])), redirect_stderr(io.StringIO()):
                 with self.assertRaisesRegex(ValueError, "Incomplete native inventory"):
                     run(Path(temporary) / "cli", root, workspace)
+            self.assertEqual(list(workspace.iterdir()), [])
+
+    def test_database_is_closed_before_windows_cleanup(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary) / "source"
+            workspace = Path(temporary) / "workspace"
+            root.mkdir()
+            workspace.mkdir()
+            connections = []
+            real_connect, real_unlink = sqlite3.connect, Path.unlink
+
+            def connect(*args, **kwargs):
+                db = real_connect(*args, **kwargs)
+                connections.append(db)
+                return db
+
+            def unlink(path, *args, **kwargs):
+                self.assertEqual(len(connections), 1)
+                with self.assertRaises(sqlite3.ProgrammingError):
+                    connections[0].execute("SELECT 1")
+                return real_unlink(path, *args, **kwargs)
+
+            rows = [{"kind": "footer", "complete": True, "files": 0,
+                     "review_only": True, "mutation_authorized": False}]
+            with patch("intelligence.library_intelligence.exact_review.sqlite3.connect", side_effect=connect), \
+                 patch("intelligence.library_intelligence.exact_review.Path.unlink", new=unlink), \
+                 patch("intelligence.library_intelligence.exact_review.subprocess.Popen", return_value=self.fake_process(rows)), \
+                 redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                run(Path(temporary) / "cli", root, workspace)
             self.assertEqual(list(workspace.iterdir()), [])
 
 

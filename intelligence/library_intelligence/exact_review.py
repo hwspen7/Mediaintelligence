@@ -5,6 +5,7 @@ digests in a private temporary database. No file identity or mutation authority
 is inferred from a digest match.
 """
 import argparse
+from contextlib import closing
 import json
 import os
 from pathlib import Path
@@ -20,7 +21,9 @@ def run(cli: Path, root: Path, workspace: Path) -> None:
     os.close(fd)
     database = Path(name)
     try:
-        with sqlite3.connect(database) as db:
+        # sqlite3's context manager commits but does not close the connection.
+        # Windows refuses to delete the temporary database until it is closed.
+        with closing(sqlite3.connect(database)) as db, db:
             db.execute("CREATE TABLE file(sha TEXT NOT NULL,path TEXT NOT NULL UNIQUE)")
             count = 0
             complete = False

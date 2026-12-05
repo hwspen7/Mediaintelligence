@@ -147,7 +147,11 @@ void Window::bind_tasks(){
                 append("Task failed or output limit exceeded; no automatic replay. Exit "+QString::number(code));
                 if(failure)failure(task_error_.trimmed().isEmpty()?QString("Analysis failed (exit %1)").arg(code):task_error_.trimmed());
                 else if(!scan_active_)show_diagnostics();
-                if(scan_active_)finish_scan(task_error_.trimmed().isEmpty()?QString("Scan failed"):task_error_.trimmed().left(300));return;
+                if(scan_active_){
+                    const auto lines=task_error_.trimmed().split('\n',Qt::SkipEmptyParts);
+                    finish_scan(lines.isEmpty()?QString("Scan failed"):lines.last().trimmed().left(300));
+                }
+                return;
             }
             append(QString::fromUtf8(output_.left(8192)));
             const QByteArray result=output_;
