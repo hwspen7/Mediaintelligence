@@ -887,7 +887,7 @@ void HomePage::render(){
     }
     metric_layout->addLayout(metric_row);devices_layout_->addWidget(metrics,0);
     if(intelligence_mode_){
-        devices_layout_->addWidget(dashboard_evidence_qt::panel(*deep_state_,selected_volume_,intelligence_tab_,[this](int index){intelligence_tab_=index;}),1);
+        devices_layout_->addWidget(dashboard_evidence_qt::panel(*deep_state_,selected_volume_,intelligence_tab_,[this](int index){intelligence_tab_=index;},[this](const QString& folder){open_approved_directory(folder);}),1);
         return;
     }
     if(!all&&!scanned){

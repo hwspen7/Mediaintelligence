@@ -21,13 +21,18 @@ struct Summary{
     Count discovered{},hashed{},decoded{},reused{},unavailable{},exact_groups{},duplicate_members{},cross_volume_groups{};
     Count allocation_candidates{},allocation_unknown{},similarity_edges{},similarity_clusters{};
     QMap<QString,QMap<QString,Count>> distributions;
+    QMap<QString,storage_profile::Count> folders;
+    QMap<QString,QString> parents;
+    Count outlier_files{},outlier_bytes{};
     void add(const QString& dimension,const QString& value,Count count=1){
         auto& cell=distributions[dimension][value];if(count<=std::numeric_limits<Count>::max()-cell)cell+=count;
     }
 };
 struct State{
     Summary overall;QMap<QString,Summary> volumes;
-    QString stage,error;bool running{},inventory_complete{},analysis_complete{},similarity_complete{};
+    QString stage,error;bool running{},inventory_complete{},analysis_complete{},similarity_complete{},index_published{};
+    QStringList scanned_drives;
+    Count hash_reused{};
     Count excluded{},errors{},added{},changed{},unchanged{},removed{},pairs_total{},pairs_checked{},pairs_unavailable{};
 };
 inline QString count_text(Count n){return QLocale().toString(static_cast<qulonglong>(n));}
@@ -181,20 +186,30 @@ inline bool open_file(const QString& path,Locked& lock){
 inline bool rewind(HANDLE h){LARGE_INTEGER zero{};return SetFilePointerEx(h,zero,nullptr,FILE_BEGIN)!=FALSE;}
 struct Entry{
     QString path,root,drive,volume,object,sha;unsigned family{};Count bytes{},allocated{},modified{};
-    bool allocation_known{},decoded{};
+    Count changed_time{};
+    bool allocation_known{},decoded{},stable_identity{};
 };
 inline bool observe(Entry& e,HANDLE h){
     BY_HANDLE_FILE_INFORMATION info{};FILE_STANDARD_INFO standard{};
     if(!GetFileInformationByHandle(h,&info)||!GetFileInformationByHandleEx(h,FileStandardInfo,&standard,sizeof(standard))||
         standard.EndOfFile.QuadPart<0||standard.Directory||standard.DeletePending)return false;
+    FILE_BASIC_INFO basic{};FILE_ID_INFO identity{};
     e.bytes=static_cast<Count>(standard.EndOfFile.QuadPart);
+    if(GetFileInformationByHandleEx(h,FileBasicInfo,&basic,sizeof(basic))&&basic.ChangeTime.QuadPart>0&&
+        GetFileInformationByHandleEx(h,FileIdInfo,&identity,sizeof(identity))){
+        e.changed_time=static_cast<Count>(basic.ChangeTime.QuadPart);
+        e.object=e.volume+"|"+QString::number(identity.VolumeSerialNumber,16)+"|"+
+            QString::fromLatin1(QByteArray(reinterpret_cast<const char*>(identity.FileId.Identifier),16).toHex());
+    }
     e.modified=(static_cast<Count>(info.ftLastWriteTime.dwHighDateTime)<<32)|info.ftLastWriteTime.dwLowDateTime;
     const auto index=(static_cast<Count>(info.nFileIndexHigh)<<32)|info.nFileIndexLow;
-    if(index)e.object=e.volume+"|"+QString::number(static_cast<quint32>(info.dwVolumeSerialNumber),16)+"|"+QString::number(index,16);
+    if(e.object.isEmpty()&&index)e.object=e.volume+"|"+QString::number(static_cast<quint32>(info.dwVolumeSerialNumber),16)+"|"+QString::number(index,16);
     wchar_t fs[32]{};DWORD flags{};const auto native=QDir::toNativeSeparators(e.drive).toStdWString();
     // Report only a conservative allocated-byte candidate. A logical extent,
     // hardlink, shared extent, cloud placeholder or unknown FS is not evidence.
-    if(GetVolumeInformationW(native.c_str(),nullptr,0,nullptr,nullptr,&flags,fs,32)&&QString::fromWCharArray(fs)=="NTFS"&&
+    const bool ntfs=GetVolumeInformationW(native.c_str(),nullptr,0,nullptr,nullptr,&flags,fs,32)&&QString::fromWCharArray(fs)=="NTFS";
+    e.stable_identity=ntfs&&e.changed_time!=0&&!e.object.isEmpty();
+    if(ntfs&&
         !(flags&0x08000000u)&&!(info.dwFileAttributes&(FILE_ATTRIBUTE_COMPRESSED|FILE_ATTRIBUTE_SPARSE_FILE|FILE_ATTRIBUTE_ENCRYPTED))&&
         standard.NumberOfLinks==1&&info.nNumberOfLinks==1&&!e.object.isEmpty()&&standard.AllocationSize.QuadPart>=0){
         e.allocation_known=true;e.allocated=static_cast<Count>(standard.AllocationSize.QuadPart);
@@ -234,13 +249,21 @@ public:
         q.prepare(table=="inventory"?"INSERT OR REPLACE INTO inventory VALUES(?,?,?,?)":"INSERT OR REPLACE INTO proofs VALUES(?,?,?)");
         q.addBindValue(generation_);q.addBindValue(key);if(table=="inventory")q.addBindValue(revision_);q.addBindValue(sealed);return q.exec();
     }
-    void begin(){if(db_.isOpen()){revision_=QUuid::createUuid().toString(QUuid::WithoutBraces);transaction_=db_.transaction();}}
+    bool begin(){if(db_.isOpen()){revision_=QUuid::createUuid().toString(QUuid::WithoutBraces);transaction_=db_.transaction();}return transaction_;}
+    static QString inventory_key(const Entry& e){return QString::fromLatin1(hash_bytes(e.path.toUtf8()));}
+    static QJsonObject identity(const Entry& e){
+        return {{"path",e.path},{"root",e.root},{"object",e.object},{"volume",e.volume},{"bytes",static_cast<qint64>(e.bytes)},
+            {"modified",QString::number(e.modified)},{"changed",QString::number(e.changed_time)},{"family",static_cast<int>(e.family)}};
+    }
+    QString prior_digest(const Entry& e){
+        if(!e.stable_identity)return {};
+        auto old=read("inventory",inventory_key(e));const auto sha=old.take("sha").toString();
+        return old==identity(e)&&valid_sha(sha)?sha:QString();
+    }
     void inventory(const Entry& e,State& state){
         if(!transaction_)return;
-        const auto key=QString::fromLatin1(hash_bytes(e.path.toCaseFolded().toUtf8()));
-        const auto old=read("inventory",key);
-        const QJsonObject row{{"path",e.path},{"root",e.root},{"object",e.object},{"volume",e.volume},{"bytes",static_cast<qint64>(e.bytes)},
-            {"modified",QString::number(e.modified)},{"sha",e.sha}};
+        const auto key=inventory_key(e);const auto old=read("inventory",key);
+        auto row=identity(e);row.insert("sha",e.sha);
         if(old.isEmpty())++state.added;else if(old==row)++state.unchanged;else ++state.changed;
         if(!put("inventory",key,row)){db_.rollback();transaction_=false;}
     }
@@ -250,7 +273,7 @@ public:
         QSqlQuery q(db_);q.prepare("DELETE FROM inventory WHERE scope=? AND rev<>?");q.addBindValue(generation_);q.addBindValue(revision_);
         if(!q.exec()){db_.rollback();transaction_=false;return;}
         const auto removed=q.numRowsAffected();if(removed>=0)state.removed=static_cast<Count>(removed);
-        if(!db_.commit()){state.removed=0;db_.rollback();}transaction_=false;
+        if(!db_.commit()){state.removed=0;db_.rollback();}else state.index_published=true;transaction_=false;
     }
 };
 inline void purge(){
@@ -289,7 +312,7 @@ class Runner{
     bool locked(const Entry& e,Locked& l){
         if(!live()||!lock_chain(e.root,roots_.value(e.root).toString(),QFileInfo(e.path).absolutePath(),l)||!open_file(e.path,l))return false;
         Entry now=e;now.object.clear();now.allocation_known=false;now.allocated=0;
-        return observe(now,l.file->value)&&now.bytes==e.bytes&&now.modified==e.modified&&now.object==e.object&&
+        return observe(now,l.file->value)&&now.bytes==e.bytes&&now.modified==e.modified&&now.changed_time==e.changed_time&&now.object==e.object&&
             fingerprint(l.file->value,e.bytes)==e.sha;
     }
     QByteArray invoke(const QString& program,const QStringList& args){
@@ -324,7 +347,8 @@ class Runner{
         if(cmd.size()==7)cmd[1]=mode;return cmd;
     }
     void analyze(Entry& e,HANDLE h){
-        e.sha=fingerprint(h,e.bytes);
+        e.sha=cache_->prior_digest(e);
+        if(e.sha.isEmpty())e.sha=fingerprint(h,e.bytes);else ++state_.hash_reused;
         if(e.sha.isEmpty()){++state_.errors;each(e,[](Summary& s){++s.unavailable;s.add("Integrity","Source read failed");});return;}
         each(e,[](Summary& s){++s.hashed;});cache_->inventory(e,state_);
         auto cmd=command(e,e.family==0?"image-quality-appcontainer":e.family==1?"video-quality-all-frames-appcontainer":"audio-quality-appcontainer");
@@ -346,6 +370,11 @@ class Runner{
         if(!live()||limited_)return;
         if(depth>128){++state_.errors;return;}
         auto directory=open_dir(path,true);if(!directory){++state_.errors;return;}
+        const auto drive=root.left(3).toUpper();
+        const auto parent=path==root?QString():QFileInfo(path).absolutePath();
+        for(auto* summary:{&state_.overall,&state_.volumes[drive]}){
+            summary->folders[path];summary->parents[path]=parent;
+        }
         WIN32_FIND_DATAW data{};
         const auto pattern=quick_scan::extended(path+(path.endsWith('/')?QString():QString("/"))+"*").toStdWString();
         struct Find{HANDLE handle;~Find(){if(handle!=INVALID_HANDLE_VALUE)FindClose(handle);}} find{FindFirstFileW(pattern.c_str(),&data)};
@@ -363,7 +392,13 @@ class Runner{
             Entry e;e.path=child;e.root=root;e.drive=root.left(3).toUpper();e.volume=volume;e.family=storage_profile_qt::family(*format)-1;
             each(e,[](Summary& s){++s.discovered;});
             Locked lock;if(!open_file(child,lock)||!observe(e,lock.file->value)){++state_.errors;each(e,[](Summary& s){++s.unavailable;s.add("Integrity","Source inaccessible");});continue;}
-            analyze(e,lock.file->value);if(!e.sha.isEmpty())entries_.push_back(std::move(e));
+            for(auto folder=path;;folder=QFileInfo(folder).absolutePath()){
+                const storage_profile::Count delta{1,e.bytes};
+                if(!state_.overall.folders[folder].merge(delta)||!state_.volumes[e.drive].folders[folder].merge(delta)){++state_.errors;limited_=true;return;}
+                if(folder==root)break;
+                if(!quick_scan::contains_path(root,folder)||folder.size()<=3){++state_.errors;return;}
+            }
+            analyze(e,lock.file->value);entries_.push_back(std::move(e));
             publish("Analyzing authorized media");
         }while(FindNextFileW(find.handle,&data));
         if(GetLastError()!=ERROR_NO_MORE_FILES)++state_.errors;
@@ -388,7 +423,7 @@ class Runner{
             if(!live())break;const auto& e=entries_[static_cast<std::size_t>(i)];
             if(!e.object.isEmpty()&&objects.contains(e.object))continue;
             if(!e.object.isEmpty())objects.insert(e.object);
-            groups[e.sha].push_back(i);
+            if(valid_sha(e.sha))groups[e.sha].push_back(i);
         }
         for(auto it=groups.begin();it!=groups.end()&&live();++it){
             std::vector<std::vector<qsizetype>> verified;
@@ -416,6 +451,32 @@ class Runner{
             }
         }
         return representatives;
+    }
+    void outliers(){
+        const auto calculate=[&](Summary& sum,const QString& drive){
+            for(unsigned family=0;family<3;++family){
+                std::vector<Count> sizes;
+                for(const auto& entry:entries_)if(entry.family==family&&(drive.isEmpty()||entry.drive==drive))sizes.push_back(entry.bytes);
+                const QString category=family==0?"Images":family==1?"Videos":"Audio";
+                if(sizes.size()<8){sum.add("Size outliers",category+" · insufficient sample",static_cast<Count>(sizes.size()));continue;}
+                std::sort(sizes.begin(),sizes.end());
+                const auto quantile=[&](double q){
+                    const double at=q*static_cast<double>(sizes.size()-1);
+                    const auto lo=static_cast<std::size_t>(std::floor(at)),hi=static_cast<std::size_t>(std::ceil(at));
+                    const auto left=std::log1p(static_cast<double>(sizes[lo])),right=std::log1p(static_cast<double>(sizes[hi]));
+                    return left+(at-static_cast<double>(lo))*(right-left);
+                };
+                const auto q1=quantile(.25),q3=quantile(.75),iqr=q3-q1;
+                for(auto size:sizes){
+                    const auto value=std::log1p(static_cast<double>(size));
+                    const bool low=value<q1-3*iqr-1e-12,high=value>q3+3*iqr+1e-12;
+                    sum.add("Size outliers",category+(low?" · unusually small":high?" · unusually large":" · typical"));
+                    if(low||high){++sum.outlier_files;if(size<=std::numeric_limits<Count>::max()-sum.outlier_bytes)sum.outlier_bytes+=size;}
+                }
+            }
+        };
+        calculate(state_.overall,{});
+        for(auto it=state_.volumes.begin();it!=state_.volumes.end();++it)calculate(it.value(),it.key());
     }
     void similarities(const std::vector<qsizetype>& reps){
         std::array<std::vector<qsizetype>,3> families;
@@ -471,7 +532,9 @@ public:
             const auto grant=quick_scan_authority::load();const auto approved=grant.value("roots").toObject();
             if(grant.value("generation").toString()!=generation_||roots_.isEmpty())return;
             for(auto it=roots_.begin();it!=roots_.end();++it)if(approved.value(it.key())!=it.value())return;
-            cache_=std::make_unique<Cache>(generation_);cache_->begin();
+            for(auto it=roots_.begin();it!=roots_.end();++it){const auto drive=it.key().left(3).toUpper();if(!state_.scanned_drives.contains(drive))state_.scanned_drives<<drive;}
+            cache_=std::make_unique<Cache>(generation_);
+            if(!cache_->begin()){state_.error="Private analysis index unavailable";publish("Analysis unavailable",true);return;}
             for(auto it=roots_.begin();it!=roots_.end();++it){
                 if(!live()||limited_)break;
                 Locked guard;if(!lock_chain(it.key(),it.value().toString(),it.key(),guard)){++state_.errors;continue;}
@@ -482,7 +545,7 @@ public:
             // session. A single-volume or interrupted scan cannot erase others.
             cache_->finish(state_.inventory_complete&&roots_.size()==approved.size(),state_);
             state_.analysis_complete=state_.inventory_complete&&state_.overall.decoded==state_.overall.discovered;
-            const auto reps=exact();publish("Verified exact content groups");
+            outliers();const auto reps=exact();publish("Verified exact content groups");
             if(live())similarities(reps);
             publish(state_.inventory_complete&&state_.analysis_complete&&state_.similarity_complete?"Analysis complete":"Analysis incomplete / unavailable evidence",true);
         }catch(const std::exception&){state_.error="Media analysis failed";publish("Analysis failed",true);}
@@ -511,9 +574,10 @@ public:
 #endif
     }
 };
-inline QWidget* panel(const State& state,const QString& drive,int tab,const std::function<void(int)>& changed){
+inline QWidget* panel(const State& state,const QString& drive,int tab,const std::function<void(int)>& changed,const std::function<void(const QString&)>& open_folder={}){
     auto* view=new QWidget;view->setObjectName("homeIntelligence");auto* layout=new QVBoxLayout(view);layout->setContentsMargins(0,0,0,0);
-    const auto& summary=drive.isEmpty()?state.overall:state.volumes.value(drive);
+    const auto summary=drive.isEmpty()?state.overall:state.volumes.value(drive);
+    auto* scope_label=new QLabel(state.scanned_drives.isEmpty()?QString("No content analysis"):QString("Analyzed scope: ")+state.scanned_drives.join(", "));layout->addWidget(scope_label);
     auto* coverage=new QLabel(QString("Indexed %1  ·  Hashed %2  ·  Decoded %3  ·  Reused %4  ·  Unavailable %5")
         .arg(count_text(summary.discovered),count_text(summary.hashed),count_text(summary.decoded),count_text(summary.reused),count_text(summary.unavailable)));
     coverage->setObjectName("intelligenceCoverage");layout->addWidget(coverage);
@@ -550,7 +614,37 @@ inline QWidget* panel(const State& state,const QString& drive,int tab,const std:
         {"Cross-volume groups",count_text(summary.cross_volume_groups)},{"Allocation candidates (not guaranteed recovery)",bytes_text(summary.allocation_candidates)},
         {"Allocation unknown",count_text(summary.allocation_unknown)},{"Similarity candidate edges",count_text(summary.similarity_edges)},
         {"Candidate clusters",count_text(summary.similarity_clusters)}});
-    add("Scan",{},{{"Inventory",state.inventory_complete?"Complete approved scope":"Partial / not indexed"},
+    add("Outliers",{"Size outliers"},{{"Method","Per-family log-size outer Tukey fence (3 IQR)"},{"Outlier files",count_text(summary.outlier_files)},{"Outlier bytes",bytes_text(summary.outlier_bytes)}});
+    {
+        auto* page=new QWidget;auto* col=new QVBoxLayout(page);
+        auto* path=new QLabel;path->setTextInteractionFlags(Qt::TextSelectableByMouse);col->addWidget(path);
+        auto* table=new QTableWidget(0,3);table->setHorizontalHeaderLabels({"Directory","Files","Media bytes"});
+        table->horizontalHeader()->setSectionResizeMode(0,QHeaderView::Stretch);table->horizontalHeader()->setSectionResizeMode(1,QHeaderView::ResizeToContents);table->horizontalHeader()->setSectionResizeMode(2,QHeaderView::ResizeToContents);
+        table->verticalHeader()->hide();table->setEditTriggers(QAbstractItemView::NoEditTriggers);table->setSelectionBehavior(QAbstractItemView::SelectRows);
+        table->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);col->addWidget(table,1);
+        auto* nav=new QHBoxLayout;auto* up=new QPushButton("Up");auto* previous=new QPushButton("Previous");auto* next=new QPushButton("Next");auto* open=new QPushButton("Open in Library");auto* position=new QLabel;
+        nav->addWidget(up);nav->addWidget(previous);nav->addWidget(position,1,Qt::AlignCenter);nav->addWidget(next);nav->addWidget(open);col->addLayout(nav);
+        auto current=std::make_shared<QString>();auto offset=std::make_shared<int>(0);
+        const auto refresh=[=]{
+            QStringList children;for(auto it=summary.parents.cbegin();it!=summary.parents.cend();++it)if(it.value()==*current)children<<it.key();
+            std::sort(children.begin(),children.end(),[&](const QString& a,const QString& b){return summary.folders.value(a).bytes>summary.folders.value(b).bytes;});
+            const auto pages=qMax(1,(static_cast<int>(children.size())+5)/6);*offset=qBound(0,*offset,pages-1);
+            table->setRowCount(0);path->setText(current->isEmpty()?"Approved directories":*current);
+            for(int i=*offset*6;i<qMin(static_cast<int>(children.size()),(*offset+1)*6);++i){
+                const auto name=children[i];const auto counts=summary.folders.value(name);const auto row=table->rowCount();table->insertRow(row);
+                auto* item=new QTableWidgetItem(current->isEmpty()?name:QFileInfo(name).fileName());item->setData(Qt::UserRole,name);table->setItem(row,0,item);
+                table->setItem(row,1,new QTableWidgetItem(count_text(counts.files)));table->setItem(row,2,new QTableWidgetItem(bytes_text(counts.bytes)));
+            }
+            up->setEnabled(!current->isEmpty());open->setEnabled(!current->isEmpty()&&static_cast<bool>(open_folder));
+            previous->setEnabled(*offset>0);next->setEnabled(*offset+1<pages);position->setText(QString::number(*offset+1)+" / "+QString::number(pages));
+        };
+        QObject::connect(table,&QTableWidget::cellDoubleClicked,page,[=](int row,int){if(auto* item=table->item(row,0)){*current=item->data(Qt::UserRole).toString();*offset=0;refresh();}});
+        QObject::connect(up,&QPushButton::clicked,page,[=]{*current=summary.parents.value(*current);*offset=0;refresh();});
+        QObject::connect(previous,&QPushButton::clicked,page,[=]{--*offset;refresh();});QObject::connect(next,&QPushButton::clicked,page,[=]{++*offset;refresh();});
+        QObject::connect(open,&QPushButton::clicked,page,[=]{if(open_folder&&!current->isEmpty())open_folder(*current);});refresh();tabs->addTab(page,"Directories");
+    }
+    add("Scan",{},{{"Inventory",state.inventory_complete?"Complete scanned scope":"Partial / not indexed"},
+        {"Reused content hashes",count_text(state.hash_reused)},{"Index revision",state.index_published?"Committed":"Not published"},
         {"Added / changed",count_text(state.added)+" / "+count_text(state.changed)},{"Unchanged / removed",count_text(state.unchanged)+" / "+count_text(state.removed)},
         {"Excluded / errors",count_text(state.excluded)+" / "+count_text(state.errors)},{"Pair comparisons",count_text(state.pairs_checked)+" / "+count_text(state.pairs_total)},
         {"Unavailable pairs",count_text(state.pairs_unavailable)},{"Similarity coverage",state.similarity_complete?"Complete":"Partial / unavailable"}});
