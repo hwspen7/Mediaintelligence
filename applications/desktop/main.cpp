@@ -19,11 +19,29 @@ int main(int argc,char** argv){
     if(argc>1&&std::strcmp(argv[1],"--library-analysis")==0){
         QCoreApplication helper(argc,argv);return run_library_analysis(helper.arguments());
     }
-    QApplication app(argc,argv);Window window;window.show();
+    QApplication app(argc,argv);
+#ifdef MEDIA_DASHBOARD_QUALIFICATION
+    if(app.arguments().contains("--dashboard-e2e"))qputenv("MEDIA_DASHBOARD_TEST_PROFILE",QUuid::createUuid().toString(QUuid::WithoutBraces).toUtf8());
+#endif
+    Window window;window.show();
     if(app.arguments().contains("--dashboard-e2e")){
         QTimer::singleShot(0,&app,[&app,&window]{
             auto* home=dynamic_cast<HomePage*>(window.findChild<QWidget*>("homePage"));
-            app.exit(app.arguments().size()==3&&app.arguments()[2]=="01_volume_utilization"&&home&&home->volume_utilization_e2e()?0:1);
+            bool passed=false;
+            if(app.arguments().size()==3&&home){
+                const auto name=app.arguments()[2];
+                if(name=="01_volume_utilization")passed=home->volume_utilization_e2e();
+#ifdef MEDIA_DASHBOARD_QUALIFICATION
+                else passed=home->metadata_dashboard_e2e(name);
+#endif
+            }
+#ifdef MEDIA_DASHBOARD_QUALIFICATION
+            if(quick_scan_authority::qualification_profile()){
+                auto prefs=quick_scan_authority::preferences();prefs.clear();prefs.sync();
+                passed=passed&&prefs.status()==QSettings::NoError&&prefs.allKeys().isEmpty();
+            }else passed=false;
+#endif
+            app.exit(passed?0:1);
         });
         return app.exec();
     }

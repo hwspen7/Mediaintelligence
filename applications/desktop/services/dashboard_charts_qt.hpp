@@ -62,6 +62,11 @@ public:
         setAccessibleDescription(!valid_?QString("Not indexed"):descriptions.join("; "));
         setToolTip("Area represents logical media bytes; if all files have zero size, area represents file count.");
     }
+    double tile_area(const QString& extension)const{
+        for(const auto& tile:tiles_)if(entries_[tile.index].name==extension)return tile.rect.width()*tile.rect.height();
+        return 0;
+    }
+    double painted_area()const{double result=0;for(const auto& tile:tiles_)result+=tile.rect.width()*tile.rect.height();return result;}
 protected:
     void paintEvent(QPaintEvent*)override{
         QPainter p(this);tiles_.clear();

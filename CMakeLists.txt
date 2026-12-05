@@ -500,12 +500,18 @@ if(MEDIA_BUILD_QT)
   add_dependencies(media_desktop media_cli media_library_review media_archive_review media_bmp_worker media_video_worker media_quick_scan_worker)
   target_compile_definitions(media_desktop PRIVATE MEDIA_DESKTOP_NATIVE_PREVIEW=1)
   if(BUILD_TESTING)
-    add_test(NAME dashboard_e2e_01_volume_utilization COMMAND media_desktop --dashboard-e2e 01_volume_utilization)
-    set_tests_properties(dashboard_e2e_01_volume_utilization PROPERTIES
-      TIMEOUT 45
-      ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_PLUGIN_PATH=$<TARGET_FILE_DIR:media_desktop>/qt-plugins;QT_QPA_PLATFORM_PLUGIN_PATH=$<TARGET_FILE_DIR:media_desktop>/qt-plugins/platforms;MEDIA_DASHBOARD_EVIDENCE_DIR=${CMAKE_CURRENT_BINARY_DIR}/dashboard-evidence")
+    target_compile_definitions(media_desktop PRIVATE MEDIA_DASHBOARD_QUALIFICATION=1)
+    foreach(case IN ITEMS 01_volume_utilization 02_media_composition 03_file_size_distribution 04_file_format_treemap 06_media_age_heatmap 21_media_density)
+      add_test(NAME dashboard_e2e_${case} COMMAND media_desktop --dashboard-e2e ${case})
+      set_tests_properties(dashboard_e2e_${case} PROPERTIES
+        TIMEOUT 110
+        RESOURCE_LOCK media_quick_scan
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_PLUGIN_PATH=$<TARGET_FILE_DIR:media_desktop>/qt-plugins;QT_QPA_PLATFORM_PLUGIN_PATH=$<TARGET_FILE_DIR:media_desktop>/qt-plugins/platforms;MEDIA_DASHBOARD_EVIDENCE_DIR=${CMAKE_CURRENT_BINARY_DIR}/dashboard-evidence")
+    endforeach()
+
     add_test(NAME desktop_smoke COMMAND media_desktop --smoke)
     add_test(NAME desktop_review_self_test COMMAND media_desktop --self-test)
+    set_tests_properties(desktop_review_self_test PROPERTIES RESOURCE_LOCK media_quick_scan)
     add_test(NAME desktop_business_self_test COMMAND media_desktop --business-self-test)
     add_test(NAME desktop_thumbnail_self_test COMMAND media_desktop --thumbnail-self-test)
     set_tests_properties(desktop_business_self_test desktop_thumbnail_self_test PROPERTIES

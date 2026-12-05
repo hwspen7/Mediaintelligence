@@ -51,6 +51,9 @@ public:
     static bool access_dialog_self_test();
     static bool storage_dashboard_self_test();
     bool volume_utilization_e2e();
+#ifdef MEDIA_DASHBOARD_QUALIFICATION
+    bool metadata_dashboard_e2e(const QString& name);
+#endif
     QJsonArray volumes()const{return devices_;}
     QString selected_volume()const{return selected_volume_;}
     void select_volume(const QString& root);

@@ -20,8 +20,22 @@
 namespace quick_scan_authority {
 // This protects persisted preferences against other users and accidental
 // modification, not against arbitrary code executing as the same user.
+inline QString settings_application(){
+#ifdef MEDIA_DASHBOARD_QUALIFICATION
+    // A disposable qualification namespace is used only by explicit test
+    // invocations and their normal restricted scan subprocesses.
+    const auto args=QCoreApplication::arguments();
+    if(args.contains("--dashboard-e2e")||args.contains("--quick-scan")||args.contains("--quick-scan-worker")){
+        const auto id=qEnvironmentVariable("MEDIA_DASHBOARD_TEST_PROFILE");
+        if(!QUuid(id).isNull()&&QUuid(id).toString(QUuid::WithoutBraces)==id)
+            return "MediaIntelligenceQualification-"+id;
+    }
+#endif
+    return "MediaIntelligence";
+}
+inline bool qualification_profile(){return settings_application().startsWith("MediaIntelligenceQualification-");}
 struct Preferences final:QSettings{
-    Preferences():QSettings(QSettings::NativeFormat,QSettings::UserScope,"MediaIntelligence","MediaIntelligence"){
+    Preferences():QSettings(QSettings::NativeFormat,QSettings::UserScope,"MediaIntelligence",settings_application()){
         setFallbacksEnabled(false);
     }
 };

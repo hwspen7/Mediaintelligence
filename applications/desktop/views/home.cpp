@@ -5,6 +5,12 @@
 #include "../services/dashboard_charts_qt.hpp"
 #include "../services/dashboard_history_qt.hpp"
 #include <QSaveFile>
+#ifdef MEDIA_DASHBOARD_QUALIFICATION
+#include <QTemporaryDir>
+#ifdef Q_OS_WIN
+#include <winioctl.h>
+#endif
+#endif
 #include <QMouseEvent>
 #include <array>
 #include <algorithm>
@@ -828,9 +834,9 @@ void HomePage::render(){
         legend->addWidget(swatch,i,0);legend->addWidget(plain_label(category_names[i]),i,1);
         const auto value=scanned?bytes_text(types[i].toObject().value("bytes").toInteger()):QString("—");
         const auto percent=scanned&&distribution_total>0?QString::number(100.0*category_sizes[static_cast<std::size_t>(i)]/distribution_total,'f',1)+"%":QString("—");
-        legend->addWidget(plain_label(value,"storageLegendValue"),i,2,Qt::AlignRight);
+        auto* family_bytes=plain_label(value,"storageLegendValue");family_bytes->setObjectName("storageFamilyBytes"+QString::number(i));legend->addWidget(family_bytes,i,2,Qt::AlignRight);
         legend->addWidget(plain_label(percent,"storageSubtle"),i,3,Qt::AlignRight);
-        legend->addWidget(plain_label(count_text(types[i].toObject().value("files").toInteger()),"storageSubtle"),i,4,Qt::AlignRight);
+        auto* family_count=plain_label(count_text(types[i].toObject().value("files").toInteger()),"storageSubtle");family_count->setObjectName("storageFamilyCount"+QString::number(i));legend->addWidget(family_count,i,4,Qt::AlignRight);
     }
     auto* legend_holder=new QWidget;legend_holder->setLayout(legend);legend_holder->setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Maximum);
     dist_content->addWidget(legend_holder,2,Qt::AlignVCenter);distribution_layout->addLayout(dist_content,1);
@@ -889,7 +895,7 @@ void HomePage::render(){
         for(std::size_t band=0;band<quick_scan::size_band_count;++band){
             const int row=static_cast<int>(band)+1;
             histogram->addWidget(plain_label(bands[static_cast<qsizetype>(band)]),row,0);
-            auto* bar=new QProgressBar;bar->setObjectName("storageSizeBar");bar->setRange(0,1000);bar->setTextVisible(false);bar->setFixedHeight(7);
+            auto* bar=new QProgressBar;bar->setObjectName("storageSizeBar");bar->setProperty("sizeBand",row);bar->setRange(0,1000);bar->setTextVisible(false);bar->setFixedHeight(7);
             const auto denominator=size_by_count_?static_cast<long double>(selected_count):selected_total;
             const auto numerator=size_by_count_?static_cast<long double>(counts[band]):static_cast<long double>(sizes[band]);
             const bool known=has_distribution&&(size_by_count_||!size_overflows[band]);
@@ -1110,3 +1116,158 @@ bool HomePage::volume_utilization_e2e(){
     return false;
 #endif
 }
+
+#ifdef MEDIA_DASHBOARD_QUALIFICATION
+bool HomePage::metadata_dashboard_e2e(const QString& name){
+#ifdef Q_OS_WIN
+    const QStringList cases{"02_media_composition","03_file_size_distribution","04_file_format_treemap","06_media_age_heatmap","21_media_density"};
+    if(!cases.contains(name)||!quick_scan_authority::qualification_profile()||!quick_scan_authority::load().isEmpty()||busy())return false;
+    const auto destination=qEnvironmentVariable("MEDIA_DASHBOARD_EVIDENCE_DIR");
+    if(destination.isEmpty()||!QDir().mkpath(destination))return false;
+    const QDir evidence_dir(destination);
+    const auto fail=[&](const QString& reason){
+        QSaveFile evidence(evidence_dir.filePath(name+".failure.txt"));
+        if(evidence.open(QIODevice::WriteOnly)){
+            const auto bytes=(reason+"\n"+scan_status_->text()+"\n").toUtf8();
+            if(evidence.write(bytes)==bytes.size())evidence.commit();
+        }
+        return false;
+    };
+    const auto wait=[this](int milliseconds){
+        QEventLoop loop;QTimer poll,deadline;deadline.setSingleShot(true);
+        connect(&poll,&QTimer::timeout,&loop,[this,&loop]{if(!busy())loop.quit();});
+        connect(&deadline,&QTimer::timeout,&loop,&QEventLoop::quit);
+        poll.start(20);deadline.start(milliseconds);if(busy())loop.exec();
+        return !busy();
+    };
+    // Place generated sparse files in the private test output tree, not the
+    // user's Downloads, AppData, system directories or any media library.
+    QTemporaryDir fixture(evidence_dir.filePath("fixture-XXXXXX")),outside(evidence_dir.filePath("outside-XXXXXX"));
+    if(!fixture.isValid()||!outside.isValid()||!QDir(fixture.path()).mkdir("nested"))return fail("Fixture workspace");
+    const auto root=QDir::cleanPath(QDir::fromNativeSeparators(fixture.path()));
+    if(quick_scan::root_identity(root).isEmpty())return fail("Fixture root is not eligible for normal consent");
+    FILETIME now{};GetSystemTimeAsFileTime(&now);
+    const auto reference=(static_cast<quint64>(now.dwHighDateTime)<<32)|now.dwLowDateTime;
+    struct FixtureFile{QString path;quint64 size;int family;int band;int age;unsigned days;};
+    constexpr quint64 MiB=1024ull*1024,GiB=1024ull*MiB;
+    const QList<FixtureFile> inputs{
+        {"first.PNG",11,0,0,0,1},{"nested/edge.jpg",MiB-1,0,0,1,14},
+        {"nested/exact.jpg",MiB,0,1,2,45},{"ten.webp",10*MiB,0,2,3,200},
+        {"hundred.png",100*MiB,0,3,4,500},{"big.png",GiB,0,4,5,1200},
+        {"clip.mp4",17,1,0,0,1},{"nested/ten.webm",10*MiB-1,1,1,1,14},
+        {"nested/hundred.mp4",100*MiB-1,1,2,2,45},{"huge.mp4",10*GiB,1,5,5,1200},
+        {"song.flac",23,2,0,0,1},{"nested/one.wav",GiB-1,2,3,3,200},
+        {"nested/ten.flac",10*GiB-1,2,4,4,500},{"zero.aac",0,2,0,0,1}
+    };
+    const auto make_file=[&](const QString& path,quint64 size,unsigned days){
+        const auto native=QDir::toNativeSeparators(path).toStdWString();
+        const quick_scan::Handle file(CreateFileW(native.c_str(),GENERIC_WRITE|FILE_WRITE_ATTRIBUTES,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr));
+        if(file.value==INVALID_HANDLE_VALUE)return false;
+        if(size>=MiB){DWORD transferred{};if(!DeviceIoControl(file.value,FSCTL_SET_SPARSE,nullptr,0,nullptr,0,&transferred,nullptr))return false;}
+        LARGE_INTEGER extent{};extent.QuadPart=static_cast<LONGLONG>(size);
+        if(!SetFilePointerEx(file.value,extent,nullptr,FILE_BEGIN)||!SetEndOfFile(file.value))return false;
+        const auto timestamp=reference-static_cast<quint64>(days)*86400ull*10000000ull;
+        FILETIME modified{static_cast<DWORD>(timestamp),static_cast<DWORD>(timestamp>>32)};
+        return SetFileTime(file.value,nullptr,nullptr,&modified)!=FALSE;
+    };
+    std::array<std::array<quint64,6>,3> expected_files{},expected_bytes{};
+    std::array<std::array<quint64,7>,3> age_files{},age_bytes{};
+    QHash<QString,quint64> format_bytes,format_files;quint64 total_bytes=0;
+    for(const auto& item:inputs){
+        if(!make_file(fixture.filePath(item.path),item.size,item.days))return fail("Cannot create sparse metadata fixture");
+        const auto family=static_cast<std::size_t>(item.family),band=static_cast<std::size_t>(item.band),age=static_cast<std::size_t>(item.age);
+        ++expected_files[family][band];expected_bytes[family][band]+=item.size;
+        ++age_files[family][age];age_bytes[family][age]+=item.size;
+        const auto suffix="."+QFileInfo(item.path).suffix().toUpper();
+        ++format_files[suffix];format_bytes[suffix]+=item.size;total_bytes+=item.size;
+    }
+    if(!make_file(fixture.filePath("ignored.txt"),73,1)||!make_file(fixture.filePath("hidden.png"),79,1)||
+        !make_file(outside.filePath("outside.png"),83,1))return fail("Negative fixture");
+    const auto hidden=QDir::toNativeSeparators(fixture.filePath("hidden.png")).toStdWString();
+    if(!SetFileAttributesW(hidden.c_str(),FILE_ATTRIBUTE_HIDDEN))return fail("Hidden fixture");
+    // Scope revocation and fixture cleanup happen even after a failed assertion.
+    struct Cleanup{std::function<void()> fn;~Cleanup(){fn();}} cleanup{[this,&hidden]{revoke();SetFileAttributesW(hidden.c_str(),FILE_ATTRIBUTE_NORMAL);}};
+    refresh();if(!wait(15000)||devices_.isEmpty())return fail("Real storage refresh failed");
+    save_access({root},false);
+    if(!approved_.contains(root)||quick_scan_authority::load().value("roots").toObject().size()!=1)return fail("Normal consent path failed");
+    scan_authorized(false);
+    if(!wait(75000)||scan_result_.isEmpty()||!scan_result_.value("complete").toBool())return fail("Real restricted scan incomplete");
+    const auto report=scan_result_;
+    if(!quick_scan::valid_volume_distributions(report)||!storage_profile_qt::valid_volumes(report)||
+        !storage_profile_qt::valid_footprints(report,QStringList{root}))return fail("Published result validation");
+    const auto families=report.value("size_distribution").toArray();
+    for(std::size_t family=0;family<3;++family){
+        const auto bands=families[static_cast<qsizetype>(family)].toArray();
+        for(std::size_t band=0;band<6;++band){
+            const auto row=bands[static_cast<qsizetype>(band)].toObject();
+            if(row.value("files").toInteger()!=static_cast<qint64>(expected_files[family][band])||
+                row.value("bytes").toInteger()!=static_cast<qint64>(expected_bytes[family][band]))return fail("Real size distribution oracle mismatch");
+        }
+    }
+    const auto drive=root.left(3).toUpper();
+    select_volume(drive);QCoreApplication::processEvents();
+    if(selected_volume_!=drive||!findChild<QWidget*>("storageDistributionChart"))return fail("Real volume navigation");
+    if(name=="02_media_composition"){
+        for(std::size_t family=0;family<3;++family){
+            quint64 count=0,amount=0;for(std::size_t band=0;band<6;++band){count+=expected_files[family][band];amount+=expected_bytes[family][band];}
+            const auto* count_label=findChild<QLabel*>("storageFamilyCount"+QString::number(static_cast<int>(family)));
+            const auto* bytes_label=findChild<QLabel*>("storageFamilyBytes"+QString::number(static_cast<int>(family)));
+            if(!count_label||!bytes_label||count_label->text()!=count_text(static_cast<qint64>(count))||bytes_label->text()!=bytes_text(static_cast<qint64>(amount)))return fail("Composition display differs from oracle");
+        }
+    }else if(name=="03_file_size_distribution"){
+        for(int filter=0;filter<=3;++filter){
+            auto* selector=findChild<QComboBox*>("storageSizeFilter");if(!selector)return fail("Family selector");
+            selector->setCurrentIndex(filter);QCoreApplication::processEvents();
+            auto* share=findChild<QComboBox*>("storageSizeShare");if(!share)return fail("Share selector");
+            share->setCurrentIndex(1);QCoreApplication::processEvents();
+            quint64 count_total=0;
+            for(std::size_t family=0;family<3;++family)if(!filter||filter==static_cast<int>(family)+1)
+                for(auto count:expected_files[family])count_total+=count;
+            for(int band=0;band<6;++band){
+                quint64 count=0,amount=0;
+                for(std::size_t family=0;family<3;++family)if(!filter||filter==static_cast<int>(family)+1){
+                    count+=expected_files[family][static_cast<std::size_t>(band)];amount+=expected_bytes[family][static_cast<std::size_t>(band)];
+                }
+                const auto* n=findChild<QLabel*>("storageBandCount"+QString::number(band+1));
+                const auto* b=findChild<QLabel*>("storageBandBytes"+QString::number(band+1));
+                const auto* bar=[this,band]()->QProgressBar*{for(auto* x:findChildren<QProgressBar*>("storageSizeBar"))if(x->property("sizeBand").toInt()==band+1)return x;return nullptr;}();
+                const auto expected=count_total?qRound(1000.0*static_cast<double>(count)/static_cast<double>(count_total)):0;
+                if(!n||!b||!bar||n->text()!=count_text(static_cast<qint64>(count))||b->text()!=bytes_text(static_cast<qint64>(amount))||bar->value()!=expected)return fail("Rendered histogram oracle");
+            }
+        }
+    }else if(name=="04_file_format_treemap"){
+        auto* tree=dynamic_cast<dashboard_charts_qt::FormatTreemap*>(findChild<QWidget*>("storageFormatTreemap"));
+        if(!tree||tree->grab().isNull()||tree->painted_area()<=0)return fail("Treemap paint");
+        for(auto it=format_bytes.cbegin();it!=format_bytes.cend();++it){
+            const auto fraction=tree->tile_area(it.key())/tree->painted_area();
+            if(std::abs(fraction-static_cast<double>(it.value())/static_cast<double>(total_bytes))>1e-7||
+                !tree->accessibleDescription().contains(it.key()+": "+dashboard_charts_qt::files_label(format_files.value(it.key()))+" files"))return fail("Treemap area or count oracle");
+        }
+    }else if(name=="06_media_age_heatmap"){
+        storage_profile_qt::Profile profile;if(!storage_profile_qt::parse(report,profile))return fail("Age profile");
+        for(std::size_t i=0;i<3;++i)for(std::size_t j=0;j<7;++j){
+            if(profile.ages[i][j].files!=age_files[i][j]||profile.ages[i][j].bytes!=age_bytes[i][j])return fail("Age oracle mismatch");
+        }
+        auto* tabs=findChild<QTabWidget*>("storageDimensions");auto* heat=findChild<QWidget*>("storageAgeHeatmap");
+        if(!tabs||!heat)return fail("Age page");tabs->setCurrentIndex(0);QCoreApplication::processEvents();
+        if(!heat->accessibleDescription().contains("Images <7d: 1 files")||heat->grab().isNull())return fail("Age heatmap render");
+    }else if(name=="21_media_density"){
+        qint64 used=-1;for(const auto& item:devices_){const auto v=item.toObject();if(v.value("root").toString()==drive)used=v.value("capacity").toInteger()-v.value("free").toInteger();}
+        if(used<=0)return fail("Density denominator unavailable");
+        const auto expected=QString::number(100.0*static_cast<double>(total_bytes)/static_cast<double>(used),'f',1)+"%";
+        bool found=false;
+        for(const auto* label:findChildren<QLabel*>())if(label->property("metricName").toString()=="Media density"&&label->text()==expected)found=true;
+        if(!found)return fail("Density display oracle");
+    }
+    // Capture actual visible application state before revoking this fixture's consent.
+    if(!grab().save(evidence_dir.filePath(name+".png")))return fail("Screenshot capture");
+    const auto payload=QJsonDocument(QJsonObject{{"case",name},{"operation","normal consent, restricted quick scan, real volume selection"},
+        {"expected_files",static_cast<qint64>(inputs.size())},{"expected_logical_bytes",static_cast<qint64>(total_bytes)},
+        {"actual_report",report},{"scope_isolated",true}}).toJson(QJsonDocument::Indented);
+    QSaveFile evidence(evidence_dir.filePath(name+".json"));
+    return evidence.open(QIODevice::WriteOnly)&&evidence.write(payload)==payload.size()&&evidence.commit();
+#else
+    Q_UNUSED(name);return false;
+#endif
+}
+#endif
