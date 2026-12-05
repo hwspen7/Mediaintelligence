@@ -9,6 +9,16 @@ inline constexpr std::uint32_t request_kind=8,response_kind=9,version=11;
 inline constexpr std::size_t request_bytes=24,block_header=84,footer_bytes=16;
 inline constexpr std::size_t max_chunk_bytes=4u*1024u*1024u;
 inline constexpr std::uint32_t max_chunks=1048576;
+// Shared request contract for both the host and isolated decoder.
+inline constexpr std::uint32_t scaled_webp_codec=22,scaled_wic_codec=23;
+inline constexpr std::uint32_t max_codec=scaled_wic_codec;
+[[nodiscard]] inline constexpr bool valid_codec(std::uint32_t codec) noexcept{
+    return codec<=max_codec;
+}
+[[nodiscard]] inline bool valid_request(std::span<const std::byte> request){
+    return request.size()==request_bytes&&wire_read(request,0)==version&&
+        valid_codec(wire_read(request,20));
+}
 struct BlockView {Page page;Region region;std::span<const std::byte> samples;};
 inline BlockView read_block(std::span<const std::byte> raw){
     if(raw.size()<block_header||wire_read(raw,0)!=version||wire_read(raw,4)!=1)

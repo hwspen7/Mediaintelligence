@@ -1,0 +1,355 @@
+#include "../shell/main_window.hpp"
+
+void Window::build_file_operations(){
+        auto* transactions=create_page("File Operations","fileOperationsPage",DesktopGlyph::Files);
+        auto* rename_actions=create_section(transactions,"Rename");
+        auto* rename=create_action_button(rename_actions,"Batch rename","batchRename",0,0);
+        mark_primary(rename);
+        create_action_button(rename_actions,"Undo rename","undoRename",0,1);
+        auto* recovery_actions=create_section(transactions,"Archive and recovery");
+        create_action_button(recovery_actions,"Undo recorded archive","undoArchive",0,0);
+        create_action_button(recovery_actions,"Recovery status","recoveryStatus",0,1);
+        auto* transfer_actions=create_section(transactions,"Cross-volume operations");
+        create_action_button(transfer_actions,"Cross-volume plan","crossVolumePlan",0,0);
+        create_action_button(transfer_actions,"Cross-volume operation","crossVolumeOperation",0,1);
+        transactions->addStretch();
+
+}
+
+
+#include "../analysis_review.hpp"
+#include <QStandardPaths>
+
+namespace {
+const QStringList service_names{"Compare","Image","Video","Audio","Archive","Rename","Recovery"};
+const QList<QStringList> service_operations{
+    {"Compare selected pair"},
+    {"Image quality","Native pixel precision","Color analysis","Advanced analysis"},
+    {"Video quality","Dense video analysis","Advanced analysis"},
+    {"Audio quality","Audio library review","Advanced analysis"},
+    {"Archive reviewed candidate"},
+    {"Batch rename"},
+    {"Operation status","Undo archive","Undo rename"}
+};
+QString service_source(const QString& root,const QString& text){
+    if(root.isEmpty()||text.trimmed().isEmpty())return {};
+    const QFileInfo info(QDir(root).absoluteFilePath(text.trimmed()));
+    const auto resolved=info.canonicalFilePath();
+    return info.isFile()&&!info.isSymLink()&&!resolved.isEmpty()&&LibraryView::within_root(root,resolved)?resolved:QString();
+}
+QString request_id(){return QUuid::createUuid().toString(QUuid::Id128).toLower();}
+}
+void Window::build_services(){
+    const QList<DesktopGlyph> glyphs{DesktopGlyph::Compare,DesktopGlyph::Image,DesktopGlyph::Video,DesktopGlyph::Audio,
+        DesktopGlyph::Archive,DesktopGlyph::Rename,DesktopGlyph::Recovery};
+    for(int kind=0;kind<ServiceCount;++kind){
+        auto& v=services_[kind];auto* column=create_page(QString(),"service"+service_names[kind]+"Page",glyphs[kind]);
+        column->setContentsMargins(14,12,14,10);column->setSpacing(9);
+        auto* top=new QHBoxLayout;
+        v.heading=new QLabel(service_operations[kind].first());v.heading->setObjectName("scanHeading");top->addWidget(v.heading,1);
+        v.run=new QPushButton("Run");v.run->setObjectName("service"+service_names[kind]+"Run");mark_primary(v.run);top->addWidget(v.run);column->addLayout(top);
+        auto* band=new QFrame;band->setObjectName("scanSourceBand");auto* bandRow=new QHBoxLayout(band);bandRow->setContentsMargins(10,6,10,6);
+        auto* icon=new QLabel;icon->setPixmap(desktop_icon(DesktopGlyph::Folder,QColor("#771719")).pixmap(17,17));bandRow->addWidget(icon);
+        v.scope=new QLabel;v.scope->setTextFormat(Qt::PlainText);v.scope->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);bandRow->addWidget(v.scope,1);
+        auto* sync=new QPushButton("Use Library selection");bandRow->addWidget(sync);column->addWidget(band);
+        auto* configPanel=new QFrame;configPanel->setObjectName("scanPanel");auto* form=new QFormLayout(configPanel);form->setContentsMargins(12,8,12,8);form->setSpacing(6);
+        v.operation=new QComboBox;v.operation->setObjectName("service"+service_names[kind]+"Operation");v.operation->addItems(service_operations[kind]);form->addRow("Operation",v.operation);
+        v.source=new QLineEdit;v.source->setObjectName("service"+service_names[kind]+"Source");v.source->setPlaceholderText("File in current Library folder");form->addRow("Source",v.source);
+        v.reference=new QLineEdit;v.reference->setPlaceholderText("Reference file in current Library folder");form->addRow("Reference",v.reference);
+        v.parameter=new QLineEdit;form->addRow("Options",v.parameter);
+        v.files=new QPlainTextEdit;v.files->setPlaceholderText("One file per line, relative to the current Library folder");v.files->setMaximumHeight(96);form->addRow("Files",v.files);
+        column->addWidget(configPanel);
+        auto* statusRow=new QHBoxLayout;v.status=new QLabel("Select a file in Library");v.status->setTextFormat(Qt::PlainText);v.status->setWordWrap(true);statusRow->addWidget(v.status,1);
+        v.approve=new QPushButton("Approve and execute");v.approve->setObjectName("service"+service_names[kind]+"Approve");v.approve->hide();statusRow->addWidget(v.approve);column->addLayout(statusRow);
+        auto* resultPanel=new QFrame;resultPanel->setObjectName("scanPanel");auto* resultsLayout=new QVBoxLayout(resultPanel);resultsLayout->setContentsMargins(10,9,10,8);
+        v.summary=new QLabel;v.summary->setObjectName("scanSectionHeading");v.summary->setTextFormat(Qt::PlainText);v.summary->setWordWrap(true);resultsLayout->addWidget(v.summary);
+        v.results=new QTabWidget;v.results->setObjectName("service"+service_names[kind]+"Results");resultsLayout->addWidget(v.results,1);column->addWidget(resultPanel,1);
+        connect(sync,&QPushButton::clicked,this,[this,kind]{sync_service_input(kind);});
+        connect(v.operation,qOverload<int>(&QComboBox::currentIndexChanged),this,[this,kind](int){configure_service(kind);});
+        const auto reset=[this,kind]{auto& view=services_[kind];view.approval={};refresh_service_controls();};
+        for(auto* field:{v.source,v.reference,v.parameter})connect(field,&QLineEdit::textChanged,this,reset);
+        connect(v.files,&QPlainTextEdit::textChanged,this,reset);
+        connect(v.run,&QPushButton::clicked,this,[this,kind]{service_run(kind);});
+        connect(v.approve,&QPushButton::clicked,this,[this,kind]{
+            if(service_active_||scan_active_||semantic_running_||process_.state()!=QProcess::NotRunning)return;
+            auto action=std::move(services_[kind].approval);services_[kind].approval={};refresh_service_controls();if(action)action();
+        });
+        configure_service(kind);
+    }
+}
+void Window::configure_service(int kind){
+    auto& v=services_[kind];const int op=v.operation->currentIndex();
+    v.heading->setText(v.operation->currentText());v.approval={};
+    auto* form=qobject_cast<QFormLayout*>(v.source->parentWidget()->layout());
+    const bool advanced=(kind==ImageService||kind==VideoService||kind==AudioService)&&v.operation->currentText()=="Advanced analysis";
+    const auto visible=[form](QWidget* widget,bool show){
+        widget->setVisible(show);if(form)if(auto* label=form->labelForField(widget))label->setVisible(show);
+    };
+    visible(v.source,!advanced&&(kind==CompareService||kind==ArchiveService||kind==ImageService||kind==VideoService||(kind==AudioService&&op==0)));
+    visible(v.reference,kind==CompareService||kind==ArchiveService);
+    v.source->setReadOnly(kind==ArchiveService);v.reference->setReadOnly(kind==ArchiveService);
+    visible(v.files,kind==RenameService);
+    visible(v.parameter,kind==RenameService||kind==RecoveryService);
+    if(kind==RenameService){v.parameter->setPlaceholderText("Filename prefix");if(v.parameter->text().isEmpty())v.parameter->setText("media_");}
+    if(kind==RecoveryService)v.parameter->setPlaceholderText("32-character transaction request ID");
+    v.run->setText(advanced?"Configure":kind==ArchiveService||kind==RenameService||(kind==RecoveryService&&op!=0)?"Preview":kind==RecoveryService?"Inspect":"Analyze");
+    v.status->setText("Select inputs");refresh_service_controls();
+}
+void Window::sync_service_input(int kind){
+    auto& v=services_[kind];v.approval={};
+    v.root=library_view_->current_directory();v.scope->setText(v.root.isEmpty()?QString("No Library folder selected"):QDir::toNativeSeparators(v.root));v.scope->setToolTip(v.root);
+    const auto files=library_view_->selected_files();
+    v.source->setText(files.isEmpty()?QString():QDir::toNativeSeparators(files.first()));
+    v.reference->clear();v.files->setPlainText(files.join('\n'));
+    if(kind==CompareService||kind==ArchiveService){
+        const auto* item=groups_->currentItem();
+        if(item&&!database_.isEmpty()&&QFileInfo(review_root_).canonicalFilePath()==QFileInfo(v.root).canonicalFilePath()){
+            v.source->setText(item->data(0,Qt::UserRole).toString());v.reference->setText(item->data(1,Qt::UserRole).toString());
+        }
+    }
+    service_status(kind,v.root.isEmpty()&&kind!=RecoveryService?"Choose a folder in Library":"Select inputs");
+    refresh_service_controls();
+}
+void Window::select_service(int kind){
+    if(kind<0||kind>=ServiceCount)return;
+    const int index=first_service_page_+kind;
+    if(pages_->currentIndex()!=index)pages_->setCurrentIndex(index);
+    if(!service_active_||service_owner_!=kind){
+        if(services_[kind].root!=library_view_->current_directory()||!library_view_->selected_files().isEmpty())
+            sync_service_input(kind);
+    }
+}
+void Window::refresh_service_controls(){
+    const bool idle=process_.state()==QProcess::NotRunning&&!scan_active_&&!scan_worker_&&!service_active_;
+    for(int kind=0;kind<ServiceCount;++kind){
+        auto& v=services_[kind];if(!v.run)continue;
+        const bool mutation=kind==ArchiveService||kind==RenameService||(kind==RecoveryService&&v.operation->currentIndex()!=0);
+        const bool inputAllowed=idle&&(!mutation||!semantic_running_);
+        v.run->setEnabled(inputAllowed);
+        v.approve->setVisible(static_cast<bool>(v.approval));v.approve->setEnabled(inputAllowed&&static_cast<bool>(v.approval));
+        for(auto* field:{v.source,v.reference,v.parameter})field->setEnabled(!service_active_||service_owner_!=kind);
+        v.files->setEnabled(!service_active_||service_owner_!=kind);v.operation->setEnabled(!service_active_||service_owner_!=kind);
+    }
+}
+void Window::service_status(int kind,const QString& message){
+    if(kind>=0&&kind<ServiceCount)services_[kind].status->setText(message.left(600));
+}
+void Window::service_report(int kind,const QJsonObject& report){
+    auto& v=services_[kind];
+    while(v.results->count()){auto* page=v.results->widget(0);v.results->removeTab(0);delete page;}
+    v.summary->setText(report.value("complete").isBool()&&!report.value("complete").toBool()?"Partial evidence":"Result");
+    const QStringList useful{"width","height","duration_ms","sample_count","quality_scope","sample_domain","quality_precision","files","pairs","anchor_count","enrolled","requires_review"};
+    auto* panel=new QWidget;auto* column=new QVBoxLayout(panel);auto* facts=new QGridLayout;
+    int index=0;
+    for(const auto& key:useful){
+        const auto value=report.value(key);
+        if(value.isUndefined()||value.isNull())continue;
+        auto* card=new QFrame;card->setObjectName("scanMetric");auto* box=new QVBoxLayout(card);box->setContentsMargins(10,7,10,7);
+        auto* label=new QLabel(analysis_review::label(key));label->setObjectName("scanMetricLabel");box->addWidget(label);
+        auto* amount=new QLabel(value.isArray()?QString::number(value.toArray().size()):analysis_review::value(value));amount->setTextFormat(Qt::PlainText);amount->setWordWrap(true);amount->setObjectName("scanMetricValue");box->addWidget(amount);
+        facts->addWidget(card,index/3,index%3);++index;
+    }
+    if(index){column->addLayout(facts);column->addStretch();v.results->addTab(panel,"Overview");}else delete panel;
+    QJsonObject remaining=report;
+    for(const auto& key:{"quality","native_precision","color_profile","frames","parts","audio","channel_quality","pairs","files"}){
+        if(!remaining.contains(key))continue;
+        const auto value=remaining.take(key);analysis_review::add_tab(v.results,analysis_review::label(key),QJsonObject{{key,value}});
+    }
+    analysis_review::add_tab(v.results,"Evidence",remaining);
+    service_status(kind,report.value("complete").isBool()&&!report.value("complete").toBool()?"Partial evidence available":"Completed");
+}
+void Window::service_start(int kind,const QString& program,const QStringList& arguments,std::function<void(const QByteArray&)> done,const QString& stdout_file){
+    if(process_.state()!=QProcess::NotRunning||scan_active_||scan_worker_||service_active_){service_status(kind,"Another operation is running");return;}
+    if(!QFileInfo(program).isFile()){service_status(kind,"Required local runtime is unavailable");return;}
+    service_active_=true;service_owner_=kind;service_status(kind,"Running");refresh_service_controls();
+    start(program,arguments,[this,kind,done=std::move(done)](const QByteArray& bytes){
+        service_active_=false;service_owner_=-1;refresh_service_controls();if(done)done(bytes);
+    },[this,kind](const QString& error){
+        service_active_=false;service_owner_=-1;service_status(kind,error);refresh_service_controls();
+    },stdout_file);
+}
+void Window::service_workspace(int kind,const QString& root,std::function<void()> done){
+    configure_default_runtime();
+    if(workspace_->text().trimmed().isEmpty()){
+        const auto parent=QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation);
+        if(parent.isEmpty()||!QDir().mkpath(parent)){service_status(kind,"Private storage unavailable");return;}
+        workspace_->setText(QDir(parent).filePath("MediaIntelligence-Workspace"));
+    }
+    const auto ws=QFileInfo(path(workspace_)).absoluteFilePath();
+    if(!root.isEmpty()&&(LibraryView::within_root(root,ws)||LibraryView::within_root(ws,root)||root.compare(ws,Qt::CaseInsensitive)==0)){
+        service_status(kind,"Workspace must be separate from the Library folder");return;
+    }
+    const auto check=[this,kind,ws,done]{
+        service_start(kind,exe("media_cli"),{"workspace-settings",ws},[this,kind,done](const QByteArray& bytes){
+            if(!QRegularExpression("^Generation: [0-9]+\\r?\\nWorkers: [0-9]+\\r?\\nGlobal I/O: [0-9]+\\r?\\nPer-volume I/O: [0-9]+\\r?\\nDatabase pages: [0-9]+\\s*$").match(QString::fromUtf8(bytes)).hasMatch()){
+                service_status(kind,"Workspace validation failed");return;
+            }
+            done();
+        });
+    };
+    if(!QFileInfo::exists(ws))service_start(kind,exe("media_cli"),{"workspace-init",ws},[check](const QByteArray&){check();});
+    else if(QFileInfo(ws).isDir()&&!QFileInfo(ws).isSymLink())check();
+    else service_status(kind,"Invalid workspace");
+}
+void Window::service_approve(int kind,const QString& title,const QString& message,std::function<void()> apply){
+    auto& v=services_[kind];while(v.results->count()){auto* page=v.results->widget(0);v.results->removeTab(0);delete page;}
+    auto* plan=new QPlainTextEdit;plan->setReadOnly(true);plan->setPlainText(message);v.results->addTab(plan,"Plan");
+    v.summary->setText(title);v.approval=std::move(apply);service_status(kind,"Review the plan before approving");refresh_service_controls();
+}
+void Window::open_current_review(){
+    const auto report=scan_reports_[1];const auto root=library_view_->current_directory();
+    if(!root.isEmpty()&&QFileInfo(report.value("library").toString()).canonicalFilePath()==QFileInfo(root).canonicalFilePath()&&
+        QFileInfo(report.value("database").toString()).isFile()){
+        database_=report.value("database").toString();review_root_=root;page_offset_=0;load_groups();
+    }
+    else if(!database_.isEmpty()&&QFileInfo(review_root_).canonicalFilePath()!=QFileInfo(root).canonicalFilePath())invalidate_review();
+    pages_->setCurrentIndex(1);
+}
+void Window::service_run(int kind){
+    if(kind<0||kind>=ServiceCount||service_active_||scan_active_||scan_worker_||process_.state()!=QProcess::NotRunning)return;
+    auto& v=services_[kind];v.approval={};refresh_service_controls();
+    const auto root=v.root;
+    const int op=v.operation->currentIndex();
+    if(kind!=RecoveryService&&(root.isEmpty()||root!=library_view_->current_directory())){service_status(kind,"Select the current Library folder");return;}
+    if((kind==ArchiveService||kind==RenameService||(kind==RecoveryService&&op!=0))&&semantic_running_){service_status(kind,"Wait for read-only classification before changing files");return;}
+    if((kind==ImageService||kind==VideoService||kind==AudioService)&&v.operation->currentText()=="Advanced analysis"){
+        open_advanced_analysis(kind==ImageService?0:kind==VideoService?1:2);return;
+    }
+    if(kind==CompareService){
+        const auto a=service_source(root,v.source->text()),b=service_source(root,v.reference->text());
+        if(a.isEmpty()||b.isEmpty()||a==b){service_status(kind,"Select two different files within the Library folder");return;}
+        const auto ak=LibraryDetails::media_kind(a),bk=LibraryDetails::media_kind(b);
+        if((ak!="image"&&ak!="video")||ak!=bk){service_status(kind,"Choose two images or two videos");return;}
+        const QFileInfo ai(a),bi(b);
+        static_cast<void>(ai.size());static_cast<void>(bi.size());static_cast<void>(ai.lastModified());static_cast<void>(bi.lastModified());
+        configure_default_runtime();
+        const auto runtime=QCoreApplication::applicationFilePath(),bin=path(bin_);
+        const auto decode=[](const QByteArray& raw)->QImage{
+            const auto result=QJsonDocument::fromJson(raw).object();const int w=result.value("width").toInt(),h=result.value("height").toInt();
+            const auto rgb=QByteArray::fromHex(result.value("rgb_hex").toString().toLatin1());
+            if(w<1||h<1||w>512||h>512||rgb.size()!=w*h*3)return {};
+            return QImage(reinterpret_cast<const uchar*>(rgb.constData()),w,h,w*3,QImage::Format_RGB888).copy();
+        };
+        service_start(kind,runtime,{"--library-thumbnail",a,ak,bin},[this,kind,a,b,ak,runtime,bin,ai,bi,decode](const QByteArray& raw){
+            const auto first=decode(raw);if(first.isNull()){service_status(kind,"Invalid first preview");return;}
+            service_start(kind,runtime,{"--library-thumbnail",b,ak,bin},[this,kind,a,b,ai,bi,first,decode](const QByteArray& next){
+                const auto second=decode(next);const QFileInfo af(a),bf(b);
+                if(second.isNull()||af.size()!=ai.size()||bf.size()!=bi.size()||af.lastModified()!=ai.lastModified()||bf.lastModified()!=bi.lastModified()){
+                    service_status(kind,"Preview invalid or source changed");return;
+                }
+                auto& view=services_[kind];while(view.results->count()){auto* page=view.results->widget(0);view.results->removeTab(0);delete page;}
+                auto* panel=new QWidget;auto* row=new QHBoxLayout(panel);
+                for(const auto& entry:{std::pair{a,first},std::pair{b,second}}){
+                    auto* col=new QVBoxLayout;auto* name=new QLabel(QFileInfo(entry.first).fileName());name->setTextFormat(Qt::PlainText);name->setWordWrap(true);col->addWidget(name);
+                    auto* image=new QLabel;image->setAlignment(Qt::AlignCenter);image->setPixmap(QPixmap::fromImage(entry.second).scaled(320,320,Qt::KeepAspectRatio,Qt::SmoothTransformation));col->addWidget(image,1);row->addLayout(col,1);
+                }
+                view.results->addTab(panel,"Side by side");view.summary->setText("Display previews · not duplicate authority");service_status(kind,"Preview comparison complete");
+            });
+        });
+        return;
+    }
+    if(kind==ImageService||kind==VideoService||(kind==AudioService&&op==0)){
+        const auto source=service_source(root,v.source->text()),actual=LibraryDetails::media_kind(source);
+        const auto mode=kind==ImageService?(op==1?QString("precision"):op==2?QString("color"):QString("image")):
+            kind==VideoService?(op==1?QString("video-dense"):QString("video")):QString("audio");
+        if(source.isEmpty()||(kind==ImageService&&actual!="image")||(kind==VideoService&&actual!="video")||
+            (kind==AudioService&&actual!="audio"&&actual!="video")){service_status(kind,"Select supported media in the current folder");return;}
+        const QFileInfo original(source);const auto size=original.size();const auto modified=original.lastModified();
+        configure_default_runtime();
+        service_start(kind,QCoreApplication::applicationFilePath(),{"--library-analysis",source,mode,path(bin_)},
+            [this,kind,source,size,modified](const QByteArray& raw){
+                const auto result=json(raw);const QFileInfo after(source);
+                if(!after.isFile()||after.size()!=size||after.lastModified()!=modified||
+                    !analysis_review::accepted(result,result.value("source_sha256").toString())){
+                    service_status(kind,"Invalid native evidence or changed source");return;
+                }
+                service_report(kind,result);
+            });
+        return;
+    }
+    if(kind==AudioService){
+        service_workspace(kind,root,[this,kind,root]{
+            const auto runtime=worker_args("audio.mp4");if(runtime.size()!=6){service_status(kind,"Audio worker unavailable");return;}
+            auto args=runtime;args[0]="audio-library-review-appcontainer";args[5]=root;
+            service_start(kind,exe("media_cli"),args,[this,kind](const QByteArray& raw){
+                const auto e=json(raw);
+                if(!e.value("review_only").toBool()||e.value("mutation_authorized").toBool(true)||!e.value("complete").isBool()||!e.value("files").isArray()||!e.value("pairs").isArray()){
+                    service_status(kind,"Invalid audio library evidence");return;
+                }
+                service_report(kind,e);
+            });
+        });return;
+    }
+    if(!anchor()){service_status(kind,"Valid independently retained transaction anchor required");return;}
+    const auto anchorCount=count_->text(),anchorTip=tip_->text();
+    if(kind==RenameService){
+        const auto prefix=v.parameter->text().trimmed();const auto names=v.files->toPlainText().split('\n',Qt::SkipEmptyParts);
+        if(prefix.isEmpty()||prefix.contains(QRegularExpression("[<>:\"/\\\\|?*]"))||names.isEmpty()||names.size()>64){
+            service_status(kind,"Enter a safe prefix and 1–64 files");return;
+        }
+        QStringList files;for(const auto& name:names){const auto file=service_source(root,name);if(file.isEmpty()||files.contains(file)||QFileInfo(file).absolutePath()!=root){service_status(kind,"Files must be unique and in the selected directory");return;}files.append(file);}
+        files.sort(Qt::CaseSensitive);QStringList pairs;QString message;int ordinal=0;
+        for(const auto& file:files){auto name=prefix+QString("%1").arg(++ordinal,4,10,QChar('0'));const auto suffix=QFileInfo(file).suffix();if(!suffix.isEmpty())name+="."+suffix;pairs<<file<<name;message+=QFileInfo(file).fileName()+" → "+name+"\n";}
+        service_workspace(kind,root,[this,kind,pairs,message,anchorCount,anchorTip]{
+            const auto ws=path(workspace_),id=request_id();
+            service_start(kind,exe("media_archive_review"),QStringList{"rename-preview",ws,id}+pairs,[this,kind,ws,id,pairs,message,anchorCount,anchorTip](const QByteArray& bytes){
+                const auto approval=json(bytes).value("approval_sha256").toString();
+                if(!analysis_review::digest(approval)){service_status(kind,"Invalid rename plan");return;}
+                service_approve(kind,"Rename plan",message,[this,kind,ws,id,pairs,approval,anchorCount,anchorTip]{
+                    if(count_->text()!=anchorCount||tip_->text()!=anchorTip||path(workspace_)!=ws){service_status(kind,"Transaction state changed; preview again");return;}
+                    service_start(kind,exe("media_archive_review"),QStringList{"rename-apply",ws,id,approval,anchorCount,anchorTip}+pairs,[this,kind,id](const QByteArray& raw){
+                        update_anchor(raw);invalidate_review();auto e=json(raw);e.insert("request_id",id);service_report(kind,e);
+                    });
+                });
+            });
+        });return;
+    }
+    if(kind==RecoveryService){
+        const auto prior=v.parameter->text().trimmed();
+        if(!QRegularExpression("^[0-9a-f]{32}$").match(prior).hasMatch()){service_status(kind,"Enter a valid request ID");return;}
+        service_workspace(kind,root,[this,kind,op,prior,anchorCount,anchorTip]{
+            const auto ws=path(workspace_),id=request_id();
+            if(op==0){service_start(kind,exe("media_archive_review"),{"operation-status",ws,prior,anchorCount,anchorTip},[this,kind](const QByteArray& raw){
+                const auto e=json(raw);if(e.isEmpty()){service_status(kind,"Invalid recovery evidence");return;}service_report(kind,e);
+            });return;}
+            const QString action=op==1?"undo":"rename-undo";
+            service_start(kind,exe("media_archive_review"),{action+"-preview",ws,prior,id},[this,kind,action,ws,prior,id,anchorCount,anchorTip](const QByteArray& raw){
+                const auto sha=json(raw).value("journal_sha256").toString();if(!analysis_review::digest(sha)){service_status(kind,"Invalid recovery journal");return;}
+                service_approve(kind,"Restore original files","Request: "+prior+"\n"+QString::fromUtf8(raw),[this,kind,action,ws,prior,id,sha,anchorCount,anchorTip]{
+                    if(count_->text()!=anchorCount||tip_->text()!=anchorTip||path(workspace_)!=ws){service_status(kind,"Transaction state changed; preview again");return;}
+                    service_start(kind,exe("media_archive_review"),{action,ws,prior,id,sha,anchorCount,anchorTip},[this,kind,id](const QByteArray& bytes){update_anchor(bytes);invalidate_review();auto e=json(bytes);e.insert("request_id",id);service_report(kind,e);});
+                });
+            });
+        });return;
+    }
+    if(kind==ArchiveService){
+        const auto* item=groups_->currentItem();
+        if(!item||!analysis_review::archive_category(item->text(0))||database_.isEmpty()||
+            QFileInfo(review_root_).canonicalFilePath()!=QFileInfo(root).canonicalFilePath()){
+            service_status(kind,"Select an exact or similar match in Review for this folder");return;
+        }
+        const auto src=service_source(root,item->data(0,Qt::UserRole).toString()),keep=service_source(root,item->data(1,Qt::UserRole).toString());
+        if(src!=service_source(root,v.source->text())||keep!=service_source(root,v.reference->text())){service_status(kind,"Review selection changed; use Library selection again");return;}
+        const auto sourceSha=item->data(2,Qt::UserRole).toString(),keeperSha=item->data(3,Qt::UserRole).toString();
+        const QString mode=item->text(0)=="exact"?"exact":"visual-review";
+        if(src.isEmpty()||keep.isEmpty()||src==keep||!analysis_review::digest(sourceSha)||!analysis_review::digest(keeperSha)){service_status(kind,"Invalid review selection");return;}
+        service_workspace(kind,root,[this,kind,root,src,keep,sourceSha,keeperSha,mode,anchorCount,anchorTip]{
+            if(quarantine_->text().trimmed().isEmpty()){service_status(kind,"Initialize the private source-volume quarantine in Settings");return;}
+            const auto quarantine=QFileInfo(path(quarantine_)).canonicalFilePath(),ws=path(workspace_),id=request_id();
+            if(quarantine.isEmpty()||LibraryView::within_root(root,quarantine)||LibraryView::within_root(quarantine,root)){
+                service_status(kind,"A separate initialized quarantine is required");return;
+            }
+            const QStringList common{ws,src,keep,quarantine,id,mode};
+            service_start(kind,exe("media_archive_review"),QStringList{"preview"}+common,[this,kind,common,src,keep,id,sourceSha,keeperSha,anchorCount,anchorTip](const QByteArray& raw){
+                const auto e=json(raw);const auto approval=e.value("approval_sha256").toString();
+                if(!analysis_review::digest(approval)||e.value("source_sha256").toString()!=sourceSha||e.value("keeper_sha256").toString()!=keeperSha){service_status(kind,"Review evidence changed; scan again");return;}
+                service_approve(kind,"Reversible archive","Move candidate to private quarantine:\n"+src+"\n\nRetain:\n"+keep,[this,kind,common,id,approval,anchorCount,anchorTip]{
+                    if(count_->text()!=anchorCount||tip_->text()!=anchorTip||path(workspace_)!=common.first()){service_status(kind,"Transaction state changed; preview again");return;}
+                    service_start(kind,exe("media_archive_review"),QStringList{"apply"}+common+QStringList{approval,anchorCount,anchorTip},[this,kind,id](const QByteArray& bytes){
+                        update_anchor(bytes);invalidate_review();auto result=json(bytes);result.insert("request_id",id);service_report(kind,result);
+                    });
+                });
+            });
+        });
+    }
+}

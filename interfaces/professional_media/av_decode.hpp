@@ -1,4 +1,5 @@
 #pragma once
+#include "storage_engine/media_codec.hpp"
 #include <algorithm>
 #include <cerrno>
 #include <cstdio>
@@ -13,6 +14,7 @@
 #include <string_view>
 #include <span>
 #include <array>
+#include <vector>
 extern "C" {
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
@@ -119,6 +121,24 @@ public:
     const AVCodecParameters& parameters(int index)const{return *context_->streams[index]->codecpar;}
     AVRational time_base(int index)const{return context_->streams[index]->time_base;}
     std::int64_t duration(int index)const{return context_->streams[index]->duration;}
+    std::vector<unsigned> audit_packets(){
+        std::vector<unsigned> counts(context_->nb_streams);
+        auto* packet=av_packet_alloc();if(!packet)throw std::bad_alloc{};
+        struct Guard{AVPacket* p;~Guard(){av_packet_free(&p);}} guard{packet};
+        for(unsigned reads=0;reads<1000000;++reads){
+            const auto status=av_read_frame(context_,packet);
+            if(read_failed_)throw std::runtime_error("Inherited AV audit read failed");
+            if(status==AVERROR_EOF){
+                if(io_->error<0&&io_->error!=AVERROR_EOF)check(io_->error,"AV audit input error");
+                return counts;
+            }
+            check(status,"Read AV audit packet");
+            if(packet->stream_index<0||static_cast<unsigned>(packet->stream_index)>=context_->nb_streams||packet->size<0||
+                packet->size>64*1024*1024||(packet->flags&AV_PKT_FLAG_CORRUPT))throw std::runtime_error("Corrupt or excessive AV audit packet");
+            ++counts[static_cast<std::size_t>(packet->stream_index)];av_packet_unref(packet);
+        }
+        throw std::runtime_error("AV audit packet budget exhausted");
+    }
     template<class Sink>bool decode(int index,Sink&& sink){
         const auto& params=parameters(index);
         const auto* codec=avcodec_find_decoder(params.codec_id);
@@ -179,6 +199,85 @@ public:
         throw std::runtime_error("AV packet budget exhausted");
     }
 };
+inline SourceCodec source_codec(AVCodecID codec) noexcept{
+    switch(codec){
+    case AV_CODEC_ID_H264:return SourceCodec::h264;
+    case AV_CODEC_ID_HEVC:return SourceCodec::hevc;
+    case AV_CODEC_ID_VP9:return SourceCodec::vp9;
+    case AV_CODEC_ID_AV1:return SourceCodec::av1;
+    case AV_CODEC_ID_MPEG1VIDEO:return SourceCodec::mpeg1video;
+    case AV_CODEC_ID_MPEG2VIDEO:return SourceCodec::mpeg2video;
+    case AV_CODEC_ID_MPEG4:return SourceCodec::mpeg4;
+    case AV_CODEC_ID_H263:return SourceCodec::h263;
+    case AV_CODEC_ID_VP8:return SourceCodec::vp8;
+    case AV_CODEC_ID_THEORA:return SourceCodec::theora;
+    case AV_CODEC_ID_WMV1:return SourceCodec::wmv1;
+    case AV_CODEC_ID_WMV2:return SourceCodec::wmv2;
+    case AV_CODEC_ID_WMV3:return SourceCodec::wmv3;
+    case AV_CODEC_ID_VC1:return SourceCodec::vc1;
+    case AV_CODEC_ID_FLV1:return SourceCodec::flv1;
+    case AV_CODEC_ID_MJPEG:return SourceCodec::mjpeg;
+    case AV_CODEC_ID_DVVIDEO:return SourceCodec::dv;
+    case AV_CODEC_ID_PRORES:return SourceCodec::prores;
+    case AV_CODEC_ID_DNXHD:return SourceCodec::dnxhd;
+    case AV_CODEC_ID_FFV1:return SourceCodec::ffv1;
+    case AV_CODEC_ID_HUFFYUV:return SourceCodec::huffyuv;
+    case AV_CODEC_ID_UTVIDEO:return SourceCodec::utvideo;
+    case AV_CODEC_ID_PCM_S8:return SourceCodec::pcm;
+    case AV_CODEC_ID_PCM_U8:return SourceCodec::pcm;
+    case AV_CODEC_ID_PCM_S16LE:return SourceCodec::pcm;
+    case AV_CODEC_ID_PCM_S16BE:return SourceCodec::pcm;
+    case AV_CODEC_ID_PCM_S24LE:return SourceCodec::pcm;
+    case AV_CODEC_ID_PCM_S24BE:return SourceCodec::pcm;
+    case AV_CODEC_ID_PCM_S32LE:return SourceCodec::pcm;
+    case AV_CODEC_ID_PCM_S32BE:return SourceCodec::pcm;
+    case AV_CODEC_ID_PCM_F32LE:return SourceCodec::float_pcm;
+    case AV_CODEC_ID_PCM_F32BE:return SourceCodec::float_pcm;
+    case AV_CODEC_ID_PCM_F64LE:return SourceCodec::float_pcm;
+    case AV_CODEC_ID_PCM_F64BE:return SourceCodec::float_pcm;
+    case AV_CODEC_ID_PCM_ALAW:return SourceCodec::alaw;
+    case AV_CODEC_ID_PCM_MULAW:return SourceCodec::mulaw;
+    case AV_CODEC_ID_ALAC:return SourceCodec::alac;
+    case AV_CODEC_ID_FLAC:return SourceCodec::flac;
+    case AV_CODEC_ID_VORBIS:return SourceCodec::vorbis;
+    case AV_CODEC_ID_OPUS:return SourceCodec::opus;
+    case AV_CODEC_ID_AAC:return SourceCodec::aac;
+    case AV_CODEC_ID_MP3:return SourceCodec::mp3;
+    case AV_CODEC_ID_MP2:return SourceCodec::mp2;
+    case AV_CODEC_ID_AC3:return SourceCodec::ac3;
+    case AV_CODEC_ID_EAC3:return SourceCodec::eac3;
+    case AV_CODEC_ID_DTS:return SourceCodec::dts;
+    case AV_CODEC_ID_WMAV1:return SourceCodec::wmav1;
+    case AV_CODEC_ID_WMAV2:return SourceCodec::wmav2;
+    case AV_CODEC_ID_WMAPRO:return SourceCodec::wmapro;
+    case AV_CODEC_ID_WMALOSSLESS:return SourceCodec::wmalossless;
+    case AV_CODEC_ID_APE:return SourceCodec::ape;
+    case AV_CODEC_ID_WAVPACK:return SourceCodec::wavpack;
+    case AV_CODEC_ID_TTA:return SourceCodec::tta;
+    default:return SourceCodec::unknown;
+    }
+}
+inline unsigned source_depth(const AVCodecParameters& p) noexcept{
+    const auto c=source_codec(p.codec_id);
+    if(c!=SourceCodec::pcm&&c!=SourceCodec::float_pcm&&c!=SourceCodec::flac&&c!=SourceCodec::alac&&c!=SourceCodec::ape&&c!=SourceCodec::wavpack&&c!=SourceCodec::tta&&c!=SourceCodec::wmalossless)return 0;
+    const auto bits=p.bits_per_raw_sample>0?p.bits_per_raw_sample:((c==SourceCodec::pcm||c==SourceCodec::float_pcm)?av_get_bits_per_sample(p.codec_id):0);
+    return bits>0&&bits<=64?static_cast<unsigned>(bits):0;
+}
+inline SourceTagPresence source_tags(const AVFormatContext* context,int index) noexcept{
+    if(!context||index<0||static_cast<unsigned>(index)>=context->nb_streams||!context->streams[index])return SourceTagPresence::unknown;
+    return av_dict_count(context->metadata)>0||av_dict_count(context->streams[index]->metadata)>0?SourceTagPresence::present:SourceTagPresence::absent;
+}
+inline SourceTransfer source_transfer(AVColorTransferCharacteristic transfer) noexcept{
+    switch(transfer){
+    case AVCOL_TRC_UNSPECIFIED:return SourceTransfer::unknown;
+    case AVCOL_TRC_SMPTE2084:return SourceTransfer::pq;
+    case AVCOL_TRC_ARIB_STD_B67:return SourceTransfer::hlg;
+    case AVCOL_TRC_LINEAR:return SourceTransfer::linear;
+    case AVCOL_TRC_BT709:case AVCOL_TRC_GAMMA22:case AVCOL_TRC_GAMMA28:case AVCOL_TRC_SMPTE170M:
+    case AVCOL_TRC_SMPTE240M:case AVCOL_TRC_IEC61966_2_1:case AVCOL_TRC_BT2020_10:case AVCOL_TRC_BT2020_12:return SourceTransfer::sdr;
+    default:return SourceTransfer::other;
+    }
+}
 inline bool audio_codec(AVCodecID codec) noexcept{
     switch(codec){
     case AV_CODEC_ID_PCM_S8:case AV_CODEC_ID_PCM_U8:

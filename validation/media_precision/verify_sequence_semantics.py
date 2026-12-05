@@ -1,5 +1,6 @@
 """Execute every GIF frame through a deterministic, independently generated ONNX graph."""
 import argparse
+from contextlib import closing
 import hashlib
 import json
 import subprocess
@@ -126,7 +127,7 @@ def main():
             "--model-sha256",model_sha,"--dimensions",768,"--block",1,"--output",catalog))
         require(scaled["complete"] and scaled["sequence_review_groups"]==1 and not scaled["review_groups"]
                 and not scaled["mutation_authorized"],"Scale sequence grouping")
-        with sqlite3.connect(catalog) as db:
+        with closing(sqlite3.connect(catalog)) as db:
             require(db.execute("SELECT count(*) FROM sequence_native").fetchone()[0]==3,"Timeline catalog coverage")
             require(db.execute("SELECT count(*) FROM grouped WHERE category='sequence'").fetchone()[0]==2,
                     "Only complete matching sequences may group")

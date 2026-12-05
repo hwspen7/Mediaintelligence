@@ -8,7 +8,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
-from infrastructure.system_services.release_package import REQUIRED,REQUIRED_LICENSES,digest,install,activate,load_manifest
+from infrastructure.system_services.release_package import REQUIRED,REQUIRED_LICENSES,DESKTOP_REQUIRED,SCAN_REQUIRED,digest,install,activate,load_manifest
 
 class PackageTests(unittest.TestCase):
     def make(self,base,version):
@@ -42,6 +42,20 @@ class PackageTests(unittest.TestCase):
             v=json.loads(m.read_text());v["files"][0]["path"]="../escape.exe"
             m.write_text(json.dumps(v))
             with self.assertRaises(ValueError):load_manifest(m,digest(m))
+    def test_desktop_requires_default_models_and_runtime(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            _,manifest,_=self.make(Path(tmp),"1.0")
+            original=json.loads(manifest.read_text())
+            original["files"] += [{"path":name,"bytes":1,"sha256":"a"*64} for name in sorted(DESKTOP_REQUIRED)]
+            manifest.write_text(json.dumps(original))
+            with self.assertRaises(ValueError):load_manifest(manifest,digest(manifest))
+            original["files"] += [{"path":name,"bytes":1,"sha256":"b"*64} for name in sorted(SCAN_REQUIRED)]
+            manifest.write_text(json.dumps(original))
+            self.assertEqual(load_manifest(manifest,digest(manifest))["version"],"1.0")
+            original["release_authorized"]=False
+            manifest.write_text(json.dumps(original))
+            with self.assertRaises(ValueError):load_manifest(manifest,digest(manifest))
+
     def test_missing_or_substituted_codec_license(self):
         with tempfile.TemporaryDirectory() as tmp:
             _,manifest,_=self.make(Path(tmp),"1.0")

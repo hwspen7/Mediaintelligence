@@ -22,35 +22,7 @@ std::uint64_t read64(std::span<const std::byte> r,std::size_t offset){
     return media::wire_read(r,offset)|(static_cast<std::uint64_t>(media::wire_read(r,offset+4))<<32);
 }
 std::size_t encode_observation(const media::AudioObservation& observation,std::span<std::byte> response){
-    media::wire_write(response,0,static_cast<std::uint32_t>(observation.frames.size()));
-    media::wire_write(response,4,observation.source_rate);media::wire_write(response,8,observation.channels);
-    media::wire_write(response,12,static_cast<std::uint32_t>(observation.input_frames));
-    media::wire_write(response,16,static_cast<std::uint32_t>(observation.input_frames>>32));
-    media::wire_write(response,20,static_cast<std::uint32_t>(observation.clipped_samples));
-    media::wire_write(response,24,static_cast<std::uint32_t>(observation.clipped_samples>>32));
-    media::audio_put_double(response,28,observation.rms);
-    media::audio_put_double(response,36,observation.peak_amplitude);
-    for(std::size_t i=0;i<observation.frames.size();++i){
-        const auto& frame=observation.frames[i];
-        auto out=response.subspan(media::audio_wire_header+i*media::audio_wire_frame,media::audio_wire_frame);
-        out[0]=static_cast<std::byte>(frame.informative?1:0);
-        out[1]=static_cast<std::byte>(frame.peak&255u);out[2]=static_cast<std::byte>(frame.peak>>8);
-        for(unsigned j=0;j<media::audio_bands;++j)out[j+3]=static_cast<std::byte>(frame.bands[j]);
-    }
-    const auto offset=media::audio_wire_header+observation.frames.size()*media::audio_wire_frame;
-    auto quality=response.subspan(offset,media::audio_quality_bytes);
-    const auto put=[&](std::size_t index,double value,bool = false){
-        media::audio_put_double(quality,index*8,value);
-    };
-    const auto& cq=observation.channel_quality;
-    put(0,cq.downmix_rms);put(1,cq.cancellation_ratio);
-    for(unsigned j=0;j<media::audio_channel_limit;++j){
-        const auto& c=cq.channel[j];const auto k=2+8*j;
-        put(k,c.rms);put(k+1,c.peak);put(k+2,c.dc,true);put(k+3,c.difference_rms);
-        put(k+4,c.quiet_fraction);put(k+5,c.clipped_fraction);put(k+6,c.block_rms_min);put(k+7,c.block_rms_max);
-    }
-    for(std::size_t j=0;j<cq.correlation.size();++j)put(2+8*media::audio_channel_limit+j,cq.correlation[j],true);
-    return offset+media::audio_quality_bytes;
+    return media::write_audio_samples(response,observation);
 }
 }
 std::size_t decode_audio_samples(std::span<const std::byte> request,std::span<std::byte> response){
@@ -89,14 +61,18 @@ std::size_t decode_audio_samples(std::span<const std::byte> request,std::span<st
         const auto format=media::wave::parse(length,read);
         const auto selection=media::wire_read(request,28);
         if(selection>format.channels)throw std::invalid_argument("WAVE channel unavailable");
-        media::AudioFingerprintBuilder builder(format.rate,selection?1u:format.channels,limit);
+        media::AudioFingerprintBuilder builder(format.rate,selection?1u:format.channels,limit,
+            format.encoding==media::wave::Encoding::ieee_float?media::AudioSampleDomain::bounded_float64:media::AudioSampleDomain::unit_normalized);
         media::wave::decode(format,read,[&](const auto& values){
             if(selection){
                 std::array<double,media::audio_channel_limit> selected{};
                 selected[0]=values[selection-1];builder.append_frame(selected);
             }else builder.append_frame(values);
         });
-        return encode_observation(builder.finish(),response);
+        auto observation=builder.finish();
+        observation.source_codec=format.encoding==media::wave::Encoding::ieee_float?media::SourceCodec::float_pcm:media::SourceCodec::pcm;
+        observation.source_bit_depth=format.valid_bits;
+        return encode_observation(observation,response);
     }
     const bool mp3=h.substr(0,3)=="ID3"||(static_cast<unsigned char>(header[0])==255&&
         (static_cast<unsigned char>(header[1])&224u)==224u);
@@ -113,7 +89,9 @@ std::size_t decode_audio_samples(std::span<const std::byte> request,std::span<st
             if(actual!=bytes.size())throw std::runtime_error("Incomplete FLAC read");
         };
         const auto decoded=media::native_flac::decode(length,read,media::wire_read(request,28),limit);
-        return encode_observation(decoded.observation,response);
+        auto observation=decoded.observation;
+        observation.source_codec=media::SourceCodec::flac;observation.source_bit_depth=decoded.bits_per_sample;
+        return encode_observation(observation,response);
     }
 #endif
 #ifdef MEDIA_PROFESSIONAL_CODECS
@@ -133,7 +111,7 @@ std::size_t decode_audio_samples(std::span<const std::byte> request,std::span<st
         const auto rate=static_cast<unsigned>(p.sample_rate),channels=static_cast<unsigned>(p.ch_layout.nb_channels);
         const auto selection=media::wire_read(request,28);
         if(selection>channels)throw std::runtime_error("Professional audio channel unavailable");
-        media::AudioFingerprintBuilder builder(rate,selection?1u:channels,limit);
+        media::AudioFingerprintBuilder builder(rate,selection?1u:channels,limit,media::AudioSampleDomain::bounded_float64);
         const auto sample=[](const std::uint8_t* bytes,AVSampleFormat format){
             switch(format){
             case AV_SAMPLE_FMT_U8:return (static_cast<double>(*bytes)-128.)/128.;
@@ -164,16 +142,17 @@ std::size_t decode_audio_samples(std::span<const std::byte> request,std::span<st
                     const auto at=(static_cast<std::size_t>(i)*(planar?1u:channels)+(planar?0u:c))*static_cast<unsigned>(bytes);
                     const auto value=sample(data+at,packed);
                     if(!std::isfinite(value))throw std::runtime_error("Nonfinite professional audio sample");
-                    // Normalized listening/quality domain. Overshoot is
-                    // saturated, not represented as lossless native evidence.
-                    values[c]=std::clamp(value,-1.,1.);
+                    if(std::abs(value)>media::audio_float_amplitude_limit)throw std::runtime_error("Professional audio exceeds bounded sample domain");
+                    values[c]=value;
                 }
                 if(selection){values[0]=values[selection-1];}
                 builder.append_frame(values);
             }
             return true;
         }))throw std::runtime_error("Incomplete professional audio decode");
-        return encode_observation(builder.finish(),response);
+        auto observation=builder.finish();observation.source_codec=av::source_codec(p.codec_id);
+        observation.source_bit_depth=av::source_depth(p);observation.source_tags=av::source_tags(input.context(),index);
+        return encode_observation(observation,response);
     }
 #endif
     if(!iso&&!wav&&!mp3&&!flac)throw std::runtime_error("Unsupported audio container");
@@ -249,5 +228,11 @@ std::size_t decode_audio_samples(std::span<const std::byte> request,std::span<st
         if(flags&MF_SOURCE_READERF_ENDOFSTREAM){ended=true;break;}
     }
     if(!ended)throw std::runtime_error("Audio decode did not complete");
-    return encode_observation(builder.finish(),response);
+    auto observation=builder.finish();
+    observation.source_codec=subtype==MFAudioFormat_PCM?media::SourceCodec::pcm:subtype==MFAudioFormat_Float?media::SourceCodec::float_pcm:
+        subtype==MFAudioFormat_AAC?media::SourceCodec::aac:subtype==MFAudioFormat_MP3?media::SourceCodec::mp3:media::SourceCodec::flac;
+    UINT32 bits{};
+    if((observation.source_codec==media::SourceCodec::pcm||observation.source_codec==media::SourceCodec::float_pcm||observation.source_codec==media::SourceCodec::flac)&&
+        SUCCEEDED(native->GetUINT32(MF_MT_AUDIO_BITS_PER_SAMPLE,&bits))&&bits>0&&bits<=64)observation.source_bit_depth=bits;
+    return encode_observation(observation,response);
 }

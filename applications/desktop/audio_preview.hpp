@@ -12,6 +12,7 @@
 #include <memory>
 #include <cmath>
 #include <algorithm>
+#include <functional>
 
 namespace audio_preview {
 struct Clip {
@@ -61,17 +62,45 @@ inline QPixmap render(const Clip& clip,int width=800,int height=260){
             const double v=row[j].toDouble();
             const int x=int(i*width/clip.spectrum.size()),x2=int((i+1)*width/clip.spectrum.size());
             const int y=height-int((j+1)*128/row.size()),y2=height-int(j*128/row.size());
-            p.fillRect(x,y,x2-x,y2-y,QColor::fromHsvF(.68-.60*v,.85,.12+.88*v));
+            p.fillRect(x,y,x2-x,y2-y,QColor::fromHsvF(static_cast<float>(.68-.60*v),.85f,static_cast<float>(.12+.88*v)));
         }
     }
     return pix;
 }
+class AudioPlot final : public QWidget {
+public:
+    explicit AudioPlot(QWidget* parent=nullptr):QWidget(parent){setMinimumHeight(260);setCursor(Qt::PointingHandCursor);}
+    void set_clip(const Clip& clip){plot_=audio_preview::render(clip);update();}
+    void set_progress(double fraction){fraction_=std::clamp(fraction,0.,1.);update();}
+    std::function<void(double)> seek;
+protected:
+    void paintEvent(QPaintEvent*) override{
+        QPainter painter(this);
+        const QRect image=QStyle::alignedRect(Qt::LeftToRight,Qt::AlignCenter,
+            plot_.size().scaled(size(),Qt::KeepAspectRatio),rect());
+        if(plot_.isNull()||image.isEmpty())return;
+        painter.drawPixmap(image,plot_);
+        painter.setPen(QPen(QColor("#f9eeee"),2));
+        const int x=image.left()+qRound(fraction_*image.width());
+        painter.drawLine(x,image.top(),x,image.bottom());
+    }
+    void mousePressEvent(QMouseEvent* event) override{
+        if(event->button()!=Qt::LeftButton||plot_.isNull())return;
+        const QRect image=QStyle::alignedRect(Qt::LeftToRight,Qt::AlignCenter,
+            plot_.size().scaled(size(),Qt::KeepAspectRatio),rect());
+        if(image.contains(event->position().toPoint())&&seek)
+            seek(std::clamp((event->position().x()-image.left())/image.width(),0.,1.));
+    }
+private:
+    QPixmap plot_;
+    double fraction_{};
+};
 inline void show(QWidget* parent,Clip a,Clip b){
     QDialog dialog(parent);dialog.setWindowTitle("Trusted PCM audition | A/B comparison");dialog.resize(850,680);
     auto* layout=new QVBoxLayout(&dialog);
     auto* label=new QLabel("A: original | B: derivative (PCM16 audition only; original files are unchanged)");
     label->setWordWrap(true);layout->addWidget(label);
-    auto* image=new QLabel;image->setAlignment(Qt::AlignCenter);layout->addWidget(image);
+    auto* image=new AudioPlot;layout->addWidget(image);
     auto* choose=new QComboBox;choose->addItems({"A: original","B: derivative"});layout->addWidget(choose);
     auto* progress=new QSlider(Qt::Horizontal);progress->setRange(0,10000);layout->addWidget(progress);
     auto* clock=new QLabel;layout->addWidget(clock);
@@ -87,7 +116,7 @@ inline void show(QWidget* parent,Clip a,Clip b){
         if(sink){sink->stop();sink.reset();}buffer.close();started=false;
         const auto& c=active();QAudioFormat format;format.setSampleRate(c.rate);format.setChannelCount(c.channels);
         format.setSampleFormat(QAudioFormat::Int16);
-        image->setPixmap(render(c));const auto device=QMediaDevices::defaultAudioOutput();
+        image->set_clip(c);const auto device=QMediaDevices::defaultAudioOutput();
         if(device.isNull()||!device.isFormatSupported(format)){status->setText("No compatible PCM audio output");return;}
         buffer.setData(c.pcm);buffer.open(QIODevice::ReadOnly);
         buffer.seek(std::clamp<qint64>(frame,0,c.frames)*c.channels*2);
@@ -97,6 +126,7 @@ inline void show(QWidget* parent,Clip a,Clip b){
     const auto update=[&]{
         const auto& c=active();const auto pos=position();
         if(!progress->isSliderDown())progress->setValue(int(std::clamp<qint64>(pos*10000/c.frames,0,10000)));
+        image->set_progress(double(pos)/c.frames);
         clock->setText(QString("%1 / %2 s").arg(double(pos)/c.rate,0,'f',2).arg(double(c.frames)/c.rate,0,'f',2));
     };
     QObject::connect(play,&QPushButton::clicked,&dialog,[&]{
@@ -114,6 +144,11 @@ inline void show(QWidget* parent,Clip a,Clip b){
         const auto frame=active().frames*progress->value()/10000;load_clip(frame);
         if(playing&&sink){sink->start(&buffer);started=true;}update();
     });
+    image->seek=[&](double fraction){
+        const bool playing=sink&&sink->state()==QAudio::ActiveState;
+        load_clip(qint64(fraction*active().frames));
+        if(playing&&sink){sink->start(&buffer);started=true;}update();
+    };
     QObject::connect(choose,qOverload<int>(&QComboBox::currentIndexChanged),&dialog,[&](int index){
         const double seconds=double(position())/active().rate;const bool playing=sink&&sink->state()==QAudio::ActiveState;
         selected=index;load_clip(qint64(seconds*active().rate));if(playing&&sink){sink->start(&buffer);started=true;}update();

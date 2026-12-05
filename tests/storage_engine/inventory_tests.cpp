@@ -1,5 +1,9 @@
 #include "storage_engine/inventory.hpp"
 #include "storage_engine/image_format_registry.hpp"
+#include "storage_engine/audio_format_registry.hpp"
+#include "storage_engine/media_formats.hpp"
+#include "storage_engine/file_reader.hpp"
+#include "system_security/private_workspace.hpp"
 #include <algorithm>
 #include <chrono>
 #include <fstream>
@@ -41,6 +45,21 @@ void write(const fs::path& path, const char* content) {
 }
 int main() {
     try {
+        require(media::valid_format_registry(),"Unique discovery registry");
+        require(media::image_format_registry.size()==media::format_count(media::FormatFamily::image),"Image registry coverage");
+        require(media::audio_extensions.size()==media::format_count(media::FormatFamily::audio),"Audio registry coverage");
+        for(const auto ext:media::audio_extensions)require(media::audio_extension(ext),"Derived audio registry membership");
+        require(media::find_image_format(u8".JPEG")==media::find_image_format(u8".jpeg"),"Case-insensitive image metadata");
+        require(media::professional_raw_extension(u8".NEF")&&!media::professional_raw_extension(u8".png"),"Canonical RAW metadata");
+        for(const auto& entry:media::media_formats){
+            std::u8string name=u8"fixture";
+            for(auto c:entry.extension)name+=c>=u8'a'&&c<=u8'z'?static_cast<char8_t>(c-u8'a'+u8'A'):c;
+            require(media::find_format(fs::path(name).extension().u8string())==&entry,"Case-insensitive discovery");
+            const auto expected=entry.family==media::FormatFamily::image?media::MediaKind::image:
+                entry.family==media::FormatFamily::video?media::MediaKind::video:media::MediaKind::other;
+            require(media::classify(fs::path(name))==expected,"Shared inventory discovery");
+            require(media::audio_extension(entry.extension)==(entry.family==media::FormatFamily::audio),"Audio discovery consistency");
+        }
         Sandbox sandbox;
         const auto root = sandbox.path / "library";
         fs::create_directories(root / "nested");
@@ -88,8 +107,35 @@ int main() {
             require(media::classify(candidate)==media::MediaKind::image,
                     "Registered image extension missing from inventory");
         }
-        require(media::find_image_format(u8".heic")&&!media::find_image_format(u8".heic")->native_rgb8_single_frame,
-                "Discovery must not imply HEIF decoding");
+        for(const auto ext:{u8".heic",u8".heif",u8".avif",u8".jxl"}){
+            const auto* format=media::find_image_format(ext);
+            require(format&&format->native_rgb8_single_frame==media::professional_raw_available,
+                    "Professional still capability must match configured SDK");
+        }
+        require(media::find_image_format(u8".heics")&&!media::find_image_format(u8".heics")->native_rgb8_single_frame,
+                "Sequence discovery must not imply single-frame decoding");
+#ifdef _WIN32
+        const auto workspace=media::create_workspace_layout(sandbox.path/"snapshot-workspace");
+        const auto original=root/"PHOTO.JPG";
+        const auto expected=media::fingerprint(original);
+        const auto evidence=media::ReadOnlyMediaSnapshot::hash_source(original);
+        require(evidence.size==expected.identity.size&&evidence.sha256==expected.sha256,"Read-only content evidence");
+        bool cancelled=false;
+        try{static_cast<void>(media::ReadOnlyMediaSnapshot::hash_source(original,source.get_token()));}
+        catch(const media::Cancelled&){cancelled=true;}
+        require(cancelled,"Read-only evidence cancellation");
+        fs::path staged;
+        {
+            media::ReadOnlyMediaSnapshot snapshot(original,workspace.root);
+            staged=snapshot.path();
+            require(staged!=original&&media::fingerprint(staged).sha256==expected.sha256,"Read-only snapshot content");
+            require(media::fingerprint(original).identity==expected.identity,"Read-only snapshot source identity");
+            std::ofstream blocked(original,std::ios::binary|std::ios::app);
+            require(!blocked.is_open(),"Snapshot must hold source against writes");
+        }
+        require(!fs::exists(staged)&&!fs::exists(staged.parent_path()),"Snapshot cleanup");
+        require(media::fingerprint(original).sha256==expected.sha256,"Snapshot source preservation");
+#endif
         std::cout << "Inventory tests passed.\n";
         return 0;
     } catch (const std::exception& e) {

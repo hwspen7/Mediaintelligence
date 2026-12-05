@@ -2,6 +2,7 @@
 
 #include "image_processing/apng_sequence.hpp"
 #include "image_processing/image_sequence_ipc.hpp"
+#include "image_processing/native_tiff.hpp"
 #include "color_managed_decode.hpp"
 #include "sequence_color.hpp"
 #define WIN32_LEAN_AND_MEAN
@@ -78,6 +79,43 @@ public:
         return result;
     }
 };
+// Read ICC tag 34675 directly from each classic TIFF IFD. The source is
+// caller-owned, bounded and immutable for the lifetime of these views.
+inline std::vector<std::span<const std::byte>> tiff_page_profiles(std::span<const std::byte> input,unsigned max_pages){
+    if(input.size()<8)throw std::runtime_error("Truncated TIFF profile directory");
+    const bool little=input[0]==std::byte{'I'}&&input[1]==std::byte{'I'};
+    if(!little&&!(input[0]==std::byte{'M'}&&input[1]==std::byte{'M'}))
+        throw std::runtime_error("Invalid TIFF profile byte order");
+    const auto get=[&](std::size_t at,unsigned bytes){return media::native_tiff::integer(input,at,bytes,little);};
+    if(get(2,2)!=42)throw std::runtime_error("Unsupported TIFF profile directory");
+    auto offset=get(4,4);
+    std::set<std::uint64_t> visited;
+    std::vector<std::span<const std::byte>> profiles;
+    while(offset){
+        if(offset<8||offset%2||offset>input.size()||input.size()-offset<2||
+            profiles.size()>=max_pages||!visited.insert(offset).second)
+            throw std::runtime_error("Invalid TIFF ICC directory chain");
+        const auto start=static_cast<std::size_t>(offset);
+        const auto count=get(start,2);
+        if(!count||count>4096||input.size()-start-2<count*12+4)
+            throw std::runtime_error("Invalid TIFF ICC directory extent");
+        std::span<const std::byte> profile;
+        for(std::size_t j=0;j<count;++j){
+            const auto at=start+2+j*12;
+            if(get(at,2)!=34675)continue;
+            const auto bytes=get(at+4,4),data=get(at+8,4);
+            if(!profile.empty()||get(at+2,2)!=7||bytes<132||bytes>4u*1024u*1024u||
+                data<8||data>input.size()||bytes>input.size()-data)
+                throw std::runtime_error("Invalid TIFF ICC tag extent");
+            profile=input.subspan(static_cast<std::size_t>(data),static_cast<std::size_t>(bytes));
+            static_cast<void>(media::color::validate_icc(profile));
+        }
+        profiles.push_back(profile);
+        offset=get(start+2+static_cast<std::size_t>(count)*12,4);
+    }
+    if(profiles.empty())throw std::runtime_error("Missing TIFF ICC directory");
+    return profiles;
+}
 inline std::vector<std::byte> png_profile(std::span<const std::byte> source,const Limits& limits){
     MemoryDecoder decoder(source,CLSID_WICPngDecoder,limits);
     const auto frame=decoder.page(0);
@@ -129,6 +167,9 @@ std::uint32_t decode_tiff_pages_wic(std::span<const std::byte> input,Sink&& sink
     sequence_detail::MemoryDecoder decoder(input,CLSID_WICTiffDecoder,limits);
     const auto count=decoder.count();
     if(!count||count>limits.max_frames)throw std::runtime_error("TIFF page count exceeds policy");
+    const auto profiles=managed_color?sequence_detail::tiff_page_profiles(input,limits.max_frames):
+        std::vector<std::span<const std::byte>>{};
+    if(managed_color&&profiles.size()!=count)throw std::runtime_error("TIFF ICC page count mismatch");
     media::sequence::PageBudget budget(limits);
     for(UINT i=0;i<count;++i) {
         const auto frame=decoder.page(i);
@@ -143,7 +184,7 @@ std::uint32_t decode_tiff_pages_wic(std::span<const std::byte> input,Sink&& sink
                 throw std::runtime_error("Floating TIFF page requires separate native color projection");
             std::vector<double> rgba(n*4);
             unsigned domain=0;
-            const auto d=managed::convert(decoder.factory(),frame.Get(),w,h,false,true,{},rgba,true,&domain);
+            const auto d=managed::convert(decoder.factory(),frame.Get(),w,h,false,true,{},rgba,true,&domain,profiles[i]);
             std::vector<media::sequence::Pixel> p(n);
             for(std::size_t k=0;k<n;++k)p[k]={sequence_color::encode(rgba[k*4]),sequence_color::encode(rgba[k*4+1]),
                 sequence_color::encode(rgba[k*4+2]),sequence_color::encode(rgba[k*4+3])};

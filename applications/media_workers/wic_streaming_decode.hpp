@@ -21,7 +21,7 @@ struct Com {
 // The host sees full-resolution RGB8 rows, not an implicit thumbnail.
 // Original high-depth samples use the separate typed sample domain.
 template<class Read,class Sink>
-std::uint32_t decode(HANDLE handle,std::uint64_t length,Read&& read,Sink&& sink,bool managed_mode=false,bool native_jxr=false,bool native_png=false,bool precise_managed=false,bool allow_missing=false){
+std::uint32_t decode(HANDLE handle,std::uint64_t length,Read&& read,Sink&& sink,bool managed_mode=false,bool native_jxr=false,bool native_png=false,bool precise_managed=false,bool allow_missing=false,bool display_scaled=false){
     namespace typed=media::native_tiff;
     if(length<12||length>1024ull*1024*1024)throw std::runtime_error("Streaming image source extent");
     std::array<std::byte,12> header{};read(0,header);
@@ -35,7 +35,8 @@ std::uint32_t decode(HANDLE handle,std::uint64_t length,Read&& read,Sink&& sink,
     const bool is_gif=sig=="GIF87a"||sig=="GIF89a";
     const bool is_tiff=(header[0]==std::byte{'I'}&&header[1]==std::byte{'I'}&&header[2]==std::byte{42}&&header[3]==std::byte{})||
         (header[0]==std::byte{'M'}&&header[1]==std::byte{'M'}&&header[2]==std::byte{}&&header[3]==std::byte{42});
-    if(!is_png&&!is_jpeg&&!is_jxr&&!is_gif&&!(managed_mode&&is_tiff))
+    const bool is_bmp=header[0]==std::byte{'B'}&&header[1]==std::byte{'M'};
+    if(!is_png&&!is_jpeg&&!is_jxr&&!is_gif&&!(managed_mode&&is_tiff)&&!(display_scaled&&(is_tiff||is_bmp)))
         throw std::runtime_error("Unsupported streaming WIC still");
     if(managed_mode&&!is_png&&!is_jpeg&&!is_tiff)throw std::runtime_error("Unsupported streaming ICC codec");
     if(native_jxr&&!is_jxr)throw std::runtime_error("Native JPEG XR source signature");
@@ -70,6 +71,8 @@ std::uint32_t decode(HANDLE handle,std::uint64_t length,Read&& read,Sink&& sink,
             if(n>0x7fffffffu||n>length-at-12)throw std::runtime_error("Invalid PNG chunk size");
             const std::string_view type(reinterpret_cast<const char*>(chunk.data()+4),4);
             if(type=="acTL"||type=="fcTL"||type=="fdAT")throw std::runtime_error("APNG requires sequence analysis");
+            if(display_scaled&&(type=="iCCP"||type=="gAMA"||type=="cHRM"||type=="tRNS"||type=="eXIf"))
+                throw std::runtime_error("PNG requires native color or alpha preview");
             at+=n+12;
             if(type=="IEND"){if(n||at!=length)throw std::runtime_error("Invalid PNG end");ended=true;break;}
         }
@@ -86,7 +89,7 @@ std::uint32_t decode(HANDLE handle,std::uint64_t length,Read&& read,Sink&& sink,
     check(CoCreateInstance(CLSID_WICImagingFactory,nullptr,CLSCTX_INPROC_SERVER,
         IID_PPV_ARGS(factory.GetAddressOf())),"Create streaming image factory");
     ComPtr<IWICBitmapDecoder> decoder;
-    const auto& clsid=is_png?CLSID_WICPngDecoder:is_jxr?CLSID_WICWmpDecoder:is_gif?CLSID_WICGifDecoder:is_tiff?CLSID_WICTiffDecoder:CLSID_WICJpegDecoder;
+    const auto& clsid=is_png?CLSID_WICPngDecoder:is_jxr?CLSID_WICWmpDecoder:is_gif?CLSID_WICGifDecoder:is_tiff?CLSID_WICTiffDecoder:is_bmp?CLSID_WICBmpDecoder:CLSID_WICJpegDecoder;
     check(CoCreateInstance(clsid,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(decoder.GetAddressOf())),
         "Create allowlisted streaming codec");
     check(decoder->Initialize(stream.Get(),WICDecodeMetadataCacheOnDemand),"Initialize streaming codec");
@@ -97,6 +100,44 @@ std::uint32_t decode(HANDLE handle,std::uint64_t length,Read&& read,Sink&& sink,
     UINT w=0,h=0;check(frame->GetSize(&w,&h),"Read image geometry");
     if(!media::valid_analysis_geometry(w,h))
         throw std::runtime_error("Streaming RGB pixel budget");
+    if(display_scaled){
+        if(managed::orientation(frame.Get(),is_jpeg,is_tiff)!=1)
+            throw std::runtime_error("Oriented image requires native review");
+        WICPixelFormatGUID format{};
+        check(frame->GetPixelFormat(&format),"Read display source format");
+        if(format!=GUID_WICPixelFormat24bppRGB&&format!=GUID_WICPixelFormat24bppBGR&&
+            format!=GUID_WICPixelFormat32bppBGR&&format!=GUID_WICPixelFormat8bppGray)
+            throw std::runtime_error("Non-opaque or high-depth source requires native review");
+        // An explicit profile is not ignored. Only untagged or EXIF sRGB
+        // sources qualify for this low-cost, display-only projection.
+        UINT contexts=0;
+        const auto color_status=frame->GetColorContexts(0,nullptr,&contexts);
+        if(FAILED(color_status)&&color_status!=WINCODEC_ERR_UNSUPPORTEDOPERATION)
+            check(color_status,"Read display color metadata");
+        if(contexts){
+            const auto context=managed::source_context(factory.Get(),frame.Get());
+            WICColorContextType type{};check(context->GetType(&type),"Read display color context");
+            UINT space=0;
+            if(type!=WICColorContextExifColorSpace||FAILED(context->GetExifColorSpace(&space))||space!=1)
+                throw std::runtime_error("Profiled image requires native color review");
+        }
+        const auto largest=std::max(w,h);
+        const auto target_w=std::max(1u,std::min(w,192u*w/largest));
+        const auto target_h=std::max(1u,std::min(h,192u*h/largest));
+        ComPtr<IWICBitmapScaler> scaler;
+        check(factory->CreateBitmapScaler(scaler.GetAddressOf()),"Create display scaler");
+        check(scaler->Initialize(frame.Get(),target_w,target_h,WICBitmapInterpolationModeFant),"Scale display bitmap");
+        ComPtr<IWICFormatConverter> converter;
+        check(factory->CreateFormatConverter(converter.GetAddressOf()),"Create display RGB converter");
+        check(converter->Initialize(scaler.Get(),GUID_WICPixelFormat24bppRGB,WICBitmapDitherTypeNone,
+            nullptr,0,WICBitmapPaletteTypeCustom),"Convert display RGB");
+        std::vector<std::byte> pixels(static_cast<std::size_t>(target_w)*target_h*3);
+        check(converter->CopyPixels(nullptr,target_w*3,static_cast<UINT>(pixels.size()),
+            reinterpret_cast<BYTE*>(pixels.data())),"Read bounded scaled RGB");
+        const typed::Page page{0,target_w,target_h,3,8,1,2,1,true,{},0};
+        sink(page,typed::Region{0,0,target_w,target_h},std::span<const std::byte>(pixels));
+        return 1;
+    }
     if(native_jxr||high_png){
         WICPixelFormatGUID format{};
         check(frame->GetPixelFormat(&format),"JPEG XR decoded pixel type");

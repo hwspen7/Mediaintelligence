@@ -228,11 +228,35 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           git -C $hnsw checkout --detach FETCH_HEAD
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & infrastructure/dependencies/build_professional_sdk.ps1 -Root "$env:RUNNER_TEMP/media-professional-sdk" -BuildDirectory build/professional -OnnxRoot "$sdk/sdk" -HnswRoot $hnsw
+          python -m pip install --disable-pip-version-check aqtinstall==3.3.0
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m aqt install-qt windows desktop 6.8.3 win64_msvc2022_64 -O "$env:RUNNER_TEMP/Qt-professional" -m qtmultimedia
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $qtRoot = Join-Path $env:RUNNER_TEMP "Qt-professional/6.8.3/msvc2022_64"
+          $env:QT_QPA_PLATFORM = "offscreen"
+          "$qtRoot/bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          & infrastructure/dependencies/build_professional_sdk.ps1 -Root "$env:RUNNER_TEMP/media-professional-sdk" -BuildDirectory build/professional -OnnxRoot "$sdk/sdk" -HnswRoot $hnsw -QtRoot $qtRoot -StageDirectory "$env:RUNNER_TEMP/professional-desktop-stage"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Run complete native CTest on the professional build
         if: ${{ !cancelled() && steps.professional_build.outcome == 'success' }}
-        run: ctest --test-dir build/professional -C Release --no-tests=error --output-on-failure
+        run: ctest --test-dir build/professional -C Release --no-tests=error --output-on-failure --output-junit dashboard-regression.xml
+      - name: Retain professional dashboard operation evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: professional-dashboard-evidence
+          path: |
+            build/professional/dashboard-regression.xml
+            build/professional/dashboard-evidence/
+            build/professional/Testing/Temporary/LastTest.log
+          if-no-files-found: warn
+      - name: Verify merged video contact page command
+        if: ${{ !cancelled() && steps.professional_build.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          $env:MEDIA_CI_WORKSPACE_PARENT = $env:RUNNER_TEMP
+          python tests/video_processing/test_video_contact_command.py build/professional/Release/media_cli.exe build/professional/Release/media_video_worker.exe datasets/video_fixtures/colors.mp4
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Verify native multipart deep and multilevel EXR pixels
         if: ${{ !cancelled() && steps.professional_build.outcome == 'success' }}
         shell: pwsh
@@ -263,6 +287,22 @@ jobs:
             --worker build/professional/Release/media_bmp_worker.exe `
             --output "$env:RUNNER_TEMP/professional-icc.json"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Qualify extended still typed projection and source preservation
+        if: ${{ !cancelled() && steps.professional_build.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          python validation/media_precision/verify_extended_stills.py --cli build/professional/Release/media_cli.exe --worker build/professional/Release/media_bmp_worker.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Qualify canonical stateless storage review on NTFS
+        if: ${{ !cancelled() && steps.professional_build.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          python validation/storage_engine/verify_cross_filesystem_review.py `
+            --cli build/professional/Release/media_cli.exe `
+            --worker build/professional/Release/media_bmp_worker.exe `
+            --workspace-parent "$env:RUNNER_TEMP" `
+            --output "$env:RUNNER_TEMP/storage-review.json"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Qualify native AVIF and JPEG XL still pixels
         if: ${{ !cancelled() && steps.professional_build.outcome == 'success' }}
         shell: pwsh
@@ -276,6 +316,28 @@ jobs:
             --worker build/professional/Release/media_bmp_worker.exe `
             --cjxl $cjxl.FullName `
             --output "$env:RUNNER_TEMP/professional-stills.json"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Qualify Qt to professional engine evidence and color integration
+        if: ${{ !cancelled() && steps.professional_build.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          python -m pip install --disable-pip-version-check Pillow==11.3.0
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python validation/media_precision/verify_qt_engine_integration.py `
+            --desktop build/professional/Release/media_desktop.exe `
+            --cli build/professional/Release/media_cli.exe `
+            --worker build/professional/Release/media_bmp_worker.exe `
+            --workspace-parent "$env:RUNNER_TEMP" `
+            --output "$env:RUNNER_TEMP/qt-engine-integration.json"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Qualify persistent thumbnail pipeline and scaled WebP
+        if: ${{ !cancelled() && steps.professional_build.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          python validation/media_precision/verify_thumbnail_pipeline.py `
+            --desktop build/professional/Release/media_desktop.exe `
+            --workspace-parent "$env:RUNNER_TEMP" `
+            --output "$env:RUNNER_TEMP/thumbnail-pipeline.json"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Qualify large professional stills beyond legacy IPC
         if: ${{ !cancelled() && steps.professional_build.outcome == 'success' }}
@@ -548,14 +610,17 @@ jobs:
         run: |
           & "$env:MEDIA_DESKTOP_QT_ROOT/bin/windeployqt.exe" --release --no-translations build/desktop/Release/media_desktop.exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          ctest --test-dir build/desktop -C Release --no-tests=error --output-on-failure -R "desktop_smoke|desktop_review_self_test"
+          ctest --test-dir build/desktop -C Release --no-tests=error --output-on-failure -R "desktop_smoke|desktop_review_self_test|desktop_business_self_test|desktop_thumbnail_self_test|dashboard_e2e_" --output-junit dashboard-regression.xml
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Retain desktop CTest diagnostics
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: desktop-qt-ctest
-          path: build/desktop/Testing/Temporary/LastTest.log
+          path: |
+            build/desktop/Testing/Temporary/LastTest.log
+            build/desktop/dashboard-regression.xml
+            build/desktop/dashboard-evidence/
           if-no-files-found: warn
   system-boundaries:
     runs-on: windows-latest

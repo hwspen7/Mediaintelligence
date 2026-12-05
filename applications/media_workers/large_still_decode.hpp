@@ -5,10 +5,14 @@
 #include "execution_runtime/binary_protocol.hpp"
 #include <windows.h>
 #include <webp/decode.h>
+#include "color_managed_decode.hpp"
+#include <optional>
+#include <limits>
 #include "image_processing/high_precision_color.hpp"
 #ifdef MEDIA_PROFESSIONAL_CODECS
 #include "professional_still_decode.hpp"
 #include "raw_native_decode.hpp"
+#include "extended_image.hpp"
 #endif
 
 namespace media_worker::large_still {
@@ -52,6 +56,47 @@ std::uint32_t decode(HANDLE handle,std::uint64_t length,unsigned codec,Sink&& si
             });
         return 1;
     }
+    if(codec==22){
+        // Display-only scaled WebP. Do not approximate embedded profiles,
+        // transparency, orientation metadata or animation: those use the
+        // existing native review or OS display paths.
+        const auto* input=reinterpret_cast<const std::uint8_t*>(in.data());
+        const auto tag=[&](std::size_t at,std::string_view value){
+            return at<=in.size()&&value.size()<=in.size()-at&&
+                std::string_view(reinterpret_cast<const char*>(in.data()+at),value.size())==value;
+        };
+        if(in.size()<12||!tag(0,"RIFF")||!tag(8,"WEBP")||typed::integer(in,4,4,true)+8!=in.size())
+            throw std::runtime_error("Invalid scaled WebP extent");
+        for(std::size_t at=12;at<in.size();){
+            if(in.size()-at<8)throw std::runtime_error("Truncated scaled WebP chunk");
+            const auto n=typed::integer(in,at+4,4,true);
+            if(n+(n&1u)>in.size()-at-8)throw std::runtime_error("Invalid scaled WebP chunk");
+            if(tag(at,"ICCP")||tag(at,"EXIF")||tag(at,"ANIM")||tag(at,"ANMF")||tag(at,"ALPH"))
+                throw std::runtime_error("Scaled WebP requires opaque untagged still");
+            at+=8+static_cast<std::size_t>(n+(n&1u));
+        }
+        WebPDecoderConfig config{};
+        if(!WebPInitDecoderConfig(&config))throw std::runtime_error("WebP decoder configuration");
+        struct BufferGuard{WebPDecBuffer* buffer;~BufferGuard(){WebPFreeDecBuffer(buffer);}} guard{&config.output};
+        if(WebPGetFeatures(input,in.size(),&config.input)!=VP8_STATUS_OK||config.input.has_animation||
+            config.input.has_alpha||config.input.width<=0||config.input.height<=0)
+            throw std::runtime_error("Invalid scaled WebP features");
+        const auto source_w=static_cast<unsigned>(config.input.width),source_h=static_cast<unsigned>(config.input.height);
+        if(!media::valid_analysis_geometry(source_w,source_h))throw std::runtime_error("Scaled WebP source geometry");
+        const auto largest=std::max(source_w,source_h);
+        const auto w=std::max(1u,std::min(source_w,192u*source_w/largest));
+        const auto h=std::max(1u,std::min(source_h,192u*source_h/largest));
+        std::vector<std::byte> pixels(static_cast<std::size_t>(w)*h*3);
+        config.options.use_scaling=1;
+        config.options.scaled_width=static_cast<int>(w);config.options.scaled_height=static_cast<int>(h);
+        config.output.colorspace=MODE_RGB;config.output.is_external_memory=1;
+        config.output.u.RGBA.rgba=reinterpret_cast<std::uint8_t*>(pixels.data());
+        config.output.u.RGBA.stride=static_cast<int>(w*3);config.output.u.RGBA.size=pixels.size();
+        if(WebPDecode(input,in.size(),&config)!=VP8_STATUS_OK||
+            config.output.width!=static_cast<int>(w)||config.output.height!=static_cast<int>(h))
+            throw std::runtime_error("Scaled WebP decode failed");
+        emit_rgb(w,h,pixels,sink);return 1;
+    }
     if(codec==20){
         const auto* input=reinterpret_cast<const std::uint8_t*>(in.data());
         WebPBitstreamFeatures features{};
@@ -80,7 +125,36 @@ std::uint32_t decode(HANDLE handle,std::uint64_t length,unsigned codec,Sink&& si
         if(!WebPDecodeRGBAInto(input,in.size(),rgba.data(),rgba.size(),features.width*4))
             throw std::runtime_error("WebP RGBA decode failed");
 #ifndef MEDIA_PROFESSIONAL_CODECS
-        if(!icc.empty())throw std::runtime_error("WebP embedded ICC requires professional color engine");
+        // Use the Windows color engine with the actual embedded RGB profile.
+        // Keep the decoded straight alpha independently of WIC color conversion.
+        struct ComScope {
+            ComScope(){managed::check(CoInitializeEx(nullptr,COINIT_MULTITHREADED),"Initialize WebP color COM");}
+            ~ComScope(){CoUninitialize();}
+        };
+        std::optional<ComScope> com;
+        managed::ComPtr<IWICImagingFactory> factory;
+        managed::ComPtr<IWICBitmap> bitmap;
+        managed::ComPtr<IWICColorContext> source_context,destination_context;
+        managed::ComPtr<IWICColorTransform> transform;
+        if(!icc.empty()){
+            const auto info=media::color::validate_icc(icc);
+            if(!media::color::signature_is(info.color_space,"RGB "))
+                throw std::runtime_error("WebP ICC requires RGB device samples");
+            if(rgba.size()>std::numeric_limits<UINT>::max())throw std::runtime_error("WebP color bitmap extent");
+            com.emplace();
+            managed::check(CoCreateInstance(CLSID_WICImagingFactory,nullptr,CLSCTX_INPROC_SERVER,
+                IID_PPV_ARGS(factory.GetAddressOf())),"Create WebP color factory");
+            managed::check(factory->CreateBitmapFromMemory(w,h,GUID_WICPixelFormat32bppRGBA,
+                w*4,static_cast<UINT>(rgba.size()),rgba.data(),bitmap.GetAddressOf()),"Create WebP color source");
+            managed::check(factory->CreateColorContext(source_context.GetAddressOf()),"Create WebP ICC context");
+            managed::check(source_context->InitializeFromMemory(reinterpret_cast<const BYTE*>(icc.data()),
+                static_cast<UINT>(icc.size())),"Read embedded WebP ICC");
+            managed::check(factory->CreateColorContext(destination_context.GetAddressOf()),"Create WebP sRGB context");
+            managed::check(destination_context->InitializeFromExifColorSpace(1),"Initialize WebP sRGB");
+            managed::check(factory->CreateColorTransformer(transform.GetAddressOf()),"Create WebP ICC transform");
+            managed::check(transform->Initialize(bitmap.Get(),source_context.Get(),destination_context.Get(),
+                GUID_WICPixelFormat64bppRGBA),"Initialize WebP ICC transform");
+        }
 #endif
         const auto stride=static_cast<std::size_t>(w)*4;
         const auto rows=std::min(h,std::max(1u,static_cast<unsigned>(typed::Limits{}.chunk_bytes/(stride*sizeof(double)))));
@@ -105,6 +179,17 @@ std::uint32_t decode(HANDLE handle,std::uint64_t length,unsigned codec,Sink&& si
                 }
                 professional_still::project_icc(p,icc,{},precise);
             }
+#else
+            else{
+                std::vector<std::uint16_t> converted(n*4);
+                const WICRect rect{0,static_cast<INT>(y),static_cast<INT>(w),static_cast<INT>(take)};
+                managed::check(transform->CopyPixels(&rect,w*8,static_cast<UINT>(converted.size()*sizeof(std::uint16_t)),
+                    reinterpret_cast<BYTE*>(converted.data())),"Transform WebP ICC rows");
+                for(std::size_t i=0;i<n;++i){
+                    for(unsigned c=0;c<3;++c)precise[i*4+c]=converted[i*4+c]/65535.;
+                    precise[i*4+3]=rgba[(static_cast<std::size_t>(y)*w+i)*4+3]/255.;
+                }
+            }
 #endif
             sink(page,typed::Region{0,y,w,take},std::as_bytes(std::span<const double>(precise)));
             y+=take;
@@ -119,6 +204,20 @@ std::uint32_t decode(HANDLE handle,std::uint64_t length,unsigned codec,Sink&& si
     };
     media::DecodedDimensions result{};
 #ifdef MEDIA_PROFESSIONAL_CODECS
+    if(codec==21){
+        decode_extended_image(in,[&](unsigned w,unsigned h,std::span<const std::byte> pixels){
+            const typed::Page page{0,w,h,4,16,1,2,1,true,{2},1};
+            const auto stride=static_cast<std::size_t>(w)*8;
+            const auto rows=static_cast<unsigned>(typed::Limits{}.chunk_bytes/stride);
+            if(!rows||pixels.size()!=stride*h)throw std::runtime_error("Extended RGBA16 extent");
+            for(unsigned y=0;y<h;){
+                const auto n=std::min(rows,h-y);
+                sink(page,typed::Region{0,y,w,n},pixels.subspan(static_cast<std::size_t>(y)*stride,n*stride));
+                y+=n;
+            }
+        });
+        return 1;
+    }
     if(codec==14||codec==19){
         // The SDK produces normalized RGB(A)16, not original compressed YUV
         // or codestream coefficients. Keep alpha and label that domain.

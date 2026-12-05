@@ -5,6 +5,8 @@
 #include "similarity_search/workspace_index.hpp"
 #include "image_processing/image_intelligence.hpp"
 #include "image_processing/image_route.hpp"
+#include "professional_media/typed_rgb_projection.hpp"
+#include "image_processing/native_tiff_ipc.hpp"
 #include "image_processing/image_review_frames.hpp"
 #include "video_processing/video_intelligence.hpp"
 #include "video_processing/video_review.hpp"
@@ -15,11 +17,14 @@
 #include "video_processing/frame_cadence.hpp"
 #include "perceptual_quality/natural_statistics.hpp"
 #include "audio_processing/audio_intelligence.hpp"
+#include "audio_processing/audio_mos_features.hpp"
+#include "professional_media/av_audit.hpp"
 #include "perceptual_quality/quality_analysis.hpp"
 #include "perceptual_quality/perceptual_reference.hpp"
 #include "system_security/path_policy.hpp"
 #include "storage_engine/image_format_registry.hpp"
 #include "storage_engine/audio_format_registry.hpp"
+#include "storage_engine/file_reader.hpp"
 #include "image_processing/image_sequence_ipc.hpp"
 #include "image_processing/image_sequence_analysis.hpp"
 #include "perceptual_quality/native_tiff_statistics.hpp"
@@ -27,6 +32,7 @@
 #include "professional_media/exr_structured_review.hpp"
 #include "professional_media/raw_mosaic.hpp"
 #include <memory>
+#include <chrono>
 #include <sstream>
 #include <iomanip>
 #include <charconv>
@@ -83,7 +89,111 @@ void json_string(std::string_view value){
     }
     std::cout<<'"';
 }
+int run(const std::vector<fs::path>& args);
+int thumbnail_broker(const std::vector<fs::path>& args){
+    // A trusted broker may live across requests; untrusted codecs never do.
+    // The command family and worker identity are fixed at process creation.
+    if(args.size()!=6||(args[5]!="image"&&args[5]!="video"))
+        throw std::invalid_argument("Invalid thumbnail broker configuration");
+    const bool video=args[5]=="video";
+    for(unsigned request=0;request<64;++request){
+        std::string line;
+        for(int c; (c=std::cin.get())!=std::char_traits<char>::eof()&&c!='\n';){
+            if(line.size()>=256*1024)return 2;
+            line.push_back(static_cast<char>(c));
+        }
+        if(line.empty())return std::cin.eof()?0:2;
+        if(std::cin.eof())return 2;
+        if(line.back()=='\r')line.pop_back();
+        const auto split=line.find(' ');
+        if(split==std::string::npos||split+1>=line.size())return 2;
+        const auto mode=line.substr(0,split);
+        const auto hex=line.substr(split+1);
+        if(hex.size()%2||(video&&mode!="full")||(!video&&mode!="full"&&mode!="scaled"&&mode!="stream"))return 2;
+        const auto digit=[](char c)->unsigned{
+            if(c>='0'&&c<='9')return static_cast<unsigned>(c-'0');
+            if(c>='a'&&c<='f')return static_cast<unsigned>(c-'a'+10);
+            throw std::invalid_argument("Invalid thumbnail path encoding");
+        };
+        std::u8string source;
+        source.reserve(hex.size()/2);
+        for(std::size_t i=0;i<hex.size();i+=2){
+            const auto value=digit(hex[i])*16+digit(hex[i+1]);
+            if(!value)return 2;
+            source.push_back(static_cast<char8_t>(value));
+        }
+        std::vector<fs::path> call{
+            video?"video-preview-appcontainer":mode=="scaled"?"image-thumbnail-appcontainer":
+                mode=="stream"?"image-thumbnail-stream-appcontainer":"image-preview-appcontainer",
+            args[1],args[2],args[3],args[4],fs::path(source)};
+        std::ostringstream capture;
+        int result=1;
+        {
+            struct Restore{
+                std::streambuf* old;
+                ~Restore(){std::cout.rdbuf(old);}
+            } restore{std::cout.rdbuf(capture.rdbuf())};
+            try{result=run(call);}catch(const std::exception& error){
+                std::cerr<<"Thumbnail request failed: "<<error.what()<<'\n';
+            }
+        }
+        auto response=capture.str();
+        if(!response.empty()&&response.back()=='\n')response.pop_back();
+        if(result||response.empty()||response.size()>1024*1024||response.find('\n')!=std::string::npos)response="{}";
+        std::cout<<response<<'\n'<<std::flush;
+        if(!std::cout)return 3;
+    }
+    return 0;
+}
 int run(const std::vector<fs::path>& args) {
+    if(!args.empty()&&args[0]=="thumbnail-broker")return thumbnail_broker(args);
+#ifdef _WIN32
+    // Stage only explicitly read-only, single-source commands. Never use
+    // legacy exFAT identity for inventory, persistent indexing or mutation.
+    const bool snapshot_allowed=(args.size()==9&&args[0]=="video-contact-page-appcontainer")||
+        (args.size()==6&&(args[0]=="image-preview-appcontainer"||args[0]=="image-thumbnail-appcontainer"||args[0]=="image-thumbnail-stream-appcontainer"||args[0]=="video-preview-appcontainer"||
+        args[0]=="image-rgb-appcontainer"||args[0]=="image-color-managed-rgb-appcontainer"||
+        args[0]=="image-quality-appcontainer"||args[0]=="video-quality-appcontainer"||
+        args[0]=="video-quality-dense-appcontainer"||args[0]=="video-quality-with-audio-appcontainer"||
+        args[0]=="dashboard-image-signature-appcontainer"||args[0]=="dashboard-video-signature-appcontainer"||args[0]=="dashboard-audio-signature-appcontainer"||
+        args[0]=="av-audit-appcontainer"||args[0]=="audio-quality-appcontainer"||args[0]=="video-quality-all-frames-appcontainer"||
+        args[0]=="video-quality-all-frames-stream-appcontainer"||
+        args[0]=="image-sequence-analysis-jsonl-appcontainer"||args[0]=="image-sequence-jsonl-appcontainer"||
+        args[0]=="image-native-raw-jsonl-appcontainer"||args[0]=="image-native-exr-jsonl-appcontainer"||
+        args[0]=="image-native-tiff-jsonl-appcontainer"||args[0]=="image-native-compressed-tiff-jsonl-appcontainer"||
+        args[0]=="image-native-dng-blocks-jsonl-appcontainer"||
+        args[0]=="image-native-pfm-jsonl-appcontainer"||args[0]=="image-native-rgbe-jsonl-appcontainer"||
+        args[0]=="image-native-psd-jsonl-appcontainer"||args[0]=="image-native-jxr-jsonl-appcontainer"||
+        args[0]=="audio-fingerprint-appcontainer"||args[0]=="video-inspect-appcontainer"||
+        args[0]=="video-paged-summary-appcontainer"))||
+        (args.size()==7&&(args[0]=="audio-channel-fingerprint-appcontainer"||args[0]=="video-paged-summary-appcontainer"));
+    const bool pair_allowed=(args.size()==7&&(args[0]=="image-sequence-compare-appcontainer"||
+        args[0]=="image-reference-quality-appcontainer"||args[0]=="audio-compare-appcontainer"||
+        args[0]=="image-compare-appcontainer"||args[0]=="video-compare-appcontainer"||
+        args[0]=="video-review-appcontainer"||args[0]=="video-variable-review-appcontainer"||
+        args[0]=="video-review-with-audio-appcontainer"))||
+        (args.size()==9&&(args[0]=="video-cross-rate-review-appcontainer"||args[0]=="video-edit-review-appcontainer"));
+    if(pair_allowed&&(media::ReadOnlyMediaSnapshot::is_exfat(args[5])||media::ReadOnlyMediaSnapshot::is_exfat(args[6]))){
+        std::unique_ptr<media::ReadOnlyMediaSnapshot> left,right;
+        auto staged=args;
+        if(media::ReadOnlyMediaSnapshot::is_exfat(args[5])){
+            left=std::make_unique<media::ReadOnlyMediaSnapshot>(args[5],args[1]);
+            staged[5]=left->path();
+        }
+        if(media::ReadOnlyMediaSnapshot::is_exfat(args[6])){
+            right=std::make_unique<media::ReadOnlyMediaSnapshot>(args[6],args[1]);
+            staged[6]=right->path();
+        }
+        return run(staged);
+    }
+    if(snapshot_allowed&&media::ReadOnlyMediaSnapshot::is_exfat(args[5])){
+        media::ReadOnlyMediaSnapshot snapshot(args[5],args[1]);
+        if(media::ReadOnlyMediaSnapshot::is_exfat(snapshot.path()))
+            throw std::runtime_error("Snapshot requires a workspace with native file identity");
+        auto staged=args;staged[5]=snapshot.path();
+        return run(staged);
+    }
+#endif
     if(args.size()==1&&args[0]=="image-capabilities-json"){
         for(const auto& item:media::image_format_registry){
             std::cout<<"{\"extension\":\"";
@@ -112,11 +222,54 @@ int run(const std::vector<fs::path>& args) {
         }
         return 0;
     }
+    if(args.size()==2&&args[0]=="review-inventory-jsonl"){
+        // Stateless inventory: hash locked bytes, not a persistent file identity.
+        // Existing identity-bearing inventory commands retain their strict policy.
+        const auto root=media::checked_absolute_path(args[1]);
+        std::size_t count=0;
+        auto last_progress=std::chrono::steady_clock::now();
+        std::cerr<<"MI_SCAN_PROGRESS {\"stage\":\"Reading media\",\"done\":0}\n";
+        const auto result=media::scan_stream(root,[&](const media::MediaFile& file){
+            // AppleDouble resource-fork sidecars inherit the real media file's
+            // extension but contain metadata, not decodable media content.
+            if(file.path.filename().u8string().starts_with(u8"._"))return true;
+            const auto* format=media::find_format(file.path.extension().u8string());
+            if(!format)return true;
+#ifdef _WIN32
+            const auto evidence=media::ReadOnlyMediaSnapshot::hash_source(file.path);
+            if(evidence.size!=file.size)throw std::runtime_error("Review inventory source size changed");
+#else
+            const auto evidence=media::fingerprint(file.path);
+            if(evidence.identity.size!=file.size)throw std::runtime_error("Review inventory source size changed");
+#endif
+            const auto relative=file.path.lexically_relative(root).generic_u8string();
+            std::cout<<"{\"kind\":\"file\",\"path\":";
+            json_string({reinterpret_cast<const char*>(relative.data()),relative.size()});
+            std::cout<<",\"media\":";
+            json_string(format->family==media::FormatFamily::image?"image":format->family==media::FormatFamily::video?"video":"audio");
+            std::cout<<",\"bytes\":"<<file.size<<",\"sha256\":";
+            json_string(evidence.sha256);
+            std::cout<<",\"review_only\":true,\"mutation_authorized\":false}\n";
+            ++count;
+            const auto now=std::chrono::steady_clock::now();
+            if(now-last_progress>=std::chrono::seconds(1)){
+                std::cerr<<"MI_SCAN_PROGRESS {\"stage\":\"Reading media\",\"done\":"<<count<<"}\n";
+                last_progress=now;
+            }
+            return true;
+        });
+        if(!result.complete()){issues(result.issues);return 1;}
+        std::cerr<<"MI_SCAN_PROGRESS {\"stage\":\"Reading media\",\"done\":"<<count<<"}\n";
+        std::cout<<"{\"kind\":\"footer\",\"complete\":true,\"review_only\":true,\"mutation_authorized\":false,\"files\":"<<count
+            <<",\"skipped_links\":"<<result.skipped_links<<"}\n";
+        return 0;
+    }
     if(args.size()==2&&(args[0]=="inventory-jsonl"||args[0]=="audio-inventory-jsonl")){
         const bool audio_inventory=args[0]=="audio-inventory-jsonl";
         const auto root=fs::absolute(args[1]).lexically_normal();
         std::size_t count{};
         const auto result=media::scan_stream(root,[&](const media::MediaFile& file){
+            if(file.path.filename().u8string().starts_with(u8"._"))return true;
             if(audio_inventory){
                 auto ext=file.path.extension().u8string();
                 for(auto& ch:ext)if(ch>=u8'A'&&ch<=u8'Z')ch=static_cast<char8_t>(ch-u8'A'+u8'a');
@@ -475,7 +628,7 @@ int run(const std::vector<fs::path>& args) {
 #endif
         std::cout<<"{\"schema\":1,\"width\":"<<w<<",\"height\":"<<h<<",\"bytes\":"<<rgb.size()<<",\"source_sha256\":";
         json_string(before.sha256);
-        const auto encoding=managed?std::string("icc_managed_srgb8_white"):domain.ends_with("rgb8")?domain:std::string("rgb8");
+        const auto encoding=managed?(domain.starts_with("icc_")?std::string("icc_managed_srgb8_white"):domain):domain.ends_with("rgb8")?domain:std::string("rgb8");
         std::cout<<",\"encoding\":\""<<encoding<<"\",\"transport\":\"rgb8\",\"sample_domain\":";
         json_string(domain);std::cout<<",\"review_only\":true}\n";
         std::cout.write(reinterpret_cast<const char*>(rgb.data()),static_cast<std::streamsize>(rgb.size()));
@@ -483,16 +636,112 @@ int run(const std::vector<fs::path>& args) {
         if(!std::cout)throw std::runtime_error("RGB output incomplete");
         return 0;
     }
+    if(args.size()==6&&args[0]=="image-thumbnail-stream-appcontainer"){
+        // Browser-only projection of authenticated typed blocks. No full
+        // resolution RGB raster, float raster, embedding or feature cache.
+        const auto* format=media::image_format_for_path(args[5]);
+        if(!format)throw std::invalid_argument("Unknown thumbnail format");
+        const auto route=media::image_route(format->extension,media::professional_raw_available);
+        const auto plan=media::image_color_plan(format->extension,media::professional_raw_available,media::ImageColorIntent::review);
+        if(!plan.available||(route.still!=media::ImageRoute::typed&&route.still!=media::ImageRoute::scanlines))
+            throw std::invalid_argument("Streamed thumbnail requires a typed still image");
+        const auto layout=media::open_workspace_layout(args[1]);
+        const media::ArtifactExpectation expected{unsigned_value(args[3]),args[4].string()};
+        const auto before=media::fingerprint(args[5]);
+        struct Cell {std::array<std::uint64_t,3> sum{};std::uint64_t count{};};
+        std::vector<Cell> cells;
+        unsigned width{},height{},w{},h{};
+        auto color_domain=media::native_tiff::ColorDomain::native;
+        const auto pages=media::native_tiff::visit_in_worker(args[2],expected,layout.temporary,args[5],
+            [&](const media::native_tiff::BlockView& block){
+                const auto& page=block.page;
+                const auto [pw,ph]=media::projected_dimensions(page);
+                if(page.index||!media::valid_analysis_geometry(pw,ph))
+                    throw std::runtime_error("Invalid thumbnail page geometry");
+                if(cells.empty()){
+                    width=pw;height=ph;color_domain=page.color_domain;
+                    const auto largest=std::max(width,height);
+                    w=std::max(1u,std::min(width,192u*width/largest));
+                    h=std::max(1u,std::min(height,192u*height/largest));
+                    cells.resize(static_cast<std::size_t>(w)*h);
+                    if(plan.managed_transport&&color_domain==media::native_tiff::ColorDomain::native&&
+                        !(route.typed_codec==14&&page.sample_format==3))
+                        throw std::runtime_error("Managed thumbnail sample domain unavailable");
+                    if(!plan.managed_transport&&color_domain!=media::native_tiff::ColorDomain::native)
+                        throw std::runtime_error("Unexpected thumbnail color domain");
+                }
+                if(pw!=width||ph!=height||page.color_domain!=color_domain)
+                    throw std::runtime_error("Thumbnail page geometry or color changed");
+                media::visit_typed_colors(block,[&](unsigned x,unsigned y,const std::array<double,3>& rgb){
+                    const auto dx=static_cast<unsigned>((static_cast<std::uint64_t>(x+1)*w-1)/width);
+                    const auto dy=static_cast<unsigned>((static_cast<std::uint64_t>(y+1)*h-1)/height);
+                    auto& cell=cells[static_cast<std::size_t>(dy)*w+dx];
+                    for(unsigned c=0;c<3;++c)cell.sum[c]+=std::to_integer<unsigned>(media::review_quantize(rgb[c]));
+                    ++cell.count;
+                });
+            },media::large_image_limits(),{},plan.codec);
+        if(pages!=1||cells.empty()||!media::audit_unchanged(args[5],before))
+            throw std::runtime_error("Streamed thumbnail incomplete or changed");
+        std::vector<std::byte> rgb(cells.size()*3);
+        for(unsigned y=0;y<h;++y)for(unsigned x=0;x<w;++x){
+            const auto i=static_cast<std::size_t>(y)*w+x;
+            const auto expected_count=static_cast<std::uint64_t>((x+1)*width/w-x*width/w)*((y+1)*height/h-y*height/h);
+            if(!expected_count||cells[i].count!=expected_count)throw std::runtime_error("Thumbnail coverage mismatch");
+            for(unsigned c=0;c<3;++c)rgb[i*3+c]=static_cast<std::byte>((cells[i].sum[c]+expected_count/2)/expected_count);
+        }
+        std::cout<<"{\"review_only\":true,\"width\":"<<w<<",\"height\":"<<h
+            <<",\"source_sha256\":\""<<before.sha256
+            <<"\",\"sample_domain\":\"streamed_display_projection\",\"color_domain\":"<<static_cast<unsigned>(color_domain)
+            <<",\"rgb_hex\":\"";
+        constexpr char hex[]="0123456789abcdef";
+        for(const auto value:rgb){const auto v=std::to_integer<unsigned>(value);std::cout<<hex[v>>4]<<hex[v&15];}
+        std::cout<<"\"}\n";return 0;
+    }
+    if(args.size()==6&&args[0]=="image-thumbnail-appcontainer"){
+        auto extension=args[5].extension().u8string();
+        for(auto& c:extension)if(c>=u8'A'&&c<=u8'Z')c=static_cast<char8_t>(c-u8'A'+u8'a');
+        const bool webp=extension==u8".webp";
+        if(!webp&&extension!=u8".jpg"&&extension!=u8".jpeg"&&extension!=u8".jpe"&&extension!=u8".jfif"&&
+            extension!=u8".png"&&extension!=u8".bmp"&&extension!=u8".tif"&&extension!=u8".tiff"&&
+            extension!=u8".jxr"&&extension!=u8".wdp"&&extension!=u8".hdp")
+            throw std::invalid_argument("Scaled thumbnail codec unavailable");
+        const auto layout=media::open_workspace_layout(args[1]);
+        const media::ArtifactExpectation expected{unsigned_value(args[3]),args[4].string()};
+        const auto before=media::fingerprint(args[5]);
+        std::vector<std::byte> rgb;unsigned w{},h{};
+        const auto pages=media::native_tiff::visit_in_worker(args[2],expected,layout.temporary,args[5],
+            [&](const media::native_tiff::BlockView& block){
+                const auto& p=block.page;const auto& r=block.region;
+                if(p.index||p.width<1||p.height<1||p.width>192||p.height>192||
+                    p.channels!=3||p.bits!=8||p.sample_format!=1||p.photometric!=2||p.orientation!=1||
+                    p.extra_count||p.color_domain!=media::native_tiff::ColorDomain::native||
+                    r.x||r.width!=p.width||static_cast<std::size_t>(r.y)*p.width*3!=rgb.size())
+                    throw std::runtime_error("Scaled thumbnail evidence geometry");
+                if(!w){w=p.width;h=p.height;}
+                if(w!=p.width||h!=p.height)throw std::runtime_error("Scaled thumbnail geometry changed");
+                rgb.insert(rgb.end(),block.samples.begin(),block.samples.end());
+            },{256*1024*1024,12000,media::WorkerIsolation::app_container},{},
+            webp?media::native_tiff::scaled_webp_codec:media::native_tiff::scaled_wic_codec);
+        if(pages!=1||!w||!h||rgb.size()!=static_cast<std::size_t>(w)*h*3||
+            !media::audit_unchanged(args[5],before))throw std::runtime_error("Scaled thumbnail incomplete");
+        std::cout<<"{\"review_only\":true,\"width\":"<<w<<",\"height\":"<<h
+            <<",\"source_sha256\":\""<<before.sha256
+            <<"\",\"sample_domain\":\"scaled_assumed_srgb_display\",\"rgb_hex\":\"";
+        constexpr char hex[]="0123456789abcdef";
+        for(const auto value:rgb){const auto v=std::to_integer<unsigned>(value);std::cout<<hex[v>>4]<<hex[v&15];}
+        std::cout<<"\"}\n";return 0;
+    }
     if(args.size()==6&&(args[0]=="image-preview-appcontainer"||args[0]=="video-preview-appcontainer")){
         const auto layout=media::open_workspace_layout(args[1]);
         const media::ArtifactExpectation expected{unsigned_value(args[3]),args[4].string()};
         const auto limits=args[0].string().starts_with("image-")?media::large_image_limits():media::WorkerLimits{256*1024*1024,120000,media::WorkerIsolation::app_container};
         const auto before=media::fingerprint(args[5]);
-        std::vector<std::byte> rgb;unsigned w{},h{};
+        std::vector<std::byte> rgb;unsigned w{},h{};std::string preview_domain;
         if(args[0]=="image-preview-appcontainer"){
             media::visit_image_pixels(layout.root,args[5],args[2],expected,
                 [&](media::RgbView image,const std::string& sha,const std::string&){
                     if(sha!=before.sha256)throw std::runtime_error("Preview source changed");
+                    preview_domain=image.sample_domain;
                     const auto largest=std::max(image.width,image.height);
                     w=std::max(1u,std::min(image.width,192u*image.width/largest));
                     h=std::max(1u,std::min(image.height,192u*image.height/largest));
@@ -506,7 +755,7 @@ int run(const std::vector<fs::path>& args) {
                         const auto n=static_cast<std::uint64_t>(x1-x0)*(y1-y0);
                         for(unsigned c=0;c<3;++c)rgb[(static_cast<std::size_t>(y)*w+x)*3+c]=static_cast<std::byte>((sums[c]+n/2)/n);
                     }
-                },{},limits);
+                },{},limits,false,true);
         }else{
             // A one-page preview does not claim complete video coverage.
             const auto page=media::observe_video_page(args[2],expected,layout.temporary,args[5],1000,0,1,limits);
@@ -516,32 +765,65 @@ int run(const std::vector<fs::path>& args) {
         }
         if(media::FileReader(args[5]).identity()!=before.identity)throw std::runtime_error("Preview identity changed");
         std::cout<<"{\"review_only\":true,\"width\":"<<w<<",\"height\":"<<h<<",\"source_sha256\":";
-        json_string(before.sha256);std::cout<<",\"rgb_hex\":\"";
+        json_string(before.sha256);
+        if(!preview_domain.empty()){std::cout<<",\"sample_domain\":";json_string(preview_domain);}
+        std::cout<<",\"rgb_hex\":\"";
         constexpr char hex[]="0123456789abcdef";
         for(const auto b:rgb){const auto v=std::to_integer<unsigned>(b);std::cout<<hex[v>>4]<<hex[v&15];}
         std::cout<<"\"}\n";return 0;
+    }
+    if(args.size()==9&&args[0]=="video-contact-page-appcontainer"){
+        const auto period=unsigned_value(args[6]),first=unsigned_value(args[7]),count=unsigned_value(args[8]);
+        if(period!=1000||count<1||count>12||first>65536-count)
+            throw std::invalid_argument("Invalid video contact page request");
+        const auto layout=media::open_workspace_layout(args[1]);
+        const media::ArtifactExpectation expected{unsigned_value(args[3]),args[4].string()};
+        const auto before=media::fingerprint(args[5]);
+        const auto page=media::observe_video_page(args[2],expected,layout.temporary,args[5],
+            static_cast<unsigned>(period),static_cast<unsigned>(first),static_cast<unsigned>(count),
+            {256*1024*1024,120000,media::WorkerIsolation::app_container});
+        if(page.identity!=before.identity||page.samples.empty()||page.samples.size()>count||
+            !media::audit_unchanged(args[5],before))
+            throw std::runtime_error("Video contact page identity or coverage invalid");
+        constexpr char hex[]="0123456789abcdef";
+        std::cout<<"{\"review_only\":true,\"period_ms\":1000,\"first\":"<<first
+            <<",\"more\":"<<(page.more?"true":"false")<<",\"width\":"<<media::detail_side
+            <<",\"height\":"<<media::detail_side<<",\"source_sha256\":";
+        json_string(before.sha256);std::cout<<",\"frames\":[";
+        for(std::size_t i=0;i<page.samples.size();++i){
+            if(i)std::cout<<',';
+            std::cout<<"{\"sample\":"<<(first+i)<<",\"time_ms\":"<<page.samples[i].actual_milliseconds
+                <<",\"rgb_hex\":\"";
+            for(const auto b:page.samples[i].rgb_detail){
+                const auto value=std::to_integer<unsigned>(b);
+                std::cout<<hex[value>>4]<<hex[value&15];
+            }
+            std::cout<<"\"}";
+        }
+        std::cout<<"]}\n";return 0;
     }
     if(args.size()==7&&args[0]=="image-reference-quality-appcontainer"){
         const auto layout=media::open_workspace_layout(args[1]);
         const media::ArtifactExpectation expected{unsigned_value(args[3]),args[4].string()};
         const auto limits=media::large_image_limits();
         const auto left=media::fingerprint(args[5]),right=media::fingerprint(args[6]);
-        unsigned w{},h{};std::vector<double> a,b;
+        unsigned w{},h{};std::vector<double> a,b;std::string left_domain,right_domain;
         media::visit_image_pixels(layout.root,args[5],args[2],expected,
             [&](media::RgbView image,const std::string& sha,const std::string&){
                 if(sha!=left.sha256)throw std::runtime_error("Reference content changed");
-                w=image.width;h=image.height;a=media::reference_luma64(image);
+                w=image.width;h=image.height;left_domain=image.sample_domain;a=media::reference_luma64(image);
             },{},limits,false,true);
         media::visit_image_pixels(layout.root,args[6],args[2],expected,
             [&](media::RgbView image,const std::string& sha,const std::string&){
                 if(sha!=right.sha256||image.width!=w||image.height!=h)
                     throw std::runtime_error("Reference identity or geometry mismatch");
-                b=media::reference_luma64(image);
+                right_domain=image.sample_domain;b=media::reference_luma64(image);
             },{},limits,false,true);
         const auto q=media::compare_luma_quality64(a,b,w,h);
         if(media::FileReader(args[5]).identity()!=left.identity||media::FileReader(args[6]).identity()!=right.identity)
             throw std::runtime_error("Reference identity changed");
         std::cout<<std::setprecision(17)<<"{\"review_only\":true,\"complete\":true,\"mutation_authorized\":false,\"source_sha256\":\""<<left.sha256<<"\",\"right_sha256\":\""<<right.sha256<<"\",\"scope\":\"registered_full_resolution_luma\","
+            <<"\"left_sample_domain\":\""<<left_domain<<"\",\"right_sample_domain\":\""<<right_domain<<"\","
             <<"\"width\":"<<w<<",\"height\":"<<h<<",\"mse\":"<<q.mse<<",\"ssim\":"<<q.ssim
             <<",\"gms_mean\":"<<q.gms_mean<<",\"gmsd_valid_interior\":"<<q.gmsd<<",\"psnr_db\":";
         if(q.psnr_db)std::cout<<*q.psnr_db;else std::cout<<"null";
@@ -549,6 +831,55 @@ int run(const std::vector<fs::path>& args) {
         if(q.ms_ssim)std::cout<<*q.ms_ssim;else std::cout<<"null";
         std::cout<<",\"ssim_windows\":"<<q.ssim_windows<<",\"gradient_windows\":"<<q.gradient_windows
             <<",\"identical_luma\":"<<(q.mse==0?"true":"false")<<"}\n";return 0;
+    }
+    if(args.size()==6&&(args[0]=="dashboard-image-signature-appcontainer"||args[0]=="dashboard-video-signature-appcontainer"||args[0]=="dashboard-audio-signature-appcontainer")){
+        const auto layout=media::open_workspace_layout(args[1]);
+        const media::ArtifactExpectation expected{unsigned_value(args[3]),args[4].string()};
+        const auto before=media::fingerprint(args[5]);
+        const media::WorkerLimits limits{256*1024*1024,120000,media::WorkerIsolation::app_container};
+        std::ostringstream evidence;evidence<<std::setprecision(17);
+        if(args[0]=="dashboard-image-signature-appcontainer"){
+            const auto observation=media::observe_image(args[1],args[5],args[2],expected,{},media::large_image_limits());
+            if(observation.source_sha256!=before.sha256)throw std::runtime_error("Image signature identity changed");
+            evidence<<"\"means\":[";
+            bool first=true;for(const auto& region:observation.signature.regions){
+                if(!first)evidence<<',';first=false;
+                std::array<double,3> mean{};
+                for(std::size_t i=0;i<region.values.size();++i)mean[i%3]+=region.values[i];
+                constexpr auto n=media::visual_grid_side*media::visual_grid_side;
+                evidence<<'['<<mean[0]/n<<','<<mean[1]/n<<','<<mean[2]/n<<']';
+            }
+            evidence<<']';
+        }else if(args[0]=="dashboard-video-signature-appcontainer"){
+            const auto observation=media::observe_video(args[2],expected,layout.temporary,args[5],1000,limits);
+            if(observation.identity!=before.identity)throw std::runtime_error("Video signature identity changed");
+            evidence<<"\"count\":"<<observation.samples.size();
+        }else{
+            const auto observation=media::observe_audio(args[2],expected,layout.temporary,args[5],limits);
+            if(observation.identity!=before.identity)throw std::runtime_error("Audio signature identity changed");
+            evidence<<"\"count\":"<<observation.frames.size();
+        }
+        if(!media::audit_unchanged(args[5],before))throw std::runtime_error("Signature source changed");
+        std::cout<<"{\"schema\":1,\"review_only\":true,\"mutation_authorized\":false,\"source_sha256\":\""<<before.sha256<<"\","<<evidence.str()<<"}\n";
+        return 0;
+    }
+    if(args.size()==6&&args[0]=="av-audit-appcontainer"){
+        const auto layout=media::open_workspace_layout(args[1]);
+        const media::ArtifactExpectation expected{unsigned_value(args[3]),args[4].string()};
+        const auto before=media::fingerprint(args[5]);
+        const auto audit=media::observe_av_audit(args[2],expected,layout.temporary,args[5],
+            {256*1024*1024,180000,media::WorkerIsolation::app_container});
+        if(audit.identity!=before.identity||!media::audit_unchanged(args[5],before))throw std::runtime_error("AV audit source changed");
+        std::cout<<"{\"schema\":1,\"review_only\":true,\"mutation_authorized\":false,\"source_sha256\":\""<<before.sha256
+            <<"\",\"packet_walk_complete\":true,\"streams\":[";
+        bool first=true;for(const auto& s:audit.streams){
+            if(!first)std::cout<<',';first=false;
+            std::cout<<"{\"type\":"<<static_cast<unsigned>(s.type)<<",\"codec\":";json_string(media::source_codec_name(s.codec));
+            std::cout<<",\"tags\":"<<static_cast<unsigned>(s.tags)<<",\"transfer\":"<<static_cast<unsigned>(s.transfer)
+                <<",\"status\":"<<static_cast<unsigned>(s.status)<<",\"bits\":"<<s.bit_depth<<",\"packets\":"<<s.packets
+                <<",\"frames\":"<<s.frames<<",\"width\":"<<s.width<<",\"height\":"<<s.height<<",\"rate\":"<<s.rate<<",\"channels\":"<<s.channels<<'}';
+        }
+        std::cout<<"]}\n";return 0;
     }
     if(args.size()==6&&(args[0]=="image-quality-appcontainer"||args[0]=="video-quality-appcontainer"||
         args[0]=="video-quality-with-audio-appcontainer"||args[0]=="video-quality-dense-appcontainer"||
@@ -598,11 +929,11 @@ int run(const std::vector<fs::path>& args) {
         };
         if(args[0]=="image-quality-appcontainer"){
             if(media::is_exr_source(args[5])){
-                struct Visual {unsigned part,w,h;media::PixelQuality quality;};
+                struct Visual {unsigned part,w,h;media::PixelQuality quality;std::string domain;};
                 std::vector<Visual> projections;
                 const auto report=media::observe_exr_structure(layout.root,args[5],args[2],expected,
                     [&](unsigned part,media::RgbView view){
-                        projections.push_back({part,view.width,view.height,media::analyze_pixels(view)});
+                        projections.push_back({part,view.width,view.height,media::analyze_pixels(view),std::string(view.sample_domain)});
                     },{},limits);
                 std::cout<<std::setprecision(17)<<"{\"schema\":1,\"review_only\":true,\"complete\":true,\"mutation_authorized\":false"
                     <<",\"quality_scope\":\"all_exr_parts_levels_channels\",\"sample_domain\":\"native_exr_structured\""
@@ -634,8 +965,8 @@ int run(const std::vector<fs::path>& args) {
                 for(std::size_t i=0;i<projections.size();++i){
                     if(i)std::cout<<',';
                     const auto& p=projections[i];
-                    std::cout<<"{\"part\":"<<p.part<<",\"width\":"<<p.w<<",\"height\":"<<p.h<<",\"quality_precision\":\"float64_prequantization_review\",\"quality\":";
-                    print_quality(p.quality);std::cout<<'}';
+                    std::cout<<"{\"part\":"<<p.part<<",\"width\":"<<p.w<<",\"height\":"<<p.h<<",\"quality_precision\":\"float64_prequantization_review\",\"sample_domain\":";
+                    json_string(p.domain);std::cout<<",\"quality\":";print_quality(p.quality);std::cout<<'}';
                 }
                 std::cout<<"]}\n";return 0;
             }
@@ -667,7 +998,7 @@ int run(const std::vector<fs::path>& args) {
                     }else{
                         const auto codec=jxr?13u:route.typed_codec;
                         native_domain=codec==13?"wic_jxr_decoded_native_codes":codec==6?"psd_merged_native":
-                            codec==4?"rgbe_stored_linear_midpoint":codec==3?"pfm_scaled_float64":codec==14?"sdk_decoded_rgba_sample_space":codec==16?"wic_png_decoded_codes":"native_tiff";
+                            codec==4?"rgbe_stored_linear_midpoint":codec==3?"pfm_scaled_float64":codec==14?"sdk_decoded_rgba_sample_space":codec==16?"wic_png_decoded_codes":codec==21?"extended_decoded_rgba16_projection":"native_tiff";
                         const auto count=tiff::visit_in_worker(args[2],expected,layout.temporary,args[5],
                             [&](const tiff::BlockView& block){
                                 if(!current||block.page.index!=native_pages.size()){
@@ -784,6 +1115,13 @@ int run(const std::vector<fs::path>& args) {
             const auto audio=media::observe_audio(args[2],expected,layout.temporary,args[5],limits);
             if(audio.identity!=source.identity||!media::audit_unchanged(args[5],source))throw std::runtime_error("Audio quality source changed");
             std::cout<<"{\"review_only\":true,\"complete\":true,\"mutation_authorized\":false,\"source_sha256\":\""<<source.sha256<<"\",\"audio\":";print_audio(media::analyze_audio(audio));
+            std::cout<<",\"source_codec\":";json_string(media::source_codec_name(audio.source_codec));
+            std::cout<<",\"source_bit_depth\":"<<audio.source_bit_depth<<",\"source_tags\":"<<static_cast<unsigned>(audio.source_tags);
+            std::cout<<",\"mos_features\":";
+            if(const auto features=media::audio_mos_features(audio)){
+                std::cout<<'[';for(std::size_t i=0;i<features->size();++i){if(i)std::cout<<',';std::cout<<(*features)[i];}std::cout<<']';
+            }else std::cout<<"null";
+            std::cout<<",\"audio_sample_domain\":\""<<(audio.sample_domain==media::AudioSampleDomain::bounded_float64?"bounded_float64":"unit_normalized_float64")<<"\"";
             const auto& cq=audio.channel_quality;
             std::cout<<",\"channel_quality\":{\"scope\":\"decoded_normalized_pcm_diagnostics_not_subjective_mos\",\"frames\":"<<cq.frames
                 <<",\"downmix_rms\":"<<cq.downmix_rms<<",\"cancellation_ratio\":"<<cq.cancellation_ratio<<",\"channels\":[";
@@ -809,6 +1147,8 @@ int run(const std::vector<fs::path>& args) {
         media::PerceptualDiagnostics diagnostics;
         std::array<std::array<std::uint64_t,101>,3> quality_hist{};
         unsigned color_profile{};bool have_profile=false;
+        auto source_codec=media::SourceCodec::unknown;auto source_tags=media::SourceTagPresence::unknown;
+        unsigned transfer_mask{},source_hdr_metadata{},source_depth{};bool have_source_metadata=false,depth_mixed=false;
         media::TemporalAnalyzer temporal;media::NaturalStatistics nss;
         const bool stream_quality=args[0]=="video-quality-all-frames-stream-appcontainer";
         const bool all_frames=stream_quality||args[0]=="video-quality-all-frames-appcontainer";
@@ -831,6 +1171,10 @@ int run(const std::vector<fs::path>& args) {
                     luma+=q.mean_luma;contrast+=q.luma_stddev;pixels+=q.pixels;
                     if(q.noise_samples){noise+=q.flat_noise;++noise_frames;}
                     if(q.block_samples){block+=q.block_ratio;block_excess+=media::normalized_block_excess(q.block_ratio);++block_frames;}
+                    if(!have_source_metadata){source_codec=sample.source_codec;source_tags=sample.container_tags;source_depth=sample.source_bit_depth;have_source_metadata=true;}
+                    if(source_codec!=sample.source_codec||source_tags!=sample.container_tags)throw std::runtime_error("Video source codec or tags changed");
+                    transfer_mask|=1u<<static_cast<unsigned>(sample.source_transfer);source_hdr_metadata|=sample.source_hdr_metadata;
+                    if(source_depth!=sample.source_bit_depth)depth_mixed=true;
                     if(!have_profile){color_profile=sample.color_profile;have_profile=true;}
                     if(color_profile!=sample.color_profile)throw std::runtime_error("Video color pipeline changed");
                     temporal.append(sample);
@@ -903,6 +1247,11 @@ int run(const std::vector<fs::path>& args) {
             <<",\"duration_estimate_seconds\":"<<duration<<",\"perceptual\":";
         print_perceptual(diagnostics);std::cout<<",\"natural_statistics\":";print_nss(nss);
         const auto td=temporal.finish();
+        std::cout<<",\"source_codec\":";json_string(media::source_codec_name(source_codec));
+        std::cout<<",\"source_tags\":"<<static_cast<unsigned>(source_tags)
+            <<",\"source_transfer_mask\":"<<transfer_mask
+            <<",\"source_hdr_metadata_mask\":"<<source_hdr_metadata
+            <<",\"source_bit_depth\":"<<(depth_mixed?0u:source_depth);
         std::cout<<",\"color_profile\":"<<color_profile
             <<",\"quality_sample_domain\":\""<<(color_profile>=4?"professional_rgb16_review_luma":color_profile?"native_normalized_y_prime":"decoded_sdr_luma")<<"\""
             <<",\"visual_sample_domain\":\""<<((color_profile==2||color_profile==3||color_profile>=5)?"hdr_tone_mapped_srgb16_grid":color_profile==4?"professional_sdr_rgb16_review_grid":color_profile?"p010_sdr_rgb16_grid":"decoded_sdr_rgb8_grid")<<"\""

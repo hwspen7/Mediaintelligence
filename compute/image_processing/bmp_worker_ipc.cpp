@@ -6,6 +6,7 @@
 #include "video_processing/video_intelligence.hpp"
 #include "video_processing/video_sampling_clock.hpp"
 #include "audio_processing/audio_intelligence.hpp"
+#include "professional_media/av_audit.hpp"
 #include "execution_runtime/binary_protocol.hpp"
 #include "system_security/private_workspace.hpp"
 #include "system_security/path_policy.hpp"
@@ -462,7 +463,7 @@ std::uint32_t native_tiff::visit_in_worker(const std::filesystem::path& worker,
     const ArtifactExpectation& expected,const std::filesystem::path& workspace,
     const std::filesystem::path& source,const std::function<void(const BlockView&)>& sink,
     WorkerLimits limits,std::stop_token stop,std::uint32_t codec){
-    if(codec>20||!sink||limits.isolation!=WorkerIsolation::app_container)
+    if(!valid_codec(codec)||!sink||limits.isolation!=WorkerIsolation::app_container)
         throw std::invalid_argument("Typed TIFF requires isolated streaming");
 #ifdef _WIN32
     if(stop.stop_requested())throw Cancelled{};
@@ -696,6 +697,28 @@ VideoObservation observe_video_paged(const std::filesystem::path& worker,const A
             result.samples.insert(result.samples.end(),page.begin(),page.end());
         },limits,stop,false,full_geometry);
     result.identity=summary.identity;return result;
+}
+AvAudit observe_av_audit(const std::filesystem::path& worker,const ArtifactExpectation& artifact,
+    const std::filesystem::path& workspace,const std::filesystem::path& source,WorkerLimits limits,std::stop_token stop){
+    if(limits.isolation!=WorkerIsolation::app_container)throw std::invalid_argument("AV audit requires AppContainer");
+#ifdef _WIN32
+    FileReader reader(source);const auto before=reader.identity();
+    if(before.size<12||before.size>16ull*1024*1024*1024)throw std::invalid_argument("AV audit source size");
+    Handle held{reinterpret_cast<HANDLE>(reader.duplicate_worker_read_handle())};
+    const auto value=static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(held.value));
+    std::array<std::byte,video_request_bytes> request{};
+    wire_write(request,8,static_cast<std::uint32_t>(value));wire_write(request,12,static_cast<std::uint32_t>(value>>32));
+    wire_write(request,16,static_cast<std::uint32_t>(before.size));wire_write(request,20,static_cast<std::uint32_t>(before.size>>32));
+    wire_write(request,24,av_audit_version);wire_write(request,32,av_audit_mode);
+    const auto payload=exchange_worker(worker,artifact,workspace,request,av_audit_response_limit,
+        limits,stop,video_request_kind,video_response_kind,reinterpret_cast<std::uintptr_t>(held.value));
+    auto streams=parse_av_audit(payload);
+    if(reader.identity()!=before)throw std::runtime_error("AV audit source changed");
+    return {before,std::move(streams)};
+#else
+    static_cast<void>(worker);static_cast<void>(artifact);static_cast<void>(workspace);static_cast<void>(source);static_cast<void>(stop);
+    throw std::runtime_error("Native AV audit requires Windows");
+#endif
 }
 AudioObservation observe_audio(const std::filesystem::path& worker,const ArtifactExpectation& artifact,
     const std::filesystem::path& workspace,const std::filesystem::path& source,WorkerLimits limits,std::stop_token stop,unsigned selected_channel){

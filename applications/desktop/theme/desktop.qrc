@@ -1,0 +1,6 @@
+<RCC>
+  <qresource prefix="/desktop">
+    <file>desktop.qss</file>
+    <file>access-check.xpm</file>
+  </qresource>
+</RCC>

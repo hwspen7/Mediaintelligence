@@ -61,17 +61,56 @@ def main():
         if alpha["pixels"]!=64*32 or alpha["partial"]!=64*32 or abs(alpha["mean"]-128/255)>1e-5:
             raise RuntimeError("Decoded alpha evidence mismatch")
         cases.append({"file":path.name,"linear_alpha_mean":quality["quality"]["mean_luma"],"alpha":alpha})
+        # A preview must use the same managed review policy as quality,
+        # including linear-light alpha compositing, not an unmanaged RGB8 path.
+        preview=json.loads(run(cli,"image-preview-appcontainer",*common))
+        expected_code=round(expected*255)
+        preview_rgb=bytes.fromhex(preview["rgb_hex"])
+        if preview["sample_domain"]!="icc_srgb_prequantization" or len(preview_rgb)!=64*32*3 or any(abs(v-expected_code)>1 for v in preview_rgb):
+            raise RuntimeError("Managed preview and quality diverged")
+        cases.append({"file":path.name,"preview_domain":preview["sample_domain"]})
+        # WebP with ICC must use the same prequantization and alpha contract.
+        webp=root/"alpha.webp"
+        Image.new("RGBA",(64,32),(0,0,0,128)).save(webp,lossless=True,icc_profile=profile)
+        webp_common=(workspace,worker,worker.stat().st_size,worker_hash,webp)
+        webp_quality=json.loads(run(cli,"image-quality-appcontainer",*webp_common))
+        header,pixels=run(cli,"image-color-managed-rgb-appcontainer",*webp_common).split(b"\n",1)
+        meta=json.loads(header)
+        if not webp_quality["color_managed"] or webp_quality["sample_domain"]!="icc_srgb_prequantization" or meta["sample_domain"]!=webp_quality["sample_domain"]:
+            raise RuntimeError("WebP managed color contract")
+        if len(pixels)!=64*32*3 or any(abs(v-expected_code)>1 for v in pixels) or abs(webp_quality["alpha_evidence"]["mean"]-128/255)>1e-5:
+            raise RuntimeError("WebP managed alpha numeric oracle")
+        untagged=root/"untagged.webp"
+        Image.new("RGB",(64,32),(100,100,100)).save(untagged,lossless=True)
+        untagged_common=(workspace,worker,worker.stat().st_size,worker_hash,untagged)
+        untagged_quality=json.loads(run(cli,"image-quality-appcontainer",*untagged_common))
+        if untagged_quality["color_managed"] or untagged_quality["sample_domain"]!="assumed_srgb_prequantization":
+            raise RuntimeError("Untagged WebP must disclose assumption")
+        run(cli,"image-color-managed-rgb-appcontainer",*untagged_common,good=False)
+        cases.append({"file":webp.name,"managed_alpha":True,"untagged_rejected_in_explicit_mode":True})
         # Two independent TIFF pages must retain page identity and ICC policy.
         path = root / "multipage.tiff"
         a_page=Image.new("RGB",(32,24),(64,64,64))
         b_page=Image.new("RGB",(32,24),(160,160,160))
+        a_page.info["icc_profile"]=profile
+        b_page.info["icc_profile"]=profile
         a_page.save(path,save_all=True,append_images=[b_page],icc_profile=profile,compression="raw")
+        with Image.open(path) as fixture:
+            if fixture.n_frames!=2:
+                raise RuntimeError("TIFF fixture page count")
+            for index in range(fixture.n_frames):
+                fixture.seek(index)
+                if fixture.tag_v2.get(34675)!=profile:
+                    raise RuntimeError(f"TIFF fixture page {index} missing exact ICC tag")
+        print("Multipage TIFF: independently verified both embedded ICC tags",flush=True)
         quality=json.loads(run(cli,"image-quality-appcontainer",workspace,worker,worker.stat().st_size,worker_hash,path))
         if not quality["complete"] or quality["quality_scope"]!="all_sequence_frames" or len(quality["frames"])!=2:
             raise RuntimeError("Multipage TIFF managed coverage")
-        for f,value in zip(quality["frames"],(64,160)):
-            if f["color_domain"]!=2 or abs(f["white_background"]["mean_luma"]-value/255)>.005:
-                raise RuntimeError("Multipage TIFF ICC numeric oracle")
+        for index,(f,value) in enumerate(zip(quality["frames"],(64,160))):
+            actual=f["white_background"]["mean_luma"]
+            print(f"TIFF page {index}: domain={f['color_domain']} mean={actual:.9f} expected={value/255:.9f}",flush=True)
+            if f["color_domain"]!=2 or abs(actual-value/255)>.005:
+                raise RuntimeError(f"Multipage TIFF ICC numeric oracle: page={index}, domain={f['color_domain']}, actual={actual}, expected={value/255}")
         cases.append({"file":path.name,"managed_pages":2})
         # Untagged APNG preserves an explicit assumption rather than claiming ICC.
         path=root/"alpha-animation.png"

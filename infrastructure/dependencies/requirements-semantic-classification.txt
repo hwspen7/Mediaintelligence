@@ -1,0 +1,8 @@
+torch==2.7.1
+transformers==4.50.0
+Pillow==11.2.1
+huggingface-hub==0.30.2
+safetensors==0.5.3
+torchvision==0.22.1
+numpy==2.3.5
+onnx==1.18.0

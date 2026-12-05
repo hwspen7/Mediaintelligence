@@ -6,6 +6,8 @@
 #include <stdexcept>
 namespace media {
 inline constexpr unsigned audio_channel_limit=8;
+// Bounded floating-point overshoot policy, not a saturation operation.
+inline constexpr double audio_float_amplitude_limit=16.;
 struct ChannelQuality {
     double rms{},peak{},dc{},difference_rms{},quiet_fraction{},clipped_fraction{},block_rms_min{},block_rms_max{};
 };
@@ -22,6 +24,7 @@ class ChannelQualityBuilder {
         std::uint64_t quiet{},clipped{};
     };
     unsigned channels_,block_length_,block_count_{};
+    double amplitude_limit_;
     std::uint64_t frames_{};
     std::array<Accum,audio_channel_limit> acc_{};
     std::array<double,audio_channel_limit*audio_channel_limit> cross_{};
@@ -36,14 +39,19 @@ class ChannelQualityBuilder {
         block_count_=0;
     }
 public:
-    ChannelQualityBuilder(unsigned rate,unsigned channels):channels_(channels),block_length_(rate/5){
-        if(rate<8000||rate>192000||!channels||channels>audio_channel_limit)throw std::invalid_argument("Invalid channel diagnostics extent");
+    ChannelQualityBuilder(unsigned rate,unsigned channels,double amplitude_limit=1.):
+        channels_(channels),block_length_(rate/5),amplitude_limit_(amplitude_limit){
+        if(rate<8000||rate>192000||!channels||channels>audio_channel_limit||
+            (amplitude_limit!=1.&&amplitude_limit!=audio_float_amplitude_limit))
+            throw std::invalid_argument("Invalid channel diagnostics extent");
+        for(auto& accumulator:acc_)accumulator.minimum=amplitude_limit_;
     }
     void append(const std::array<double,audio_channel_limit>& values){
+        for(unsigned j=0;j<channels_;++j)
+            if(!std::isfinite(values[j])||std::abs(values[j])>amplitude_limit_)throw std::invalid_argument("Invalid PCM channel");
         double mono{};
         for(unsigned j=0;j<channels_;++j){
             const auto v=values[j];
-            if(!std::isfinite(v)||v< -1||v>1)throw std::invalid_argument("Invalid PCM channel");
             auto& a=acc_[j];a.sum+=v;a.square+=v*v;a.block_square+=v*v;mono+=v;
             a.peak=std::max(a.peak,std::abs(v));a.quiet+=static_cast<unsigned>(std::abs(v)<.001);
             a.clipped+=static_cast<unsigned>(std::abs(v)>=32760./32768.);

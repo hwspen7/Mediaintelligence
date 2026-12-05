@@ -459,6 +459,19 @@ std::size_t decode_professional_video(media::professional_av::Input& input,int i
         media::wire_write(item,0,point->nominal_ms);media::wire_write(item,4,point->actual_ms);
         media::wire_write(item,media::video_color_offset,0);
         std::fill(item.begin()+media::video_quality_offset,item.end(),std::byte{0});
+        media::wire_write(item,media::video_codec_offset,static_cast<std::uint32_t>(av::source_codec(params.codec_id)));
+        media::wire_write(item,media::video_tags_offset,static_cast<std::uint32_t>(av::source_tags(input.context(),index)));
+        media::wire_write(item,media::video_transfer_offset,static_cast<std::uint32_t>(av::source_transfer(transfer)));
+        const unsigned hdr_metadata=(av_frame_get_side_data(&frame,AV_FRAME_DATA_MASTERING_DISPLAY_METADATA)?1u:0u)|
+            (av_frame_get_side_data(&frame,AV_FRAME_DATA_CONTENT_LIGHT_LEVEL)?2u:0u)|
+            (av_frame_get_side_data(&frame,AV_FRAME_DATA_DYNAMIC_HDR_PLUS)?4u:0u)|
+            (av_frame_get_side_data(&frame,AV_FRAME_DATA_DOVI_METADATA)?8u:0u);
+        media::wire_write(item,media::video_hdr_metadata_offset,hdr_metadata);
+        unsigned source_depth=0;
+        // Decoder pixel layout is independent of the RGB projection. Only
+        // propagate an unambiguous source codec-parameter depth when declared.
+        if(params.bits_per_raw_sample>0&&params.bits_per_raw_sample<=32)source_depth=static_cast<unsigned>(params.bits_per_raw_sample);
+        media::wire_write(item,media::video_source_depth_offset,source_depth);
         if(!high){
             emit_rgb_surface(media::VideoRgbSurface(rgb,0,static_cast<std::int64_t>(w)*4,w,h),geometry,item,quality);
         }else{
@@ -546,6 +559,9 @@ std::size_t decode_video_samples(std::span<const std::byte> request,std::span<st
     const bool ebml=static_cast<unsigned char>(header[0])==0x1a&&
         static_cast<unsigned char>(header[1])==0x45&&static_cast<unsigned char>(header[2])==0xdf&&
         static_cast<unsigned char>(header[3])==0xa3;
+    auto container_tags=media::SourceTagPresence::unknown;
+    auto probed_transfer=media::SourceTransfer::unknown;
+    unsigned probed_depth=0;
 #ifdef MEDIA_PROFESSIONAL_CODECS
     {
         namespace av=media::professional_av;
@@ -556,7 +572,11 @@ std::size_t decode_video_samples(std::span<const std::byte> request,std::span<st
             if(actual!=bytes.size())throw std::runtime_error("Incomplete professional video read");
         });
         const auto index=input.stream(AVMEDIA_TYPE_VIDEO);
-        if((!iso&&!ebml)||!av::existing_mf_video(input.parameters(index).codec_id))
+        const auto& parameters=input.parameters(index);
+        container_tags=av::source_tags(input.context(),index);
+        probed_transfer=av::source_transfer(parameters.color_trc);
+        if(parameters.bits_per_raw_sample>0&&parameters.bits_per_raw_sample<=32)probed_depth=static_cast<unsigned>(parameters.bits_per_raw_sample);
+        if((!iso&&!ebml)||!av::existing_mf_video(parameters.codec_id))
             return decode_professional_video(input,index,period,limit,first,paged,stride,quality,response,publish_page);
     }
 #endif
@@ -676,6 +696,25 @@ std::size_t decode_video_samples(std::span<const std::byte> request,std::span<st
                 media::wire_write(item,0,point->nominal_ms);media::wire_write(item,4,point->actual_ms);
                 media::wire_write(item,media::video_color_offset,0);
                 std::fill(item.begin()+media::video_quality_offset,item.end(),std::byte{0});
+                const auto codec=subtype==MFVideoFormat_H264?media::SourceCodec::h264:
+                    (subtype==MFVideoFormat_HEVC||subtype==MFVideoFormat_HEVC_ES)?media::SourceCodec::hevc:
+                    subtype==MFVideoFormat_VP90?media::SourceCodec::vp9:media::SourceCodec::av1;
+                auto source_transfer=probed_transfer;
+                if(declared_transfer&&declared_transfer!=2){
+                    switch(declared_transfer){
+                    case 16:source_transfer=media::SourceTransfer::pq;break;
+                    case 18:source_transfer=media::SourceTransfer::hlg;break;
+                    case 8:source_transfer=media::SourceTransfer::linear;break;
+                    case 1:case 4:case 5:case 6:case 7:case 13:case 14:case 15:source_transfer=media::SourceTransfer::sdr;break;
+                    default:source_transfer=media::SourceTransfer::other;break;
+                    }
+                }else if(transfer==MFVideoTransFunc_2084)source_transfer=media::SourceTransfer::pq;
+                else if(transfer==MFVideoTransFunc_HLG)source_transfer=media::SourceTransfer::hlg;
+                else if(transfer==MFVideoTransFunc_709||transfer==MFVideoTransFunc_sRGB)source_transfer=media::SourceTransfer::sdr;
+                media::wire_write(item,media::video_codec_offset,static_cast<std::uint32_t>(codec));
+                media::wire_write(item,media::video_tags_offset,static_cast<std::uint32_t>(container_tags));
+                media::wire_write(item,media::video_transfer_offset,static_cast<std::uint32_t>(source_transfer));
+                media::wire_write(item,media::video_source_depth_offset,declared_color?declared_color->depth:probed_depth);
                 if(high)samples_from_p010(sample.Get(),native.Get(),current.Get(),*geometry,item,quality,declared_color);
                 else if(explicit_yuv)samples_from_nv12(sample.Get(),native.Get(),current.Get(),*geometry,*vp9_color,item,quality);
                 else samples_from_rgb(sample.Get(),current.Get(),*geometry,item,quality);

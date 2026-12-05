@@ -1,0 +1,4183 @@
+{
+  "schema": 1,
+  "revision": "9f2d615e67af708f4fe2922b5c4672ddfa9309c7",
+  "tree": "7b34cc31c8ca91792de3a555e2a18cf6665016d4",
+  "tracked_blobs": 594,
+  "truncated": false,
+  "scope": "Git tree inventory only; not a content or line-by-line review. No file receives an audit-pass status from metadata.",
+  "by_directory": {
+    "(root)": 10,
+    ".github": 21,
+    "applications": 97,
+    "compatibility": 16,
+    "compute": 34,
+    "datasets": 18,
+    "docs": 32,
+    "infrastructure": 19,
+    "intelligence": 49,
+    "interfaces": 106,
+    "models": 2,
+    "tests": 120,
+    "validation": 70
+  },
+  "files": [
+    {
+      "path": ".gitattributes",
+      "blob_sha": "6b54ff9ff79bb712b6aca00e2b7a03ea6da78a78",
+      "bytes": 36,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": ".github/workflows/ann-verification.yml",
+      "blob_sha": "cb2a5aae087c9f2bc9b3db02577d2cb9193d19ec",
+      "bytes": 1108,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": ".github/workflows/archive-qualification.yml",
+      "blob_sha": "5937c33572bcefc101978f651e2ff30fe5d8c0d6",
+      "bytes": 2679,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": ".github/workflows/cpu-inference-verification.yml",
+      "blob_sha": "e67aebb38f1610509cdce225e64ebcf195c4929e",
+      "bytes": 1864,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": ".github/workflows/dependency-review.yml",
+      "blob_sha": "4781b9c163da53f7fa5838aa29910be4029fac65",
+      "bytes": 934,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": ".github/workflows/extended-foundation.yml",
+      "blob_sha": "02bf6b845223258abdafd74580282c8d5a226f1c",
+      "bytes": 2212,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": ".github/workflows/external-memory-verification.yml",
+      "blob_sha": "39a7039085d95720422d619ca8f6d4534f18a433",
+      "bytes": 1333,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": ".github/workflows/filesystem-capacity-verification.yml",
+      "blob_sha": "66e25c6a01d6c762bd0afcf6a1e61eec001f552e",
+      "bytes": 1491,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": ".github/workflows/functional-architecture.yml",
+      "blob_sha": "eea104c5b67c750cc954c6f401a4e8965176b700",
+      "bytes": 4865,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": ".github/workflows/large-media-verification.yml",
+      "blob_sha": "ae824054ae42dadc416f10a16a13493f94691dcb",
+      "bytes": 2252,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": ".github/workflows/local-qualification-smoke.yml",
+      "blob_sha": "1ceada33836b93ab942f7d04399584ff901f45a0",
+      "bytes": 1517,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": ".github/workflows/million-external-verification.yml",
+      "blob_sha": "a331286f861b1569478efccb8cc45c3929a8bced",
+      "bytes": 1174,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": ".github/workflows/million-file-verification.yml",
+      "blob_sha": "497dc37bbe6f194de8566b6ae15cba3912cc35ce",
+      "bytes": 1417,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": ".github/workflows/native-build.yml",
+      "blob_sha": "f9ed95eef7e10438b6dbe16c3d81ec93208833ef",
+      "bytes": 43736,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": ".github/workflows/native-media-runtime.yml",
+      "blob_sha": "fb52cddb903f2b6602b305001e77ed11a3e10b75",
+      "bytes": 6628,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": ".github/workflows/native-onnx-verification.yml",
+      "blob_sha": "6c53e0bd3574b129aa17f78071233e7328dee805",
+      "bytes": 2522,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": ".github/workflows/natural-media-verification.yml",
+      "blob_sha": "3edf65062ccdaf82a778df5cf9822951f3b32182",
+      "bytes": 1489,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": ".github/workflows/natural-video-verification.yml",
+      "blob_sha": "6102d977b4bd57ee0aaa1b0a9b3e270c73f721f2",
+      "bytes": 1363,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": ".github/workflows/qt-desktop.yml",
+      "blob_sha": "715bad4849f4571eecc7061ce3c63866e90140a6",
+      "bytes": 2652,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": ".github/workflows/reorganize_functional.py",
+      "blob_sha": "9cf607c9ae1171afac50b9d387349cc09766351e",
+      "bytes": 9544,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": ".github/workflows/soak-smoke.yml",
+      "blob_sha": "4d8683d72874374e7e5c50d4aef85282284f7142",
+      "bytes": 917,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": ".github/workflows/visual-intelligence-verification.yml",
+      "blob_sha": "118ed505224469563671adf9d7b9f5ff374f5e8f",
+      "bytes": 1931,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": ".gitignore",
+      "blob_sha": "a33be377920660ab758645680a931778f355c60f",
+      "bytes": 515,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "CMakeLists.txt",
+      "blob_sha": "a2ccedca093a7dab1d81a709cf307e0c3bc9c13d",
+      "bytes": 32962,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "CMakePresets.json",
+      "blob_sha": "bb7f4487a3392fc02d17293bd9cc7bb32a363130",
+      "bytes": 596,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "LICENSE",
+      "blob_sha": "140de314caa37de5359d29772387b7723c919477",
+      "bytes": 1085,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "README.md",
+      "blob_sha": "fd8c7b2f5fb80d185eeb3e23bd3140deb5ca4898",
+      "bytes": 5531,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "TASKS.md",
+      "blob_sha": "976c128232ab74b662b41e206a5cac4b2daee8e1",
+      "bytes": 19601,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "applications/command_line/archive_review.cpp",
+      "blob_sha": "0a2f319abd74c0235df9c4c31069ea2e0857c688",
+      "bytes": 16919,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "applications/command_line/library_review.cpp",
+      "blob_sha": "2513826def8b271441e5e8fd3dae21dd0199b8ae",
+      "bytes": 106445,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "applications/command_line/main.cpp",
+      "blob_sha": "830d88200a57abd6b08e85fe8c0ca8b53318541a",
+      "bytes": 116270,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "applications/command_line/onnx_probe.cpp",
+      "blob_sha": "e09bcc8a0465c686b90765f84a2679ab0478460c",
+      "bytes": 3923,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "applications/desktop/README.md",
+      "blob_sha": "c2e8dd7c661e18b17e5645805f921f6d92fdbb53",
+      "bytes": 1421,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "applications/desktop/analysis_review.hpp",
+      "blob_sha": "627a65667f5704f0db48c77f9c7773b1776ea9a6",
+      "bytes": 8628,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "applications/desktop/audio_preview.hpp",
+      "blob_sha": "226f821969c16e258fbafb744e4b1127dd96b53a",
+      "bytes": 8831,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "applications/desktop/components/icons.cpp",
+      "blob_sha": "9a88395a144eb5c274efce54dfc62c20238ef6b8",
+      "bytes": 4784,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "applications/desktop/components/icons.hpp",
+      "blob_sha": "3a373779d8a48642a668ae43f67c2a7f15eb11e5",
+      "bytes": 340,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "applications/desktop/components/library_details.cpp",
+      "blob_sha": "bffa62653f46c2f7a8690144543297a432f77741",
+      "bytes": 34148,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "applications/desktop/components/library_details.hpp",
+      "blob_sha": "2f2bd03259bf73e82ce190970dc4e72ad3718c60",
+      "bytes": 3427,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "applications/desktop/components/library_report_format.hpp",
+      "blob_sha": "14629f8bc78169a63bf709808aa094d841b63495",
+      "bytes": 13117,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "applications/desktop/components/library_thumbnails.cpp",
+      "blob_sha": "fe01590eb7c9e79629ab5ad326b869c1d33b4738",
+      "bytes": 26529,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "applications/desktop/components/library_thumbnails.hpp",
+      "blob_sha": "82ae10e3d264dca25e4347214b5427342df01069",
+      "bytes": 3866,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "applications/desktop/components/match_chart.hpp",
+      "blob_sha": "7bb9d7658dab0e29f5892f44da3c5230520ef4b7",
+      "bytes": 3433,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "applications/desktop/components/ribbon_button.cpp",
+      "blob_sha": "4a1c91d9f3abbf3e12ac0a2e0870775e2a883ccc",
+      "bytes": 5368,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "applications/desktop/components/ribbon_button.hpp",
+      "blob_sha": "f29f61fa0fdbbd3bbe18fb6228d0f95b7c0a45f6",
+      "bytes": 930,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "applications/desktop/components/storage_charts.hpp",
+      "blob_sha": "e2f8c89bd5f0ef35a404a9750c8a05f32f7ee921",
+      "bytes": 4275,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "applications/desktop/components/title_bar.hpp",
+      "blob_sha": "17baa13dd6ee40153cdf0450b32e3e6ba5630ac9",
+      "bytes": 739,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "applications/desktop/components/workspace_band.hpp",
+      "blob_sha": "063fc3e1fef914a0e4830e282eed25fbf9395a30",
+      "bytes": 967,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "applications/desktop/main.cpp",
+      "blob_sha": "1144403bf0669c6fed4a1ec0be8683b7de33d121",
+      "bytes": 2816,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "applications/desktop/runtime.cmake",
+      "blob_sha": "95ff97e662acb95de322ca8a18b7678d707d04ab",
+      "bytes": 2246,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "applications/desktop/sequence_review.hpp",
+      "blob_sha": "2021557495c05f885f992d31ad5aa08990c757e3",
+      "bytes": 7313,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "applications/desktop/services/advanced_analysis.cpp",
+      "blob_sha": "5ae49b74fecc4c9992a08d2a46b9c0e810dd0486",
+      "bytes": 38257,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "applications/desktop/services/dashboard_charts_qt.hpp",
+      "blob_sha": "c57b230d4b44aea8a64bfc16605e8b8072f99f23",
+      "bytes": 9864,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "applications/desktop/services/dashboard_history_qt.hpp",
+      "blob_sha": "4d71f90a216c7afedaa0d6cb1b607288b504bc80",
+      "bytes": 9895,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "applications/desktop/services/dashboard_scan_stream.hpp",
+      "blob_sha": "3ad10cc3fc72650c5eaa806f01f6eb9ec3f8b980",
+      "bytes": 1487,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "applications/desktop/services/directory_footprint.hpp",
+      "blob_sha": "baf98e402f260cd39d31a7e9a35cd166e1bae182",
+      "bytes": 5108,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "applications/desktop/services/engine_analysis.cpp",
+      "blob_sha": "020f936e5fcc7e100123d6c53452edee794e5ce6",
+      "bytes": 20457,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "applications/desktop/services/library_actions.cpp",
+      "blob_sha": "4e7b5bd4f73e4561262f2ddac232bfbf1d789a55",
+      "bytes": 14570,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "applications/desktop/services/library_preview_runtime.cpp",
+      "blob_sha": "c47d94a5b714ef45f61d2e52264444eef0fc2c5a",
+      "bytes": 3888,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "applications/desktop/services/library_preview_runtime.hpp",
+      "blob_sha": "990b549f6a4b09649385d9f34b6c927d8c8efd84",
+      "bytes": 485,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "applications/desktop/services/media_service.cpp",
+      "blob_sha": "1a489e89d6e5abddb92d74fd272b1c1bd1acaf11",
+      "bytes": 28556,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "applications/desktop/services/quick_scan.hpp",
+      "blob_sha": "d4a1573053602349ef304d56c5c2e9e563014ec9",
+      "bytes": 43585,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "applications/desktop/services/quick_scan_authority.hpp",
+      "blob_sha": "f4ae995740ddec60b8bcd4a825afa128d07d3e0e",
+      "bytes": 8371,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "applications/desktop/services/quick_scan_network.cpp",
+      "blob_sha": "7b04b3aef210fdc092376181a3b198c51a3f8847",
+      "bytes": 4877,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "applications/desktop/services/quick_scan_network.hpp",
+      "blob_sha": "95edac4748bcb083b620acbf52e27ce22a386cc2",
+      "bytes": 369,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "applications/desktop/services/quick_scan_process.hpp",
+      "blob_sha": "039dd6c05d3923b310ed8d9b78439285b7987f76",
+      "bytes": 26162,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "applications/desktop/services/review_model.cpp",
+      "blob_sha": "c75f0621008c1fe105f6d286d8cb31fd6dc067bf",
+      "bytes": 5432,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "applications/desktop/services/runtime_check.cpp",
+      "blob_sha": "2c49ba8a622a6d6ed9f073b28ee5ce08ad75742b",
+      "bytes": 1502,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "applications/desktop/services/runtime_check.hpp",
+      "blob_sha": "5b384efd6cc9d9eb39d6c268c4af4f9641c85875",
+      "bytes": 113,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "applications/desktop/services/shell_thumbnail.cpp",
+      "blob_sha": "48d8e2d3512e3944bd2b351ef58cf2dc4c8e7816",
+      "bytes": 23420,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "applications/desktop/services/shell_thumbnail.hpp",
+      "blob_sha": "88a1c27c3f750586e7d9dc6b81a9074fe5ea567a",
+      "bytes": 259,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "applications/desktop/services/storage_profile.hpp",
+      "blob_sha": "6e27614e9b779aecba1c3904fdaaf265a915b0f2",
+      "bytes": 2214,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "applications/desktop/services/storage_profile_qt.hpp",
+      "blob_sha": "74fda3c72383fa65fb410b1d91c8f53be21b5d05",
+      "bytes": 5890,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "applications/desktop/services/task_controller.cpp",
+      "blob_sha": "c1b55d0bea20909e62411fdca85a8354cd926c07",
+      "bytes": 3620,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "applications/desktop/services/transaction_service.cpp",
+      "blob_sha": "bb1bdde00bac235c5e6ca8557336e45b30b5641f",
+      "bytes": 21135,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "applications/desktop/shell/command_ribbon.cpp",
+      "blob_sha": "3afb55f89a8a7628270b15dbcdc1fff03e62576c",
+      "bytes": 8497,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "applications/desktop/shell/main_window.cpp",
+      "blob_sha": "a21470af5d7b581a1933109b775af5d2a7b7783e",
+      "bytes": 10493,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "applications/desktop/shell/main_window.hpp",
+      "blob_sha": "9fee4369213ac7038386e7dd70c1855b9e16fc45",
+      "bytes": 6747,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "applications/desktop/shell/navigation.cpp",
+      "blob_sha": "9327434f49056ce9247af0f7bb0558af94360cb1",
+      "bytes": 9297,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "applications/desktop/shell/window_frame.cpp",
+      "blob_sha": "171e92e945e601d3e7ff6d235a83883f5f2c8116",
+      "bytes": 2042,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "applications/desktop/shell/window_frame.hpp",
+      "blob_sha": "739d490adb9a44edc92bfad358515842c8b2a067",
+      "bytes": 302,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "applications/desktop/sources.cmake",
+      "blob_sha": "573a1ead70db264619cb40898acfe07434c0d9d4",
+      "bytes": 1828,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "applications/desktop/tests/business_self_test.cpp",
+      "blob_sha": "c16a1259a74cea413948a4a3ae1a5a0efa9592ac",
+      "bytes": 10367,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "applications/desktop/tests/desktop_self_test.cpp",
+      "blob_sha": "5e2c78163507350de061ec9ccf8b6f358548ce48",
+      "bytes": 77526,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "applications/desktop/theme/access-check.xpm",
+      "blob_sha": "d5603488a8b3c2d3651f2dc082c1bd14a788cd0e",
+      "bytes": 282,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "applications/desktop/theme/desktop.qrc",
+      "blob_sha": "5e71b158802389fd8100b231b4ec6a4c31ea594a",
+      "bytes": 123,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "applications/desktop/theme/desktop.qss",
+      "blob_sha": "550da779642f4cf10ccf2827dfc0c26d37f77d99",
+      "bytes": 15130,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "applications/desktop/theme/qt.conf",
+      "blob_sha": "c4a31459d18f7d791d84ef0329da059907ff8be5",
+      "bytes": 36,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "applications/desktop/video_contact.hpp",
+      "blob_sha": "d8f3c1c4d00639896805a396ebb0a952001c7ffb",
+      "bytes": 1804,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "applications/desktop/views/audio.cpp",
+      "blob_sha": "ee287ade28cdef7fdc64dfa01fa18d62c1d58573",
+      "bytes": 880,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "applications/desktop/views/file_operations.cpp",
+      "blob_sha": "ccea43da941fae0b68940b0d7929eb531543c49a",
+      "bytes": 1020,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "applications/desktop/views/home.cpp",
+      "blob_sha": "283d1ef222d930078bf43a72b81f2e66b94fd06f",
+      "bytes": 88721,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "applications/desktop/views/home.hpp",
+      "blob_sha": "2484e200490c357a2f70afa7a764d36ca9f734af",
+      "bytes": 2689,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "applications/desktop/views/image.cpp",
+      "blob_sha": "11e8b4ad5a3c0b8137a3b23e11973aca1d4f835a",
+      "bytes": 863,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "applications/desktop/views/library.cpp",
+      "blob_sha": "b215139f20add0a4a5cb016cab852499e8373e84",
+      "bytes": 23278,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "applications/desktop/views/library.hpp",
+      "blob_sha": "db0a27a81821fd7f90fcf60a41825ca7bedef459",
+      "bytes": 1951,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "applications/desktop/views/overview.cpp",
+      "blob_sha": "631f64575ed000ac353b678f828e1c2ea0dc96f1",
+      "bytes": 14625,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "applications/desktop/views/page_widgets.cpp",
+      "blob_sha": "ee80edfd895d439d73b8449eb55c52158e5315e9",
+      "bytes": 2247,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "applications/desktop/views/review.cpp",
+      "blob_sha": "b88f68d62fa5e71297f7e71b4031f1782da0261d",
+      "bytes": 2701,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "applications/desktop/views/settings.cpp",
+      "blob_sha": "e7a33214fce583fb9e158da5aada77d6b9373895",
+      "bytes": 11367,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "applications/media_workers/audio_decode.cpp",
+      "blob_sha": "1819fce329aa75790fcc221dc454be67560efe6b",
+      "bytes": 15365,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "applications/media_workers/audio_decode.hpp",
+      "blob_sha": "89de26eff972f71bd05409431045512344283308",
+      "bytes": 148,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "applications/media_workers/bmp_main.cpp",
+      "blob_sha": "73788a27c635104f9c1446810056427eedf4aeaa",
+      "bytes": 13503,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "applications/media_workers/color_managed_decode.hpp",
+      "blob_sha": "3189ca5a9ad95df97ab4480fabfc07e850d10e3c",
+      "bytes": 13936,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "applications/media_workers/exr_native_decode.hpp",
+      "blob_sha": "c674fe487980d17beb7463016b7e51049c914ace",
+      "bytes": 16866,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "applications/media_workers/extended_image.cpp",
+      "blob_sha": "2e06a218083b5c8a922495a745bcf882750083b7",
+      "bytes": 8357,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "applications/media_workers/extended_image.hpp",
+      "blob_sha": "f2101f995849e074f2d48ce95772ca2f5587785f",
+      "bytes": 290,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "applications/media_workers/extended_input.hpp",
+      "blob_sha": "363b4cb074227aa6914ba6debbbc89d6fce9558b",
+      "bytes": 5604,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "applications/media_workers/image_decode.cpp",
+      "blob_sha": "e12a30e6e1a0500d203a796b3e6d31eb0cd781dd",
+      "bytes": 9011,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "applications/media_workers/image_decode.hpp",
+      "blob_sha": "a50189817ef3d44d1f91dfc8b44b7ed13d4dbb73",
+      "bytes": 269,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "applications/media_workers/image_sequence_dispatch.hpp",
+      "blob_sha": "581894362f45b0809c69b924f768006d098f1ce2",
+      "bytes": 10374,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "applications/media_workers/image_sequence_heif.hpp",
+      "blob_sha": "ad0b9f63eb0661a6be9836cc3661f957fcab39f7",
+      "bytes": 9795,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "applications/media_workers/image_sequence_jxl.hpp",
+      "blob_sha": "574c11040f47f38929abd9a59b649985976b2e22",
+      "bytes": 6619,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "applications/media_workers/image_sequence_wic.hpp",
+      "blob_sha": "e32b9ae935274a29ef56a1cb945e791aa0417d30",
+      "bytes": 10835,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "applications/media_workers/large_still_decode.hpp",
+      "blob_sha": "88bd7058380c468677ad01e52bdc117402c5f9fa",
+      "bytes": 17848,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "applications/media_workers/professional_still_decode.hpp",
+      "blob_sha": "ef0967b1265922013e55027e7ee6854482546a15",
+      "bytes": 21363,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "applications/media_workers/quick_scan_main.cpp",
+      "blob_sha": "6dc18930c97d9c5ab8a11d1736a7aaead53288f3",
+      "bytes": 6392,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "applications/media_workers/raw_mosaic_decode.hpp",
+      "blob_sha": "bc86169a6f2e6eb765ee5da37b71c1f683c76f39",
+      "bytes": 5457,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "applications/media_workers/raw_native_decode.hpp",
+      "blob_sha": "1897789cf829df12e7f5d582c2ad80ee62c2fdc9",
+      "bytes": 3388,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "applications/media_workers/sequence_color.hpp",
+      "blob_sha": "78ada7737a3cc51d268be6ece05ec5aeac7a1d22",
+      "bytes": 2198,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "applications/media_workers/svg_decode.hpp",
+      "blob_sha": "ae20d3196d99f9cdf76a8f4a14af4c62cc82f9c1",
+      "bytes": 15163,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "applications/media_workers/video_decode.cpp",
+      "blob_sha": "d18c3c2120bfeaaa8753c2dfb5f0eba32d415874",
+      "bytes": 45339,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "applications/media_workers/video_decode.hpp",
+      "blob_sha": "dfe29e4033cbfcde8eed16ee98487819da21d4d0",
+      "bytes": 231,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "applications/media_workers/video_stream.hpp",
+      "blob_sha": "62e2237e9f6deebeec33bae831838ef2cbdce4ea",
+      "bytes": 4125,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "applications/media_workers/wic_streaming_decode.hpp",
+      "blob_sha": "53141ee327f9af5394cd4e347aaa98581335824a",
+      "bytes": 16344,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "compatibility/__init__.py",
+      "blob_sha": "be9dd6bbdd3137bb1d7091f7012682be14ae0a56",
+      "bytes": 33,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "compatibility/configuration/__init__.py",
+      "blob_sha": "be9dd6bbdd3137bb1d7091f7012682be14ae0a56",
+      "bytes": 33,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "compatibility/configuration/constant.py",
+      "blob_sha": "642a43e8eba27dc203ff770af5d28837180babcf",
+      "bytes": 6123,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "compatibility/feature_extraction/__init__.py",
+      "blob_sha": "be9dd6bbdd3137bb1d7091f7012682be14ae0a56",
+      "bytes": 33,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "compatibility/feature_extraction/img_encoding.py",
+      "blob_sha": "3ff6f75dcbe70ed4fe58c1f2bd61dcfa6dfe01bc",
+      "bytes": 3882,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "compatibility/feature_extraction/video_encoding.py",
+      "blob_sha": "0e5d4873f5caeb543b3d473a196d03347ef5749c",
+      "bytes": 4826,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "compatibility/media_services/__init__.py",
+      "blob_sha": "be9dd6bbdd3137bb1d7091f7012682be14ae0a56",
+      "bytes": 33,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "compatibility/media_services/image_context.py",
+      "blob_sha": "b16f1a818ae9f59e43848466feb5fe1e4cc1e807",
+      "bytes": 1395,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "compatibility/media_services/image_detect.py",
+      "blob_sha": "c768669692fe0ada417e9635fbc39cc31be29846",
+      "bytes": 9825,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "compatibility/media_services/image_process.py",
+      "blob_sha": "578159a90bb894f06063c240e69f80dab482611f",
+      "bytes": 10334,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "compatibility/media_services/operation_executor.py",
+      "blob_sha": "4ebe71a05f8ff9644708a408c1ca00fdc47569e0",
+      "bytes": 5712,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "compatibility/media_services/video_detect.py",
+      "blob_sha": "36c0d57ee65ef09477a9c6a615fefbdeb73f14a2",
+      "bytes": 11706,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "compatibility/utilities/__init__.py",
+      "blob_sha": "be9dd6bbdd3137bb1d7091f7012682be14ae0a56",
+      "bytes": 33,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "compatibility/utilities/calculator_util.py",
+      "blob_sha": "89216768a47587c1935411209394e742204b3a47",
+      "bytes": 1090,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "compatibility/utilities/file_util.py",
+      "blob_sha": "023da60eabc93c092ad7a9b9d0e9788bd82eefda",
+      "bytes": 166,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "compatibility/utilities/image_utils.py",
+      "blob_sha": "bf63842e1dde50b1e5553374355697315e082822",
+      "bytes": 5145,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "compute/execution_runtime/io_scheduler.cpp",
+      "blob_sha": "61ff43d04df4267816aec2ee26a1ec6c123a76b2",
+      "bytes": 8492,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "compute/execution_runtime/parallel.cpp",
+      "blob_sha": "1f4538f89858a2fb4b925d06e158f2a2bcbe6835",
+      "bytes": 3066,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "compute/execution_runtime/platform_resources.cpp",
+      "blob_sha": "ccc15bcd33f2347c913f7009a870746faadf00b9",
+      "bytes": 12306,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "compute/execution_runtime/resource_budget.cpp",
+      "blob_sha": "331e619d191df85ddce2e7c6a6d1a51c45be4ba9",
+      "bytes": 3002,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "compute/execution_runtime/task_lifecycle.cpp",
+      "blob_sha": "380ad0cd5cfc8fdf0d83c92b7fec13bddaec4854",
+      "bytes": 2510,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "compute/execution_runtime/worker_budget.cpp",
+      "blob_sha": "cbc928eb96e06e50c5071a824c06f993c9675883",
+      "bytes": 1921,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "compute/file_transactions/recovery_catalog.cpp",
+      "blob_sha": "a12ea176b4ebb11c5c2aaa4d3b6344d72769d476",
+      "bytes": 3111,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "compute/file_transactions/rename_plan.cpp",
+      "blob_sha": "9416970ee0432d9eace8fd6cbfba72e135902cef",
+      "bytes": 4107,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "compute/file_transactions/transaction.cpp",
+      "blob_sha": "d79d7ac8f25b26165e42ee05c156addf059430cb",
+      "bytes": 72597,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "compute/image_processing/bmp_decode.cpp",
+      "blob_sha": "4e2af62b4fb03b01ebe2d6036a2111cfa74013e3",
+      "bytes": 1729,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "compute/image_processing/bmp_worker_ipc.cpp",
+      "blob_sha": "f3d5b3b82aec5504329e9bd29add69b7e0657bd0",
+      "bytes": 45210,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "compute/image_processing/image_intelligence.cpp",
+      "blob_sha": "25993d96e7120452e71b18b0769abd82678f6067",
+      "bytes": 17133,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "compute/image_processing/image_preprocess.cpp",
+      "blob_sha": "6b9e4727c7ef94e5cfaddc19d3068de1706d00c6",
+      "bytes": 5264,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "compute/image_processing/image_sequence_analysis.cpp",
+      "blob_sha": "e562037dbae7641b6453910f09cce932207c0746",
+      "bytes": 2538,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "compute/image_processing/visual_features.cpp",
+      "blob_sha": "8e3e30ebd9172e6ebbfd9644bbe495608b7ebccc",
+      "bytes": 7078,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "compute/model_inference/model_manifest.cpp",
+      "blob_sha": "0babc488ec8112150e7112e65e87dfa73c063f81",
+      "bytes": 5421,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "compute/model_inference/onnx_inference.cpp",
+      "blob_sha": "90b6a05242092bb079fb88f12084b0ff7f6f5f44",
+      "bytes": 9212,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "compute/similarity_search/ann_index.cpp",
+      "blob_sha": "8b980ec8401afbc64c9e6585e493caac690e723c",
+      "bytes": 4132,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "compute/similarity_search/duplicates.cpp",
+      "blob_sha": "e6bf7fb67590490ef5408832064c4db6b75a0b3f",
+      "bytes": 7515,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "compute/similarity_search/feature_vector.cpp",
+      "blob_sha": "0fade783a9ac7cadaec14c6e56621e00cbf8b43d",
+      "bytes": 3258,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "compute/similarity_search/fingerprint_cache.cpp",
+      "blob_sha": "4f2b851d2f6ba1d3343fb640d666a5d085b4e37f",
+      "bytes": 82840,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "compute/similarity_search/workspace_index.cpp",
+      "blob_sha": "57da69421e9aaa80c176e08ae4cf64ef7ed99f9f",
+      "bytes": 6169,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "compute/storage_engine/directory_watcher.cpp",
+      "blob_sha": "2d58dc1bfb1257a168550dfffa5ce54bb40f223c",
+      "bytes": 5573,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "compute/storage_engine/file_reader.cpp",
+      "blob_sha": "c16dba0da99581c1b6835f3904fc1d51ba5d05c2",
+      "bytes": 26088,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "compute/storage_engine/inventory.cpp",
+      "blob_sha": "96083687932392813350031da2035a653ac97ddb",
+      "bytes": 4871,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "compute/storage_engine/linux_storage.cpp",
+      "blob_sha": "7f7c6689e274a4c0f4d9370de51d0e1b3776e53a",
+      "bytes": 4112,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "compute/storage_engine/media_probe.cpp",
+      "blob_sha": "64bbf83f8016ad4811947a0f0d249ff18153b5c3",
+      "bytes": 7926,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "compute/system_security/integrity.cpp",
+      "blob_sha": "ed995e2f65535714bc15ad5221a58f92909dc56e",
+      "bytes": 2039,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "compute/system_security/journal_protection.cpp",
+      "blob_sha": "a8c7bdbe76f8f7280de2e1bcac587995330a0665",
+      "bytes": 4512,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "compute/system_security/mutation_gate.cpp",
+      "blob_sha": "55dd012bfdbc533bbb5effa80494392957570b15",
+      "bytes": 1798,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "compute/system_security/path_policy.cpp",
+      "blob_sha": "394c7d1ee108cefb7dc2ad9b1345a1471ffe225e",
+      "bytes": 3168,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "compute/system_security/private_workspace.cpp",
+      "blob_sha": "7d4797083aa2b7a536f709cd9cc488ac2cf0bc19",
+      "bytes": 6206,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "compute/system_security/worker_containment.cpp",
+      "blob_sha": "a5a8bd7748e48044da0074033382e0b9f536e315",
+      "bytes": 3958,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "compute/video_processing/video_intelligence.cpp",
+      "blob_sha": "a4f67e412657718af2e21140a2a45f432e509472",
+      "bytes": 10474,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "datasets/audio_fixtures/README.md",
+      "blob_sha": "92989f24c092370ae4f54d22fc922ae0086de8ab",
+      "bytes": 1164,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "datasets/audio_fixtures/stereo-tone-24.wav",
+      "blob_sha": "ee2875f009399bc8df932942da6071f12b6148d2",
+      "bytes": 576102,
+      "kind": "binary_fixture_or_model",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "datasets/audio_fixtures/stereo-tone-float.wav",
+      "blob_sha": "dddd8a6ded696ab42ff6997921ebc843f434b2cf",
+      "bytes": 768092,
+      "kind": "binary_fixture_or_model",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "datasets/audio_fixtures/stereo-tone.flac",
+      "blob_sha": "170178087288c8021cd8c867224a5f698a7c85e5",
+      "bytes": 61100,
+      "kind": "binary_fixture_or_model",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "datasets/audio_fixtures/stereo-tone.m4a",
+      "blob_sha": "0e3b54d72a41c1239cfe82e35a1d661ca2846140",
+      "bytes": 49003,
+      "kind": "binary_fixture_or_model",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "datasets/audio_fixtures/stereo-tone.mp3",
+      "blob_sha": "e6ada06f1767b98a92298a30e0f5ef63d8a2407b",
+      "bytes": 49580,
+      "kind": "binary_fixture_or_model",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "datasets/database_schemas/diagnostics.sql",
+      "blob_sha": "5114ff2ca5af8bbe1016160a7a67ecf944afd63d",
+      "bytes": 1268,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "datasets/database_schemas/external.sql",
+      "blob_sha": "fed926f61a95296a3d216d06df72d96b3c80e1c4",
+      "bytes": 1965,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "datasets/database_schemas/feature-jobs.sql",
+      "blob_sha": "78bd4466a3fe0f967bf9448c283a05017dfbbebd",
+      "bytes": 1507,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "datasets/database_schemas/features.sql",
+      "blob_sha": "bacac42dafcc309a3b1a9299ac7e3d47e3fcb9f6",
+      "bytes": 947,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "datasets/database_schemas/fingerprints.sql",
+      "blob_sha": "8a007be800c62bd41396dcb5251cf9c98aded04f",
+      "bytes": 267,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "datasets/database_schemas/inventory.sql",
+      "blob_sha": "4a5989b0b9fd678da41368c008fa6123ba3d12fc",
+      "bytes": 657,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "datasets/reference_corpora/natural-media.json",
+      "blob_sha": "c572764b32ea004d62cff0bba0a8fb2a574b8b23",
+      "bytes": 1291,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "datasets/reference_corpora/natural-video.json",
+      "blob_sha": "7f8f3dee39c0d284ad4f10210fcc39bf69f01567",
+      "bytes": 802,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "datasets/reference_corpora/raw-media.json",
+      "blob_sha": "29d54311d861d85de7fa3cfcdf9e35b73451f2bb",
+      "bytes": 805,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "datasets/reference_corpora/real-camera-raw.json",
+      "blob_sha": "757b0a4a7f4270f00974f6923e502558385c056a",
+      "bytes": 3519,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "datasets/video_fixtures/README.md",
+      "blob_sha": "fe6ae5b7313927d306e49cfc399fff7850dbefb1",
+      "bytes": 446,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "datasets/video_fixtures/colors.mp4",
+      "blob_sha": "d33ed21c6161107b6d05f44d55b755d023ba2432",
+      "bytes": 1971,
+      "kind": "binary_fixture_or_model",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "docs/algorithm_design/audio-intelligence.md",
+      "blob_sha": "4238dc90ad684f4c5dbfb2966ce7e0c9078c4259",
+      "bytes": 11518,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "docs/algorithm_design/image-precision-quality.md",
+      "blob_sha": "ffeddb487c138463e585bfed6c7b5aaa76ac80f0",
+      "bytes": 12381,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "docs/algorithm_design/p1-media-workflows.md",
+      "blob_sha": "6d34bb79a8eab2b10d08934b150b1d01a7ee43c8",
+      "bytes": 31274,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "docs/desktop-integration.md",
+      "blob_sha": "0a8b3844e7efe7b53a5e7a85f9e9ecf09d4541e1",
+      "bytes": 2278,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "docs/licenses/libwebp-COPYING",
+      "blob_sha": "7a6f99547d4d6b4c5e6d5321acfaeba313e08de3",
+      "bytes": 1496,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "docs/security_contracts/cache-trust.md",
+      "blob_sha": "00fab39a10623ea815313c6fcc37c0b7bd9afe1e",
+      "bytes": 1073,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "docs/security_contracts/decoder-boundary.md",
+      "blob_sha": "4dfb257fd6b3b0a7103642191d26d4aa29121687",
+      "bytes": 5518,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "docs/security_contracts/dependency-policy.md",
+      "blob_sha": "e24bfe17656627b4ff23fa0e3f112c6510bff39a",
+      "bytes": 1558,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "docs/security_contracts/fault-injection.md",
+      "blob_sha": "af3dd4624f0f5f182f147b80693418dccc9998a6",
+      "bytes": 2566,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "docs/security_contracts/metadata-audit.md",
+      "blob_sha": "728f4e2baa744fae7c9b7a6de79e9f627b17496a",
+      "bytes": 920,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "docs/security_contracts/operation-approval.md",
+      "blob_sha": "af541925b1a34a7e24c513755172458e82aa2873",
+      "bytes": 4014,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "docs/security_contracts/reliability-contract.md",
+      "blob_sha": "da6c94adb06d1e593c6e765c05e2f9bbc62c5afa",
+      "bytes": 3716,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "docs/system_architecture/architecture.md",
+      "blob_sha": "362d5620a4f0325d7473369f54ac36a94c0c44e6",
+      "bytes": 14672,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "docs/system_architecture/configuration.md",
+      "blob_sha": "be4fcf7293242cc93eec6677134e026144645bb0",
+      "bytes": 3889,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "docs/system_architecture/external-memory.md",
+      "blob_sha": "944b14d05b56298ccac84f0957511c1fa985c25e",
+      "bytes": 2941,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "docs/system_architecture/feature-checkpoints.md",
+      "blob_sha": "8055be05ff33bead9a85dca1c405fc007fa61f64",
+      "bytes": 1005,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "docs/system_architecture/media-intelligence.md",
+      "blob_sha": "2533f0978d5fb44b8698bb96fea818e4ce2ae778",
+      "bytes": 8287,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "docs/system_architecture/resource-pressure.md",
+      "blob_sha": "4b51d5a34457694124d1a5ca5125f6b7124e54f2",
+      "bytes": 1974,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "docs/system_architecture/unified-library-review.md",
+      "blob_sha": "b83325acbb4a291fe6bc0ccb45a8bd47816efa43",
+      "bytes": 16246,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "docs/verification/advanced-media-qualification.md",
+      "blob_sha": "57691b8e8be365c93e0f6c207eca0afe29c84483",
+      "bytes": 4846,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "docs/verification/engine-qt-integration.md",
+      "blob_sha": "d7e59f5f1e8a99d7e7adbee4f3647fcc34e32e7e",
+      "bytes": 804,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "docs/verification/foundation-acceptance.md",
+      "blob_sha": "f30d46b0616aba94d3ec7b76867f29e00f1533a1",
+      "bytes": 11684,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "docs/verification/image-media-p0-acceptance.md",
+      "blob_sha": "4a09e1fc2b4a71d6d3f1a50135222508cd36616d",
+      "bytes": 8617,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "docs/verification/large-static-image-acceptance.md",
+      "blob_sha": "837dead7c2dc915b68d277fde750da2abd9c630b",
+      "bytes": 1790,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "docs/verification/local-qualification.md",
+      "blob_sha": "6bf8e5a9df1fe830968d16e3a2bccc863e75aa9d",
+      "bytes": 6612,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "docs/verification/multiframe-sequence-qualification.md",
+      "blob_sha": "97a7a93047b3f07ca22883f00fb8d15ac087d050",
+      "bytes": 3846,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "docs/verification/p0-release-gates.md",
+      "blob_sha": "b406c88c9b1d96c92da5c2c2ffd747599ffbf88a",
+      "bytes": 5676,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "docs/verification/performance-gates.md",
+      "blob_sha": "9bd8ed6bede311a05a48edf4abea89971c656823",
+      "bytes": 5849,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "docs/verification/production-quality-evidence.md",
+      "blob_sha": "58df4819e5008060999369ada43bdcfe619cc4f0",
+      "bytes": 10668,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "docs/verification/professional-codec-completeness.md",
+      "blob_sha": "9f7bc4236bd71ad8b0adf2392315506c13ec1659",
+      "bytes": 2736,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "docs/verification/testing.md",
+      "blob_sha": "b2dc127ee3cb1ac858e9fa884b62a200e3b9edce",
+      "bytes": 5972,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "docs/verification/unified-image-entry.md",
+      "blob_sha": "fa69bc3754c64c4795e70f5d4a2bf184f1be55fd",
+      "bytes": 2105,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "infrastructure/__init__.py",
+      "blob_sha": "be9dd6bbdd3137bb1d7091f7012682be14ae0a56",
+      "bytes": 33,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "infrastructure/build/extended_sequence_sdk.cmake",
+      "blob_sha": "c4de80d03f04f25af328acf87493078253c5d87c",
+      "bytes": 4696,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "infrastructure/build/professional_codecs.cmake",
+      "blob_sha": "7a9b05640caed42390ff13f6dd4ab681bd90896b",
+      "bytes": 5084,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "infrastructure/dependencies/__init__.py",
+      "blob_sha": "be9dd6bbdd3137bb1d7091f7012682be14ae0a56",
+      "bytes": 33,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "infrastructure/dependencies/build_professional_sdk.ps1",
+      "blob_sha": "66463608c68b45b949cb22591e627ea8b20336d2",
+      "bytes": 11005,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "infrastructure/dependencies/compare_inference_evidence.py",
+      "blob_sha": "7d717c0ddbe2a4fc8db4a54a8c1a5d4654a43f9f",
+      "bytes": 1789,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "infrastructure/dependencies/dependency_report.py",
+      "blob_sha": "442090d7c9f6b3f1c151192cad08ac69545ed7db",
+      "bytes": 6233,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "infrastructure/dependencies/export_extra_embedding.py",
+      "blob_sha": "43dca5a89290917029ef3416b9e5f7b3f5f67bc8",
+      "bytes": 5075,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "infrastructure/dependencies/professional-vcpkg.json",
+      "blob_sha": "2042f51c0fbb11151debdc0de77a00451b734f34",
+      "bytes": 1075,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "infrastructure/dependencies/provision_onnx_sdk.py",
+      "blob_sha": "f815423d0ac8ca89fe35edc233065bf6eccb9a2a",
+      "bytes": 4953,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "infrastructure/dependencies/requirements-audio-engineering.txt",
+      "blob_sha": "2bf904fe61184de80f768011493e0236adac6f00",
+      "bytes": 60,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "infrastructure/dependencies/requirements-image-engineering.txt",
+      "blob_sha": "5a67d75f2e59445f5f1eeb0a768426a2df5a490d",
+      "bytes": 109,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "infrastructure/dependencies/requirements-qualification.txt",
+      "blob_sha": "b56759383bf086def83541168bf5e72c0cf5d5f2",
+      "bytes": 149,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "infrastructure/repository_paths.py",
+      "blob_sha": "b1354dc787326df699988dc3b04a4f115ccd7464",
+      "bytes": 11068,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "infrastructure/system_services/__init__.py",
+      "blob_sha": "be9dd6bbdd3137bb1d7091f7012682be14ae0a56",
+      "bytes": 33,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "infrastructure/system_services/cross_volume_archive.py",
+      "blob_sha": "06b88db3863a093e9e2649c596979fdfebf6ab27",
+      "bytes": 7251,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "infrastructure/system_services/professional_candidate.py",
+      "blob_sha": "a40ad722ca246180790fdea4bd5ad395e42b6ccd",
+      "bytes": 5751,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "infrastructure/system_services/release_package.py",
+      "blob_sha": "6996cbc369b008d2027e7855dbc801f072bff5da",
+      "bytes": 8818,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "infrastructure/system_services/system_job.py",
+      "blob_sha": "6bb9b6ff1001f3d41e726bf52dbae87e6534ca25",
+      "bytes": 6791,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "intelligence/__init__.py",
+      "blob_sha": "be9dd6bbdd3137bb1d7091f7012682be14ae0a56",
+      "bytes": 33,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "intelligence/audio_intelligence/__init__.py",
+      "blob_sha": "be9dd6bbdd3137bb1d7091f7012682be14ae0a56",
+      "bytes": 33,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "intelligence/audio_intelligence/audio_channel_review.py",
+      "blob_sha": "7fde45838e0e062ef7d83f3a014ad017fd24439f",
+      "bytes": 3020,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "intelligence/audio_intelligence/audio_edit_index.py",
+      "blob_sha": "79669c0c456cbeca79a9625380bf19f3417e36af",
+      "bytes": 4756,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "intelligence/audio_intelligence/audio_edit_review.py",
+      "blob_sha": "8fd0510765f47731f88b527c52781efa37cfc7f7",
+      "bytes": 11603,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "intelligence/audio_intelligence/audio_enhancement.py",
+      "blob_sha": "bd4a07b48f5ef477b22ca56d2f228bb1583426e2",
+      "bytes": 13364,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "intelligence/audio_intelligence/audio_model_assets.py",
+      "blob_sha": "a54c7138b51bf2ac4f68fee63f5e3354043f0374",
+      "bytes": 3338,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "intelligence/audio_intelligence/audio_mos_calibration.py",
+      "blob_sha": "bfebce0272029c2fb9ceaa264f24c3795b94aeec",
+      "bytes": 7990,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "intelligence/audio_intelligence/audio_neural_processing.py",
+      "blob_sha": "99d89de37f9cd018b5e4d0d52cb5610dd10a490f",
+      "bytes": 10177,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "intelligence/audio_intelligence/audio_polyphonic_review.py",
+      "blob_sha": "6eda8c753b068601d5dc29220026db77ed8fa697",
+      "bytes": 12473,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "intelligence/audio_intelligence/audio_preview.py",
+      "blob_sha": "245772cd4de82a9bd65ee0e42ad932caa2516243",
+      "bytes": 2592,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "intelligence/audio_intelligence/audio_quality_recovery.py",
+      "blob_sha": "8a6f3deaff9ea00906dc76378c488294fa33151c",
+      "bytes": 4556,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "intelligence/audio_intelligence/audio_reference_quality.py",
+      "blob_sha": "326f01207378367270f1dbaaf3651c55e6064275",
+      "bytes": 7494,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "intelligence/audio_intelligence/audio_semantics.py",
+      "blob_sha": "e415d3d2665bec19ea8ac98b74499acc72c71beb",
+      "bytes": 10259,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "intelligence/audio_intelligence/audio_source_separation.py",
+      "blob_sha": "0835e4387997f2441f2533b5b63f2e4f59788087",
+      "bytes": 13164,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "intelligence/audio_intelligence/audio_stream_restore.py",
+      "blob_sha": "1f67c1cab9e59c4f7710010e59fea7a1111a436f",
+      "bytes": 12951,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "intelligence/audio_intelligence/audio_visual_fusion.py",
+      "blob_sha": "ff53abe7ee3744248ec4384dd4bbcb5bb1ff32ad",
+      "bytes": 4686,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "intelligence/audio_intelligence/scale_audio_review.py",
+      "blob_sha": "14607d1f2c73014e7d1f57ecf4672fa3efaf4190",
+      "bytes": 14914,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "intelligence/image_forensics/__init__.py",
+      "blob_sha": "be9dd6bbdd3137bb1d7091f7012682be14ae0a56",
+      "bytes": 33,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "intelligence/image_forensics/image_binary_forensics.py",
+      "blob_sha": "716fedf187ce4e0b7753853f9325e96081159e69",
+      "bytes": 2978,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "intelligence/image_forensics/image_color_precision.py",
+      "blob_sha": "7a4461418f282efc221c757a06dac677da9c9956",
+      "bytes": 9718,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "intelligence/image_forensics/image_compression_forensics.py",
+      "blob_sha": "878de3a2ca25733d923042f011d9024c2ff1c8aa",
+      "bytes": 5371,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "intelligence/image_forensics/image_evidence_maps.py",
+      "blob_sha": "ebf0654453fdf194f43bb45326981a22cadd2eb3",
+      "bytes": 14288,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "intelligence/image_forensics/image_forensic_calibration.py",
+      "blob_sha": "2792093689e28e84c1ef5f2c7afd009885f8dcad",
+      "bytes": 6133,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "intelligence/image_forensics/image_forensics.py",
+      "blob_sha": "e2621201df22eccae44e7dea0c45a4f5b71cb117",
+      "bytes": 9274,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "intelligence/image_forensics/image_learned_matching.py",
+      "blob_sha": "35a3813ec33916a05896a1c187f94f8c073932e4",
+      "bytes": 4704,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "intelligence/image_forensics/image_localization.py",
+      "blob_sha": "3581121d2eec891be401234813cb547a165aa2dd",
+      "bytes": 5573,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "intelligence/image_forensics/image_model_precision.py",
+      "blob_sha": "796802ebe3a670ff3c51484d47444f7d3ebf18ce",
+      "bytes": 7814,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "intelligence/image_forensics/image_native_pixels.py",
+      "blob_sha": "a28d145fd8ae95d4b13e701e8bfe7f5ea4860ed8",
+      "bytes": 2322,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "intelligence/image_forensics/image_precision_review.py",
+      "blob_sha": "b4ea53195efb7007da8c1518e9c2baadf3e00937",
+      "bytes": 19118,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "intelligence/image_forensics/image_pretrained_models.py",
+      "blob_sha": "461beca2a95d2383e641b594875d8d9c1bef6f6f",
+      "bytes": 9248,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "intelligence/image_forensics/image_provenance.py",
+      "blob_sha": "a12a1d9c5a2ad287fbc5a11eace74ddb7c1c1047",
+      "bytes": 3645,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "intelligence/image_forensics/image_quality_precision.py",
+      "blob_sha": "a272bf1bac98bb6ed625917cdc1787acfdbf4be0",
+      "bytes": 6057,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "intelligence/image_forensics/image_restoration.py",
+      "blob_sha": "49c782bc13187e754442c67e2006b152d1ac1158",
+      "bytes": 7645,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "intelligence/image_forensics/image_upscale_forensics.py",
+      "blob_sha": "4d5355d57f5e28d0677db256b914a0c8e71ac0cd",
+      "bytes": 3836,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "intelligence/image_forensics/image_version_review.py",
+      "blob_sha": "14f42a89ddf654876d024e29a10be3f8f8012c67",
+      "bytes": 8841,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "intelligence/library_intelligence/__init__.py",
+      "blob_sha": "be9dd6bbdd3137bb1d7091f7012682be14ae0a56",
+      "bytes": 33,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "intelligence/library_intelligence/archive_review_plan.py",
+      "blob_sha": "c20a76cd199fc646f5772023adf8e6f0aaeed76a",
+      "bytes": 7804,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "intelligence/library_intelligence/build_disc21_pairs.py",
+      "blob_sha": "7392de5312ed4527226e3518227aedf3308a7a65",
+      "bytes": 4428,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "intelligence/library_intelligence/edit_library_index.py",
+      "blob_sha": "bc1f8a5692aab6ea316060aa193bd33db0ee489d",
+      "bytes": 6942,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "intelligence/library_intelligence/scale_library_review.py",
+      "blob_sha": "09598523d2116d5fb1cd9f0c636f03633ae7fd53",
+      "bytes": 30374,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "intelligence/perceptual_quality/__init__.py",
+      "blob_sha": "be9dd6bbdd3137bb1d7091f7012682be14ae0a56",
+      "bytes": 33,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "intelligence/perceptual_quality/hdr_display_color.py",
+      "blob_sha": "525a70840ea89ed28da00ef0d7610e2b8f42fc42",
+      "bytes": 7125,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "intelligence/perceptual_quality/quality_calibration.py",
+      "blob_sha": "5b082c6653653f4a56664338c0c4f92771ca44d7",
+      "bytes": 13815,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "intelligence/perceptual_quality/quality_joint_recommendation.py",
+      "blob_sha": "d57ed7f5cee646f108852227c60e74b771e9a61b",
+      "bytes": 11513,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "intelligence/perceptual_quality/quality_keeper_review.py",
+      "blob_sha": "20527527b289d01e87000ae8c155e5131845c5ca",
+      "bytes": 13938,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "intelligence/perceptual_quality/quality_mos_calibration.py",
+      "blob_sha": "e5012cbcc2c27aea3223bd6f5d0035cc251cb7e4",
+      "bytes": 17721,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "intelligence/perceptual_quality/quality_playback_trace.py",
+      "blob_sha": "8cf5ba7b042bf3f1eefe5f198c78f04150594072",
+      "bytes": 4386,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "intelligence/perceptual_quality/quality_reference_review.py",
+      "blob_sha": "e041d5425721897af0f2d1b9f7e02be5b782afe7",
+      "bytes": 17588,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "interfaces/audio_processing/audio_channel_quality.hpp",
+      "blob_sha": "dc1428a259a7465c3cbf39f3420b114b591b8ee7",
+      "bytes": 4200,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "interfaces/audio_processing/audio_fingerprint.hpp",
+      "blob_sha": "72371793da275ebad501333f549a6f8538abc43c",
+      "bytes": 10879,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "interfaces/audio_processing/audio_intelligence.hpp",
+      "blob_sha": "e963c4975951d78b028b976b72ea9e8235b6182d",
+      "bytes": 8632,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "interfaces/audio_processing/native_wave.hpp",
+      "blob_sha": "9f9f867b8332913e0131b8e6a9aef165e2a1d889",
+      "bytes": 9250,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "interfaces/color_management/icc_profile.hpp",
+      "blob_sha": "1e97d8029270c87de2aea23ce7a91eaa8446574b",
+      "bytes": 4140,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "interfaces/color_management/lcms_transform.hpp",
+      "blob_sha": "b331b2de791d4fc60d87439715a86bdaa37863a0",
+      "bytes": 3897,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "interfaces/execution_runtime/binary_protocol.hpp",
+      "blob_sha": "764d65ae2d2e23e5027acf9e316cd201975b9d5f",
+      "bytes": 2849,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "interfaces/execution_runtime/bounded_queue.hpp",
+      "blob_sha": "00824a682b65eabb480c73e88d5ade5fcb39dba4",
+      "bytes": 2492,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "interfaces/execution_runtime/io_scheduler.hpp",
+      "blob_sha": "51218e6376f7a61408f05cb6d96bc5f174596ad4",
+      "bytes": 2036,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "interfaces/execution_runtime/parallel.hpp",
+      "blob_sha": "49301aa316ada95e721ffce8e4eefc3b832bf6c3",
+      "bytes": 911,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "interfaces/execution_runtime/platform_resources.hpp",
+      "blob_sha": "86df92688646b845898136ea5b6fabba052972db",
+      "bytes": 3006,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "interfaces/execution_runtime/resource_budget.hpp",
+      "blob_sha": "5a043df0b46fcf75efca59e0bba15956d53046cb",
+      "bytes": 1484,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "interfaces/execution_runtime/task_lifecycle.hpp",
+      "blob_sha": "fe6b1bdf560604ea040d41ad7c93498e33d30f6c",
+      "bytes": 1036,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "interfaces/execution_runtime/worker_budget.hpp",
+      "blob_sha": "6116fc15f55f3bf1bce550b8558aa50130847781",
+      "bytes": 1117,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "interfaces/file_transactions/batch_rename.hpp",
+      "blob_sha": "43b69ba3aba9df342d8aafd318d67914ca4be0bb",
+      "bytes": 2825,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "interfaces/file_transactions/recovery_catalog.hpp",
+      "blob_sha": "00b7b81f13c82c695d4c3707aeacb28e5d492f8d",
+      "bytes": 791,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "interfaces/file_transactions/recovery_request.hpp",
+      "blob_sha": "a7514b110946e2b7cebb9c634c2bf4e50d79ef76",
+      "bytes": 4022,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "interfaces/file_transactions/rename_plan.hpp",
+      "blob_sha": "4b0ec87739d9bdc3ab1a35639ea0dfb64b8f57f8",
+      "bytes": 834,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "interfaces/file_transactions/transaction.hpp",
+      "blob_sha": "e0bed68af148d205fc1f736e9710e270efaa3b29",
+      "bytes": 849,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "interfaces/file_transactions/transfer.hpp",
+      "blob_sha": "cf3cb402ec513d8fed63cc431adde95522f96295",
+      "bytes": 3354,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "interfaces/image_processing/apng_sequence.hpp",
+      "blob_sha": "38c1c73cb1ef19f4b9ea836d7337800d4cea3c40",
+      "bytes": 12032,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "interfaces/image_processing/bmp_decode.hpp",
+      "blob_sha": "090176a97584f898a279d408950f2a705c02f816",
+      "bytes": 2305,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "interfaces/image_processing/gif_sequence.hpp",
+      "blob_sha": "b894bc28f7403b6b34d4afb5df6f79c9cb7ccb1b",
+      "bytes": 10271,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "interfaces/image_processing/high_precision_color.hpp",
+      "blob_sha": "e31d5c621816a8dd430377ef7553fa2afaca1dbc",
+      "bytes": 11718,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "interfaces/image_processing/image_detail.hpp",
+      "blob_sha": "32bd42d4b65683040e1f75abd97b5fda2d81c331",
+      "bytes": 3029,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "interfaces/image_processing/image_intelligence.hpp",
+      "blob_sha": "0b7a75976b5a558b9a600a6bb0e487df0443131b",
+      "bytes": 1228,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "interfaces/image_processing/image_preprocess.hpp",
+      "blob_sha": "56077b6e4a5124d155607e890b0ff84c7c18ed66",
+      "bytes": 1102,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "interfaces/image_processing/image_registration.hpp",
+      "blob_sha": "49b6bb8380bc16766ffe0beb86e12b65fe8dda80",
+      "bytes": 6048,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "interfaces/image_processing/image_review_frames.hpp",
+      "blob_sha": "4a9936bb25b40b82adee422318876d40862603b6",
+      "bytes": 5470,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "interfaces/image_processing/image_route.hpp",
+      "blob_sha": "3736cbcba18ba361a34b4d29a52aacc3d6a9471a",
+      "bytes": 3476,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "interfaces/image_processing/image_sequence.hpp",
+      "blob_sha": "6145758db5b809693dc6cfa92c418197705c9c38",
+      "bytes": 6019,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "interfaces/image_processing/image_sequence_analysis.hpp",
+      "blob_sha": "3413985cfa20148fdb6d645bc9d2c101a53fbd32",
+      "bytes": 11949,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "interfaces/image_processing/image_sequence_ipc.hpp",
+      "blob_sha": "3d13e43234ae6948460b3d265a997ad362916623",
+      "bytes": 8195,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "interfaces/image_processing/local_geometry.hpp",
+      "blob_sha": "c4a089d17538d3c3b524d91658c36bd4f2ccafd5",
+      "bytes": 13501,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "interfaces/image_processing/native_tiff.hpp",
+      "blob_sha": "b32aa851215eaa06fc244b37b02af6cd6770e0d4",
+      "bytes": 12320,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "interfaces/image_processing/native_tiff_ipc.hpp",
+      "blob_sha": "b6a9c517ec71df79c8a693d1b01c881276741cef",
+      "bytes": 7597,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "interfaces/image_processing/perceptual_image.hpp",
+      "blob_sha": "01391b92a463b5f718550120ab56cf5310013054",
+      "bytes": 4009,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "interfaces/image_processing/projective_geometry.hpp",
+      "blob_sha": "6da7840dfe0ba3f8ded0c8737a07ae22d7be34f1",
+      "bytes": 6421,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "interfaces/image_processing/visual_features.hpp",
+      "blob_sha": "54ae6215a2b7f25ff99145ee7ed912c18b57a0aa",
+      "bytes": 3591,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "interfaces/image_processing/webp_sequence.hpp",
+      "blob_sha": "9f8acaa9989d87ff2bc7e26edb223873aa40b024",
+      "bytes": 5996,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "interfaces/model_inference/model_manifest.hpp",
+      "blob_sha": "a5dc93539449eedac9a3a11deb89b270c7760a51",
+      "bytes": 716,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "interfaces/model_inference/onnx_inference.hpp",
+      "blob_sha": "2b60e7665e39c67ef461cf76806555a64437498a",
+      "bytes": 2164,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "interfaces/model_inference/sequence_semantics.hpp",
+      "blob_sha": "c6860bcba286d80263e049a73a929e9e0e68ca88",
+      "bytes": 6900,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "interfaces/perceptual_quality/float64_quality.hpp",
+      "blob_sha": "a6be9c8b008d31d723f620fbb9f90b90ddae5878",
+      "bytes": 4840,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "interfaces/perceptual_quality/native_tiff_statistics.hpp",
+      "blob_sha": "74f9901b82c5ab5751ef9b99bd6b4a54ce49cc1a",
+      "bytes": 6280,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "interfaces/perceptual_quality/natural_statistics.hpp",
+      "blob_sha": "1bf9fdf6e8755dba1de8f4308590dded6c469eb3",
+      "bytes": 2075,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "interfaces/perceptual_quality/perceptual_diagnostics.hpp",
+      "blob_sha": "908c4784048c8276dfcd294e202161811e0bd429",
+      "bytes": 5702,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "interfaces/perceptual_quality/perceptual_reference.hpp",
+      "blob_sha": "8485fd4a80208b3e7dd21be77cc5c1d61397932f",
+      "bytes": 7232,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "interfaces/perceptual_quality/quality_analysis.hpp",
+      "blob_sha": "b9c951a4b899158a84bfe743d8da4ce0e51d6e43",
+      "bytes": 6349,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "interfaces/perceptual_quality/representative_quality.hpp",
+      "blob_sha": "755f7dad3f191d1663e774824b09e17c2cef81b8",
+      "bytes": 1678,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "interfaces/professional_media/av_decode.hpp",
+      "blob_sha": "f73c5b445f3781c07f2abdd25f9864919bde0d01",
+      "bytes": 10719,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "interfaces/professional_media/compressed_tiff.hpp",
+      "blob_sha": "3649846a1923f5262b64c1e8d765fab423fed75f",
+      "bytes": 11922,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "interfaces/professional_media/dng_blocks.hpp",
+      "blob_sha": "5ee17171adbade654648f5fabe048f5f1502a1c4",
+      "bytes": 9596,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "interfaces/professional_media/exr_blocks.hpp",
+      "blob_sha": "55dc4d7eb70fd9a17e6f58707d7752040982aa66",
+      "bytes": 9580,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "interfaces/professional_media/exr_rgb_projection.hpp",
+      "blob_sha": "0628f038d0950ddf146b90e8a2448bba4bb63a5d",
+      "bytes": 6815,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "interfaces/professional_media/exr_structured_review.hpp",
+      "blob_sha": "5c2a3f844e0e7889321c67b166aa6d0bf99186b4",
+      "bytes": 11035,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "interfaces/professional_media/float_raster.hpp",
+      "blob_sha": "35db7b82ae89b8cdf0cb86f97087c54750628ca3",
+      "bytes": 10571,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "interfaces/professional_media/large_bmp_rows.hpp",
+      "blob_sha": "a055350646d81e2316ed4b85289cef7cccd533ad",
+      "bytes": 2541,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "interfaces/professional_media/lossless_jpeg.hpp",
+      "blob_sha": "8b8ba3de571c5123b7da3576268ff4d4e0189dda",
+      "bytes": 9772,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "interfaces/professional_media/native_flac.hpp",
+      "blob_sha": "d0eaf60e8ed519b4c3d555923d6aa93833e36d2f",
+      "bytes": 7410,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "interfaces/professional_media/psd_composite.hpp",
+      "blob_sha": "eae1b5e926f4fff6432fd426982a6c51354f5728",
+      "bytes": 9452,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "interfaces/professional_media/raw_mosaic.hpp",
+      "blob_sha": "2dccbf4bb8c7878f60d4e1bf4d9546fcaf266413",
+      "bytes": 7191,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "interfaces/professional_media/typed_rgb_projection.hpp",
+      "blob_sha": "aa97ec2d8e88e679a4328e923ffc70dfe6739d89",
+      "bytes": 4998,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "interfaces/similarity_search/ann_index.hpp",
+      "blob_sha": "9b21a941857bce6a417e2352ca2e0ea5aaf0601e",
+      "bytes": 925,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "interfaces/similarity_search/duplicates.hpp",
+      "blob_sha": "aff071ed62964ca7482bf583a311907c1df8ce97",
+      "bytes": 1452,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "interfaces/similarity_search/feature_vector.hpp",
+      "blob_sha": "4f5e53f62770f9f38e8be12263258b3487e5b6a2",
+      "bytes": 918,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "interfaces/similarity_search/fingerprint_cache.hpp",
+      "blob_sha": "2d8e3e0ffb955602de49619b290e637f6f593483",
+      "bytes": 8978,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "interfaces/similarity_search/persistent_ann.hpp",
+      "blob_sha": "069c4df40340dbb822ed798e6ad6d14eeeaa5df1",
+      "bytes": 1844,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "interfaces/similarity_search/review_grouping.hpp",
+      "blob_sha": "e7f2445697f78268723aaaf00688dd54eac6ca98",
+      "bytes": 2757,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "interfaces/similarity_search/sharded_ann.hpp",
+      "blob_sha": "f54eabf2759cd6ee204240f9df1738a5c492f7ba",
+      "bytes": 2366,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "interfaces/similarity_search/workspace_index.hpp",
+      "blob_sha": "616ba911eaf49676c470820f9047a44d389d101b",
+      "bytes": 1497,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "interfaces/storage_engine/audio_format_registry.hpp",
+      "blob_sha": "d771b2e9713ce229c8cfaf1c928711fdfd5e2382",
+      "bytes": 562,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "interfaces/storage_engine/directory_watcher.hpp",
+      "blob_sha": "6aaad3b7a5fc12c3c1b801591a8cbbbf5d51a513",
+      "bytes": 999,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "interfaces/storage_engine/file_reader.hpp",
+      "blob_sha": "1ce27a785467d110f38bbdc77b95dd4389f22e40",
+      "bytes": 4157,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "interfaces/storage_engine/image_format_registry.hpp",
+      "blob_sha": "03959ba1ffbfa6c3f9a1a09293bdc34013266c24",
+      "bytes": 1772,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "interfaces/storage_engine/inventory.hpp",
+      "blob_sha": "15988108b32677fd688d8cf548f5c3a4289ab630",
+      "bytes": 1750,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "interfaces/storage_engine/linux_storage.hpp",
+      "blob_sha": "4ff4686b035273cf0d694b47193a6345e71bb01d",
+      "bytes": 478,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "interfaces/storage_engine/media_formats.hpp",
+      "blob_sha": "6ceea146b166d5746f7f762fbc50de680dd3abf7",
+      "bytes": 13060,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "interfaces/storage_engine/media_probe.hpp",
+      "blob_sha": "5dbc1b9c2bca72b88f21afa5ceb277e03edb6042",
+      "bytes": 953,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "interfaces/storage_engine/quick_scan_protocol.hpp",
+      "blob_sha": "9fa07621ea8ee872c3011d4844ac5cbb5f4aedfd",
+      "bytes": 672,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "interfaces/system_security/integrity.hpp",
+      "blob_sha": "0146fde42646b969730b8f02d3753e873d5e9d00",
+      "bytes": 996,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "interfaces/system_security/io_faults.hpp",
+      "blob_sha": "cb5597a76a71afe1b284972d1fe2b54beeb26689",
+      "bytes": 1335,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "interfaces/system_security/journal_protection.hpp",
+      "blob_sha": "f5794506a46ad4487f64eaa57f546569afa7be02",
+      "bytes": 778,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "interfaces/system_security/mutation_gate.hpp",
+      "blob_sha": "7676e4b1befb9b19c5318fe6a692076a3fbcab57",
+      "bytes": 1740,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "interfaces/system_security/path_policy.hpp",
+      "blob_sha": "3b648e4836e02020a83b99aeff1ae41617fbebf8",
+      "bytes": 562,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "interfaces/system_security/private_workspace.hpp",
+      "blob_sha": "5af07ae63f24a605b05b0a06574834b5bd0b431f",
+      "bytes": 980,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "interfaces/system_security/worker_containment.hpp",
+      "blob_sha": "0a763342d86fdd198cc4ad40c6c1175430600714",
+      "bytes": 1046,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "interfaces/video_processing/edit_review.hpp",
+      "blob_sha": "4723f66588dee35e6f86bc8de9ec5a93f11a7b3e",
+      "bytes": 29921,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "interfaces/video_processing/frame_cadence.hpp",
+      "blob_sha": "dd2d0184ac4c4bfe72faf0c80071a31b0d659a84",
+      "bytes": 3117,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "interfaces/video_processing/hevc_mp4_color.hpp",
+      "blob_sha": "47a354dbba9853bbf2d81006a06123f96c22f2f6",
+      "bytes": 8419,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "interfaces/video_processing/hevc_sps_color.hpp",
+      "blob_sha": "359dd3c036416a28e6853bf3694475fec630d91a",
+      "bytes": 4290,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "interfaces/video_processing/long_video_review.hpp",
+      "blob_sha": "1ea0945b05f4685965db5fc04a6c33717b65398e",
+      "bytes": 7838,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "interfaces/video_processing/temporal_diagnostics.hpp",
+      "blob_sha": "3a0d408c120e63d9ac305c45ec0c95cf50151cf9",
+      "bytes": 2489,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "interfaces/video_processing/variable_speed_review.hpp",
+      "blob_sha": "5de77cbe9c4bc8bc88fc79c2693ca586ed00cd01",
+      "bytes": 11117,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "interfaces/video_processing/video_candidates.hpp",
+      "blob_sha": "b37c2d6c7a830fcab111d61559cc9499c64ec2c8",
+      "bytes": 2912,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "interfaces/video_processing/video_detail_review.hpp",
+      "blob_sha": "b41dcbf92ce606ece2290c46e1ee852e73980653",
+      "bytes": 3108,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "interfaces/video_processing/video_edit_keys.hpp",
+      "blob_sha": "9c4c8eafc16410dadfb03193bbff92e573c735ec",
+      "bytes": 1387,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "interfaces/video_processing/video_geometry.hpp",
+      "blob_sha": "99efdce5556fa18ad03df2870fbfb77bc165f881",
+      "bytes": 2050,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "interfaces/video_processing/video_intelligence.hpp",
+      "blob_sha": "29f0275782798aaadbb05b2061f18dc89c45f2e6",
+      "bytes": 6332,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "interfaces/video_processing/video_p010.hpp",
+      "blob_sha": "7cbe613f1fb2fee147899222df5a516615d6d909",
+      "bytes": 7631,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "interfaces/video_processing/video_review.hpp",
+      "blob_sha": "cd7f9cf8ad0b2b6552e5260c76a07ef47be91d0a",
+      "bytes": 8788,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "interfaces/video_processing/video_rgb_surface.hpp",
+      "blob_sha": "55cbe4a1856c37ddd6aa3c37334321c297799a43",
+      "bytes": 3123,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "interfaces/video_processing/video_sampling_clock.hpp",
+      "blob_sha": "f6d70276207eaac7a1663bf5a3329cc3dd664da7",
+      "bytes": 2557,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "interfaces/video_processing/video_spatial_registration.hpp",
+      "blob_sha": "8385776f06fec438dde2ff12ba3bcd9211af527f",
+      "bytes": 15572,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "interfaces/video_processing/video_yuv_surface.hpp",
+      "blob_sha": "f76a3d305d3fc8b6a1f6fc92f5a1a910553412f6",
+      "bytes": 3730,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "interfaces/video_processing/vp9_color_header.hpp",
+      "blob_sha": "c01acc938fd038813f881f476a09d6476d4247b3",
+      "bytes": 1506,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "main.py",
+      "blob_sha": "1232ad9c26326bb0ec6c0083f9c80e86f284f798",
+      "bytes": 8895,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "models/mobilenet/mobilenet_v3_large.pth",
+      "blob_sha": "53d9dd65419d3998d4d4684b24e022f19adffb38",
+      "bytes": 22132113,
+      "kind": "binary_fixture_or_model",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "models/mobilenet/mobilenet_v3_small.pth",
+      "blob_sha": "07f9718bddfecb6ad0cb586949837c2539c9c7cb",
+      "bytes": 10306551,
+      "kind": "binary_fixture_or_model",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "requirements.txt",
+      "blob_sha": "bb2a870a596210010cadda10300f924817915bef",
+      "bytes": 134,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "tests/__init__.py",
+      "blob_sha": "be9dd6bbdd3137bb1d7091f7012682be14ae0a56",
+      "bytes": 33,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "tests/audio_processing/__init__.py",
+      "blob_sha": "be9dd6bbdd3137bb1d7091f7012682be14ae0a56",
+      "bytes": 33,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "tests/audio_processing/test_audio_enhancement.py",
+      "blob_sha": "da8e5f43b39768b05497175a033bfa597ee6ba3f",
+      "bytes": 3070,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "tests/audio_processing/test_audio_intelligence.py",
+      "blob_sha": "2f353d38bf9ca1d0fad49f957163a7299bd7cfe8",
+      "bytes": 13929,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "tests/audio_processing/test_audio_neural_processing.py",
+      "blob_sha": "cb35bf56036b07ad77ebc7ed3f271194f3f2dfae",
+      "bytes": 2465,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "tests/audio_processing/test_audio_polyphonic_review.py",
+      "blob_sha": "1027082d5546570e43e7d7e4e9d45207b6af55fa",
+      "bytes": 4395,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "tests/audio_processing/test_audio_preview.py",
+      "blob_sha": "118c3396763c8d9254adb8493dcd805787bfbc26",
+      "bytes": 1242,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "tests/audio_processing/test_audio_production.py",
+      "blob_sha": "e3a220f1b45965894c48d62b7c1c54f62b833809",
+      "bytes": 1440,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "tests/audio_processing/test_audio_quality_recovery.py",
+      "blob_sha": "e087e2f856807b04726ee7e2d586d7ddd81e6b75",
+      "bytes": 1321,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "tests/audio_processing/test_audio_semantics.py",
+      "blob_sha": "75bc9d33e6d28f15d9533e128db3a31f479506d3",
+      "bytes": 1985,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "tests/audio_processing/test_audio_separation.py",
+      "blob_sha": "cb36ef7b2039d868a80ed51be715ce1d33a518a7",
+      "bytes": 1259,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "tests/audio_processing/test_audio_stream_restore.py",
+      "blob_sha": "f27e7d3706d05d17e47da6271fb99702544fb6b4",
+      "bytes": 1978,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "tests/desktop_ui/CMakeLists.txt",
+      "blob_sha": "6a5977f554a8ebebc99e04cb65f1ad440bb79c29",
+      "bytes": 1651,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "tests/execution_runtime/budget_tests.cpp",
+      "blob_sha": "fd5a31a659ab7d609e8eb6d0d33c750309ecdad7",
+      "bytes": 4662,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "tests/execution_runtime/controlled_runtime_tests.cpp",
+      "blob_sha": "d896ef6def47483358e56e9043e4a966046c3299",
+      "bytes": 3228,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "tests/execution_runtime/physical_scheduler_tests.cpp",
+      "blob_sha": "3b9c8906b0586dd32cf6d49b95aeb3a28b09007e",
+      "bytes": 2502,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "tests/execution_runtime/pipeline_protocol_tests.cpp",
+      "blob_sha": "9219b96e24ebefa35d495bf58d39b7072ed0f3a9",
+      "bytes": 3657,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "tests/execution_runtime/platform_resources_tests.cpp",
+      "blob_sha": "56c4384140619eb4fc095af35afaafc62a74b6f3",
+      "bytes": 5233,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "tests/execution_runtime/scheduler_tests.cpp",
+      "blob_sha": "951e435ca6989fbc3ccd3ad4c1d36cdaf079bdb3",
+      "bytes": 6442,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "tests/execution_runtime/stream_tests.cpp",
+      "blob_sha": "1bce7acbd5244c83c339b025b44bc6378978ed35",
+      "bytes": 4013,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "tests/file_transactions/batch_tests.cpp",
+      "blob_sha": "7c7d309022520071f7e1523b2d091b4104334c62",
+      "bytes": 9565,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "tests/file_transactions/recovery_catalog_tests.cpp",
+      "blob_sha": "ce5966c11a6739c663c4c0434a407701b1f62511",
+      "bytes": 4491,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "tests/file_transactions/transaction_tests.cpp",
+      "blob_sha": "f414fb95b28d8ce516c068184dc304fd022ca4bc",
+      "bytes": 9317,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "tests/file_transactions/transfer_tests.cpp",
+      "blob_sha": "8da7d2202262e74f5f7318b0e185747257b3ad7c",
+      "bytes": 25932,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "tests/image_forensics/__init__.py",
+      "blob_sha": "be9dd6bbdd3137bb1d7091f7012682be14ae0a56",
+      "bytes": 33,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "tests/image_forensics/test_image_binary_forensics.py",
+      "blob_sha": "422945ca306ce99611aac2bb4c15438b53ad1204",
+      "bytes": 1491,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "tests/image_forensics/test_image_compression_forensics.py",
+      "blob_sha": "641bc2a250bb66b70552d66f0110b0de7d786820",
+      "bytes": 1638,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "tests/image_forensics/test_image_forensic_calibration.py",
+      "blob_sha": "b9641c2768fff37f3210aeb863ad3f5916630047",
+      "bytes": 1375,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "tests/image_forensics/test_image_forensics.py",
+      "blob_sha": "c4907c20c1501a34bc331ab95a1f08eb616f8973",
+      "bytes": 2998,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "tests/image_forensics/test_image_provenance.py",
+      "blob_sha": "70b791a1eb556d4dbb153e86db089fc16b1c2174",
+      "bytes": 854,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "tests/image_forensics/test_image_upscale_forensics.py",
+      "blob_sha": "8e712b03d8e8bd70f1eac832b43d4eaa4263a309",
+      "bytes": 1029,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "tests/image_processing/__init__.py",
+      "blob_sha": "be9dd6bbdd3137bb1d7091f7012682be14ae0a56",
+      "bytes": 33,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "tests/image_processing/abnormal_bmp_worker.cpp",
+      "blob_sha": "ba789f39bd2940709234e1364c6180935d85e6ba",
+      "bytes": 7141,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "tests/image_processing/bmp_decode_tests.cpp",
+      "blob_sha": "10457c399ef6cf4c27ee01133351e5a8e0a51f29",
+      "bytes": 10918,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "tests/image_processing/image_preprocess_tests.cpp",
+      "blob_sha": "59164ed336ec9450cdf0f3ac92d2e766c8fd2cc1",
+      "bytes": 5385,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "tests/image_processing/test_image_color_precision.py",
+      "blob_sha": "57c336fff5404dbfef15f40ffa639ca89d5a0cc1",
+      "bytes": 3205,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "tests/image_processing/test_image_evidence_maps.py",
+      "blob_sha": "c9379dc820b0791f228c0e8ac084bfd427d46b68",
+      "bytes": 1961,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "tests/image_processing/test_image_learned_matching.py",
+      "blob_sha": "d0384c79bd4ddfbb3c24f19f21305f581edf48dd",
+      "bytes": 1827,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "tests/image_processing/test_image_localization.py",
+      "blob_sha": "108f46e828bdfa54365b1a0edad13033ec15136c",
+      "bytes": 1947,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "tests/image_processing/test_image_model_precision.py",
+      "blob_sha": "99a93c5f6f06e17bbc640b9dd156037347f205ac",
+      "bytes": 2483,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "tests/image_processing/test_image_native_pixels.py",
+      "blob_sha": "9e2b6eafc1e9b869e07a01ba40041ad09db0d718",
+      "bytes": 1009,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "tests/image_processing/test_image_precision_review.py",
+      "blob_sha": "8e18eabb42df076d347a290b256e94e7035aadb0",
+      "bytes": 5306,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "tests/image_processing/test_image_pretrained_models.py",
+      "blob_sha": "ec3898381f7fdcb103ec142a940ed581a4e080bf",
+      "bytes": 1342,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "tests/image_processing/test_image_production.py",
+      "blob_sha": "763abaea18af1805ded8b1488a748890137f37b0",
+      "bytes": 869,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "tests/image_processing/test_image_quality_precision.py",
+      "blob_sha": "0ab31b88311e8eea4e9290c96af2937596fbd7f0",
+      "bytes": 1390,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "tests/image_processing/test_image_restoration.py",
+      "blob_sha": "c8afb589b7ec62491f0e8209668c4d1240481af1",
+      "bytes": 1565,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "tests/image_processing/test_image_version_review.py",
+      "blob_sha": "39ebd7f17ecbf8b99bf1502a3faf607188fafd32",
+      "bytes": 1879,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "tests/image_processing/visual_features_tests.cpp",
+      "blob_sha": "213cb2035f94579fd6b8f867123d7932f54e49e7",
+      "bytes": 4073,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "tests/infrastructure/__init__.py",
+      "blob_sha": "be9dd6bbdd3137bb1d7091f7012682be14ae0a56",
+      "bytes": 33,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "tests/infrastructure/test_professional_candidate.py",
+      "blob_sha": "8db4f340c9c870b924334dcba364a18c861ea0d8",
+      "bytes": 4932,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "tests/infrastructure/test_qualification_cleanup.py",
+      "blob_sha": "2ca3de4e788a4dd139b7ec8d7009a872f28bd432",
+      "bytes": 2144,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "tests/infrastructure/test_qualification_dependencies.py",
+      "blob_sha": "5ac2197f80bc52352ada7e7af9f19fba4ddc575f",
+      "bytes": 1202,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "tests/infrastructure/test_release_package.py",
+      "blob_sha": "36dd2316c956cec7a51f44b9b0ec8984b60e15b8",
+      "bytes": 3129,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "tests/infrastructure/test_system_job.py",
+      "blob_sha": "c4b87fde8d6ae72e9c5d8ccc61d57ddd35a913a2",
+      "bytes": 2547,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "tests/integration/__init__.py",
+      "blob_sha": "be9dd6bbdd3137bb1d7091f7012682be14ae0a56",
+      "bytes": 33,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "tests/integration/foundation_tests.cpp",
+      "blob_sha": "1bb809b54bfea17d30939eba8e8307178bb23a32",
+      "bytes": 7779,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "tests/integration/intelligence_foundation_tests.cpp",
+      "blob_sha": "ae119ac2b72c78d63e638a67c5cc47afd2621b44",
+      "bytes": 4076,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "tests/integration/media_probe_tests.cpp",
+      "blob_sha": "e047f2d546a0edaa7ec9358f4b42165d17c8a2cb",
+      "bytes": 3052,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "tests/integration/p1_algorithms_tests.cpp",
+      "blob_sha": "bc2e98fdec307fb082b02efc1561f6679d76369c",
+      "bytes": 25893,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "tests/integration/test_p0_logic.py",
+      "blob_sha": "6833814cdb64c84dd45f2a21de3e1eb5115d8c19",
+      "bytes": 4218,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "tests/media_precision/color_exr_protocol_tests.cpp",
+      "blob_sha": "93437184c89d71028baa84ebb734de06e97cf698",
+      "bytes": 3456,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "tests/media_precision/exr_fixture_generator.cpp",
+      "blob_sha": "27c0fd3d24fa2195f7189a190cb3540ccee47e41",
+      "bytes": 6969,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "tests/media_precision/exr_rgb_projection_tests.cpp",
+      "blob_sha": "091e8e6c70a19a5a4d6f2fb7de3362365a7533e9",
+      "bytes": 1977,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "tests/media_precision/exr_structured_review_tests.cpp",
+      "blob_sha": "12b8ca750f1913f258250320bcf5920b1613dc03",
+      "bytes": 3464,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "tests/media_precision/float_raster_tests.cpp",
+      "blob_sha": "fb177272d1d08d00328360e8f167f89c7c8a8617",
+      "bytes": 4704,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "tests/media_precision/high_precision_color_tests.cpp",
+      "blob_sha": "2c3aa3b819ad0859eb420c70b510da40d5af847e",
+      "bytes": 5626,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "tests/media_precision/image_sequence_analysis_tests.cpp",
+      "blob_sha": "0fabf05d2aa917d7474511838cd8b689f29b3054",
+      "bytes": 5476,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "tests/media_precision/image_sequence_tests.cpp",
+      "blob_sha": "a74d8930b7da08b20e3feb68d99915322fe30cb3",
+      "bytes": 5529,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "tests/media_precision/large_bmp_rows_tests.cpp",
+      "blob_sha": "f698bdad1acc4d047a38ee6602b4b7caac9fcccb",
+      "bytes": 2607,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "tests/media_precision/large_rgb_analysis_tests.cpp",
+      "blob_sha": "d8b30990db2f405943c07de7d857411dbec83fb8",
+      "bytes": 4484,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "tests/media_precision/lcms_precision_tests.cpp",
+      "blob_sha": "cad890f8c75edc4f249f444557dc99956bc460a2",
+      "bytes": 2083,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "tests/media_precision/lossless_dng_tests.cpp",
+      "blob_sha": "d4890546ad2ffed5949316a3fcdd727368ce112b",
+      "bytes": 7247,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "tests/media_precision/native_flac_tests.cpp",
+      "blob_sha": "6c0f0ae0814c11f100547e7f2b499570f4f358f6",
+      "bytes": 3910,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "tests/media_precision/native_tiff_tests.cpp",
+      "blob_sha": "cd8b5fef93d5a102cacd137f63ea24af199250b7",
+      "bytes": 7455,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "tests/media_precision/raw_mosaic_protocol_tests.cpp",
+      "blob_sha": "8afd23ec811cdd8e0ddf5469ca1d416d5e4da0b0",
+      "bytes": 2360,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "tests/media_precision/typed_projection_tests.cpp",
+      "blob_sha": "05bc44c5285d5867eae0834c8d8a9aaa78a3b483",
+      "bytes": 3329,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "tests/media_precision/webp_sequence_tests.cpp",
+      "blob_sha": "387433b511b269ca8221ad5fe2127df23eb85ad3",
+      "bytes": 2683,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "tests/model_inference/model_manifest_tests.cpp",
+      "blob_sha": "6e1cf83ae1b2cbc1a871dda783dff2a77511e6b6",
+      "bytes": 2926,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "tests/perceptual_quality/__init__.py",
+      "blob_sha": "be9dd6bbdd3137bb1d7091f7012682be14ae0a56",
+      "bytes": 33,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "tests/perceptual_quality/test_quality_calibration.py",
+      "blob_sha": "19116c9e7e3e6c124c0ebfdb5b2199d388e43419",
+      "bytes": 4237,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "tests/perceptual_quality/test_quality_perception.py",
+      "blob_sha": "d9dbfac077e1293e701f73df88e54230c535c50a",
+      "bytes": 6987,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "tests/perceptual_quality/test_quality_reference.py",
+      "blob_sha": "ab0a848e21e8518354a1ad9d1098de16af1216c6",
+      "bytes": 5068,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "tests/performance/media_benchmark.cpp",
+      "blob_sha": "385918f706e7d63cf213976cdc37daf72785db28",
+      "bytes": 13787,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "tests/performance/media_fuzz.cpp",
+      "blob_sha": "241c59c6154c298f27125a3338369be2b6307c2f",
+      "bytes": 1619,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "tests/performance/resident_soak.cpp",
+      "blob_sha": "fa1f77bad4bfb01cd7c4358d2b75a1d056eeeadb",
+      "bytes": 5990,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "tests/performance/stress_tests.cpp",
+      "blob_sha": "0c927d92a012c641835bd2f2d8bc3959b71cf904",
+      "bytes": 9283,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "tests/similarity_search/__init__.py",
+      "blob_sha": "be9dd6bbdd3137bb1d7091f7012682be14ae0a56",
+      "bytes": 33,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "tests/similarity_search/ann_index_tests.cpp",
+      "blob_sha": "3bc659e0969e7c227e2a8fe1e4ab79b9c3b705fd",
+      "bytes": 3973,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "tests/similarity_search/cache_tests.cpp",
+      "blob_sha": "7d23d3913f16fafb8ce4461993c5a9d07b27048a",
+      "bytes": 11377,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "tests/similarity_search/external_duplicates_tests.cpp",
+      "blob_sha": "cd812d2ff83b1e2c48c83059f9a7a806490ff74b",
+      "bytes": 6997,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "tests/similarity_search/feature_job_tests.cpp",
+      "blob_sha": "9397f67ed55ba070fa6207a59058e084691c988b",
+      "bytes": 3149,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "tests/similarity_search/feature_search_tests.cpp",
+      "blob_sha": "194d340747d07dcf612af4a4874eaa5333c7f8e9",
+      "bytes": 4752,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "tests/similarity_search/index_tests.cpp",
+      "blob_sha": "0ccb0a549dede7a1728ca9af9e9022d1e2ae31c0",
+      "bytes": 8864,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "tests/similarity_search/persistent_ann_tests.cpp",
+      "blob_sha": "571d5012244bdf8b100d62d1376c878218b25e03",
+      "bytes": 5671,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "tests/similarity_search/review_grouping_tests.cpp",
+      "blob_sha": "6626cacc5fcb5617bed2f6ce595036481119f6f9",
+      "bytes": 15042,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "tests/similarity_search/test_edit_corpus.py",
+      "blob_sha": "df0a9bbe2c84506beca09415d036d8594c7d369f",
+      "bytes": 1564,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "tests/similarity_search/test_edit_library_index.py",
+      "blob_sha": "c96717ff17bd312715c84544fdd3bdbda64e1976",
+      "bytes": 2187,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "tests/similarity_search/workspace_index_tests.cpp",
+      "blob_sha": "63a036b33089dedbc14eee98e242703f7835d4e6",
+      "bytes": 4504,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "tests/storage_engine/database_concurrency_tests.cpp",
+      "blob_sha": "fdfad5a6d2647dc2faa2e40e0f03c5b0558532cc",
+      "bytes": 6469,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "tests/storage_engine/database_crash_tests.cpp",
+      "blob_sha": "439432bf6e82712b3fbf91874ac8034e17f44991",
+      "bytes": 12496,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "tests/storage_engine/filesystem_capacity_tests.cpp",
+      "blob_sha": "b679dcf793d66366e2a894d66d1122bbcf5b72e7",
+      "bytes": 4686,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "tests/storage_engine/inventory_tests.cpp",
+      "blob_sha": "14906b3912ff373d407052bc49a55d28b4bb4363",
+      "bytes": 7761,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "tests/storage_engine/linux_storage_tests.cpp",
+      "blob_sha": "c44801ce4e8869bd78ddb9a9336204b4cce0fe07",
+      "bytes": 3726,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "tests/storage_engine/schema_history_tests.cpp",
+      "blob_sha": "3df202f20e532a1c980db1ec6fbfdc92f29d8c76",
+      "bytes": 4380,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "tests/storage_engine/sqlite_allocation_tests.cpp",
+      "blob_sha": "348fa0ed27aac7f6ed2d7850e9c4ab9522ca6eae",
+      "bytes": 5403,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "tests/storage_engine/watcher_tests.cpp",
+      "blob_sha": "4c45948eba35f22a2e8e70f5e2e3e339637c99cc",
+      "bytes": 3833,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "tests/storage_engine/windows_capacity_tests.cpp",
+      "blob_sha": "2ece5237e442488e779186bdc65af9d34ca28076",
+      "bytes": 6037,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "tests/support/__init__.py",
+      "blob_sha": "be9dd6bbdd3137bb1d7091f7012682be14ae0a56",
+      "bytes": 33,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "tests/system_security/allocation_fault_tests.cpp",
+      "blob_sha": "9b59312b21825e7d4b75c215e1f945d9fc1792eb",
+      "bytes": 5085,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "tests/system_security/containment_tests.cpp",
+      "blob_sha": "608f1279edbe5ab4fabdc69cd4527ac434eef3be",
+      "bytes": 4087,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "tests/system_security/decoder_isolation_tests.cpp",
+      "blob_sha": "2fb8557aa1635db50df9e0519b31a4a58f572540",
+      "bytes": 14184,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "tests/system_security/journal_protection_tests.cpp",
+      "blob_sha": "3b4bed765888b9adddb845c86591b643fe770ffa",
+      "bytes": 2350,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "tests/system_security/metadata_audit_tests.cpp",
+      "blob_sha": "10e54676a79c8052274cb540e4583a6709f30650",
+      "bytes": 2738,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "tests/system_security/process_gate_tests.cpp",
+      "blob_sha": "75e2863046865c2a9238b32f37ffe1fbd171332e",
+      "bytes": 3348,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "tests/system_security/release_boundary.cpp",
+      "blob_sha": "734152c4085cd64509ba93076317634a44c23ae9",
+      "bytes": 497,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "tests/video_processing/audio_runtime_tests.cpp",
+      "blob_sha": "44234b206260f7d7696d7aa07f32ca932bcff8c1",
+      "bytes": 4991,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "tests/video_processing/native_wave_tests.cpp",
+      "blob_sha": "e71808827c6e557085a6d13cb9bd1a122e960026",
+      "bytes": 4708,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "tests/video_processing/test_video_contact_command.py",
+      "blob_sha": "a6bb6e8dceae887486cb7e0d7b49fc9c6d6d920f",
+      "bytes": 2331,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "tests/video_processing/video_intelligence_tests.cpp",
+      "blob_sha": "789d4a0e74cf674a17abf946f25711c5efe922da",
+      "bytes": 21452,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "tests/video_processing/video_runtime_tests.cpp",
+      "blob_sha": "a5cb475f3494590cbcf3e5549466b549d49a0708",
+      "bytes": 7982,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "ui.py",
+      "blob_sha": "ff32ad81beff65c42608576d07d9fbc4e9692cba",
+      "bytes": 24631,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "validation/__init__.py",
+      "blob_sha": "be9dd6bbdd3137bb1d7091f7012682be14ae0a56",
+      "bytes": 33,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "validation/audio_precision/__init__.py",
+      "blob_sha": "be9dd6bbdd3137bb1d7091f7012682be14ae0a56",
+      "bytes": 33,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "validation/audio_precision/verify_audio_corpus.py",
+      "blob_sha": "c594368787ab176a8997c3c2a2f9b1998977d69d",
+      "bytes": 4441,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "validation/audio_precision/verify_audio_edit_corpus.py",
+      "blob_sha": "bc6b84049bbec9ab398d09961f320b913f8973cd",
+      "bytes": 6952,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "validation/audio_precision/verify_audio_expansion.py",
+      "blob_sha": "1bdd65ddb6da67c78a3ac0ec147147136a9d804f",
+      "bytes": 8947,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "validation/audio_precision/verify_audio_intelligence_gaps.py",
+      "blob_sha": "f4821a06e8f5f14acbb1646fabc4a62f1a841e3c",
+      "bytes": 12625,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "validation/audio_precision/verify_audio_production.py",
+      "blob_sha": "5f9888f26d903f71a3ec18106ca7b10e3c200984",
+      "bytes": 18127,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "validation/image_precision/__init__.py",
+      "blob_sha": "be9dd6bbdd3137bb1d7091f7012682be14ae0a56",
+      "bytes": 33,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "validation/image_precision/verify_image_corpus.py",
+      "blob_sha": "04dccb286759c8cd082ed8f9b2bd78270a1e1c0a",
+      "bytes": 6695,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "validation/image_precision/verify_image_precision.py",
+      "blob_sha": "59d5e72e795d3f6132a8e9c05c1ce74496caae82",
+      "bytes": 8131,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "validation/image_precision/verify_image_production.py",
+      "blob_sha": "ebddabb184a036b986557808c54e3d7915be661a",
+      "bytes": 17457,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "validation/image_precision/verify_native_image_sequences.py",
+      "blob_sha": "c5a2a027d5c1ca8c0a7af61808a7e03b8c193cea",
+      "bytes": 10772,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "validation/image_precision/verify_native_tiff_precision.py",
+      "blob_sha": "c7a09a44194dbcd4841426c77f15a63d3a64fb50",
+      "bytes": 5687,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "validation/image_precision/verify_natural_media.py",
+      "blob_sha": "b0daecfa9596109f815b9d6b0fb56c0d5e84894f",
+      "bytes": 5585,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "validation/image_precision/verify_public_image_codecs.py",
+      "blob_sha": "e01cec9db581e0e8bce4383de689615576f32bae",
+      "bytes": 6598,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "validation/image_precision/verify_public_raw_corpus.py",
+      "blob_sha": "76ca5d42d8f585317b7303ce1cd1bb3d12f9f2ac",
+      "bytes": 4157,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "validation/image_precision/verify_real_sequence_corpus.py",
+      "blob_sha": "9f831640064cb52e28b31921651c7959da518dff",
+      "bytes": 6319,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "validation/image_precision/verify_visual_intelligence.py",
+      "blob_sha": "98f7b6d7d8fd82ff208761ee2ad3418f37280f37",
+      "bytes": 5360,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "validation/library_integrity/__init__.py",
+      "blob_sha": "be9dd6bbdd3137bb1d7091f7012682be14ae0a56",
+      "bytes": 33,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "validation/library_integrity/verify_archived_database.py",
+      "blob_sha": "b62396a0f504118308093c92121e844cfc86bc99",
+      "bytes": 6000,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "validation/library_integrity/verify_library_review.py",
+      "blob_sha": "849027de29d6d5cec9998b26fa2c58922f2da167",
+      "bytes": 20409,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "validation/library_integrity/verify_p0_corpus.py",
+      "blob_sha": "d1b668f9e4921938e04df4ffa1776f2432018c80",
+      "bytes": 10116,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "validation/library_integrity/verify_p0_workflows.py",
+      "blob_sha": "c96c54815bf5fdde81dd62febc4e31accf395e43",
+      "bytes": 17205,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "validation/library_integrity/verify_p1_workflows.py",
+      "blob_sha": "6671270a57230d7d4325220cd039473e7830c51a",
+      "bytes": 27831,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "validation/media_precision/verify_camera_raw_matrix.py",
+      "blob_sha": "145ce96bf2bf1ab1a6102e0e649962f7a254edd8",
+      "bytes": 6959,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "validation/media_precision/verify_compressed_tiff.py",
+      "blob_sha": "f67803bba6788d85c8fbaa6621df06f701a8c471",
+      "bytes": 7047,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "validation/media_precision/verify_dng_blocks.py",
+      "blob_sha": "61464c02756b0ab74f786a54018ab02b58498dc2",
+      "bytes": 7033,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "validation/media_precision/verify_extended_stills.py",
+      "blob_sha": "512de5a78e213a10c3085c06c15783ef496ecf48",
+      "bytes": 5830,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "validation/media_precision/verify_float_raster.py",
+      "blob_sha": "f8ce17a8476ab7c2be0b954bc71733f5680f3333",
+      "bytes": 3816,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "validation/media_precision/verify_large_common_images.py",
+      "blob_sha": "829864873cc33eda1b8a11080cb2fdf8cd17271a",
+      "bytes": 5665,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "validation/media_precision/verify_large_professional_stills.py",
+      "blob_sha": "0826c137378ef977acd1c0ed667e901abfaf822e",
+      "bytes": 4707,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "validation/media_precision/verify_native_icc.py",
+      "blob_sha": "aa050bc776159f475dda3fdab03a0bcc5e2125cd",
+      "bytes": 9164,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "validation/media_precision/verify_native_svg.py",
+      "blob_sha": "075bf999366c6dec2708b0076b068a1a764e8b3e",
+      "bytes": 4009,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "validation/media_precision/verify_professional_av.py",
+      "blob_sha": "612d5b30d919c1fd030b1b7a3b66aa97752f5cf8",
+      "bytes": 9793,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "validation/media_precision/verify_professional_exr.py",
+      "blob_sha": "07848a5bbb7035fe309dd004537458c455d89ce8",
+      "bytes": 7354,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "validation/media_precision/verify_professional_raw.py",
+      "blob_sha": "34f9af8f4d597ca9d7cdc9d0ab7b003e3b7a7900",
+      "bytes": 4936,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "validation/media_precision/verify_professional_stills.py",
+      "blob_sha": "837edbcf472bcdbe9d307e2e73f35f0258341ecb",
+      "bytes": 6077,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "validation/media_precision/verify_psd_jxr.py",
+      "blob_sha": "597d52585de01420f1627bca220ff6c31379bcd4",
+      "bytes": 9506,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "validation/media_precision/verify_qt_engine_integration.py",
+      "blob_sha": "580424749057ca9cf25bd1832ce85c43e2c47018",
+      "bytes": 5306,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "validation/media_precision/verify_sequence_semantics.py",
+      "blob_sha": "99b8d08b8f9cbaf288aed4795382f9136ebbc804",
+      "bytes": 10373,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "validation/media_precision/verify_thumbnail_pipeline.py",
+      "blob_sha": "b221ecb28b65b2d63e5a88c4f251854cb33ffcec",
+      "bytes": 9444,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "validation/media_precision/verify_unified_image_entry.py",
+      "blob_sha": "b116a00603728448307fa56c5a00353414ffc571",
+      "bytes": 8151,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "validation/model_inference/__init__.py",
+      "blob_sha": "be9dd6bbdd3137bb1d7091f7012682be14ae0a56",
+      "bytes": 33,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "validation/model_inference/qualification_dependencies.py",
+      "blob_sha": "64cb8adff953963f7b74a34212278dd52ff2994b",
+      "bytes": 1154,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "validation/model_inference/verify_cpu_inference.py",
+      "blob_sha": "8f85f3929075dbf5c48524394db9d6d148f42393",
+      "bytes": 6027,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "validation/model_inference/verify_native_onnx.py",
+      "blob_sha": "79f57aa94e614b30e591de2541a3dafb3e822dd7",
+      "bytes": 8026,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "validation/performance/__init__.py",
+      "blob_sha": "be9dd6bbdd3137bb1d7091f7012682be14ae0a56",
+      "bytes": 33,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "validation/performance/check_performance.py",
+      "blob_sha": "ba08ca03bc0e5468915ebd9ee68b00b030a695db",
+      "bytes": 2382,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "validation/performance/run_soak.py",
+      "blob_sha": "40b399411845efeb38837fbcded26a8e815c583b",
+      "bytes": 3861,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "validation/quality_calibration/__init__.py",
+      "blob_sha": "be9dd6bbdd3137bb1d7091f7012682be14ae0a56",
+      "bytes": 33,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "validation/quality_calibration/verify_hdr_reference.py",
+      "blob_sha": "d6bbf407aa30e4e78808e8056d41b82f80c37a73",
+      "bytes": 4407,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "validation/quality_calibration/verify_perceptual_quality_gaps.py",
+      "blob_sha": "c395ac16d0bccd7e0996e9ae991809f02c243a91",
+      "bytes": 16700,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "validation/quality_calibration/verify_production_quality.py",
+      "blob_sha": "ff335ab403147c95bc5c4a93a39d7c0ed4a44b36",
+      "bytes": 15129,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "validation/quality_calibration/verify_quality_corpus.py",
+      "blob_sha": "001456ab24281f5f098b1e8766f6565d86479c53",
+      "bytes": 9280,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "validation/release_readiness/__init__.py",
+      "blob_sha": "be9dd6bbdd3137bb1d7091f7012682be14ae0a56",
+      "bytes": 33,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "validation/release_readiness/dashboard-test-inventory.json",
+      "blob_sha": "384370bfafa06def0338005e3ab65950bfd8c165",
+      "bytes": 2155,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "validation/release_readiness/qualify_remaining_algorithms.py",
+      "blob_sha": "65b3c6d73750992a2d3c92e5c6fb035e3a062b6e",
+      "bytes": 9946,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "validation/release_readiness/run_qualification.py",
+      "blob_sha": "f8c0ebe887678ffe3abe3e7bea3130193ad368cb",
+      "bytes": 23458,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "validation/release_readiness/verify_release_readiness.py",
+      "blob_sha": "5bda87064aaa39d87a4f3a5954fad04553a80e8a",
+      "bytes": 16202,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "validation/storage_engine/verify_cross_filesystem_review.py",
+      "blob_sha": "d2572e1a3ee31273c81710213cf987e22b95e05b",
+      "bytes": 6406,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "validation/system_reliability/__init__.py",
+      "blob_sha": "be9dd6bbdd3137bb1d7091f7012682be14ae0a56",
+      "bytes": 33,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "validation/system_reliability/qualification_cleanup.py",
+      "blob_sha": "fba435e520750afcffaa53a29c476d602ea6a685",
+      "bytes": 1776,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "validation/system_reliability/verify_repository_conventions.py",
+      "blob_sha": "463c328c26b8717587adc0f054cff95bed143785",
+      "bytes": 2504,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "validation/system_reliability/verify_system_safety.py",
+      "blob_sha": "f73580327109249e55fe487dc3345a34f7096b33",
+      "bytes": 25532,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "validation/video_precision/__init__.py",
+      "blob_sha": "be9dd6bbdd3137bb1d7091f7012682be14ae0a56",
+      "bytes": 33,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "validation/video_precision/verify_advanced_media.py",
+      "blob_sha": "8349c869fa864ec7e28cbff6f4667385dbfe02ef",
+      "bytes": 14577,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "validation/video_precision/verify_complex_video_gaps.py",
+      "blob_sha": "83b0a96473f6374e42a5db06dd06d96f0f413188",
+      "bytes": 16891,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "validation/video_precision/verify_edit_corpus.py",
+      "blob_sha": "08c48abbf0ff7993dc90402cf09e182a0734bc9c",
+      "bytes": 9407,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "validation/video_precision/verify_native_media.py",
+      "blob_sha": "9bc942e96559af311aef518bdc7698276f1e7751",
+      "bytes": 8623,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    },
+    {
+      "path": "validation/video_precision/verify_video_media.py",
+      "blob_sha": "c55d6019603f3e580fa20bd9965537f48ba2edbe",
+      "bytes": 4686,
+      "kind": "text_or_other",
+      "content_review": "not_recorded_in_this_inventory"
+    }
+  ]
+}
