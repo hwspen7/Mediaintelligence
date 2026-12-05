@@ -4,7 +4,7 @@ Candidate branch: `integration/engine-qt`. Inspected application baseline: [`469
 
 ## Completion contract
 
-Only mark **已集成并验证** when the same candidate commit satisfies all four: (1) real application entry point, signal/slot, configuration and build integration; (2) actual Windows production executable builds and starts; (3) actual operation and module-specific runtime evidence; (4) all related tests, including the original 30 algorithm/boundary tests and the full existing regression inventory, pass. The only permitted status values are 未开始 / 进行中 / 已集成并验证. Independent modules, core-only tests, UI placeholders, and unexecuted patches do not qualify.
+Only mark **已集成并验证** when the same candidate commit satisfies all four: (1) real application entry point, signal/slot, configuration and build integration; (2) actual Windows production executable builds and starts; (3) actual operation and module-specific runtime evidence; (4) all related tests, including the original 30 algorithm/boundary tests and the full existing regression inventory, pass. Current status values (per owner revision): 未开始 / 进行中 / 已集成，待本地验收 / 已集成并验证. Only the owner-provided local run evidence can authorize the final verified status. The new pending-local-acceptance status requires complete production source integration, not a partial component. Independent modules, core-only tests, UI placeholders, and unexecuted patches do not qualify.
 
 Read this file at the start of each continuation. Work in ID order; if blocked, record the condition and continue other executable work. Attach evidence to each status change with commit SHA, build and command, exit code, test report, operation and evidence path/link. No unverified release or merge.
 
@@ -63,7 +63,7 @@ Read this file at the start of each continuation. Work in ID order; if blocked, 
 
 ## Current continuation
 
-01 has a production `--dashboard-e2e 01_volume_utilization` operation registered in CTest; it executes the real storage helper, selects real drives, verifies actual UI values and writes JSON/screenshot evidence. It has not been run. 02, 03, 04, 06 and 21 now also have registered actual restricted metadata-scan operations; continue the remaining entries in order, without upgrading status before runtime evidence. The shared runtime blocker prevents verifying even currently wired capabilities. Maintain the distinction between source preparation and verified completion. No item is marked complete.
+01 has a production `--dashboard-e2e 01_volume_utilization` operation registered in CTest; it executes the real storage helper, selects real drives, verifies actual UI values and writes JSON/screenshot evidence. It has not been run. 02, 03, 04, 06 and 21 now also have registered actual restricted metadata-scan operations; continue the remaining entries in order, without upgrading status before runtime evidence. Local Windows acceptance is delegated to the owner; it is not a reason to stop source development. Maintain the distinction between source preparation and verified completion. No item is marked complete.
 
 ## Candidate change record
 
@@ -92,3 +92,10 @@ Windows execution is now assigned to the user, not a source-development blocker.
 ## Test inventory reconciliation
 
 `validation/release_readiness/dashboard-test-inventory.json` records 68 unique explicit/loop CMake test names and 7 dashboard cases from b1538229bb8d7095eafc96b5fa2e75ed3c458670. Conditions may change the configured set; the original 30-case subset is not identifiable without the original test report. Compare with `ctest --show-only=json-v1` on the user's actual build. Directory hierarchy validation additionally rejects unsafe components and case-fold collisions and folds capped branches into their retained ancestor. Source-only; no new verified status.
+
+## Full source audit intake (current owner instruction)
+
+- Candidate revision 9f2d615e67af708f4fe2922b5c4672ddfa9309c7 has 594 tracked blobs (complete recursive tree, truncated=false). See `docs/verification/dashboard-repository-inventory.json` for every path, size, and blob SHA. This is a file-by-file **inventory**, not a full content audit. The requested line-by-line audit has not been completed.
+- Full source checkout intake failed: `git ls-remote` DNS failure; authenticated GitHub `/zipball/<revision>` rejected as an unsupported endpoint; 20-file parallel content retrieval failed with `Code Mode exceeded the maximum number of tool calls`. Individual source reads/writes remain available. Request a tracked-files ZIP of the current candidate branch so the audit and cumulative patch reconciliation can be performed locally without manual file transfer. A repository ZIP is not a Windows dependency.
+- 05 production directory-tree scan and Library navigation changes are committed, but bounded tree and incomplete exhaustive index keep it 进行中. Seven E2E entry points exist. Other native evidence, incremental scan and integration tasks still require development. Do not call the candidate a complete build-ready delivery.
+- Corrected static test inventory: 67 non-dashboard declared names, 7 dashboard test declarations. The exact original 30-case admission list is still unconfirmed. Configured CTest inventory is distinct.

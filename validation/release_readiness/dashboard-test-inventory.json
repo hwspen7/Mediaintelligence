@@ -15,7 +15,6 @@
     "color_exr_protocol",
     "containment",
     "controlled_runtime",
-    "dashboard_e2e_",
     "database_concurrency",
     "database_crash",
     "decoder_isolation",
