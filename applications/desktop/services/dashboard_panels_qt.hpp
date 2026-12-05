@@ -2,6 +2,8 @@
 #include "dashboard_evidence_qt.hpp"
 #include <QPainter>
 #include <QPaintEvent>
+#include <QtMath>
+#include <initializer_list>
 #include <QHelpEvent>
 #include <QToolTip>
 #include <algorithm>
@@ -110,7 +112,7 @@ inline void stats(QVBoxLayout* col,const QList<QPair<QString,QString>>& values,i
     for(const auto& item:values){
         auto* block=new QWidget;auto* inner=new QVBoxLayout(block);inner->setContentsMargins(4,2,4,2);inner->setSpacing(1);
         auto* caption=label(item.first,"storageMetricLabel");caption->setMinimumWidth(0);caption->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);caption->setToolTip(item.first);
-        inner->addWidget(caption);auto* metric=label(item.second,"storageValue");metric->setMinimumWidth(0);metric->setToolTip(item.second);inner->addWidget(metric);
+        inner->addWidget(caption);auto* metric=label(item.second,"storageValue");metric->setMinimumWidth(0);metric->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);metric->setToolTip(item.second);inner->addWidget(metric);
         grid->addWidget(block,index/columns,index%columns);++index;
     }
     for(int c=0;c<columns;++c)grid->setColumnStretch(c,1);

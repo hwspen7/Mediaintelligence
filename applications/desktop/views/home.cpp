@@ -228,8 +228,9 @@ QFrame* folder_footprint_card(const QJsonObject& observed,const std::function<vo
     section_heading(layout,"Directory footprint",DesktopGlyph::Folder);
     const auto roots=observed.value("root_footprint").toObject();
     auto* folders=new QComboBox;folders->setObjectName("storageDirectorySelection");
-    auto* detail=new QLabel;detail->setObjectName("storageDirectoryTotals");
-    auto* navigate=new QPushButton("Open in Library");navigate->setObjectName("storageDirectoryOpen");
+    folders->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);folders->setMinimumContentsLength(9);folders->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Fixed);
+    auto* detail=new QLabel;detail->setObjectName("storageDirectoryTotals");detail->setMinimumWidth(0);detail->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);
+    auto* navigate=new QPushButton("Open");navigate->setObjectName("storageDirectoryOpen");navigate->setToolTip("Open selected directory in Library");
     auto* children=new QTableWidget(0,3);children->setObjectName("storageDirectoryChildren");
     children->setHorizontalHeaderLabels({"Directory","Files","Media size"});
     children->horizontalHeader()->setSectionResizeMode(0,QHeaderView::Stretch);
@@ -267,6 +268,7 @@ QFrame* folder_footprint_card(const QJsonObject& observed,const std::function<vo
             children->setItem(i,2,new QTableWidgetItem(bytes_text(child.value("bytes").toInteger())));
         }
         if(names.size()>limit)detail->setText(detail->text()+" · Select other folders above");
+        detail->setToolTip(detail->text());
     };
     QObject::connect(folders,qOverload<int>(&QComboBox::currentIndexChanged),card,[refresh](int){refresh();});
     QObject::connect(children,&QTableWidget::cellDoubleClicked,card,[=](int row,int){auto* item=children->item(row,0);if(item)folders->setCurrentIndex(folders->findData(item->data(Qt::UserRole)));});
@@ -925,7 +927,7 @@ void HomePage::render(){
         const auto capacity=volume.value("capacity").toInteger(),free=volume.value("free").toInteger();
         if(capacity<=0||free<0||free>capacity)continue;
         const int row=index-first+1;
-        auto* name=plain_label(drive_name(volume),"storageVolumeName");name->setToolTip(name->text());table->addWidget(name,row,0);
+        auto* name=plain_label(drive_name(volume),"storageVolumeName");name->setToolTip(name->text());name->setMinimumWidth(0);name->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);table->addWidget(name,row,0);
         table->addWidget(plain_label(volume.value("filesystem").toString(),"storageSubtle"),row,1);
         auto* progress=new QProgressBar;progress->setObjectName("homeCapacityBar");progress->setRange(0,1000);
         progress->setValue(qRound(1000.0*static_cast<double>(capacity-free)/static_cast<double>(capacity)));progress->setTextVisible(false);progress->setFixedHeight(7);
@@ -1072,12 +1074,12 @@ void HomePage::render(){
         QVBoxLayout* coverage_layout{};auto* coverage=dashboard_card("dashboardAnalysisCoverage",coverage_layout);
         // A single scope/status strip, not an additional analytic panel.
         const auto state_text=!analyzed?QString("Not analyzed"):deep.stage;
-        auto* text=plain_label(state_text,"storageSubtle");coverage_layout->addWidget(text);
+        auto* coverage_label=plain_label(state_text,"storageSubtle");coverage_layout->addWidget(coverage_label);
         coverage->setToolTip("Analysis scope: "+deep.scanned_drives.join(", ")+"; pair comparisons "+dashboard_evidence_qt::count_text(deep.pairs_checked)+" / "+dashboard_evidence_qt::count_text(deep.pairs_total));
         grid->addWidget(coverage,1,0,1,2);
     }
     if(dashboard_section_!=1){grid->setColumnStretch(0,1);grid->setColumnStretch(1,1);}
-    grid->setRowStretch(0,1);grid->setRowStretch(1,dashboard_section_==4?0:1);
+    grid->setRowStretch(0,dashboard_section_==1?5:1);grid->setRowStretch(1,dashboard_section_==4?0:dashboard_section_==1?4:1);
     devices_layout_->addLayout(grid,1);
 }
 bool HomePage::storage_dashboard_self_test(){
@@ -1117,7 +1119,8 @@ bool HomePage::storage_dashboard_self_test(){
             const auto id=widget->property("dashboardPanel");if(id.isValid()){if(panels.contains(id.toInt()))return false;panels.insert(id.toInt());}
         }
     }
-    if(panels.size()!=18)return false;for(int i=1;i<=18;++i)if(!panels.contains(i))return false;
+    if(panels.size()!=18)return false;
+    for(int i=1;i<=18;++i)if(!panels.contains(i))return false;
     page.select_dashboard_section(1);
     if(!page.findChild<QWidget*>("storageFormatTreemap")||!page.findChild<QWidget*>("storageAgeHeatmap")||!page.findChild<QWidget*>("storageDirectoryFootprint")||!page.findChild<QWidget*>("storageHistory"))return false;
     page.resize(1000,650);page.layout()->activate();page.show();QCoreApplication::processEvents();
