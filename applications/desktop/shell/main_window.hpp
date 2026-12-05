@@ -117,6 +117,34 @@ class Window final : public QMainWindow {
     bool similarity_options(bool advanced,QStringList& options,QString& error)const;
     QThread* scan_worker_=nullptr;
     QList<QPointer<QToolButton>> scan_disabled_commands_;
+    // Each ribbon workspace has its own source, options and result surface.
+    static constexpr int first_service_page_=9;
+    enum ServiceKind {CompareService,ImageService,VideoService,AudioService,ArchiveService,RenameService,RecoveryService,ServiceCount};
+    struct ServiceView {
+        QLabel *heading=nullptr,*scope=nullptr,*status=nullptr,*summary=nullptr;
+        QComboBox* operation=nullptr;
+        QLineEdit *source=nullptr,*reference=nullptr,*parameter=nullptr;
+        QPlainTextEdit* files=nullptr;
+        QPushButton *run=nullptr,*approve=nullptr;
+        QTabWidget* results=nullptr;
+        std::function<void()> approval;
+        QString root;
+    };
+    ServiceView services_[ServiceCount];
+    bool service_active_=false;
+    int service_owner_=-1;
+    void build_services();
+    void select_service(int kind);
+    void configure_service(int kind);
+    void sync_service_input(int kind);
+    void refresh_service_controls();
+    void service_status(int kind,const QString& message);
+    void service_report(int kind,const QJsonObject& report);
+    void service_run(int kind);
+    void service_start(int kind,const QString& program,const QStringList& arguments,std::function<void(const QByteArray&)> done);
+    void service_workspace(int kind,const QString& root,std::function<void()> done);
+    void service_approve(int kind,const QString& title,const QString& text,std::function<void()> apply);
+    void open_current_review();
     void build_scan();
     void update_scan_path();
     void select_scan_kind(int kind);

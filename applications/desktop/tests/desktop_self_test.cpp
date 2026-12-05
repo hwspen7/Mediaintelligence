@@ -107,7 +107,7 @@ bool Window::self_test(){
                 return fail(__LINE__,"rounded window fallback geometry");
         }
         auto* pages=findChild<QStackedWidget*>("desktopPages");
-        if(!pages||pages->count()!=9||pages->currentIndex()!=7||findChild<QListWidget*>("desktopNavigation")||findChild<QWidget*>("rail"))return fail(__LINE__, "single sidebar startup");
+        if(!pages||pages->count()!=first_service_page_+ServiceCount||pages->currentIndex()!=7||findChild<QListWidget*>("desktopNavigation")||findChild<QWidget*>("rail"))return fail(__LINE__, "single sidebar startup");
         const QStringList page_names{"overviewPage","duplicateReviewPage","imageAnalysisPage","audioAnalysisPage","fileOperationsPage","workspacePage","libraryPage","homePage"};
         const QList<QStringList> action_names{
             {"chooseLibrary","openSettings","openDashboardReview","overviewArchive"},
@@ -449,8 +449,7 @@ bool Window::self_test(){
                 (bounds.width()<=button->width()-12&&scale!=1.0)||
                 (bounds.width()>button->width()-12&&qAbs(actualWidth-(button->width()-12))>0.01))
                 return fail(__LINE__,"full ribbon label fits actual paint rectangle",diagnostic+QString(" rawWidth=%1 fittedWidth=%2 textHeight=%3 scale=%4 available=%5x%6").arg(bounds.width()).arg(actualWidth).arg(bounds.height()).arg(scale).arg(button->width()-12).arg(button->height()-button->iconSize().height()-22));
-            if(i!=0&&i!=1&&i!=2&&i!=4&&i!=9&&i!=11&&(!button->menu()||button->menu()->actions().isEmpty()||button->popupMode()!=QToolButton::InstantPopup))return fail(__LINE__, "ribbon popup contents");
-            if((i==0||i==1||i==2||i==4||i==9||i==11)&&button->menu())return fail(__LINE__,"direct command behavior");
+            if(button->menu())return fail(__LINE__,"ribbon command must open an inline workspace");
         }
         // Force the fallback-fit path even on a machine with normal fonts.
         {
@@ -635,14 +634,21 @@ bool Window::self_test(){
         if(hover_button->hover_progress()!=0.0)return fail(__LINE__,"disabled ribbon hover");
         hover_button->setEnabled(true);
         QApplication::sendEvent(hover_button,&hover_leave);
-        auto* archive_selected_action=findChild<QAction*>("commandArchiveSelected");
-        auto* archive_exact_action=findChild<QAction*>("commandArchiveExact");
-        auto* video_compare_action=findChild<QAction*>("commandVideoCompare");
-        auto* keeper_advice_action=findChild<QAction*>("commandKeeperAdvice");
+        auto* archive_selected_action=required_control("archiveSelected");
+        auto* archive_exact_action=required_control("archiveExactGroup");
+        auto* keeper_advice_action=required_control("keeperRecommendations");
         auto* compare_button=findChild<QToolButton*>("commandCompare");
-        if(!archive_selected_action||!archive_exact_action||!video_compare_action||!keeper_advice_action||
-            compare_button->isEnabled()||archive_selected_action->isEnabled()||
-            archive_exact_action->isEnabled()||video_compare_action->isEnabled()||keeper_advice_action->isEnabled())return fail(__LINE__, "empty review action states");
+        if(!compare_button||!compare_button->isEnabled()||archive_selected_action->isEnabled()||
+            archive_exact_action->isEnabled()||keeper_advice_action->isEnabled())return fail(__LINE__,"review actions require evidence");
+        const QList<int> serviceRibbon{4,5,6,7,8,9,10};
+        for(int serviceIndex=0;serviceIndex<ServiceCount;++serviceIndex){
+            commands[serviceRibbon[serviceIndex]]->click();QCoreApplication::processEvents();
+            const auto& service=services_[serviceIndex];
+            if(pages->currentIndex()!=first_service_page_+serviceIndex||!service.run||
+                !service.results||!service.scope||!service.approve->isHidden()||
+                folders->count()!=service.operation->count())
+                return fail(__LINE__,"independent inline service workspace",commands[serviceRibbon[serviceIndex]]->text());
+        }
         bool picker_opened=false;
         QTimer::singleShot(0,this,[&picker_opened]{
             for(auto* top:QApplication::topLevelWidgets()){
@@ -686,10 +692,10 @@ bool Window::self_test(){
         if(!waitNames({"Development","nested"})||parentButton->isEnabled())return fail(__LINE__,"return to parent folder");
         library_view_->set_library({});library_view_->select_mode(LibraryView::Mode::All);
         library_->clear();
-        findChild<QToolButton*>("commandReview")->menu()->actions().first()->trigger();
+        findChild<QToolButton*>("commandReview")->click();
         if(pages->currentIndex()!=1)return fail(__LINE__, "review navigation");
-        findChild<QToolButton*>("commandImage")->menu()->actions().first()->trigger();
-        if(pages->currentIndex()!=2)return fail(__LINE__, "image navigation");
+        findChild<QToolButton*>("commandImage")->click();
+        if(pages->currentIndex()!=first_service_page_+ImageService)return fail(__LINE__, "image navigation");
         findChild<QToolButton*>("commandSettings")->click();
         if(pages->currentIndex()!=5)return fail(__LINE__, "settings navigation");
         pages->setCurrentIndex(0);
@@ -1323,7 +1329,7 @@ bool Window::self_test(){
             queue->count()!=200||!overview_next_->isEnabled()||overview_previous_->isEnabled()||
             !overview_compare_->isEnabled()||!overview_archive_->isEnabled()||
             !compare_button->isEnabled()||!archive_selected_action->isEnabled()||!archive_exact_action->isEnabled()||
-            video_compare_action->isEnabled()||!keeper_advice_action->isEnabled()||
+            !keeper_advice_action->isEnabled()||
             dashboard_values_.size()!=4||dashboard_values_[0]->text()!=QLocale().toString(202)||
             dashboard_values_[1]->text()!=QLocale().toString(1)||!dashboard_chart_->available()||
             dashboard_chart_->exact()!=1||dashboard_chart_->similar()!=0)return fail(__LINE__, "review counts and selected actions");
@@ -1342,8 +1348,8 @@ bool Window::self_test(){
             pages->setCurrentIndex(1);
         }
         overview_filter_->setCurrentIndex(2);
-        if(queue->count()!=0||overview_compare_->isEnabled()||compare_button->isEnabled()||
-            archive_selected_action->isEnabled()||archive_exact_action->isEnabled()||video_compare_action->isEnabled())return fail(__LINE__, "filtered selection safety");
+        if(queue->count()!=0||overview_compare_->isEnabled()||!compare_button->isEnabled()||
+            archive_selected_action->isEnabled()||archive_exact_action->isEnabled())return fail(__LINE__, "filtered selection safety");
         overview_filter_->setCurrentIndex(0);
         if(queue->count()!=200||!overview_compare_->isEnabled())return fail(__LINE__, "restore review selection");
         queue->setCurrentRow(1);
@@ -1358,8 +1364,8 @@ bool Window::self_test(){
         if(groups_->topLevelItemCount()!=0||queue->count()!=0||overview_compare_->isEnabled()||
             next_->isEnabled()||previous_->isEnabled()||
             dashboard_source_->text()!="No completed review"||dashboard_chart_->available()||
-            compare_button->isEnabled()||archive_selected_action->isEnabled()||
-            archive_exact_action->isEnabled()||video_compare_action->isEnabled()||keeper_advice_action->isEnabled())return fail(__LINE__, "review invalidation");
+            !compare_button->isEnabled()||archive_selected_action->isEnabled()||
+            archive_exact_action->isEnabled()||keeper_advice_action->isEnabled())return fail(__LINE__, "review invalidation");
         const auto audio_db=temp.filePath("audio.sqlite");
         const auto audio_connection=QUuid::createUuid().toString(QUuid::Id128);
         QString audio_error;

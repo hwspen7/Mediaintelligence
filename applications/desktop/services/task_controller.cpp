@@ -23,7 +23,7 @@ void Window::start(const QString& program,const QStringList& args,std::function<
                 append(message);if(failed)failed(message);return;
             }
         }
-        output_.clear();output_overflow_=false;completed_=std::move(done);failed_=std::move(failed);task_error_.clear();if(!scan_active_)panel_->setEnabled(false);
+        output_.clear();output_overflow_=false;completed_=std::move(done);failed_=std::move(failed);task_error_.clear();if(!scan_active_&&!service_active_)panel_->setEnabled(false);
         append("Running "+program);
         if(scan_active_&&scan_status_)scan_status_->setText("Running");
         task_clock_.restart();task_state_->setText("Working...");task_state_->show();task_timer_.start(1000);
@@ -40,8 +40,8 @@ QJsonObject Window::json(const QByteArray& bytes){
     }
 
 void Window::bind_tasks(){
-        connect(&process_,&QProcess::stateChanged,this,[this](QProcess::ProcessState){refresh_scan_controls();});
-        connect(&task_timer_,&QTimer::timeout,this,[this]{const auto state=QString("Running: %1 s").arg(task_clock_.elapsed()/1000);task_state_->setText(state);if(scan_active_&&scan_status_)scan_status_->setText(state);});
+        connect(&process_,&QProcess::stateChanged,this,[this](QProcess::ProcessState){refresh_scan_controls();refresh_service_controls();});
+        connect(&task_timer_,&QTimer::timeout,this,[this]{const auto state=QString("Running: %1 s").arg(task_clock_.elapsed()/1000);task_state_->setText(state);if(scan_active_&&scan_status_)scan_status_->setText(state);if(service_active_&&service_owner_>=0)service_status(service_owner_,state);});
         connect(&process_,&QProcess::readyReadStandardOutput,this,[this]{
             const auto bytes=process_.readAllStandardOutput();
             if(output_.size()+bytes.size()>16*1024*1024){output_overflow_=true;process_.kill();return;}

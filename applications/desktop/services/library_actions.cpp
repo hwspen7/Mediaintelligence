@@ -17,22 +17,17 @@
 
 void Window::bind_library_actions(){
         connect(required_control("openReview"),&QPushButton::clicked,this,[this]{
-            if(library_->text().trimmed().isEmpty())return;
-            const auto selected=QFileDialog::getOpenFileName(this,"Open completed review",{},"SQLite (*.sqlite)");
-            if(selected.isEmpty())return;
-            database_=selected;review_root_=path(library_);page_offset_=0;load_groups();
+            open_current_review();
         });
         connect(required_control("comparePreviews"),&QPushButton::clicked,this,[this]{
-            const auto* item=groups_->currentItem();if(!item)return;
-            const auto src=item->data(0,Qt::UserRole).toString(),keep=item->data(1,Qt::UserRole).toString();
-            const auto sha=item->data(2,Qt::UserRole).toString(),keep_sha=item->data(3,Qt::UserRole).toString();
-            preview_one(src,sha,[this,keep,keep_sha](QImage first){
-                preview_one(keep,keep_sha,[this,first=std::move(first)](QImage second){show_pair(first,second);});
-            });
+            select_service(CompareService);sync_service_input(CompareService);
         });
         connect(required_control("selectedQuality"),&QPushButton::clicked,this,[this]{
             const auto* item=groups_->currentItem();if(!item)return;
-            inspect_native_report(item->data(0,Qt::UserRole).toString(),item->data(2,Qt::UserRole).toString());
+            const auto source=item->data(0,Qt::UserRole).toString();
+            const auto medium=LibraryDetails::media_kind(source);
+            const int kind=medium=="image"?ImageService:medium=="video"?VideoService:AudioService;
+            select_service(kind);sync_service_input(kind);services_[kind].source->setText(source);service_run(kind);
         });
         connect(required_control("keeperRecommendations"),&QPushButton::clicked,this,[this]{
             if(database_.isEmpty()||!review_runtime())return;

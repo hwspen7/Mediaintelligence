@@ -199,27 +199,7 @@ void Window::bind_transaction_actions(){
             });
         });
         connect(required_control("archiveSelected"),&QPushButton::clicked,this,[this]{
-            if(block_semantic_mutation())return;
-            auto* item=groups_->currentItem();
-            if(!item||(item->text(0)!="exact"&&item->text(0)!="near")||!anchor()||quarantine_->text().trimmed().isEmpty()||
-                QFileInfo(path(library_)).canonicalFilePath()!=QFileInfo(review_root_).canonicalFilePath())return;
-            const auto src=item->data(0,Qt::UserRole).toString(),keep=item->data(1,Qt::UserRole).toString();
-            const auto source_sha=item->data(2,Qt::UserRole).toString(),keeper_sha=item->data(3,Qt::UserRole).toString();
-            const auto mode=item->text(0)=="exact"?QString("exact"):QString("visual-review");
-            const auto id=QUuid::createUuid().toString(QUuid::Id128).toLower();
-            const QStringList common{path(workspace_),src,keep,path(quarantine_),id,mode};
-            start(exe("media_archive_review"),QStringList{"preview"}+common,
-                [this,common,id,src,keep,mode,source_sha,keeper_sha](const QByteArray& b){
-                    const auto approval_result=json(b);const auto approval=approval_result.value("approval_sha256").toString();
-                    if(approval.size()!=64||approval_result.value("source_sha256").toString()!=source_sha||
-                        approval_result.value("keeper_sha256").toString()!=keeper_sha){append("Review evidence stale. Rescan before approval.");return;}
-                    const auto message="Move to private quarantine (reversible).\nCandidate: "+src+"\nKeeper: "+keep+
-                        "\nMode: "+mode+"\nApproval: "+approval+"\nRequest ID: "+id+
-                        "\nConfirm only after reviewing both files. No permanent deletion.";
-                    if(QMessageBox::question(this,"Explicit archive approval",message,QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes)return;
-                    start(exe("media_archive_review"),QStringList{"apply"}+common+QStringList{approval,count_->text(),tip_->text()},
-                        [this,id](const QByteArray& r){update_anchor(r);append("Archive request ID: "+id);invalidate_review();});
-                });
+            select_service(ArchiveService);sync_service_input(ArchiveService);
         });
         connect(required_control("undoArchive"),&QPushButton::clicked,this,[this]{
             if(block_semantic_mutation())return;

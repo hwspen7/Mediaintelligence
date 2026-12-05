@@ -32,6 +32,7 @@ public:
     void select_mode(Mode mode);
     void set_indexed_location(const QString& root,const QString& count);
     Mode mode() const noexcept { return mode_; }
+    QStringList selected_files() const;
     QString current_directory() const {return mode_==Mode::Indexed?QString():current_;}
     void bind_path_change(std::function<void()> callback){path_changed_=std::move(callback);}
 

@@ -447,6 +447,19 @@ void LibraryView::clear_selection(){
     tree_->viewport()->update();
 }
 
+QStringList LibraryView::selected_files()const{
+    QStringList files;
+    if(!selection_||!proxy_||!model_||current_directory().isEmpty())return files;
+    for(const auto& index:selection_->selectedRows(0)){
+        const auto source=model_->filePath(proxy_->mapToSource(index));
+        const QFileInfo info(source);
+        const auto canonical=info.canonicalFilePath();
+        if(info.isFile()&&!info.isSymLink()&&!canonical.isEmpty()&&within_root(current_directory(),canonical)&&!files.contains(canonical))
+            files.append(canonical);
+    }
+    return files;
+}
+
 void LibraryView::update_selection(){
     const auto indexes=selection_->selectedIndexes();
     if(indexes.isEmpty()){details_->clear();return;}

@@ -157,6 +157,7 @@ Window::Window(){
         build_library();
         pages->addWidget(home_);
         build_scan();
+        build_services();
         library_view_->bind_path_change([this]{update_scan_path();});
         home_->bind_directory([this](const QString& folder){
             if(!library_view_)return;

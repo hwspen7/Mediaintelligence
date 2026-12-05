@@ -64,6 +64,16 @@ void Window::connect_navigation(QListWidget* folders,QLabel* folder_title){
             connect(toggle,&QPushButton::toggled,this,[this](bool checked){use_current_path_=checked;update_scan_path();});
             update_scan_path();
         };
+        if(index>=first_service_page_&&index<first_service_page_+ServiceCount){
+            const int kind=index-first_service_page_;
+            static const QStringList names{"Compare","Image","Video","Audio","Archive","Rename","Recovery"};
+            static const QList<DesktopGlyph> icons{DesktopGlyph::Compare,DesktopGlyph::Image,DesktopGlyph::Video,DesktopGlyph::Audio,DesktopGlyph::Archive,DesktopGlyph::Rename,DesktopGlyph::Recovery};
+            folder_title->setText(names[kind]);
+            auto* operation=services_[kind].operation;
+            for(int i=0;i<operation->count();++i)add(operation->itemText(i),icons[kind],{},i);
+            folders->setCurrentRow(operation->currentIndex());
+            return;
+        }
         switch(index){
         case 6: {
             folder_title->setText("Library");
@@ -237,6 +247,11 @@ void Window::connect_navigation(QListWidget* folders,QLabel* folder_title){
         if(pages_->currentIndex()==6){
             selectLibrary(row);return;
         }
+        if(pages_->currentIndex()>=first_service_page_&&pages_->currentIndex()<first_service_page_+ServiceCount){
+            auto* operation=services_[pages_->currentIndex()-first_service_page_].operation;
+            if(filter>=0&&filter<operation->count()&&operation->isEnabled())operation->setCurrentIndex(filter);
+            return;
+        }
         if(pages_->currentIndex()==scan_page_index_){if(filter>=0&&filter<4)select_scan_kind(filter);return;}
         if(pages_->currentIndex()==7)return;
         if(pages_->currentIndex()==5){settings_pages_->setCurrentIndex(row);return;}
@@ -244,7 +259,7 @@ void Window::connect_navigation(QListWidget* folders,QLabel* folder_title){
         if(filter>=0&&filter<overview_filter_->count())overview_filter_->setCurrentIndex(filter);
     });
     const auto focus_section=[this](QListWidgetItem* item){
-        if(!item||pages_->currentIndex()==0||pages_->currentIndex()==5||pages_->currentIndex()==6||pages_->currentIndex()==7||pages_->currentIndex()==scan_page_index_)return;
+        if(!item||pages_->currentIndex()>=first_service_page_||pages_->currentIndex()==0||pages_->currentIndex()==5||pages_->currentIndex()==6||pages_->currentIndex()==7||pages_->currentIndex()==scan_page_index_)return;
         const auto key=item->data(Qt::UserRole).toString();
         auto* target=pages_->currentWidget()->findChild<QWidget*>(key);
         if(!target)return;
@@ -276,13 +291,7 @@ void Window::connect_navigation(QListWidget* folders,QLabel* folder_title){
         });
         connect(overview_previous_,&QPushButton::clicked,previous_,&QPushButton::click);
         connect(overview_next_,&QPushButton::clicked,next_,&QPushButton::click);
-        connect(overview_compare_,&QPushButton::clicked,this,[this]{
-            pages_->setCurrentIndex(1);
-            if(auto* button=findChild<QPushButton*>("comparePreviews"))button->click();
-        });
-        connect(overview_archive_,&QPushButton::clicked,this,[this]{
-            pages_->setCurrentIndex(1);
-            if(auto* button=findChild<QPushButton*>("archiveSelected"))button->click();
-        });
+        connect(overview_compare_,&QPushButton::clicked,this,[this]{select_service(CompareService);sync_service_input(CompareService);});
+        connect(overview_archive_,&QPushButton::clicked,this,[this]{select_service(ArchiveService);sync_service_input(ArchiveService);});
 }
 
