@@ -83,6 +83,15 @@ class Window final : public QMainWindow {
     QPushButton *scan_start_=nullptr,*scan_results_=nullptr;
     QProgressBar* scan_progress_=nullptr;
     QTreeWidget* scan_evidence_=nullptr;
+    QLabel *scan_result_heading_=nullptr,*scan_result_caption_=nullptr;
+    QHBoxLayout* scan_metrics_=nullptr;
+    QVBoxLayout* scan_distribution_=nullptr;
+    QWidget* scan_distribution_panel_=nullptr;
+    QPushButton* scan_export_=nullptr;
+    QJsonObject scan_reports_[4];
+    void render_scan_report();
+    void scan_problem(const QString& title,const QString& message);
+    bool similarity_options(bool advanced,QStringList& options,QString& error)const;
     QThread* scan_worker_=nullptr;
     QList<QPointer<QToolButton>> scan_disabled_commands_;
     void build_scan();

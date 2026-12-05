@@ -508,6 +508,30 @@ bool Window::self_test(){
             library_->setText(saved);use_current_path_=savedScope;update_scan_path();
             if(!heartbeat||!completed||!responsive||!panel_->isEnabled())return fail(__LINE__,"responsive scan and immutable source");
         }
+        {
+            // Exercise the actual argument builder without a model download
+            // or a modal dialog. Preserve settings-driven expert capabilities.
+            QStringList options;QString error;
+            auto* second=findChild<QCheckBox*>("settingsSecondaryEnabled");
+            auto* precision=findChild<QCheckBox*>("settingsPrecisionEnabled");
+            auto* strategy=findChild<QComboBox*>("settingsAdvancedSearchStrategy");
+            auto* precisionStrategy=findChild<QComboBox*>("settingsPrecisionStrategy");
+            if(!second||!precision||!strategy||!precisionStrategy||second->isChecked()||precision->isChecked())
+                return fail(__LINE__,"expert defaults");
+            if(!similarity_options(false,options,error)||options!=QStringList{"--mode","sparse"})
+                return fail(__LINE__,"standard scan arguments");
+            if(!similarity_options(true,options,error)||options!=QStringList{"--mode","reference"})
+                return fail(__LINE__,"advanced scan default without prompt");
+            strategy->setCurrentText("Sparse");precision->setChecked(true);precisionStrategy->setCurrentText("Sparse");
+            if(!similarity_options(true,options,error)||!options.contains("--trusted-image-precision")||
+                !options.contains("--image-precision-sparse")||options.value(1)!="sparse")
+                return fail(__LINE__,"settings-driven expert precision");
+            second->setChecked(true);
+            if(similarity_options(true,options,error)||error.isEmpty())return fail(__LINE__,"invalid secondary model rejected inline");
+            second->setChecked(false);precision->setChecked(false);strategy->setCurrentText("Reference");precisionStrategy->setCurrentText("Reference");
+            if(!scan_metrics_||!scan_distribution_||!scan_export_||!scan_result_heading_||
+                scan_evidence_->headerItem()->text(0)=="Property")return fail(__LINE__,"dedicated Scan result layout");
+        }
         pages->setCurrentIndex(6);
         const auto* runtimeSettings=setting_sections->widget(3);
         if(!runtimeSettings->findChild<QPushButton*>("settingsRefreshNativeIndex")||

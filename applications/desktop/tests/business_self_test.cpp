@@ -98,6 +98,11 @@ bool Window::business_self_test(){
         return displayed&&process_.state()==QProcess::NotRunning;
     };
     if(!scan_operation(2))return fail("read-only inventory Scan page dispatch");
+    const auto inventorySummary=scan_reports_[2];
+    if(inventorySummary.value("files").toInteger()!=2||inventorySummary.value("images").toInteger()!=2||
+        inventorySummary.value("logical_bytes").toInteger()!=2*QFileInfo(image).size()||
+        scan_evidence_->headerItem()->text(0)!="File"||scan_evidence_->topLevelItemCount()!=2)
+        return fail("inventory statistics and displayed records");
     const auto inventories=QDir(workspace).entryList({"inventory-*.jsonl"},QDir::Files);
     if(inventories.size()!=1)return fail("inventory publication");
     {
@@ -112,6 +117,12 @@ bool Window::business_self_test(){
         if(!complete||count!=2)return fail("inventory source digest or coverage");
     }
     if(!scan_operation(0))return fail("exact duplicate Scan page dispatch");
+    if(scan_reports_[0].value("groups").toInteger()!=1||scan_reports_[0].value("members").toInteger()!=2||
+        scan_evidence_->headerItem()->text(0)!="Group"||scan_evidence_->topLevelItemCount()!=2)
+        return fail("exact duplicate result layout and coverage");
+    sidebar->setCurrentRow(2);
+    if(scan_evidence_->topLevelItemCount()!=2||scan_reports_[2]!=inventorySummary||scan_status_->text()!="Completed")
+        return fail("independent Scan results retained on switching pages");
     const auto duplicates=QDir(workspace).entryList({"exact-duplicates-*.txt"},QDir::Files);
     if(duplicates.size()!=1)return fail("exact duplicate publication");
     {
