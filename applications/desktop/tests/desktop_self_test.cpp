@@ -749,9 +749,29 @@ bool Window::self_test(){
         auto* current_path=findChild<QLabel*>("libraryCurrentPath");
         if(!details||!details->isHidden()||!arrangement||arrangement->menu()||!sort_control||!sort_control->menu()||!listing||listing->currentIndex()!=1||!current_path||
             current_path->text()!=QDir::toNativeSeparators(QFileInfo(temp.path()).canonicalFilePath()))return fail(__LINE__,"library footer and hidden details");
-        if(!dynamic_cast<RibbonButton*>(arrangement)||!dynamic_cast<RibbonButton*>(sort_control)||
-            arrangement->size()!=QSize(90,38)||sort_control->size()!=QSize(90,38)||
-            sort_control->menu()->actions().size()!=7||arrangement->toolTip()!="Switch to Details")return fail(__LINE__,"compact library controls");
+        if(!dynamic_cast<RibbonButton*>(arrangement)||!dynamic_cast<RibbonButton*>(sort_control))
+            return fail(__LINE__,"compact library control components");
+        const auto* toolbar=findChild<QWidget*>("libraryToolbar");
+        if(!toolbar)return fail(__LINE__,"compact library toolbar");
+        const QSize expectedCompactSize(90,21);
+        for(const auto* control:{arrangement,sort_control}){
+            if(control->size()!=expectedCompactSize||control->minimumSize()!=expectedCompactSize||
+                control->maximumSize()!=expectedCompactSize||control->iconSize()!=QSize(12,12))
+                return fail(__LINE__,"compact library control dimensions",
+                    QString("%1 actual=%2x%3 expected=90x21 icon=%4x%5").arg(control->text())
+                        .arg(control->width()).arg(control->height()).arg(control->iconSize().width()).arg(control->iconSize().height()));
+        }
+        const QRect sortBounds(sort_control->mapTo(toolbar,QPoint(0,0)),sort_control->size());
+        const QRect viewBounds(arrangement->mapTo(toolbar,QPoint(0,0)),arrangement->size());
+        const QRect pathBounds(current_path->mapTo(toolbar,QPoint(0,0)),current_path->size());
+        if(!toolbar->rect().contains(sortBounds)||!toolbar->rect().contains(viewBounds)||
+            sortBounds.right()!=viewBounds.right()||viewBounds.right()!=toolbar->rect().right()||
+            sortBounds.bottom()>=viewBounds.top()||pathBounds.bottom()>=sortBounds.top())
+            return fail(__LINE__,"compact library right-aligned vertical controls below original path row",
+                QString("toolbar=%1x%2 sort=%3,%4 view=%5,%6 path bottom=%7").arg(toolbar->width()).arg(toolbar->height())
+                    .arg(sortBounds.x()).arg(sortBounds.y()).arg(viewBounds.x()).arg(viewBounds.y()).arg(pathBounds.bottom()));
+        if(sort_control->menu()->actions().size()!=7||arrangement->toolTip()!="Switch to Details")
+            return fail(__LINE__,"compact library control functionality");
         sort_control->menu()->actions().at(2)->trigger();
         if(!sort_control->menu()->actions().at(2)->isChecked())return fail(__LINE__,"library sort field");
         sort_control->menu()->actions().at(0)->trigger();
