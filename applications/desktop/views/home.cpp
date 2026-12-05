@@ -19,6 +19,7 @@
 #include <QPainterPath>
 #include <QStylePainter>
 #include <QStyleOptionButton>
+#include <cstdio>
 #include <QLinearGradient>
 #include <cmath>
 #include <array>
@@ -287,6 +288,25 @@ void dashboard_rows(QGridLayout* rows,int count=6){
 void dashboard_row_label(QWidget* label){
     label->setFixedHeight(dashboardRowHeight);
 }
+class DashboardBarSlot final:public QWidget{
+public:
+    explicit DashboardBarSlot(QProgressBar* bar=nullptr){
+        setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Expanding);
+        setMinimumSize(0,dashboardRowHeight);
+        if(bar){
+            auto* layout=new QVBoxLayout(this);layout->setContentsMargins(0,0,0,0);layout->setSpacing(0);
+            layout->addStretch(1);layout->addWidget(bar);layout->addStretch(1);
+        }
+    }
+    QSize sizeHint()const override{return QSize(0,dashboardRowHeight);}
+    QSize minimumSizeHint()const override{return QSize(0,dashboardRowHeight);}
+};
+void dashboard_bar(QGridLayout* grid,QProgressBar* bar,int row,int column){
+    // The slot, rather than the fixed-height progress bar, participates in
+    // vertical size negotiation. Both six-row grids therefore have identical
+    // minimum/preferred heights and unbounded maximum row heights.
+    grid->addWidget(new DashboardBarSlot(bar),row,column);
+}
 class DashboardPathButton final:public QPushButton{
 public:
     using QPushButton::QPushButton;
@@ -333,10 +353,12 @@ QFrame* fixed_footprint_panel(const QJsonObject& observed,const std::function<vo
         name->setMinimumWidth(0);name->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Fixed);dashboard_row_label(name);
         name->setToolTip(root.path);QObject::connect(name,&QPushButton::clicked,frame,[open,path=root.path]{if(open)open(path);});
         rows->addWidget(name,row,0,Qt::AlignVCenter);auto* bar=new QProgressBar;bar->setObjectName("homeFootprintBar");bar->setStyleSheet("QProgressBar {background:#ece9e9; border:0; border-radius:4px;} QProgressBar::chunk {background:#944044; border-radius:4px;}");bar->setRange(0,1000);bar->setTextVisible(false);bar->setFixedHeight(8);bar->setProperty("capacityPressure","normal");bar->setProperty("homeDataRow",row);bar->setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Fixed);
-        bar->setValue(display.front().bytes?qRound(1000.*static_cast<double>(root.bytes)/static_cast<double>(display.front().bytes)):0);bar->setToolTip(count_text(root.files)+" files · "+bytes_text(root.bytes));rows->addWidget(bar,row,1,Qt::AlignVCenter);
+        bar->setValue(display.front().bytes?qRound(1000.*static_cast<double>(root.bytes)/static_cast<double>(display.front().bytes)):0);bar->setToolTip(count_text(root.files)+" files · "+bytes_text(root.bytes));dashboard_bar(rows,bar,row,1);
         auto* value=plain_label(bytes_text(root.bytes),"storageLegendValue");dashboard_row_label(value);value->setAlignment(Qt::AlignRight|Qt::AlignVCenter);rows->addWidget(value,row,2,Qt::AlignRight|Qt::AlignVCenter);
     }
-    if(ranked.empty()){auto* empty=plain_label("No indexed folders","storageSubtle");dashboard_row_label(empty);rows->addWidget(empty,0,0,1,3,Qt::AlignVCenter);}
+    // Reserve the same row geometry even when fewer than six roots exist.
+    for(int row=static_cast<int>(limit);row<6;++row)dashboard_bar(rows,nullptr,row,1);
+    if(ranked.empty()){auto* empty=plain_label("No indexed folders","storageSubtle");dashboard_row_label(empty);rows->addWidget(empty,0,0,Qt::AlignVCenter);}
     auto* body=new QWidget;body->setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Expanding);auto* bodyLayout=new QVBoxLayout(body);bodyLayout->setContentsMargins(0,0,0,0);bodyLayout->setSpacing(0);bodyLayout->addLayout(rows,1);layout->addWidget(body,1);return frame;
 }
 bool valid_types(const QJsonArray& types){
@@ -906,7 +928,7 @@ void HomePage::render(){
         bar->setValue(qRound(fraction*1000));bar->setProperty("capacityPressure",fraction>=.9?"high":fraction>=.75?"medium":"normal");
         bar->setProperty("volumeRoot",d.value("root").toString());bar->setProperty("capacityBytes",QVariant::fromValue(bytes));bar->setProperty("freeBytes",QVariant::fromValue(available));
         bar->setToolTip(drive_name(d)+"\nCapacity: "+bytes_text(bytes)+"\nUsed: "+bytes_text(bytes-available)+"\nFree: "+bytes_text(available));
-        const int slot=r%drivesPerPage,row=slot/2,col=(slot%2)*3;dashboard_row_label(name);disks->addWidget(name,row,col,Qt::AlignVCenter);disks->addWidget(bar,row,col+1,Qt::AlignVCenter);auto* percent=plain_label(QString::number(100.*fraction,'f',1)+"%","storageLegendValue");dashboard_row_label(percent);disks->addWidget(percent,row,col+2,Qt::AlignRight|Qt::AlignVCenter);++r;
+        const int slot=r%drivesPerPage,row=slot/2,col=(slot%2)*3;dashboard_row_label(name);disks->addWidget(name,row,col,Qt::AlignVCenter);dashboard_bar(disks,bar,row,col+1);auto* percent=plain_label(QString::number(100.*fraction,'f',1)+"%","storageLegendValue");dashboard_row_label(percent);disks->addWidget(percent,row,col+2,Qt::AlignRight|Qt::AlignVCenter);++r;
     }
     auto* facts=new QHBoxLayout;facts->setSpacing(4);
     const auto fact=[&](const QString& title,qint64 amount){auto* cell=new QVBoxLayout;cell->setSpacing(0);cell->addWidget(plain_label(title,"storageSubtle"));auto* number=plain_label(total?bytes_text(amount):QString("—"),"storageLegendValue");number->setProperty("metricName",title);cell->addWidget(number);facts->addLayout(cell,1);};
@@ -958,7 +980,7 @@ void HomePage::render(){
         auto* bar=new QProgressBar;bar->setObjectName("storageSizeBar");bar->setProperty("sizeBand",i+1);bar->setRange(0,1000);bar->setTextVisible(false);bar->setFixedHeight(8);bar->setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Fixed);
         auto* n=plain_label(distribution?count_text(counts[index]):QString("—"),"storageLegendValue");n->setObjectName("storageBandCount"+QString::number(i+1));n->setAlignment(Qt::AlignRight|Qt::AlignVCenter);dashboard_row_label(n);histogram->addWidget(n,i,2,Qt::AlignRight|Qt::AlignVCenter);
         bar->setValue(count_total?qRound(1000.*static_cast<double>(counts[index])/static_cast<double>(count_total)):0);
-        bar->setToolTip(bands[i]+"\n"+n->text()+" files\n"+(distribution?bytes_text(amounts[index]):QString("Not indexed")));histogram->addWidget(bar,i,1,Qt::AlignVCenter);
+        bar->setToolTip(bands[i]+"\n"+n->text()+" files\n"+(distribution?bytes_text(amounts[index]):QString("Not indexed")));dashboard_bar(histogram,bar,i,1);
     }
     auto* sizeBody=new QWidget;sizeBody->setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Expanding);auto* sizeBodyLayout=new QVBoxLayout(sizeBody);sizeBodyLayout->setContentsMargins(0,0,0,0);sizeBodyLayout->setSpacing(0);sizeBodyLayout->addLayout(histogram,1);sizes->addWidget(sizeBody,1);
     QVBoxLayout* calendarLayout{};auto* calendarFrame=dashboard_card("storageAgePanel",calendarLayout);calendarFrame->setProperty("dashboardPanel",5);
@@ -983,6 +1005,11 @@ void HomePage::render(){
 }
 bool HomePage::storage_dashboard_self_test(){
     HomePage page;
+    const auto failed=[&page](int line,const char* check,const QString& detail=QString()){
+        std::fprintf(stderr,"Home dashboard self-test failed at home.cpp:%d (%s) window=%dx%d\n",line,check,page.width(),page.height());
+        if(!detail.isEmpty())std::fprintf(stderr,"%s\n",qPrintable(detail));
+        std::fflush(stderr);return false;
+    };
     for(int i=0;i<9;++i){
         const auto root=QString(QChar(static_cast<char16_t>('J'+i)))+":/";
         page.devices_.append(QJsonObject{{"root",root},{"label","Fixture"},{"capacity",1000+i},{"free",250+i},{"volume_id",QString("fixture-%1").arg(i)},{"filesystem","NTFS"}});
@@ -997,61 +1024,62 @@ bool HomePage::storage_dashboard_self_test(){
     if(!home_inventory_qt::parse(root,inventory)||inventory.files!=3||inventory.calendar[1]!=1||inventory.calendar[2]!=0||
         inventory.depth[0]!=1||inventory.depth[2]!=1||inventory.depth[6]!=1||inventory.density[1]!=1||
         inventory.logical!=quick_scan::gib+100||inventory.allocated!=quick_scan::gib+4096||inventory.attributes[0]!=1||inventory.attributes[2]!=1||
-        inventory.exceptions[0]!=1||inventory.exceptions[1]!=1)return false;
-    if(!inventory.dated_complete||inventory.dated.size()!=2)return false;
-    home_inventory_qt::Inventory older;if(!older.add(0,20,fixture.reference_time-800*storage_profile::day,fixture.reference_time,20,0,true,1)||older.dated.size()!=1||home_inventory_qt::sum(older.calendar)!=0)return false;
+        inventory.exceptions[0]!=1||inventory.exceptions[1]!=1)return failed(__LINE__,"inventory totals");
+    if(!inventory.dated_complete||inventory.dated.size()!=2)return failed(__LINE__,"dated inventory");
+    home_inventory_qt::Inventory older;if(!older.add(0,20,fixture.reference_time-800*storage_profile::day,fixture.reference_time,20,0,true,1)||older.dated.size()!=1||home_inventory_qt::sum(older.calendar)!=0)return failed(__LINE__,"historic inventory");
     auto invalid=root;auto corrupted=invalid.value("inventory").toObject();corrupted["files"]=4;invalid["inventory"]=corrupted;
-    if(home_inventory_qt::parse(invalid,inventory))return false;
+    if(home_inventory_qt::parse(invalid,inventory))return failed(__LINE__,"reject invalid inventory");
     auto report=fixture.json();QJsonObject footprint{{"E:/Fixture",root}};QJsonArray emptyTypes;for(int i=0;i<3;++i)emptyTypes.append(QJsonObject{{"files",0},{"bytes",0}});for(int i=0;i<5;++i)footprint.insert(QString("E:/Empty%1").arg(i),QJsonObject{{"types",emptyTypes}});report["root_footprint"]=footprint;
     auto global=report;global["volumes"]=QJsonObject{{"E:/",report}};page.scan_result_=global;page.render();
     if(page.heading_->text()!="Home"||page.findChild<QWidget*>("storageScanCoverage")||page.findChild<QWidget*>("storageWorkspaceActions")||
-        !page.findChildren<QTabWidget*>().isEmpty()||page.findChildren<QComboBox*>().size()!=1||!page.findChild<QFrame*>("homeIntroduction"))return false;
+        !page.findChildren<QTabWidget*>().isEmpty()||page.findChildren<QComboBox*>().size()!=1||!page.findChild<QFrame*>("homeIntroduction"))return failed(__LINE__,"Home navigation and controls");
     auto* pages=page.findChild<QStackedWidget*>("homeDrivePages");auto* driveNext=page.findChild<QToolButton*>("homeDriveNext");auto* drivePrevious=page.findChild<QToolButton*>("homeDrivePrevious");
-    if(!pages||pages->count()!=2||!driveNext||!drivePrevious||!driveNext->isEnabled()||drivePrevious->isEnabled())return false;
+    if(!pages||pages->count()!=2||!driveNext||!drivePrevious||!driveNext->isEnabled()||drivePrevious->isEnabled())return failed(__LINE__,"drive paging controls");
     QSet<QString> displayedDrives;for(const auto* bar:page.findChildren<QProgressBar*>("homeCapacityBar"))displayedDrives.insert(bar->property("volumeRoot").toString());
-    if(displayedDrives.size()!=page.devices_.size())return false;
-    for(const auto& device:page.devices_)if(!displayedDrives.contains(device.toObject().value("root").toString()))return false;
-    driveNext->click();if(pages->currentIndex()!=1||driveNext->isEnabled()||!drivePrevious->isEnabled())return false;drivePrevious->click();
-    const auto* mosaic=page.findChild<QGridLayout*>("homeDashboardMosaic");if(!mosaic||mosaic->count()!=6)return false;
+    if(displayedDrives.size()!=page.devices_.size())return failed(__LINE__,"drive count");
+    for(const auto& device:page.devices_)if(!displayedDrives.contains(device.toObject().value("root").toString()))return failed(__LINE__,"drive coverage");
+    driveNext->click();if(pages->currentIndex()!=1||driveNext->isEnabled()||!drivePrevious->isEnabled())return failed(__LINE__,"next drive page");drivePrevious->click();
+    const auto* mosaic=page.findChild<QGridLayout*>("homeDashboardMosaic");if(!mosaic||mosaic->count()!=6)return failed(__LINE__,"six dashboard panels");
     const std::array<std::array<int,4>,6> expected{{{0,0,1,12},{2,0,1,8},{0,12,1,12},{2,8,1,8},{1,0,1,24},{2,16,1,8}}};
     QSet<int> ids;
-    for(int i=0;i<mosaic->count();++i){const auto* widget=mosaic->itemAt(i)->widget();if(!widget)return false;
-        const auto id=widget->property("dashboardPanel").toInt();if(id<1||id>6||ids.contains(id))return false;ids.insert(id);
-        std::array<int,4> actual{};mosaic->getItemPosition(i,&actual[0],&actual[1],&actual[2],&actual[3]);if(actual!=expected[static_cast<std::size_t>(id-1)])return false;}
-    auto* yearBox=page.findChild<QComboBox*>("homeCalendarYear");auto* heat=page.findChild<QWidget*>("storageAgeHeatmap");if(!yearBox||!heat||heat->property("calendarYear").toInt()!=yearBox->currentData().toInt())return false;
+    for(int i=0;i<mosaic->count();++i){const auto* widget=mosaic->itemAt(i)->widget();if(!widget)return failed(__LINE__,"panel widget");
+        const auto id=widget->property("dashboardPanel").toInt();if(id<1||id>6||ids.contains(id))return failed(__LINE__,"unique panel ID");ids.insert(id);
+        std::array<int,4> actual{};mosaic->getItemPosition(i,&actual[0],&actual[1],&actual[2],&actual[3]);if(actual!=expected[static_cast<std::size_t>(id-1)])return failed(__LINE__,"panel position",QString("panel=%1").arg(id));}
+    auto* yearBox=page.findChild<QComboBox*>("homeCalendarYear");auto* heat=page.findChild<QWidget*>("storageAgeHeatmap");if(!yearBox||!heat||heat->property("calendarYear").toInt()!=yearBox->currentData().toInt())return failed(__LINE__,"calendar year");
     auto* previous=page.findChild<QToolButton*>("homeCalendarPrevious");auto* next=page.findChild<QToolButton*>("homeCalendarNext");
-    if(!previous||!next||yearBox->count()<3||!previous->isEnabled()||next->isEnabled())return false;
-    const int latest=yearBox->currentData().toInt();previous->click();if(heat->property("calendarYear").toInt()!=latest-1||!next->isEnabled())return false;
-    yearBox->setCurrentIndex(yearBox->count()-1);if(previous->isEnabled()||heat->property("calendarYear").toInt()!=yearBox->currentData().toInt())return false;
-    yearBox->setCurrentIndex(0);if(next->isEnabled()||heat->property("calendarYear").toInt()!=latest)return false;
+    if(!previous||!next||yearBox->count()<3||!previous->isEnabled()||next->isEnabled())return failed(__LINE__,"calendar paging");
+    const int latest=yearBox->currentData().toInt();previous->click();if(heat->property("calendarYear").toInt()!=latest-1||!next->isEnabled())return failed(__LINE__,"previous calendar year");
+    yearBox->setCurrentIndex(yearBox->count()-1);if(previous->isEnabled()||heat->property("calendarYear").toInt()!=yearBox->currentData().toInt())return failed(__LINE__,"calendar year");
+    yearBox->setCurrentIndex(0);if(next->isEnabled()||heat->property("calendarYear").toInt()!=latest)return failed(__LINE__,"latest calendar year");
     page.resize(1440,900);page.show();QCoreApplication::processEvents();
     const auto* intro=page.findChild<QFrame*>("homeIntroduction");const auto* area=page.findChild<QWidget*>("homeStorageContent");
-    if(!intro||!area||intro->height()*100<area->height()*22||intro->height()*100>area->height()*28)return false;
-    if(intro->geometry().bottom()>=mosaic->geometry().top()||mosaic->geometry().bottom()>area->height())return false;
+    if(!intro||!area||intro->height()*100<area->height()*22||intro->height()*100>area->height()*28)return failed(__LINE__,"intro height share",QString("intro=%1 area=%2").arg(intro?intro->height():-1).arg(area?area->height():-1));
+    if(intro->geometry().bottom()>=mosaic->geometry().top()||mosaic->geometry().bottom()>area->height())return failed(__LINE__,"dashboard bounds");
     QHash<int,int> rowTitleY;
     for(int i=0;i<mosaic->count();++i){
-        auto* frame=mosaic->itemAt(i)->widget();if(!frame)return false;
-        auto* header=frame->findChild<QWidget*>("homePanelHeader");if(!header||header->height()!=20)return false;
+        auto* frame=mosaic->itemAt(i)->widget();if(!frame)return failed(__LINE__,"panel frame");
+        auto* header=frame->findChild<QWidget*>("homePanelHeader");if(!header||header->height()!=20)return failed(__LINE__,"panel header height");
         int row{},col{},rows{},cols{};mosaic->getItemPosition(i,&row,&col,&rows,&cols);
-        const int y=header->mapTo(&page,QPoint(0,0)).y();if(rowTitleY.contains(row)&&rowTitleY.value(row)!=y)return false;rowTitleY.insert(row,y);
+        const int y=header->mapTo(&page,QPoint(0,0)).y();if(rowTitleY.contains(row)&&rowTitleY.value(row)!=y)return failed(__LINE__,"aligned panel titles");rowTitleY.insert(row,y);
     }
     const auto aligned_rows=[&]{
         const auto sizeBars=page.findChildren<QProgressBar*>("storageSizeBar");
         const auto footprintBars=page.findChildren<QProgressBar*>("homeFootprintBar");
-        if(sizeBars.size()!=6||footprintBars.size()!=6)return false;
+        if(sizeBars.size()!=6||footprintBars.size()!=6)return failed(__LINE__,"six aligned bar fixtures",QString("size=%1 footprint=%2").arg(sizeBars.size()).arg(footprintBars.size()));
         for(int row=0;row<6;++row){
             const QProgressBar* sizeBar=nullptr;const QProgressBar* footprintBar=nullptr;
             for(auto* bar:sizeBars)if(bar->property("sizeBand").toInt()==row+1)sizeBar=bar;
             for(auto* bar:footprintBars)if(bar->property("homeDataRow").toInt()==row)footprintBar=bar;
-            if(!sizeBar||!footprintBar||sizeBar->width()<=0||footprintBar->width()<=0)return false;
-            if(qAbs(sizeBar->mapTo(&page,QPoint(0,sizeBar->height()/2)).y()-footprintBar->mapTo(&page,QPoint(0,footprintBar->height()/2)).y())>1)return false;
+            if(!sizeBar||!footprintBar||sizeBar->width()<=0||footprintBar->width()<=0)return failed(__LINE__,"visible bar geometry",QString("row=%1 sizeWidth=%2 footprintWidth=%3").arg(row).arg(sizeBar?sizeBar->width():-1).arg(footprintBar?footprintBar->width():-1));
+            const int sizeY=sizeBar->mapTo(&page,QPoint(0,sizeBar->height()/2)).y();const int footprintY=footprintBar->mapTo(&page,QPoint(0,footprintBar->height()/2)).y();
+            if(qAbs(sizeY-footprintY)>1)return failed(__LINE__,"aligned bar centers",QString("row=%1 sizeY=%2 footprintY=%3").arg(row).arg(sizeY).arg(footprintY));
         }
         QHash<int,QRect> rowBounds;
         for(int i=0;i<mosaic->count();++i){
             int row{},col{},rows{},cols{};mosaic->getItemPosition(i,&row,&col,&rows,&cols);
             const auto* panel=mosaic->itemAt(i)->widget();
             const auto bounds=QRect(panel->mapTo(&page,QPoint()),panel->size());
-            if(rowBounds.contains(row)&&(rowBounds.value(row).top()!=bounds.top()||rowBounds.value(row).bottom()!=bounds.bottom()))return false;
+            if(rowBounds.contains(row)&&(rowBounds.value(row).top()!=bounds.top()||rowBounds.value(row).bottom()!=bounds.bottom()))return failed(__LINE__,"aligned panel bounds",QString("row=%1 top=%2 bottom=%3").arg(row).arg(bounds.top()).arg(bounds.bottom()));
             rowBounds.insert(row,bounds);
         }
         return true;
@@ -1060,11 +1088,11 @@ bool HomePage::storage_dashboard_self_test(){
     page.resize(1100,650);QCoreApplication::processEvents();
     if(!aligned_rows())return false;
     const QStringList plots{"storageAgeHeatmap"};
-    for(const auto& name:plots){auto* plot=page.findChild<QWidget*>(name);if(!plot||plot->accessibleDescription()=="Not indexed"||plot->grab().isNull())return false;}
-    if(page.findChild<QWidget*>("storageAverageMediaSize")||page.findChild<QWidget*>("storageLargeMediaImpact")||page.findChild<QWidget*>("storageDirectoryDepth")||page.findChild<QWidget*>("storageFolderDensity"))return false;
+    for(const auto& name:plots){auto* plot=page.findChild<QWidget*>(name);if(!plot||plot->accessibleDescription()=="Not indexed"||plot->grab().isNull())return failed(__LINE__,"calendar plot rendering");}
+    if(page.findChild<QWidget*>("storageAverageMediaSize")||page.findChild<QWidget*>("storageLargeMediaImpact")||page.findChild<QWidget*>("storageDirectoryDepth")||page.findChild<QWidget*>("storageFolderDensity"))return failed(__LINE__,"removed panels absent");
     const auto* content=page.findChild<QWidget*>("homeStorageContent");
-    if(!content||page.height()>650||content->geometry().bottom()>page.height())return false;
-    page.clear_scan_results();return page.scan_result_.isEmpty();
+    if(!content||page.height()>650||content->geometry().bottom()>page.height())return failed(__LINE__,"compact dashboard bounds",QString("contentBottom=%1 minimumHeight=%2").arg(content?content->geometry().bottom():-1).arg(page.minimumSizeHint().height()));
+    page.clear_scan_results();return page.scan_result_.isEmpty()||failed(__LINE__,"privacy reset");
 }
 
 bool HomePage::volume_utilization_e2e(){
