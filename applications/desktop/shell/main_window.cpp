@@ -168,10 +168,16 @@ Window::Window(){
         auto* contextTools=new QWidget(ribbon);contextTools->setFixedWidth(184);
         auto* contextLayout=new QHBoxLayout(contextTools);contextLayout->setContentsMargins(0,0,0,0);contextLayout->setSpacing(0);contextLayout->addWidget(libraryTools);
         ribbon_layout->addWidget(contextTools,0,Qt::AlignRight|Qt::AlignVCenter);
+        // Keep the original Home command dimensions on all pages. Only the
+        // trailing stretch can absorb width changes; no command may shrink.
         for(int i=0;i<ribbon_layout->count();++i){
             auto* item=ribbon_layout->itemAt(i);auto* command=item?qobject_cast<QToolButton*>(item->widget()):nullptr;
-            if(command){command->setMinimumWidth(57);command->setMaximumWidth(76);command->setSizePolicy(QSizePolicy::Preferred,QSizePolicy::Fixed);}
+            if(command){command->setFixedSize(76,66);command->setSizePolicy(QSizePolicy::Fixed,QSizePolicy::Fixed);}
         }
+        ribbon_layout->invalidate();
+        const auto bandMargins=ribbon_band_layout->contentsMargins();
+        const int ribbonMinimum=ribbon_layout->minimumSize().width()+bandMargins.left()+bandMargins.right()+2;
+        setMinimumWidth(qMax(minimumWidth(),ribbonMinimum));
         const auto updateLibraryTools=[libraryTools](int index){libraryTools->setVisible(index==6);};
         connect(pages,&QStackedWidget::currentChanged,this,updateLibraryTools);
         updateLibraryTools(pages->currentIndex());

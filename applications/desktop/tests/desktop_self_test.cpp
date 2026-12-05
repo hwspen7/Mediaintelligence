@@ -420,7 +420,7 @@ bool Window::self_test(){
         for(int i=0;i<command_names.size();++i){
             auto* button=commands[i];
             if(button->text()!=command_names[i]||button->icon().isNull()||button->iconSize()!=QSize(26,26))return fail(__LINE__, "ribbon label and icon");
-            if(!dynamic_cast<RibbonButton*>(button)||button->width()<57||button->width()>76||button->height()!=66||button->focusPolicy()!=Qt::StrongFocus)return fail(__LINE__,"rounded ribbon component");
+            if(!dynamic_cast<RibbonButton*>(button)||button->size()!=QSize(76,66)||button->minimumSize()!=QSize(76,66)||button->maximumSize()!=QSize(76,66)||button->fontMetrics().horizontalAdvance(button->text())>button->width()-12||button->focusPolicy()!=Qt::StrongFocus)return fail(__LINE__,"rounded ribbon component");
             if(i!=0&&i!=1&&i!=4&&i!=9&&i!=11&&(!button->menu()||button->menu()->actions().isEmpty()||button->popupMode()!=QToolButton::InstantPopup))return fail(__LINE__, "ribbon popup contents");
             if((i==0||i==1||i==4||i==9||i==11)&&button->menu())return fail(__LINE__,"direct command behavior");
         }
@@ -431,6 +431,13 @@ bool Window::self_test(){
             return fail(__LINE__,"home storage navigation");
         QCoreApplication::processEvents();for(int i=0;i<commands.size();++i)if(commands[i]->geometry()!=commandGeometry[i])return fail(__LINE__,"same command geometry across Home and Library");
         pages->setCurrentIndex(6);
+        const auto originalWindowSize=size();
+        resize(minimumWidth(),height());
+        QCoreApplication::processEvents();
+        if(!ribbon->rect().contains(QRect(libraryTools->mapTo(ribbon,QPoint(0,0)),libraryTools->size()))||
+            commands.last()->geometry().right()>=libraryTools->mapTo(ribbon,QPoint(0,0)).x())return fail(__LINE__,"minimum width reserves contextual controls");
+        for(auto* button:commands)if(button->size()!=QSize(76,66))return fail(__LINE__,"minimum width preserves command size");
+        resize(originalWindowSize);QCoreApplication::processEvents();
         auto* hover_button=dynamic_cast<RibbonButton*>(commands.first());
         const auto settle_hover=[]{
             QEventLoop loop;
