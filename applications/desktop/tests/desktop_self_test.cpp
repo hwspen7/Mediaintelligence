@@ -287,31 +287,80 @@ bool Window::self_test(){
 #endif
         pages->setCurrentIndex(6);
         {
-            QTemporaryDir inputs;
+            const auto fixtureParent=qEnvironmentVariable("MEDIA_CI_WORKSPACE_PARENT",QDir::tempPath());
+            QTemporaryDir inputs(QDir(fixtureParent).filePath("qt-advanced-XXXXXX"));
             if(!inputs.isValid())return fail(__LINE__,"advanced analysis fixture");
             const auto saved_workspace=workspace_->text(),saved_library=library_->text();
-            workspace_->setText(inputs.path());library_->setText(inputs.path());
+            const auto savedBin=bin_->text(),savedPython=python_->text(),savedRepo=repo_->text();
+            const auto savedModel=model_->text(),savedDigest=sha_->text(),savedDimensions=model_dimensions_->currentText();
+            const auto source=inputs.filePath("library"),privateWorkspace=inputs.filePath("workspace");
+            if(!QDir().mkpath(source))return fail(__LINE__,"advanced analysis source directory");
+            bin_->setText(QCoreApplication::applicationDirPath());
+            library_->setText(source);library_view_->set_library(source);
+            workspace_->setText(source);
+            open_advanced_analysis(0);
+            if(service_active_||process_.state()!=QProcess::NotRunning||
+                services_[ImageService].status->text()!="Workspace must be separate from the Library folder")
+                return fail(__LINE__,"advanced workspace rejects overlap");
+            workspace_->setText(privateWorkspace);
+            const QList<QStringList> expectedWorkflows{
+                {"version","provenance","compression","upscale","forensics","restoration","precisionreview",
+                    "qualityprecision","learned","localization","modelprecision","colorprecision","binarymodel",
+                    "native-reference","native-sequence","native-image-match"},
+                {"allframes","stream","edits","variable","crossrate","audiovideo","videoref","hdrcolor",
+                    "native-video-match","native-av-quality","native-video-summary","fixedtimeline"},
+                {"semantic","semanticindex","semanticsearch","separation","neural","polyphonic","audioedit",
+                    "audioquality","channel","fusion","enhance","streamrestore","native-audio-match"}
+            };
             for(int medium=0;medium<3;++medium){
-                bool observed=false;
-                QTimer::singleShot(0,this,[&,medium]{
+                const int serviceKind=medium==0?ImageService:medium==1?VideoService:AudioService;
+                auto& view=services_[serviceKind];
+                bool unexpectedDialog=false;
+                QEventLoop loop;QTimer poll,deadline;poll.setInterval(25);deadline.setSingleShot(true);
+                connect(&poll,&QTimer::timeout,&loop,[&]{
                     for(auto* top:QApplication::topLevelWidgets()){
                         auto* dialog=qobject_cast<QDialog*>(top);
-                        if(!dialog||!dialog->isVisible())continue;
-                        auto* choices=dialog->findChild<QComboBox*>("analysisWorkflow");
-                        if(!choices)continue;
-                        const QStringList required=medium==0?QStringList{"native-reference","native-sequence","native-image-match"}:
-                            medium==1?QStringList{"native-video-match","native-av-quality","native-video-summary","stream"}:
-                            QStringList{"native-audio-match"};
-                        observed=choices->count()==(medium==0?16:medium==1?12:13)&&
-                            dialog->findChild<QCheckBox*>()!=nullptr;
-                        for(const auto& key:required)observed=observed&&choices->findData(key)>=0;
-                        dialog->reject();
+                        if(dialog&&dialog->isVisible()){unexpectedDialog=true;dialog->reject();}
                     }
+                    if(!service_active_&&process_.state()==QProcess::NotRunning)loop.quit();
                 });
+                connect(&deadline,&QTimer::timeout,&loop,&QEventLoop::quit);
+                poll.start();deadline.start(20000);
                 open_advanced_analysis(medium);
-                if(!observed)return fail(__LINE__,"typed advanced analysis workflow");
+                loop.exec();poll.stop();
+                if(service_active_||process_.state()!=QProcess::NotRunning){
+                    process_.kill();process_.waitForFinished(2000);
+                    return fail(__LINE__,"advanced workspace initialization timeout",view.status->text());
+                }
+                auto* configuration=view.results->currentWidget();
+                auto* choices=configuration?configuration->findChild<QComboBox*>("analysisWorkflow"):nullptr;
+                auto* analyze=configuration?configuration->findChild<QPushButton*>("advancedServiceRun"):nullptr;
+                auto* trusted=configuration?configuration->findChild<QCheckBox*>("advancedTrustedInputs"):nullptr;
+                if(unexpectedDialog||pages->currentIndex()!=first_service_page_+serviceKind||
+                    view.operation->currentText()!="Advanced analysis"||!configuration||!choices||!choices->isVisible()||
+                    !analyze||!analyze->isVisible()||!trusted||trusted->isChecked()||
+                    !QFileInfo(privateWorkspace).isDir()||!panel_->isEnabled()||
+                    view.root!=QFileInfo(source).canonicalFilePath()||
+                    view.results->tabText(view.results->currentIndex())!="Configuration"||
+                    choices->count()!=expectedWorkflows[medium].size())
+                    return fail(__LINE__,"typed inline advanced analysis workflow",view.status->text());
+                for(const auto& key:expectedWorkflows[medium])
+                    if(choices->findData(key)<0)return fail(__LINE__,"missing advanced workflow",key);
+                // Trust must be explicitly granted; this must not dispatch any
+                // subprocess or open a modal warning.
+                analyze->click();
+                if(service_active_||process_.state()!=QProcess::NotRunning||
+                    view.status->text()!="Confirm trusted local inputs and assets")
+                    return fail(__LINE__,"advanced workflow rejects unapproved inputs",view.status->text());
+                while(view.results->count()){
+                    auto* old=view.results->widget(0);view.results->removeTab(0);delete old;
+                }
+                view.summary->clear();view.operation->setCurrentIndex(0);
             }
             workspace_->setText(saved_workspace);library_->setText(saved_library);
+            bin_->setText(savedBin);python_->setText(savedPython);repo_->setText(savedRepo);
+            model_->setText(savedModel);sha_->setText(savedDigest);model_dimensions_->setCurrentText(savedDimensions);
+            update_semantic_settings();pages->setCurrentIndex(6);
         }
 #ifdef MEDIA_AUDIO_PLAYBACK
         if(!pages->widget(3)->findChild<QPushButton*>("audioAudition"))return fail(__LINE__, "optional audio audition control");

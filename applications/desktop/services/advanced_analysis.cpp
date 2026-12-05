@@ -98,6 +98,7 @@ void Window::build_advanced_form(int medium,const QString& root){
     form->addRow("Source HLG gamma",source_gamma);form->addRow("Reference HLG gamma",reference_gamma);
     auto* note=new QLabel;note->setWordWrap(true);layout->addWidget(note);
     auto* trusted=new QCheckBox("I selected trusted local inputs and any required model assets.");
+    trusted->setObjectName("advancedTrustedInputs");
     layout->addWidget(trusted);
     auto* analyze=new QPushButton("Analyze");analyze->setObjectName("advancedServiceRun");mark_primary(analyze);layout->addWidget(analyze);
     workspaceView.results->addTab(panel,"Configuration");
