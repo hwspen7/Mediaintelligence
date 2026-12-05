@@ -20,6 +20,13 @@ int main(int argc,char** argv){
         QCoreApplication helper(argc,argv);return run_library_analysis(helper.arguments());
     }
     QApplication app(argc,argv);Window window;window.show();
+    if(app.arguments().contains("--dashboard-e2e")){
+        QTimer::singleShot(0,&app,[&app,&window]{
+            auto* home=dynamic_cast<HomePage*>(window.findChild<QWidget*>("homePage"));
+            app.exit(app.arguments().size()==3&&app.arguments()[2]=="01_volume_utilization"&&home&&home->volume_utilization_e2e()?0:1);
+        });
+        return app.exec();
+    }
     if(app.arguments().contains("--self-test"))QTimer::singleShot(0,&app,[&app,&window]{app.exit(window.self_test()?0:1);});
     else if(app.arguments().contains("--business-self-test"))QTimer::singleShot(0,&app,[&app,&window]{app.exit(window.business_self_test()?0:1);});
     else if(app.arguments().contains("--thumbnail-self-test"))QTimer::singleShot(0,&app,[&app,&window]{app.exit(window.thumbnail_self_test()?0:1);});

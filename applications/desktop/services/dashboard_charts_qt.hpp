@@ -1,0 +1,155 @@
+#pragma once
+#include "storage_profile_qt.hpp"
+#include <QWidget>
+#include <QPainter>
+#include <QHelpEvent>
+#include <QToolTip>
+#include <QLocale>
+#include <QStringList>
+#include <QtMath>
+#include <array>
+#include <algorithm>
+#include <cmath>
+#include <vector>
+
+namespace dashboard_charts_qt {
+inline QString bytes_label(quint64 n){
+    constexpr std::array<const char*,6> units{"B","KiB","MiB","GiB","TiB","PiB"};
+    auto value=static_cast<long double>(n);std::size_t i=0;
+    while(value>=1024&&i+1<units.size()){value/=1024;++i;}
+    return QString::number(static_cast<double>(value),'f',i?1:0)+" "+QString::fromLatin1(units[i]);
+}
+inline QString files_label(quint64 n){return QLocale(QLocale::English,QLocale::UnitedStates).toString(n);}
+inline QColor tint(double strength){
+    const QColor base("#771719"),paper("#f2ecec");
+    const auto c=[strength](int a,int b){return qRound(a+(b-a)*strength);};
+    return QColor(c(paper.red(),base.red()),c(paper.green(),base.green()),c(paper.blue(),base.blue()));
+}
+struct WeightedIndex {std::size_t index{};long double weight{};};
+struct Tile{std::size_t index{};QRectF rect;};
+inline void partition(const std::vector<WeightedIndex>& values,std::size_t first,std::size_t last,QRectF area,std::vector<Tile>& cells){
+    if(first>=last)return;
+    if(last-first==1){cells.push_back({values[first].index,area});return;}
+    long double total=0;for(auto i=first;i<last;++i)total+=values[i].weight;
+    auto split=first+1;auto left=values[first].weight;
+    while(split+1<last&&std::abs(total/2-left-values[split].weight)<std::abs(total/2-left)){left+=values[split].weight;++split;}
+    const auto fraction=static_cast<double>(left/total);
+    if(area.width()>=area.height()){
+        const auto w=area.width()*fraction;
+        partition(values,first,split,QRectF(area.x(),area.y(),w,area.height()),cells);
+        partition(values,split,last,QRectF(area.x()+w,area.y(),area.width()-w,area.height()),cells);
+    }else{
+        const auto h=area.height()*fraction;
+        partition(values,first,split,QRectF(area.x(),area.y(),area.width(),h),cells);
+        partition(values,split,last,QRectF(area.x(),area.y()+h,area.width(),area.height()-h),cells);
+    }
+}
+class FormatTreemap final:public QWidget{
+    struct Entry{QString name;quint64 bytes{},files{};};
+    std::vector<Entry> entries_;std::vector<Tile> tiles_;
+    bool valid_{},has_bytes_{};
+public:
+    explicit FormatTreemap(const QJsonObject& observed,QWidget* parent=nullptr):QWidget(parent){
+        setObjectName("storageFormatTreemap");setMinimumSize(120,76);setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Expanding);
+        storage_profile_qt::Profile data;valid_=storage_profile_qt::parse(observed,data);
+        if(valid_)for(std::size_t i=0;i<data.formats.size();++i){
+            const auto& v=data.formats[i];
+            if(v.files){entries_.push_back({storage_profile_qt::extension(i).toUpper(),v.bytes,v.files});has_bytes_=has_bytes_||v.bytes!=0;}
+        }
+        setAccessibleName("File extension treemap");
+        QStringList descriptions;
+        for(const auto& e:entries_)descriptions<<e.name+": "+files_label(e.files)+" files, "+bytes_label(e.bytes);
+        setAccessibleDescription(!valid_?QString("Not indexed"):descriptions.join("; "));
+        setToolTip("Area represents logical media bytes; if all files have zero size, area represents file count.");
+    }
+protected:
+    void paintEvent(QPaintEvent*)override{
+        QPainter p(this);tiles_.clear();
+        const QRectF area=QRectF(rect()).adjusted(2,2,-2,-2);
+        if(area.width()<=0||area.height()<=0)return;
+        if(!valid_||entries_.empty()){p.setPen(QColor("#655b5c"));p.drawText(area,Qt::AlignCenter,valid_?"No media":"Not indexed");return;}
+        std::vector<WeightedIndex> weights;
+        for(std::size_t i=0;i<entries_.size();++i){
+            const auto& e=entries_[i];const auto weight=has_bytes_?e.bytes:e.files;
+            if(weight)weights.push_back({i,static_cast<long double>(weight)});
+        }
+        std::sort(weights.begin(),weights.end(),[](const WeightedIndex& a,const WeightedIndex& b){return a.weight==b.weight?a.index<b.index:a.weight>b.weight;});
+        partition(weights,0,weights.size(),area,tiles_);
+        for(std::size_t i=0;i<tiles_.size();++i){
+            const auto& cell=tiles_[i];const auto& e=entries_.at(cell.index);const auto tile=cell.rect;
+            const double shade=0.9-0.48*static_cast<double>(i%7)/6.0;
+            p.fillRect(tile,tint(shade));p.setPen(QPen(Qt::white,1));p.drawRect(tile.adjusted(0,0,-1,-1));
+            if(tile.width()>=35&&tile.height()>=18){
+                p.save();p.setClipRect(tile.adjusted(2,2,-2,-2));p.setPen(shade>.62?QColor(Qt::white):QColor("#30292a"));
+                auto f=font();f.setBold(true);p.setFont(f);
+                const auto title=tile.adjusted(5,3,-5,-3);
+                p.drawText(title,Qt::AlignLeft|Qt::AlignTop,p.fontMetrics().elidedText(e.name,Qt::ElideRight,qMax(0,qFloor(title.width()))));
+                if(tile.height()>=37&&tile.width()>=65){f.setBold(false);p.setFont(f);p.drawText(title,Qt::AlignLeft|Qt::AlignBottom,has_bytes_?bytes_label(e.bytes):files_label(e.files));}
+                p.restore();
+            }
+        }
+    }
+    bool event(QEvent* e)override{
+        if(e->type()==QEvent::ToolTip){
+            auto* h=static_cast<QHelpEvent*>(e);
+            for(const auto& tile:tiles_)if(tile.rect.contains(h->pos())){
+                const auto& row=entries_.at(tile.index);QToolTip::showText(h->globalPos(),row.name+" · "+files_label(row.files)+" files · "+bytes_label(row.bytes),this);return true;
+            }
+            QToolTip::hideText();return true;
+        }
+        return QWidget::event(e);
+    }
+};
+class MediaAgeHeatmap final:public QWidget{
+    storage_profile_qt::Profile profile_;
+    bool valid_{};std::array<std::array<QRectF,storage_profile::age_count>,3> cells_{};
+    inline static const std::array<const char*,7> age_labels{"<7d","7–30d","30–90d","90–365d","1–3y","3y+","Unknown"};
+    inline static const std::array<const char*,3> family_labels{"Images","Videos","Audio"};
+public:
+    explicit MediaAgeHeatmap(const QJsonObject& observed,QWidget* parent=nullptr):QWidget(parent){
+        valid_=storage_profile_qt::parse(observed,profile_);setObjectName("storageAgeHeatmap");
+        setMinimumSize(240,94);setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Expanding);
+        setAccessibleName("Media age by last modification and family");
+        QStringList description;
+        if(valid_)for(std::size_t i=0;i<3;++i)for(std::size_t j=0;j<storage_profile::age_count;++j){
+            const auto& c=profile_.ages[i][j];description<<QString::fromUtf8(family_labels[i])+" "+QString::fromUtf8(age_labels[j])+": "+files_label(c.files)+" files";
+        }
+        setAccessibleDescription(valid_?description.join("; "):QString("Not indexed"));
+        setToolTip("Color intensity is logarithmic file count; age uses last modification time.");
+    }
+protected:
+    void paintEvent(QPaintEvent*)override{
+        QPainter p(this);
+        if(!valid_){p.setPen(QColor("#655b5c"));p.drawText(rect(),Qt::AlignCenter,"Not indexed");return;}
+        const double label=52,top=20,footer=16;
+        const auto w=(width()-label-2)/static_cast<double>(storage_profile::age_count),h=(height()-top-footer)/3.0;
+        if(w<=0||h<=0)return;
+        quint64 maximum=0;
+        for(const auto& row:profile_.ages)for(const auto& value:row)maximum=std::max(maximum,static_cast<quint64>(value.files));
+        p.setPen(QColor("#655b5c"));
+        for(std::size_t j=0;j<storage_profile::age_count;++j){
+            const QRectF title(label+static_cast<double>(j)*w,0,w,top);
+            p.drawText(title,Qt::AlignCenter,p.fontMetrics().elidedText(QString::fromUtf8(age_labels[j]),Qt::ElideRight,qMax(0,qFloor(w-2))));
+        }
+        for(std::size_t i=0;i<3;++i){
+            const auto y=top+static_cast<double>(i)*h;p.setPen(QColor("#30292a"));p.drawText(QRectF(0,y,label-3,h),Qt::AlignLeft|Qt::AlignVCenter,QString::fromLatin1(family_labels[i]));
+            for(std::size_t j=0;j<storage_profile::age_count;++j){
+                const auto& value=profile_.ages[i][j];
+                const double strength=maximum?std::log1p(static_cast<double>(value.files))/std::log1p(static_cast<double>(maximum)):0.0;
+                const auto cell=QRectF(label+static_cast<double>(j)*w,y,w,h).adjusted(1,1,-1,-1);cells_[i][j]=cell;
+                p.fillRect(cell,tint(strength));
+                if(w>27&&h>15){p.setPen(strength>.65?QColor(Qt::white):QColor("#30292a"));p.drawText(cell,Qt::AlignCenter,p.fontMetrics().elidedText(files_label(value.files),Qt::ElideRight,qMax(0,qFloor(w-4))));}
+            }
+        }
+        p.setPen(QColor("#655b5c"));p.drawText(QRectF(label,height()-footer,width()-label,footer),Qt::AlignLeft|Qt::AlignVCenter,"File count · logarithmic intensity");
+    }
+    bool event(QEvent* e)override{
+        if(e->type()==QEvent::ToolTip){auto* h=static_cast<QHelpEvent*>(e);
+            if(valid_)for(std::size_t i=0;i<3;++i)for(std::size_t j=0;j<storage_profile::age_count;++j)if(cells_[i][j].contains(h->pos())){
+                const auto& row=profile_.ages[i][j];QToolTip::showText(h->globalPos(),QString::fromLatin1(family_labels[i])+" · "+QString::fromUtf8(age_labels[j])+" · "+files_label(row.files)+" files · "+bytes_label(row.bytes),this);return true;}
+            QToolTip::hideText();return true;
+        }
+        return QWidget::event(e);
+    }
+};
+}

@@ -19,6 +19,7 @@ class HomePage final : public QWidget{
     QString selected_volume_;
     int volume_page_{};
     int size_family_{};
+    bool size_by_count_{};
     static constexpr int volumes_per_page=5;
     QString last_scan_time_;
     qint64 exact_groups_=-1,review_candidates_=-1,review_candidate_bytes_=-1;
@@ -46,6 +47,7 @@ public:
     void first_launch();
     static bool access_dialog_self_test();
     static bool storage_dashboard_self_test();
+    bool volume_utilization_e2e();
     QJsonArray volumes()const{return devices_;}
     QString selected_volume()const{return selected_volume_;}
     void select_volume(const QString& root);

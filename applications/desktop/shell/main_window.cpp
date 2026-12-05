@@ -161,7 +161,7 @@ Window::Window(){
         build_ribbon(ribbon_layout);
         pages->setCurrentIndex(7);
         const auto test=QCoreApplication::arguments();
-        if(!test.contains("--self-test")&&!test.contains("--business-self-test")&&!test.contains("--thumbnail-self-test")&&!test.contains("--smoke"))
+        if(!test.contains("--self-test")&&!test.contains("--business-self-test")&&!test.contains("--thumbnail-self-test")&&!test.contains("--smoke")&&!test.contains("--dashboard-e2e"))
             QTimer::singleShot(0,home_,[this]{home_->refresh();home_->first_launch();});
         bind_tasks();
         bind_library_actions();
