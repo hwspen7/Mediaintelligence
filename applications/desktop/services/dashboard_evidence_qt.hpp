@@ -402,6 +402,31 @@ class Runner{
                 if(!evidence.isEmpty()&&evidence.value("complete").toBool())cache_->put("proofs",key,evidence);
             }
         }
+        if(e.family!=0&&!runtime.isEmpty()){
+            auto audit_cmd=command(e,"av-audit-appcontainer");
+            const auto audit_key=QString::fromLatin1(hash_bytes((runtime+":av-audit-v1:"+e.sha).toUtf8()));
+            auto audit=cache_->read("proofs",audit_key);
+            if(audit.value("source_sha256").toString()!=e.sha){
+                audit=QJsonDocument::fromJson(invoke(audit_cmd.first(),audit_cmd.mid(1))).object();
+                if(audit.value("source_sha256").toString()==e.sha&&audit.value("review_only").toBool()&&!audit.value("mutation_authorized").toBool(true)&&
+                    audit.value("packet_walk_complete").toBool()&&audit.value("streams").toArray().size()<=32)cache_->put("proofs",audit_key,audit);
+                else audit={};
+            }
+            if(audit.isEmpty())each(e,[](Summary& sum){sum.add("Container integrity","AV packet/stream audit unavailable");});
+            else{
+                bool all_media=true;Count media_streams=0,packet_only=0;
+                for(const auto& value:audit.value("streams").toArray()){
+                    const auto row=value.toObject();const auto type=row.value("type").toInt(-1),status=row.value("status").toInt(-1);
+                    if(type==1||type==2){++media_streams;all_media=all_media&&status==1;}else ++packet_only;
+                    each(e,[&](Summary& sum){
+                        sum.add("Stream integrity",status==1?"Decoded to EOF":status==2?"Decode failed":status==3?"Unsupported decoder":"Packet-only stream");
+                        sum.add("Stream metadata",tag_status(row.value("tags")));
+                    });
+                }
+                each(e,[&](Summary& sum){sum.add("Container integrity",all_media&&media_streams&&!packet_only?"All AV streams decoded; packet walk complete":
+                    all_media&&media_streams?"AV streams decoded; ancillary packet-only":"Packet walk complete; stream decode incomplete");});
+            }
+        }
         if(e.family==0){
             const auto container=dashboard_image_evidence::inspect(e.bytes,[&](quint64 offset,qsizetype length){
                 if(!live()||offset>e.bytes||static_cast<quint64>(length)>e.bytes-offset)return QByteArray{};
@@ -663,7 +688,7 @@ inline QWidget* panel(const State& state,const QString& drive,int tab,const std:
     };
     add("Quality",{"Calibrated quality","Calibration domain","Quality","Blur evidence","Noise evidence"},{{"Rating scope","Corpus-calibrated MOS estimate or explicit abstention; objective diagnostics independent"}});
     add("Media",{"Resolution","Source codec","Source depth","Duration estimate","Decoded audio duration","Audio rate","Audio channels"});
-    add("HDR / Integrity",{"HDR transfer","HDR side data","Integrity","Container integrity","Metadata"});
+    add("HDR / Integrity",{"HDR transfer","HDR side data","Integrity","Container integrity","Stream integrity","Stream metadata","Metadata"});
     add("Redundancy",{},{{"Exact groups",count_text(summary.exact_groups)},{"Verified members",count_text(summary.duplicate_members)},
         {"Cross-volume groups",count_text(summary.cross_volume_groups)},{"Allocation candidates (not guaranteed recovery)",bytes_text(summary.allocation_candidates)},
         {"Allocation unknown",count_text(summary.allocation_unknown)},{"Similarity candidate edges",count_text(summary.similarity_edges)},

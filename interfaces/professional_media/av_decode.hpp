@@ -14,6 +14,7 @@
 #include <string_view>
 #include <span>
 #include <array>
+#include <vector>
 extern "C" {
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
@@ -120,6 +121,24 @@ public:
     const AVCodecParameters& parameters(int index)const{return *context_->streams[index]->codecpar;}
     AVRational time_base(int index)const{return context_->streams[index]->time_base;}
     std::int64_t duration(int index)const{return context_->streams[index]->duration;}
+    std::vector<unsigned> audit_packets(){
+        std::vector<unsigned> counts(context_->nb_streams);
+        auto* packet=av_packet_alloc();if(!packet)throw std::bad_alloc{};
+        struct Guard{AVPacket* p;~Guard(){av_packet_free(&p);}} guard{packet};
+        for(unsigned reads=0;reads<1000000;++reads){
+            const auto status=av_read_frame(context_,packet);
+            if(read_failed_)throw std::runtime_error("Inherited AV audit read failed");
+            if(status==AVERROR_EOF){
+                if(io_->error<0&&io_->error!=AVERROR_EOF)check(io_->error,"AV audit input error");
+                return counts;
+            }
+            check(status,"Read AV audit packet");
+            if(packet->stream_index<0||static_cast<unsigned>(packet->stream_index)>=context_->nb_streams||packet->size<0||
+                packet->size>64*1024*1024||(packet->flags&AV_PKT_FLAG_CORRUPT))throw std::runtime_error("Corrupt or excessive AV audit packet");
+            ++counts[static_cast<std::size_t>(packet->stream_index)];av_packet_unref(packet);
+        }
+        throw std::runtime_error("AV audit packet budget exhausted");
+    }
     template<class Sink>bool decode(int index,Sink&& sink){
         const auto& params=parameters(index);
         const auto* codec=avcodec_find_decoder(params.codec_id);

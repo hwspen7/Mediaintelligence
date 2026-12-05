@@ -18,6 +18,7 @@
 #include "perceptual_quality/natural_statistics.hpp"
 #include "audio_processing/audio_intelligence.hpp"
 #include "audio_processing/audio_mos_features.hpp"
+#include "professional_media/av_audit.hpp"
 #include "perceptual_quality/quality_analysis.hpp"
 #include "perceptual_quality/perceptual_reference.hpp"
 #include "system_security/path_policy.hpp"
@@ -153,7 +154,7 @@ int run(const std::vector<fs::path>& args) {
         args[0]=="image-rgb-appcontainer"||args[0]=="image-color-managed-rgb-appcontainer"||
         args[0]=="image-quality-appcontainer"||args[0]=="video-quality-appcontainer"||
         args[0]=="video-quality-dense-appcontainer"||args[0]=="video-quality-with-audio-appcontainer"||
-        args[0]=="audio-quality-appcontainer"||args[0]=="video-quality-all-frames-appcontainer"||
+        args[0]=="av-audit-appcontainer"||args[0]=="audio-quality-appcontainer"||args[0]=="video-quality-all-frames-appcontainer"||
         args[0]=="video-quality-all-frames-stream-appcontainer"||
         args[0]=="image-sequence-analysis-jsonl-appcontainer"||args[0]=="image-sequence-jsonl-appcontainer"||
         args[0]=="image-native-raw-jsonl-appcontainer"||args[0]=="image-native-exr-jsonl-appcontainer"||
@@ -815,6 +816,24 @@ int run(const std::vector<fs::path>& args) {
         if(q.ms_ssim)std::cout<<*q.ms_ssim;else std::cout<<"null";
         std::cout<<",\"ssim_windows\":"<<q.ssim_windows<<",\"gradient_windows\":"<<q.gradient_windows
             <<",\"identical_luma\":"<<(q.mse==0?"true":"false")<<"}\n";return 0;
+    }
+    if(args.size()==6&&args[0]=="av-audit-appcontainer"){
+        const auto layout=media::open_workspace_layout(args[1]);
+        const media::ArtifactExpectation expected{unsigned_value(args[3]),args[4].string()};
+        const auto before=media::fingerprint(args[5]);
+        const auto audit=media::observe_av_audit(args[2],expected,layout.temporary,args[5],
+            {256*1024*1024,180000,media::WorkerIsolation::app_container});
+        if(audit.identity!=before.identity||!media::audit_unchanged(args[5],before))throw std::runtime_error("AV audit source changed");
+        std::cout<<"{\"schema\":1,\"review_only\":true,\"mutation_authorized\":false,\"source_sha256\":\""<<before.sha256
+            <<"\",\"packet_walk_complete\":true,\"streams\":[";
+        bool first=true;for(const auto& s:audit.streams){
+            if(!first)std::cout<<',';first=false;
+            std::cout<<"{\"type\":"<<static_cast<unsigned>(s.type)<<",\"codec\":";json_string(media::source_codec_name(s.codec));
+            std::cout<<",\"tags\":"<<static_cast<unsigned>(s.tags)<<",\"transfer\":"<<static_cast<unsigned>(s.transfer)
+                <<",\"status\":"<<static_cast<unsigned>(s.status)<<",\"bits\":"<<s.bit_depth<<",\"packets\":"<<s.packets
+                <<",\"frames\":"<<s.frames<<",\"width\":"<<s.width<<",\"height\":"<<s.height<<",\"rate\":"<<s.rate<<",\"channels\":"<<s.channels<<'}';
+        }
+        std::cout<<"]}\n";return 0;
     }
     if(args.size()==6&&(args[0]=="image-quality-appcontainer"||args[0]=="video-quality-appcontainer"||
         args[0]=="video-quality-with-audio-appcontainer"||args[0]=="video-quality-dense-appcontainer"||

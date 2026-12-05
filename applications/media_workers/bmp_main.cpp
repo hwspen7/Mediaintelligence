@@ -6,6 +6,7 @@
 #ifdef MEDIA_VIDEO_WORKER
 #include "video_decode.hpp"
 #include "audio_decode.hpp"
+#include "av_audit_decode.hpp"
 #include "audio_processing/audio_intelligence.hpp"
 #include "video_processing/video_intelligence.hpp"
 #else
@@ -152,8 +153,9 @@ int main(int argc,char** argv){
         const auto payload=request.subspan(media::request_nonce_bytes);
         const auto response_payload=target.subspan(media::frame_header_bytes+media::request_nonce_bytes);
         const bool audio=payload.size()==media::video_request_bytes&&media::wire_read(payload,32)==media::audio_request_mode;
-        if(audio&&publish)throw std::invalid_argument("Audio request does not use video page events");
-        const auto bytes=audio?decode_audio_samples(payload,response_payload):decode_video_samples(payload,response_payload,publish);
+        const bool audit=payload.size()==media::video_request_bytes&&media::wire_read(payload,32)==media::av_audit_mode;
+        if((audio||audit)&&publish)throw std::invalid_argument("Unexpected page events");
+        const auto bytes=audit?decode_av_audit(payload,response_payload):audio?decode_audio_samples(payload,response_payload):decode_video_samples(payload,response_payload,publish);
         std::copy_n(request.begin(),media::request_nonce_bytes,target.begin()+media::frame_header_bytes);
         media::seal_frame(target,media::video_response_kind,bytes+media::request_nonce_bytes);
         }catch(const std::exception& error){
