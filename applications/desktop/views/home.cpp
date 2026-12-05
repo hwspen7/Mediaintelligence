@@ -815,6 +815,9 @@ void HomePage::render(){
     fact("Capacity",total);fact("Used",total-free);fact("Free",free);
     capacity->addLayout(facts);capacity->addLayout(disks,1);
     if(!r)capacity->addWidget(plain_label("Capacity unavailable","storageSubtle"));
+    if(devices_.size()>r){QStringList detail;for(const auto& item:devices_){const auto d=item.toObject();const auto amount=d.value("capacity").toInteger(-1),available=d.value("free").toInteger(-1);if(amount>0&&available>=0&&available<=amount)detail<<drive_name(d)+" · "+bytes_text(amount-available)+" used / "+bytes_text(amount);}
+        auto* more=plain_label(QString("%1 additional volumes").arg(devices_.size()-r),"storageSubtle");more->setToolTip(detail.join("\n"));capacity->addWidget(more);}
+
 
     auto* composition=panel(2,"Media composition","storageComposition",0,7,1,8);
     auto* chart=new QWidget;chart->setObjectName("storageDistributionChart");auto* body=new QHBoxLayout(chart);body->setContentsMargins(0,0,0,0);body->setSpacing(6);

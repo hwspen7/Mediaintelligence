@@ -113,7 +113,7 @@ bool Window::self_test(){
             {"batchRename","undoRename","undoArchive","recoveryStatus","crossVolumePlan","crossVolumeOperation"},
             {"initializeWorkspace","initializeQuarantine","openDiagnostics"},
             {},
-            {"homeRefresh","homeCancelScan"}
+            {"homeRefreshDashboard","homeCancelScan"}
         };
         for(int i=0;i<page_names.size();++i){
             pages->setCurrentIndex(i);
@@ -328,7 +328,7 @@ bool Window::self_test(){
         if(pages->currentIndex()!=5||
             setting_sections->currentWidget()!=diagnostics||
             !diagnostics->isVisible()||
-            folders->currentRow()!=8||
+            folders->currentRow()!=5||
             !log_->isVisible())
             return fail(__LINE__,"Inline diagnostics navigation");
 
