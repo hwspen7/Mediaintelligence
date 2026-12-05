@@ -36,7 +36,7 @@ class Plot final:public QWidget{
         for(int m=1;m<=12;++m){const QDate date(year_,m,1);const auto w=start.daysTo(date)/7;
             label(p,QRectF(left+static_cast<qreal>(w)*cellW,0,cellW*3.7,14),date.toString("MMM"),Qt::AlignLeft|Qt::AlignVCenter);}
         const QStringList weekdays{"Mon","Tue","Wed","Thu","Fri","Sat","Sun"};
-        for(int d=0;d<7;++d)if(d%2==0)label(p,QRectF(0,top+d*cellH,left-3,cellH),weekdays[d],Qt::AlignRight|Qt::AlignVCenter);
+        for(int d=0;d<7;++d)if(d%2==0&&cellH>=6.)label(p,QRectF(0,top+d*cellH+(cellH-10.)/2.,left-3,10.),weekdays[d],Qt::AlignRight|Qt::AlignVCenter);
         for(auto date=first;date<=last;date=date.addDays(1)){
             const auto offset=start.daysTo(date),age=date.daysTo(ref);const auto count=countFor(date);
             const bool available=age>=0&&(inventory_.dated_complete||age<static_cast<qint64>(home_inventory_qt::days));
@@ -57,17 +57,25 @@ class Plot final:public QWidget{
             hit(box,tip);
         }
     }
-    template<std::size_t N> void bins(QPainter& p,const std::array<U,N>& values,const std::array<const char*,N>& names,bool area){
-        const QRectF plot=QRectF(rect()).adjusted(2,13,-2,-15);if(plot.height()<=0||plot.width()<=0)return;
-        const auto maximum=*std::max_element(values.begin(),values.end());const qreal step=plot.width()/static_cast<qreal>(N);
-        QPainterPath path;path.moveTo(plot.bottomLeft());p.setPen(QPen(track,1));p.drawLine(plot.bottomLeft(),plot.bottomRight());
-        for(std::size_t i=0;i<N;++i){const qreal x=plot.left()+static_cast<qreal>(i)*step,h=maximum?plot.height()*static_cast<qreal>(values[i])/static_cast<qreal>(maximum):0.;
-            if(area){path.lineTo(x,plot.bottom()-h);path.lineTo(x+step,plot.bottom()-h);}
-            else{p.setPen(Qt::NoPen);p.setBrush(QColor("#b26d76"));p.drawRoundedRect(QRectF(x+step*.2,plot.bottom()-h,step*.6,h),2,2);}
-            label(p,QRectF(x,0,step,13),dashboard_charts_qt::compact_count(values[i]));label(p,QRectF(x,plot.bottom()+1,step,14),QString::fromLatin1(names[i]));
-            hit(QRectF(x,0,step,height()),QString::fromLatin1(names[i])+"\n"+dashboard_charts_qt::files_label(values[i])+(area?" media files":" folders"));
+    void grouped(QPainter& p,bool depth){
+        const auto& d=inventory_.depth;const auto& f=inventory_.density;
+        const std::array<U,4> values=depth?std::array<U,4>{d[0],d[1]+d[2],d[3]+d[4]+d[5],d[6]}:std::array<U,4>{f[0],f[1],f[2]+f[3],f[4]+f[5]+f[6]};
+        const QStringList names=depth?QStringList{"Root","1–2 levels","3–5 levels","6+ levels"}:QStringList{"1 file","2–10 files","11–100 files","101+ files"};
+        const U total=home_inventory_qt::sum(values);
+        const qreal footer=15.,row=(height()-footer)/4.;
+        if(row<10)return;
+        auto small=font();small.setPixelSize(10);p.setFont(small);
+        const qreal left=qMin(width()*.43,81.),right=qMin(width()*.28,48.),span=qMax(1.,width()-left-right-6.);
+        for(std::size_t i=0;i<values.size();++i){
+            const auto y=static_cast<qreal>(i)*row;const auto n=values[i];
+            label(p,QRectF(0,y,left-2,row),names[static_cast<qsizetype>(i)],Qt::AlignLeft|Qt::AlignVCenter);
+            const QRectF bar(left,y+row*.34,span,row*.32);p.setPen(Qt::NoPen);p.setBrush(track);p.drawRoundedRect(bar,2,2);
+            const qreal fraction=total?static_cast<qreal>(n)/static_cast<qreal>(total):0.;
+            if(n){p.setBrush(wine);p.drawRoundedRect(QRectF(bar.x(),bar.y(),span*fraction,bar.height()),2,2);}
+            label(p,QRectF(left+span+3,y,right,row),QString::number(fraction*100.,'f',1)+"%",Qt::AlignRight|Qt::AlignVCenter);
+            hit(QRectF(0,y,width(),row),names[static_cast<qsizetype>(i)]+"\n"+dashboard_charts_qt::files_label(n)+(depth?" media files":" folders")+"\n"+QString::number(fraction*100.,'f',1)+"% of "+(depth?"indexed media":"folders containing indexed media"));
         }
-        if(area){path.lineTo(plot.bottomRight());path.closeSubpath();QColor fill=wine;fill.setAlpha(55);p.fillPath(path,fill);p.setPen(QPen(wine,1.4));p.drawPath(path);}
+        label(p,QRectF(0,height()-footer,width(),footer),dashboard_charts_qt::files_label(total)+(depth?" media files":" folders"),Qt::AlignLeft|Qt::AlignVCenter);
     }
     void allocation(QPainter& p){
         std::vector<Volume> known;U maximum=0;
@@ -119,7 +127,7 @@ public:
         setMinimumSize(80,48);setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Expanding);
         if(valid_&&(kind==Kind::Allocation||kind==Kind::Attributes)){const auto records=report.value("volumes").toObject();for(auto it=records.begin();it!=records.end();++it){Inventory v;if(home_inventory_qt::aggregate(it.value().toObject(),v))volumes_.push_back({it.key().left(2),v});}}
         switch(kind){
-        case Kind::Calendar:setObjectName("storageAgeHeatmap");setAccessibleName("Media modification calendar, UTC");break;
+        case Kind::Calendar:setObjectName("storageAgeHeatmap");setAccessibleName("Media modification calendar, UTC");setMinimumHeight(77);break;
         case Kind::Depth:setObjectName("storageDirectoryDepth");break;
         case Kind::Density:setObjectName("storageFolderDensity");break;
         case Kind::Allocation:setObjectName("storageAllocation");break;
@@ -138,8 +146,8 @@ protected:
         if(!valid_){label(p,rect(),"Not indexed");return;}
         switch(kind_){
         case Kind::Calendar:calendar(p);break;
-        case Kind::Depth:bins(p,inventory_.depth,std::array<const char*,7>{"0","1","2","3","4","5","6+"},true);break;
-        case Kind::Density:bins(p,inventory_.density,std::array<const char*,7>{"1","2-10","11-50","51-100","101-500","501-1k",">1k"},false);break;
+        case Kind::Depth:grouped(p,true);break;
+        case Kind::Density:grouped(p,false);break;
         case Kind::Allocation:allocation(p);break;
         case Kind::Attributes:attributes(p);break;
         case Kind::Exceptions:exceptions(p);break;

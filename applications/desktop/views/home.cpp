@@ -208,13 +208,12 @@ class HomeIntroduction final:public QFrame{
 public:
     explicit HomeIntroduction(QWidget* parent=nullptr):QFrame(parent){
         setObjectName("homeIntroduction");setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Expanding);
-        setMinimumHeight(115);
+        setMinimumHeight(76);
         setStyleSheet("QLabel { color: #ffffff; background: transparent; border:0; }");
-        auto* content=new QHBoxLayout(this);content->setContentsMargins(28,16,28,16);content->setSpacing(0);
+        auto* content=new QHBoxLayout(this);content->setContentsMargins(26,10,26,10);content->setSpacing(0);
         auto* text=new QVBoxLayout;text->setSpacing(6);text->addStretch();
-        auto* name=plain_label("MediaIntelligence");auto titleFont=name->font();titleFont.setPixelSize(31);titleFont.setBold(true);name->setFont(titleFont);text->addWidget(name);
-        auto* lead=plain_label("Discover, understand and organize your media.");auto leadFont=lead->font();leadFont.setPixelSize(16);lead->setFont(leadFont);lead->setWordWrap(true);text->addWidget(lead);
-        auto* detail=plain_label("Analyze images, video and audio. Explore your library, identify duplicates and manage storage with confidence.");detail->setWordWrap(true);auto detailFont=detail->font();detailFont.setPixelSize(12);detail->setFont(detailFont);detail->setStyleSheet("color:#eddfdf;");text->addWidget(detail);
+        auto* name=plain_label("MediaIntelligence");auto titleFont=name->font();titleFont.setPixelSize(29);titleFont.setBold(true);name->setFont(titleFont);text->addWidget(name);
+        auto* lead=plain_label("Discover. Understand. Organize.");auto leadFont=lead->font();leadFont.setPixelSize(14);lead->setFont(leadFont);lead->setWordWrap(true);text->addWidget(lead);
         text->addStretch();content->addLayout(text,6);content->addStretch(4);
         setAccessibleName("MediaIntelligence introduction");
     }
@@ -225,21 +224,26 @@ protected:
         QPainterPath clip;clip.addRoundedRect(bounds,7,7);p.setClipPath(clip);
         QLinearGradient bg(bounds.topLeft(),bounds.bottomRight());
         bg.setColorAt(0,QColor("#601013"));bg.setColorAt(.55,QColor("#771719"));bg.setColorAt(1,QColor("#944044"));p.fillPath(clip,bg);
-        const qreal w=bounds.width(),h=bounds.height(),cx=w*.83,cy=h*.52,scale=qMin(w*.31,h*1.45);
-        // Decorative orbital lines and translucent media tiles; not a data visualization.
+        const qreal w=bounds.width(),h=bounds.height();
+        // Layered ribbons and engraved contours: scalable brand artwork, no functional icons.
+        const auto ribbon=[&](qreal start,qreal lift,qreal thickness,const QColor& first,const QColor& last){
+            QPainterPath shape;shape.moveTo(w*start,-h*.18);
+            shape.cubicTo(w*(start+.16),h*.04,w*(start+.10),h*.69,w*(start+.35),h*lift);
+            shape.lineTo(w*(start+.35),h*(lift+thickness));
+            shape.cubicTo(w*(start+.05),h*.86,w*(start+.04),h*.17,w*(start-.06),-h*.18);shape.closeSubpath();
+            QLinearGradient shade(QPointF(w*start,0),QPointF(w*(start+.35),h));shade.setColorAt(0,first);shade.setColorAt(1,last);p.fillPath(shape,shade);
+        };
+        ribbon(.63,.27,.46,QColor(255,255,255,12),QColor(255,255,255,45));
+        ribbon(.73,.44,.48,QColor(208,171,174,42),QColor(96,16,19,90));
+        ribbon(.85,.64,.48,QColor(255,255,255,20),QColor(148,64,68,140));
         p.setBrush(Qt::NoBrush);
-        for(int i=0;i<4;++i){QPen pen(QColor(237,223,223,34-i*5),1.);p.setPen(pen);const qreal r=scale*(.39+.19*i);p.drawEllipse(QPointF(cx,cy),r,r*.72);}
-        p.save();p.translate(cx,cy);p.rotate(-13);
-        const auto tile=[&](QRectF r,const QColor& color){p.setPen(QPen(QColor(255,255,255,110),1.));p.setBrush(color);p.drawRoundedRect(r,8,8);};
-        const qreal unit=scale*.34;
-        tile(QRectF(-unit*1.55,-unit*.72,unit*1.24,unit*1.0),QColor(181,126,133,87));
-        tile(QRectF(-unit*.72,-unit*.95,unit*1.43,unit*1.13),QColor(216,185,189,116));
-        tile(QRectF(unit*.12,-unit*.32,unit*1.37,unit*1.07),QColor(155,66,75,110));
-        p.setPen(QPen(QColor(255,255,255,210),qMax(1.,unit*.025),Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));p.setBrush(Qt::NoBrush);
-        QPainterPath mountain;mountain.moveTo(-unit*.52,-unit*.05);mountain.lineTo(-unit*.23,-unit*.42);mountain.lineTo(-unit*.02,-unit*.18);mountain.lineTo(unit*.16,-unit*.37);mountain.lineTo(unit*.43,-unit*.04);p.drawPath(mountain);
-        p.drawEllipse(QPointF(unit*.31,-unit*.59),unit*.075,unit*.075);
-        QPainterPath play;play.moveTo(unit*.58,-unit*.02);play.lineTo(unit*.58,unit*.48);play.lineTo(unit*.96,unit*.23);play.closeSubpath();p.drawPath(play);
-        p.restore();
+        for(int i=0;i<9;++i){
+            const qreal shift=static_cast<qreal>(i)*h*.115;
+            QPainterPath curve;curve.moveTo(w*.53+shift,-h*.35);
+            curve.cubicTo(w*.76+shift,h*.04,w*.68+shift,h*.79,w*1.08+shift,h*1.08);
+            p.setPen(QPen(QColor(255,255,255,22-i),.8));p.drawPath(curve);
+        }
+
     }
 };
 QFrame* dashboard_card(const QString& name,QVBoxLayout*& content_layout){
@@ -312,7 +316,7 @@ HomePage::HomePage(QWidget* parent):QWidget(parent),
     for(const auto& path:saved.keys())
         if(!approved_.contains(path,Qt::CaseInsensitive))approved_<<path;
     auto* layout=new QVBoxLayout(this);layout->setContentsMargins(16,10,16,10);layout->setSpacing(7);
-    auto* top=new QHBoxLayout;auto* heading_column=new QVBoxLayout;heading_column->setSpacing(0);
+    auto* header=new QWidget(this);auto* top=new QHBoxLayout(header);auto* heading_column=new QVBoxLayout;heading_column->setSpacing(0);
     heading_=plain_label("Home","pageTitle");heading_column->addWidget(heading_);
     subtitle_=plain_label(QString(),"homeSubtitle");heading_column->addWidget(subtitle_);
     top->addLayout(heading_column);top->addStretch();
@@ -321,7 +325,11 @@ HomePage::HomePage(QWidget* parent):QWidget(parent),
     connect(refresh_button_,&QPushButton::clicked,this,&HomePage::refresh);
     cancel_=new QPushButton("Stop");cancel_->setObjectName("homeCancelScan");cancel_->hide();
     cancel_->setToolTip("Stop automatic scanning for this session");
-    top->addWidget(cancel_);layout->addLayout(top);
+    top->addWidget(cancel_);header->hide();
+    // Keep scan controls available without a permanent header row.
+    setContextMenuPolicy(Qt::CustomContextMenu);
+    auto* refreshAction=new QAction("Refresh",this);refreshAction->setShortcut(QKeySequence(Qt::Key_F5));refreshAction->setShortcutContext(Qt::WidgetWithChildrenShortcut);addAction(refreshAction);connect(refreshAction,&QAction::triggered,this,&HomePage::refresh);
+    connect(this,&QWidget::customContextMenuRequested,this,[this,refreshAction](const QPoint& pos){QMenu menu(this);if(!scan_status_->text().isEmpty())menu.addAction(scan_status_->text())->setEnabled(false);menu.addAction(refreshAction);auto* stop=menu.addAction("Stop scanning");stop->setEnabled(busy());connect(stop,&QAction::triggered,cancel_,&QPushButton::click);menu.exec(mapToGlobal(pos));});
     auto* content=new QWidget;content->setObjectName("homeStorageContent");
     devices_layout_=new QVBoxLayout(content);devices_layout_->setContentsMargins(0,0,0,0);devices_layout_->setSpacing(7);
     layout->addWidget(content,1);
@@ -828,13 +836,13 @@ void HomePage::start_deep(){
 void HomePage::render(){
     clear_layout(devices_layout_);update_deep_controls();heading_->setText("Home");subtitle_->hide();
     const auto observed=scan_result_;const auto types=observed.value("types").toArray();const bool scanned=valid_types(types);
-    auto* intro=new HomeIntroduction;devices_layout_->addWidget(intro,2);
+    auto* intro=new HomeIntroduction;devices_layout_->addWidget(intro,1);
     auto* grid=new QGridLayout;grid->setObjectName("homeDashboardMosaic");grid->setContentsMargins(0,0,0,0);grid->setSpacing(5);
     const auto panel=[&](int id,const QString& title,const QString& name,int row,int column,int rows,int columns){
         QVBoxLayout* layout{};auto* frame=dashboard_card(name,layout);frame->setProperty("dashboardPanel",id);
         section_heading(layout,title,DesktopGlyph::Files);grid->addWidget(frame,row,column,rows,columns);return layout;
     };
-    auto* capacity=panel(1,"Storage capacity","storageCapacityPanel",0,0,1,8);
+    auto* capacity=panel(1,"Storage capacity","storageCapacityPanel",0,0,1,7);
     qint64 total=0,free=0;QSet<QString> seen;
     auto* disks=new QGridLayout;disks->setContentsMargins(0,0,0,0);disks->setColumnStretch(1,1);disks->setColumnStretch(4,1);disks->setHorizontalSpacing(4);disks->setVerticalSpacing(0);
     int r=0;
@@ -861,7 +869,7 @@ void HomePage::render(){
         auto* more=plain_label(QString("%1 additional volumes").arg(devices_.size()-r),"storageSubtle");more->setToolTip(detail.join("\n"));capacity->addWidget(more);}
 
 
-    auto* composition=panel(2,"Media composition","storageComposition",0,8,1,6);
+    auto* composition=panel(2,"Media composition","storageComposition",0,7,1,6);
     auto* chart=new QWidget;chart->setObjectName("storageDistributionChart");auto* body=new QHBoxLayout(chart);body->setContentsMargins(0,0,0,0);body->setSpacing(6);
     std::array<double,3> values{};qint64 media_bytes=0;bool size_known=true;
     if(scanned)for(int i=0;i<3;++i){const auto bytes=types[i].toObject().value("bytes").toInteger();values[static_cast<std::size_t>(i)]=static_cast<double>(bytes);if(bytes>std::numeric_limits<qint64>::max()-media_bytes)size_known=false;else media_bytes+=bytes;}
@@ -875,22 +883,22 @@ void HomePage::render(){
     body->addLayout(legend,1);composition->addWidget(chart,1);
     chart->setToolTip(scanned&&size_known&&total>free?"Media density · "+QString::number(100.*static_cast<double>(media_bytes)/static_cast<double>(total-free),'f',1)+"%":"Media density unavailable");
 
-    auto* formats=panel(3,"Format landscape","storageFileFormats",0,14,1,5);
+    auto* formats=panel(3,"Format landscape","storageFileFormats",0,13,1,11);
     auto* map=new dashboard_charts_qt::FormatTreemap(observed);map->setMinimumHeight(62);formats->addWidget(map,1);
-    auto* sizes=panel(4,"File size spectrum","storageSizePanel",0,19,1,5);
-    auto* histogram=new QGridLayout;histogram->setContentsMargins(0,0,0,0);histogram->setHorizontalSpacing(3);histogram->setVerticalSpacing(0);histogram->setRowStretch(1,1);
-    const QStringList bands{"<1M","1-10M","10-100M","100M-1G","1-10G","10G+"};
+    auto* sizes=panel(4,"File size spectrum","storageSizePanel",2,0,1,7);
+    auto* histogram=new QGridLayout;histogram->setContentsMargins(0,0,0,0);histogram->setHorizontalSpacing(5);histogram->setVerticalSpacing(1);histogram->setColumnStretch(1,1);
+    const QStringList bands{"<1 MiB","1–10 MiB","10–100 MiB","100 MiB–1 GiB","1–10 GiB","10 GiB+"};
     std::array<qint64,6> counts{},amounts{};qint64 count_total=0;
     const bool distribution=scanned&&quick_scan::valid_size_distribution(observed);
     if(distribution){const auto families=observed.value("size_distribution").toArray();for(const auto& value:families){const auto rows=value.toArray();for(int i=0;i<6;++i){
         const auto item=rows[i].toObject();const auto n=item.value("files").toInteger(),bytes=item.value("bytes").toInteger();counts[static_cast<std::size_t>(i)]+=n;count_total+=n;
         auto& sum=amounts[static_cast<std::size_t>(i)];if(sum>=0&&bytes<=std::numeric_limits<qint64>::max()-sum)sum+=bytes;else sum=-1;}}}
-    for(int i=0;i<6;++i){const auto index=static_cast<std::size_t>(i);histogram->setColumnStretch(i,1);
-        auto* n=plain_label(distribution?count_text(counts[index]):QString("—"),"storageLegendValue");n->setObjectName("storageBandCount"+QString::number(i+1));n->setAlignment(Qt::AlignCenter);n->setMinimumWidth(0);n->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);histogram->addWidget(n,0,i);
-        auto* bar=new QProgressBar;bar->setObjectName("storageSizeBar");bar->setProperty("sizeBand",i+1);bar->setOrientation(Qt::Vertical);bar->setRange(0,1000);bar->setTextVisible(false);bar->setFixedWidth(19);bar->setMinimumHeight(18);bar->setSizePolicy(QSizePolicy::Fixed,QSizePolicy::Expanding);
+    for(int i=0;i<6;++i){const auto index=static_cast<std::size_t>(i);
+        auto* b=plain_label(bands[i],"storageSubtle");histogram->addWidget(b,i,0);
+        auto* bar=new QProgressBar;bar->setObjectName("storageSizeBar");bar->setProperty("sizeBand",i+1);bar->setRange(0,1000);bar->setTextVisible(false);bar->setFixedHeight(8);bar->setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Fixed);
+        auto* n=plain_label(distribution?count_text(counts[index]):QString("—"),"storageLegendValue");n->setObjectName("storageBandCount"+QString::number(i+1));n->setAlignment(Qt::AlignRight|Qt::AlignVCenter);histogram->addWidget(n,i,2);
         bar->setValue(count_total?qRound(1000.*static_cast<double>(counts[index])/static_cast<double>(count_total)):0);
-        bar->setToolTip(bands[i]+"\n"+n->text()+" files\n"+(distribution?bytes_text(amounts[index]):QString("Not indexed")));histogram->addWidget(bar,1,i,Qt::AlignHCenter);
-        auto* b=plain_label(bands[i],"storageSubtle");b->setAlignment(Qt::AlignCenter);b->setMinimumWidth(0);b->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);histogram->addWidget(b,2,i);
+        bar->setToolTip(bands[i]+"\n"+n->text()+" files\n"+(distribution?bytes_text(amounts[index]):QString("Not indexed")));histogram->addWidget(bar,i,1);
     }
     sizes->addLayout(histogram,1);
     const auto plot=[&](int id,const QString& title,home_visuals_qt::Kind kind,int row,int col,int rows,int cols){auto* layout=panel(id,title,"storageAnalyticsPanel",row,col,rows,cols);layout->addWidget(new home_visuals_qt::Plot(kind,observed),1);};
@@ -909,11 +917,11 @@ void HomePage::render(){
     connect(next,&QToolButton::clicked,years,[years]{if(years->currentIndex()>0)years->setCurrentIndex(years->currentIndex()-1);});
     sync();calendarHeader->addWidget(previous);calendarHeader->addWidget(years);calendarHeader->addWidget(next);
     calendarLayout->addLayout(calendarHeader);calendarLayout->addWidget(calendar,1);grid->addWidget(calendarFrame,1,0,1,24);
-    auto* folders=fixed_footprint_panel(observed,[this](const QString& path){open_approved_directory(path);},6,true);grid->addWidget(folders,2,0,1,10);
-    plot(7,"Directory depth",home_visuals_qt::Kind::Depth,2,10,1,7);
-    plot(8,"Folder density",home_visuals_qt::Kind::Density,2,17,1,7);
+    auto* folders=fixed_footprint_panel(observed,[this](const QString& path){open_approved_directory(path);},6,true);grid->addWidget(folders,2,7,1,7);
+    plot(7,"Media by folder level",home_visuals_qt::Kind::Depth,2,14,1,5);
+    plot(8,"Media per folder",home_visuals_qt::Kind::Density,2,19,1,5);
     for(int i=0;i<24;++i)grid->setColumnStretch(i,1);
-    grid->setRowStretch(0,4);grid->setRowStretch(1,3);grid->setRowStretch(2,4);
+    grid->setRowStretch(0,4);grid->setRowStretch(1,4);grid->setRowStretch(2,4);
     devices_layout_->addLayout(grid,3);
 }
 bool HomePage::storage_dashboard_self_test(){
@@ -939,7 +947,7 @@ bool HomePage::storage_dashboard_self_test(){
     if(page.heading_->text()!="Home"||page.findChild<QWidget*>("storageScanCoverage")||page.findChild<QWidget*>("storageWorkspaceActions")||
         !page.findChildren<QTabWidget*>().isEmpty()||page.findChildren<QComboBox*>().size()!=1||!page.findChild<QFrame*>("homeIntroduction"))return false;
     const auto* mosaic=page.findChild<QGridLayout*>("homeDashboardMosaic");if(!mosaic||mosaic->count()!=8)return false;
-    const std::array<std::array<int,4>,8> expected{{{0,0,1,8},{0,8,1,6},{0,14,1,5},{0,19,1,5},{1,0,1,24},{2,0,1,10},{2,10,1,7},{2,17,1,7}}};
+    const std::array<std::array<int,4>,8> expected{{{0,0,1,7},{0,7,1,6},{0,13,1,11},{2,0,1,7},{1,0,1,24},{2,7,1,7},{2,14,1,5},{2,19,1,5}}};
     QSet<int> ids;
     for(int i=0;i<mosaic->count();++i){const auto* widget=mosaic->itemAt(i)->widget();if(!widget)return false;
         const auto id=widget->property("dashboardPanel").toInt();if(id<1||id>8||ids.contains(id))return false;ids.insert(id);
@@ -952,7 +960,7 @@ bool HomePage::storage_dashboard_self_test(){
     yearBox->setCurrentIndex(0);if(next->isEnabled()||heat->property("calendarYear").toInt()!=latest)return false;
     page.resize(1440,900);page.show();QCoreApplication::processEvents();
     const auto* intro=page.findChild<QFrame*>("homeIntroduction");const auto* area=page.findChild<QWidget*>("homeStorageContent");
-    if(!intro||!area||intro->height()*100<area->height()*37||intro->height()*100>area->height()*43)return false;
+    if(!intro||!area||intro->height()*100<area->height()*22||intro->height()*100>area->height()*28)return false;
     if(intro->geometry().bottom()>=mosaic->geometry().top()||mosaic->geometry().bottom()>area->height())return false;
     page.resize(1100,650);QCoreApplication::processEvents();
     const QStringList plots{"storageAgeHeatmap","storageDirectoryDepth","storageFolderDensity"};

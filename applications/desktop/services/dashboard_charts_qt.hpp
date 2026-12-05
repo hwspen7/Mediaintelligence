@@ -111,12 +111,17 @@ protected:
             const auto& cell=tiles_[i];const auto& e=entries_.at(cell.index);const auto tile=cell.rect;
             const double shade=0.9-0.48*static_cast<double>(i%7)/6.0;
             p.fillRect(tile,tint(shade));p.setPen(QPen(Qt::white,1));p.drawRect(tile.adjusted(0,0,-1,-1));
-            if(tile.width()>=35&&tile.height()>=18){
-                p.save();p.setClipRect(tile.adjusted(2,2,-2,-2));p.setPen(shade>.62?QColor(Qt::white):QColor("#30292a"));
-                auto f=font();f.setBold(true);p.setFont(f);
-                const auto title=tile.adjusted(5,3,-5,-3);
-                p.drawText(title,Qt::AlignLeft|Qt::AlignTop,p.fontMetrics().elidedText(e.name,Qt::ElideRight,qMax(0,qFloor(title.width()))));
-                if(tile.height()>=37&&tile.width()>=65){f.setBold(false);p.setFont(f);p.drawText(title,Qt::AlignLeft|Qt::AlignBottom,has_bytes_?bytes_label(e.bytes):files_label(e.files));}
+            const auto title=tile.adjusted(4,3,-4,-3);
+            if(title.width()>0&&title.height()>0){
+                p.save();p.setClipRect(title);p.setPen(shade>.62?QColor(Qt::white):QColor("#30292a"));
+                auto f=font();f.setPixelSize(11);f.setBold(true);p.setFont(f);
+                const auto metrics=p.fontMetrics();
+                const bool titleFits=metrics.horizontalAdvance(e.name)<=title.width()&&metrics.height()<=title.height();
+                if(titleFits)p.drawText(title,Qt::AlignLeft|Qt::AlignTop,e.name);
+                f.setBold(false);f.setPixelSize(10);p.setFont(f);
+                const auto amount=has_bytes_?bytes_label(e.bytes):files_label(e.files);
+                if(titleFits&&p.fontMetrics().horizontalAdvance(amount)<=title.width()&&metrics.height()+p.fontMetrics().height()+2<=title.height())
+                    p.drawText(title,Qt::AlignLeft|Qt::AlignBottom,amount);
                 p.restore();
             }
         }
