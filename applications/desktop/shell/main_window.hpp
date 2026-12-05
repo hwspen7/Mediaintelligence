@@ -140,7 +140,10 @@ class Window final : public QMainWindow {
         QPushButton *run=nullptr,*approve=nullptr;
         QTabWidget* results=nullptr;
         std::function<void()> approval;
-        QString root;
+        QString root,scopeKey;
+        QStringList librarySelection;
+        QListView* mediaFiles=nullptr;
+        QLineEdit* mediaFilter=nullptr;
     };
     ServiceView services_[ServiceCount];
     int analysis_kind_=ImageService;
@@ -150,6 +153,7 @@ class Window final : public QMainWindow {
     void select_service(int kind);
     void configure_service(int kind);
     void sync_service_input(int kind);
+    void sync_analysis_fields(int kind);
     void refresh_service_controls();
     void service_status(int kind,const QString& message);
     void service_report(int kind,const QJsonObject& report);

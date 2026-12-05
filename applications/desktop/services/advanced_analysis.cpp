@@ -79,6 +79,10 @@ void Window::build_advanced_form(int medium,const QString& root){
     const auto secondary=file_row("Reference");
     primary.second->setObjectName("analysisSourcePath");
     secondary.second->setObjectName("analysisReferencePath");
+    for(auto* field:{primary.second,secondary.second}){
+        field->setReadOnly(true);field->setPlaceholderText("Select from the Library collection");
+        for(auto* action:field->actions())action->setVisible(false);
+    }
     const auto model=file_row("Model or trust bundle");
     const auto manifest=file_row("Manifest");
     const auto decoder=file_row("FFmpeg executable");
@@ -186,7 +190,8 @@ void Window::build_advanced_form(int medium,const QString& root){
             const QFileInfo info(QDir(root).absoluteFilePath(input.trimmed()));
             const auto file=info.canonicalFilePath();
             if(!info.isFile()||info.isSymLink()||file.isEmpty())return QString();
-            return LibraryView::within_root(root,file)||(allowWorkspace&&LibraryView::within_root(path(workspace_),file))?file:QString();
+            const auto required=medium==1?LibraryView::Mode::Videos:LibraryView::Mode::Audio;
+            return library_view_->analysis_matches(file,required)||(allowWorkspace&&LibraryView::within_root(path(workspace_),file))?file:QString();
         };
         QStringList version_files;
         if(key=="version"){

@@ -33,9 +33,17 @@ void Window::build_ribbon(QHBoxLayout* ribbon_layout){
             auto* button=command(name,"command"+name,glyph,name+" workspace");
             connect(button,&QToolButton::clicked,this,[this,kind]{select_service(kind);});
         };
-        service("Compare",DesktopGlyph::Compare,CompareService);
         auto* analysis=command("Analysis","commandAnalysis",DesktopGlyph::Analysis,"Image, video and audio analysis");
-        connect(analysis,&QToolButton::clicked,this,[this]{select_service(analysis_kind_);});
+        connect(analysis,&QToolButton::clicked,this,[this]{
+            int kind=analysis_kind_;
+            if(pages_->currentIndex()==6){
+                const auto mode=library_view_->mode();
+                if(mode==LibraryView::Mode::Images)kind=ImageService;
+                else if(mode==LibraryView::Mode::Videos)kind=VideoService;
+                else if(mode==LibraryView::Mode::Audio)kind=AudioService;
+            }
+            select_service(kind);
+        });
         divider();
         service("Archive",DesktopGlyph::Archive,ArchiveService);
         service("Rename",DesktopGlyph::Rename,RenameService);

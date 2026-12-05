@@ -68,7 +68,7 @@ void Window::connect_navigation(QListWidget* folders,QLabel* folder_title){
             const int kind=index-first_service_page_;
             static const QStringList names{"Compare","Image","Video","Audio","Archive","Rename","Recovery"};
             static const QList<DesktopGlyph> icons{DesktopGlyph::Compare,DesktopGlyph::Image,DesktopGlyph::Video,DesktopGlyph::Audio,DesktopGlyph::Archive,DesktopGlyph::Rename,DesktopGlyph::Recovery};
-            if(kind>=ImageService&&kind<=AudioService){
+            if(kind>=CompareService&&kind<=AudioService){
                 analysis_kind_=kind;folder_title->setText("Analysis");
                 int selected=-1;
                 for(int medium=ImageService;medium<=AudioService;++medium){
@@ -83,6 +83,8 @@ void Window::connect_navigation(QListWidget* folders,QLabel* folder_title){
                         if(medium==kind&&op==operations->currentIndex())selected=folders->count()-1;
                     }
                 }
+                add("Compare",DesktopGlyph::Compare,{},CompareService*100);
+                if(kind==CompareService)selected=folders->count()-1;
                 if(selected>=0)folders->setCurrentRow(selected);
                 return;
             }
@@ -266,9 +268,9 @@ void Window::connect_navigation(QListWidget* folders,QLabel* folder_title){
         }
         if(pages_->currentIndex()>=first_service_page_&&pages_->currentIndex()<first_service_page_+ServiceCount){
             const int kind=pages_->currentIndex()-first_service_page_;
-            if(kind>=ImageService&&kind<=AudioService){
+            if(kind>=CompareService&&kind<=AudioService){
                 const int medium=filter/100,op=filter%100;
-                if(medium<ImageService||medium>AudioService||op<0||op>=services_[medium].operation->count())return;
+                if(medium<CompareService||medium>AudioService||op<0||op>=services_[medium].operation->count())return;
                 if(service_active_||scan_active_||scan_worker_||process_.state()!=QProcess::NotRunning){
                     const QSignalBlocker blocker(folders);
                     for(int i=0;i<folders->count();++i)

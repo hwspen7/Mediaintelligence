@@ -33,6 +33,10 @@ public:
     void set_indexed_location(const QString& root,const QString& count);
     Mode mode() const noexcept { return mode_; }
     QStringList selected_files() const;
+    QString analysis_scope_key() const;
+    QString analysis_scope_label() const;
+    bool analysis_matches(const QString& source,Mode required,bool compare=false) const;
+    void bind_analysis_files(QListView* view,Mode required,bool compare) const;
     QString current_directory() const {return mode_==Mode::Indexed?QString():current_;}
     void bind_path_change(std::function<void()> callback){path_changed_=std::move(callback);}
 

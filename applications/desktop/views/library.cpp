@@ -53,6 +53,47 @@ protected:
         return info.isFile()&&LibraryView::matches_media(info.fileName(),mode_,extension_);
     }
 };
+// Intersect the existing Library model with the requested analysis type.
+// The underlying QFileSystemModel is shared; no new directory walk.
+class AnalysisFileProxy final:public QSortFilterProxyModel{
+    QString directory_;
+    LibraryView::Mode required_;
+    bool compare_;
+public:
+    AnalysisFileProxy(const QString& directory,LibraryView::Mode required,bool compare,QObject* owner):
+        QSortFilterProxyModel(owner),directory_(directory),required_(required),compare_(compare){}
+protected:
+    bool filterAcceptsRow(int row,const QModelIndex& ancestor)const override{
+        if(!ancestor.isValid())return true;
+        const auto parentPath=ancestor.data(QFileSystemModel::FilePathRole).toString();
+        if(QDir::cleanPath(parentPath).compare(QDir::cleanPath(directory_),Qt::CaseInsensitive)!=0)return true;
+        const auto entry=sourceModel()->index(row,0,ancestor);
+        const QFileInfo info(entry.data(QFileSystemModel::FilePathRole).toString());
+        if(!info.isFile()||info.isSymLink()||!LibraryView::matches_media(info.fileName(),required_))return false;
+        if(compare_&&!LibraryView::matches_media(info.fileName(),LibraryView::Mode::Images)&&
+            !LibraryView::matches_media(info.fileName(),LibraryView::Mode::Videos))return false;
+        return QSortFilterProxyModel::filterAcceptsRow(row,ancestor);
+    }
+};
+// Reuse existing cached thumbnails, never decode source files on the UI thread.
+class AnalysisFileDelegate final:public QStyledItemDelegate{
+    LibraryThumbnails* thumbnails_;
+public:
+    AnalysisFileDelegate(QListView* view,LibraryThumbnails* thumbnails):QStyledItemDelegate(view),thumbnails_(thumbnails){}
+    void paint(QPainter* painter,const QStyleOptionViewItem& option,const QModelIndex& index)const override{
+        QStyleOptionViewItem styled(option);initStyleOption(&styled,index);
+        const auto path=index.data(QFileSystemModel::FilePathRole).toString();
+        if(thumbnails_&&thumbnails_->has_thumbnail(path)){
+            const auto preview=thumbnails_->thumbnail(path);
+            if(!preview.isNull()){styled.icon=QIcon(preview);styled.decorationSize=QSize(48,48);}
+        }
+        const auto* style=styled.widget?styled.widget->style():QApplication::style();
+        style->drawControl(QStyle::CE_ItemViewItem,&styled,painter,styled.widget);
+    }
+    QSize sizeHint(const QStyleOptionViewItem& option,const QModelIndex& index)const override{
+        auto hint=QStyledItemDelegate::sizeHint(option,index);hint.setHeight(qMax(52,hint.height()));return hint;
+    }
+};
 class LibraryPathLabel final:public QLabel{
 public:
     using QLabel::QLabel;
@@ -447,6 +488,46 @@ void LibraryView::clear_selection(){
     tree_->viewport()->update();
 }
 
+QString LibraryView::analysis_scope_key()const{
+    return current_directory()+"|"+QString::number(static_cast<int>(mode_))+"|"+
+        (mode_==Mode::FileTypes?types_->currentData().toString():QString{});
+}
+QString LibraryView::analysis_scope_label()const{
+    if(current_directory().isEmpty())return "No Library folder selected";
+    const QStringList categories{"All media","Images","Videos","Audio","Folders","Indexed","File types"};
+    const auto category=mode_==Mode::FileTypes?types_->currentText():categories.value(static_cast<int>(mode_));
+    return QDir::toNativeSeparators(current_directory())+"  /  "+category;
+}
+bool LibraryView::analysis_matches(const QString& source,Mode required,bool compare)const{
+    const QFileInfo info(source);
+    const auto directory=current_directory();
+    if(directory.isEmpty()||!info.isFile()||info.isSymLink()||
+        !within_root(directory,source)||!matches_media(info.fileName(),mode_,mode_==Mode::FileTypes?types_->currentData().toString():QString{})||
+        !matches_media(info.fileName(),required))return false;
+    if(QDir::cleanPath(info.absolutePath()).compare(QDir::cleanPath(directory),Qt::CaseInsensitive)!=0)return false;
+    return !compare||matches_media(info.fileName(),Mode::Images)||matches_media(info.fileName(),Mode::Videos);
+}
+void LibraryView::bind_analysis_files(QListView* view,Mode required,bool compare)const{
+    auto* previous=view->model();
+    auto* selection=view->selectionModel();
+    if(current_directory().isEmpty()){
+        view->setModel(nullptr);
+    }else{
+        auto* filtered=new AnalysisFileProxy(current_directory(),required,compare,view);
+        filtered->setSourceModel(proxy_);
+        view->setModel(filtered);
+        view->setRootIndex(filtered->mapFromSource(proxy_->mapFromSource(model_->index(current_directory()))));
+        view->setModelColumn(0);
+        filtered->setFilterCaseSensitivity(Qt::CaseInsensitive);
+        filtered->setFilterKeyColumn(0);
+    }
+    if(selection&&selection->parent()==view)selection->deleteLater();
+    if(previous&&previous->parent()==view)previous->deleteLater();
+    if(!view->property("analysisDelegate").toBool()){
+        view->setItemDelegate(new AnalysisFileDelegate(view,thumbnails_));
+        view->setProperty("analysisDelegate",true);
+    }
+}
 QStringList LibraryView::selected_files()const{
     QStringList files;
     if(!selection_||!proxy_||!model_||current_directory().isEmpty())return files;

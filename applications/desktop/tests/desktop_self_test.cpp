@@ -347,7 +347,7 @@ bool Window::self_test(){
             !(windowFlags()&Qt::FramelessWindowHint)||!findChild<QFrame*>("appHeader")||
             !findChild<QToolButton*>("windowMinimize")||!findChild<QToolButton*>("windowMaximize")||
             !findChild<QToolButton*>("windowClose")||findChild<QLineEdit*>("overviewSearch")||
-            !findChild<QToolButton*>("commandCompare"))return fail(__LINE__, "desktop shell invariants");
+            !findChild<QToolButton*>("commandAnalysis"))return fail(__LINE__, "desktop shell invariants");
         show_diagnostics();
         if(pages->currentIndex()!=5||
             setting_sections->currentWidget()!=diagnostics||
@@ -432,7 +432,7 @@ bool Window::self_test(){
         if(!ribbon||findChild<QFrame*>("menuRow"))return fail(__LINE__, "single ribbon");
         auto* libraryTools=findChild<QWidget*>("libraryToolbar");
         if(!libraryTools||!ribbon->isAncestorOf(libraryTools)||libraryTools->isHidden()||!libraryTools->findChild<QLabel*>("libraryCurrentPath")||!libraryTools->findChild<QToolButton*>("librarySort")||!libraryTools->findChild<QToolButton*>("libraryArrangement"))return fail(__LINE__,"Library ribbon controls");
-        const QStringList command_names{"Home","Library","Scan","Review","Compare","Analysis","Archive","Rename","Recovery","Settings"};
+        const QStringList command_names{"Home","Library","Scan","Review","Analysis","Archive","Rename","Recovery","Settings"};
         QList<QToolButton*> commands;
         if(!ribbon->layout())return fail(__LINE__,"ribbon layout");
         for(int index=0;index<ribbon->layout()->count();++index){
@@ -543,9 +543,9 @@ bool Window::self_test(){
             start_semantic_job(QCoreApplication::applicationFilePath(),{"--semantic-responsiveness-probe"},
                 expectedSource,fixture.filePath("unpublished.sqlite"),QString(64,'a'));
             QTimer::singleShot(120,&loop,[&]{
-                navigable=semantic_running_&&panel_->isEnabled()&&commands[3]->isEnabled()&&commands[5]->isEnabled()&&
-                    commands[9]->isEnabled()&&!scan_start_->isEnabled()&&semantic_source_==expectedSource&&block_semantic_mutation();
-                commands[9]->click();navigable=navigable&&pages->currentIndex()==5;
+                navigable=semantic_running_&&panel_->isEnabled()&&commands[3]->isEnabled()&&commands[4]->isEnabled()&&
+                    commands[8]->isEnabled()&&!scan_start_->isEnabled()&&semantic_source_==expectedSource&&block_semantic_mutation();
+                commands[8]->click();navigable=navigable&&pages->currentIndex()==5;
                 start(QCoreApplication::applicationFilePath(),{"--scan-responsiveness-probe"},[&](const QByteArray&){
                     foregroundComplete=true;
                 });
@@ -686,18 +686,18 @@ bool Window::self_test(){
         auto* archive_selected_action=required_control("archiveSelected");
         auto* archive_exact_action=required_control("archiveExactGroup");
         auto* keeper_advice_action=required_control("keeperRecommendations");
-        auto* compare_button=findChild<QToolButton*>("commandCompare");
+        auto* compare_button=findChild<QToolButton*>("commandAnalysis");
         if(!compare_button||!compare_button->isEnabled()||archive_selected_action->isEnabled()||
             archive_exact_action->isEnabled()||keeper_advice_action->isEnabled())return fail(__LINE__,"review actions require evidence");
-        const QList<int> serviceRibbon{4,5,5,5,6,7,8};
+        const QList<int> serviceRibbon{4,4,4,4,5,6,7};
         for(int serviceIndex=0;serviceIndex<ServiceCount;++serviceIndex){
             commands[serviceRibbon[serviceIndex]]->click();QCoreApplication::processEvents();
-            const bool analysis=serviceIndex>=ImageService&&serviceIndex<=AudioService;
-            if(analysis)folders->setCurrentRow(serviceIndex==ImageService?1:serviceIndex==VideoService?3:8);
+            const bool analysis=serviceIndex>=CompareService&&serviceIndex<=AudioService;
+            if(analysis)folders->setCurrentRow(serviceIndex==CompareService?11:serviceIndex==ImageService?1:serviceIndex==VideoService?3:8);
             const auto& service=services_[serviceIndex];
             if(pages->currentIndex()!=first_service_page_+serviceIndex||!service.run||
                 !service.results||!service.scope||!service.approve->isHidden()||
-                folders->count()!=(analysis?11:service.operation->count()))
+                folders->count()!=(analysis?12:service.operation->count()))
                 return fail(__LINE__,"inline service workspace",commands[serviceRibbon[serviceIndex]]->text());
         }
         bool picker_opened=false;
@@ -746,11 +746,11 @@ bool Window::self_test(){
         findChild<QToolButton*>("commandReview")->click();
         if(pages->currentIndex()!=1)return fail(__LINE__, "review navigation");
         auto* analysisCommand=findChild<QToolButton*>("commandAnalysis");
-        if(!analysisCommand||findChild<QToolButton*>("commandImage")||findChild<QToolButton*>("commandVideo")||
+        if(!analysisCommand||findChild<QToolButton*>("commandCompare")||findChild<QToolButton*>("commandImage")||findChild<QToolButton*>("commandVideo")||
             findChild<QToolButton*>("commandAudio"))return fail(__LINE__,"single Analysis ribbon command");
         analysisCommand->click();
         const QStringList analysisRows{"Image","Evidence heatmaps","Video","Timeline analysis","Full-frame analysis","Edit detection",
-            "Speed analysis","Audio","Spectral analysis","Channel analysis","Edit detection"};
+            "Speed analysis","Audio","Spectral analysis","Channel analysis","Edit detection","Compare"};
         auto* analysisTitle=findChild<QLabel*>("folderTitle");
         if(folders->count()!=analysisRows.size()||!analysisTitle||analysisTitle->text()!="Analysis")
             return fail(__LINE__,"grouped Analysis navigation");
@@ -760,15 +760,15 @@ bool Window::self_test(){
             if(folders->item(row)->flags().testFlag(Qt::ItemIsSelectable)==heading)
                 return fail(__LINE__,"Analysis header selection policy");
             if(heading)continue;
-            const int medium=row==1?ImageService:row<=6?VideoService:AudioService;
-            const int op=row==1?0:row<=6?row-3:row-8;
+            const int medium=row==11?CompareService:row==1?ImageService:row<=6?VideoService:AudioService;
+            const int op=row==11||row==1?0:row<=6?row-3:row-8;
             folders->setCurrentRow(row);
             if(pages->currentIndex()!=first_service_page_+medium||folders->currentRow()!=row||
                 services_[medium].operation->currentIndex()!=op||!services_[medium].operation->isHidden())
                 return fail(__LINE__,"direct Analysis function routing");
         }
         findChild<QToolButton*>("commandHome")->click();analysisCommand->click();
-        if(pages->currentIndex()!=first_service_page_+AudioService||folders->currentRow()!=10)
+        if(pages->currentIndex()!=first_service_page_+CompareService||folders->currentRow()!=11)
             return fail(__LINE__,"Analysis remembers selected function");
         folders->setCurrentRow(1);
         if(services_[ImageService].operation->count()!=1||findChild<QPushButton*>("imagePrecision")||

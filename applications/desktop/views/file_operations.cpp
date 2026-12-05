@@ -1,4 +1,7 @@
 #include "../shell/main_window.hpp"
+#include <QFileSystemModel>
+#include <QSortFilterProxyModel>
+#include "../components/evidence_canvas.hpp"
 
 void Window::build_file_operations(){
         auto* transactions=create_page("File Operations","fileOperationsPage",DesktopGlyph::Files);
@@ -23,7 +26,7 @@ void Window::build_file_operations(){
 namespace {
 const QStringList service_names{"Compare","Image","Video","Audio","Archive","Rename","Recovery"};
 const QList<QStringList> service_operations{
-    {"Compare selected pair"},
+    {"Compare"},
     {"Evidence heatmaps"},
     {"Timeline analysis","Full-frame analysis","Edit detection","Speed analysis"},
     {"Spectral analysis","Channel analysis","Edit detection"},
@@ -68,20 +71,9 @@ void Window::build_services(){
             const QStringList keys{"spectral","channel","audioedit"};
             for(int i=0;i<keys.size();++i)v.operation->setItemData(i,keys[i]);
         }
-        if(kind==ImageService)band->hide();
+        if(kind>=CompareService&&kind<=AudioService)sync->hide();
         if(kind==VideoService||kind==AudioService)configPanel->hide();
         v.source=new QLineEdit;v.source->setObjectName("service"+service_names[kind]+"Source");v.source->setPlaceholderText("File in current Library folder");form->addRow("Source",v.source);
-        if(kind==ImageService){
-            v.source->setPlaceholderText("Choose an image or enter its full path");
-            auto* browse=v.source->addAction(style()->standardIcon(QStyle::SP_DialogOpenButton),QLineEdit::TrailingPosition);
-            browse->setObjectName("imageBrowseSource");browse->setToolTip("Choose image");
-            connect(browse,&QAction::triggered,this,[this,kind]{
-                auto& view=services_[kind];
-                const auto startFolder=view.source->text().isEmpty()?view.root:QFileInfo(view.source->text()).absolutePath();
-                const auto selected=QFileDialog::getOpenFileName(this,"Choose image",startFolder);
-                if(!selected.isEmpty())view.source->setText(QDir::toNativeSeparators(selected));
-            });
-        }
         v.reference=new QLineEdit;v.reference->setPlaceholderText("Reference file in current Library folder");form->addRow("Reference",v.reference);
         v.parameter=new QLineEdit;form->addRow("Options",v.parameter);
         v.files=new QPlainTextEdit;v.files->setPlaceholderText("One file per line, relative to the current Library folder");v.files->setMaximumHeight(96);form->addRow("Files",v.files);
@@ -90,8 +82,28 @@ void Window::build_services(){
         v.approve=new QPushButton("Approve and execute");v.approve->setObjectName("service"+service_names[kind]+"Approve");v.approve->hide();statusRow->addWidget(v.approve);column->addLayout(statusRow);
         auto* resultPanel=new QFrame;resultPanel->setObjectName("scanPanel");auto* resultsLayout=new QVBoxLayout(resultPanel);resultsLayout->setContentsMargins(10,9,10,8);
         v.summary=new QLabel;v.summary->setObjectName("scanSectionHeading");v.summary->setTextFormat(Qt::PlainText);v.summary->setWordWrap(true);resultsLayout->addWidget(v.summary);
-        v.results=new QTabWidget;v.results->setObjectName("service"+service_names[kind]+"Results");resultsLayout->addWidget(v.results,1);column->addWidget(resultPanel,1);
-        if(kind>=ImageService&&kind<=AudioService){
+        v.results=new QTabWidget;v.results->setObjectName("service"+service_names[kind]+"Results");resultsLayout->addWidget(v.results,1);
+        if(kind>=CompareService&&kind<=AudioService){
+            auto* body=new QSplitter(Qt::Horizontal);
+            auto* collection=new QWidget;auto* listLayout=new QVBoxLayout(collection);
+            listLayout->setContentsMargins(0,0,4,0);listLayout->setSpacing(6);
+            v.mediaFilter=new QLineEdit;v.mediaFilter->setObjectName("analysisMediaFilter");
+            v.mediaFilter->setPlaceholderText("Filter files");v.mediaFilter->setClearButtonEnabled(true);listLayout->addWidget(v.mediaFilter);
+            v.mediaFiles=new QListView;v.mediaFiles->setObjectName("analysisMediaFiles");
+            v.mediaFiles->setSelectionMode(kind==CompareService?QAbstractItemView::MultiSelection:QAbstractItemView::ExtendedSelection);
+            if(kind==ImageService)v.mediaFiles->setSelectionMode(QAbstractItemView::SingleSelection);
+            v.mediaFiles->setEditTriggers(QAbstractItemView::NoEditTriggers);
+            v.mediaFiles->setUniformItemSizes(true);v.mediaFiles->setAlternatingRowColors(true);
+            v.mediaFiles->setIconSize(QSize(48,48));v.mediaFiles->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+            listLayout->addWidget(v.mediaFiles,1);collection->setMinimumWidth(190);
+            body->addWidget(collection);body->addWidget(resultPanel);body->setStretchFactor(0,0);body->setStretchFactor(1,1);
+            body->setSizes({260,780});column->addWidget(body,1);
+            connect(v.mediaFilter,&QLineEdit::textChanged,this,[this,kind](const QString& value){
+                auto* proxy=qobject_cast<QSortFilterProxyModel*>(services_[kind].mediaFiles->model());
+                if(proxy)proxy->setFilterFixedString(value);
+            });
+        }else column->addWidget(resultPanel,1);
+        if(kind>=CompareService&&kind<=AudioService){
             resultPanel->setAutoFillBackground(true);
             v.results->setAutoFillBackground(true);
             v.summary->hide();v.results->tabBar()->setAutoHide(true);
@@ -127,7 +139,7 @@ void Window::build_services(){
 void Window::configure_service(int kind){
     auto& v=services_[kind];const int op=v.operation->currentIndex();
     v.heading->setText(v.operation->currentText());v.approval={};
-    const bool mediaAnalysis=kind>=ImageService&&kind<=AudioService;
+    const bool mediaAnalysis=kind>=CompareService&&kind<=AudioService;
     if(mediaAnalysis&&v.results->property("analysisOperation").toString()!=v.operation->currentText()){
         while(v.results->count()){auto* old=v.results->widget(0);v.results->removeTab(0);delete old;}
         v.results->setProperty("analysisOperation",v.operation->currentText());
@@ -140,7 +152,9 @@ void Window::configure_service(int kind){
     visible(v.operation,!mediaAnalysis);
     visible(v.source,!advanced&&(kind==CompareService||kind==ArchiveService||kind==ImageService));
     visible(v.reference,kind==CompareService||kind==ArchiveService);
-    v.source->setReadOnly(kind==ArchiveService);v.reference->setReadOnly(kind==ArchiveService);
+    v.source->setReadOnly(mediaAnalysis||kind==ArchiveService);v.reference->setReadOnly(mediaAnalysis||kind==ArchiveService);
+    if(v.mediaFiles)v.mediaFiles->setSelectionMode(kind==CompareService||
+        (kind==VideoService&&op>=2)||(kind==AudioService&&op>=1)?QAbstractItemView::MultiSelection:QAbstractItemView::SingleSelection);
     visible(v.files,kind==RenameService);
     visible(v.parameter,kind==RenameService||kind==RecoveryService);
     if(kind==RenameService){v.parameter->setPlaceholderText("Filename prefix");if(v.parameter->text().isEmpty())v.parameter->setText("media_");}
@@ -148,16 +162,82 @@ void Window::configure_service(int kind){
     v.run->setText(kind==ArchiveService||kind==RenameService||(kind==RecoveryService&&op!=0)?"Preview":kind==RecoveryService?"Inspect":"Analyze");
     v.status->setText("Select inputs");refresh_service_controls();
 }
+void Window::sync_analysis_fields(int kind){
+    auto& v=services_[kind];
+    if((kind==VideoService||kind==AudioService)&&v.results->count()>0){
+        auto* config=v.results->widget(0);
+        if(auto* source=config->findChild<QLineEdit*>("analysisSourcePath"))source->setText(v.source->text());
+        if(auto* reference=config->findChild<QLineEdit*>("analysisReferencePath"))reference->setText(v.reference->text());
+    }
+}
 void Window::sync_service_input(int kind){
     auto& v=services_[kind];v.approval={};
-    v.root=library_view_->current_directory();v.scope->setText(v.root.isEmpty()?QString("No Library folder selected"):QDir::toNativeSeparators(v.root));v.scope->setToolTip(v.root);
-    const auto files=library_view_->selected_files();
-    v.source->setText(files.isEmpty()?QString():QDir::toNativeSeparators(files.first()));
-    v.reference->clear();v.files->setPlainText(files.join('\n'));
-    if(kind==CompareService||kind==ArchiveService){
-        const auto* item=groups_->currentItem();
-        if(item&&!database_.isEmpty()&&QFileInfo(review_root_).canonicalFilePath()==QFileInfo(v.root).canonicalFilePath()){
-            v.source->setText(item->data(0,Qt::UserRole).toString());v.reference->setText(item->data(1,Qt::UserRole).toString());
+    v.root=library_view_->current_directory();
+    const bool analysis=kind>=CompareService&&kind<=AudioService;
+    v.scope->setText(analysis?library_view_->analysis_scope_label():
+        v.root.isEmpty()?QString("No Library folder selected"):QDir::toNativeSeparators(v.root));v.scope->setToolTip(v.root);
+    auto files=library_view_->selected_files();
+    if(analysis){
+        const auto required=kind==ImageService?LibraryView::Mode::Images:kind==VideoService?LibraryView::Mode::Videos:
+            kind==AudioService?LibraryView::Mode::Audio:LibraryView::Mode::All;
+        const auto scope=library_view_->analysis_scope_key();
+        const bool changed=v.scopeKey!=scope||!v.mediaFiles->model();
+        v.scopeKey=scope;v.librarySelection=files;
+        if(changed){
+            while(v.results->count()){auto* old=v.results->widget(0);v.results->removeTab(0);delete old;}
+            v.mediaFilter->clear();
+            library_view_->bind_analysis_files(v.mediaFiles,required,kind==CompareService);
+            if(auto* selection=v.mediaFiles->selectionModel()){
+                connect(selection,&QItemSelectionModel::selectionChanged,this,[this,kind,required]{
+                    auto& view=services_[kind];QStringList chosen;
+                    for(const auto& index:view.mediaFiles->selectionModel()->selectedRows(0)){
+                        const auto file=index.data(QFileSystemModel::FilePathRole).toString();
+                        if(library_view_->analysis_matches(file,required,kind==CompareService))chosen<<file;
+                    }
+                    if(chosen.size()>2){
+                        service_status(kind,"Select at most two files");view.source->clear();view.reference->clear();
+                    }else{
+                        view.source->setText(chosen.isEmpty()?QString():QDir::toNativeSeparators(chosen.first()));
+                        view.reference->setText(chosen.size()<2?QString():QDir::toNativeSeparators(chosen[1]));
+                        service_status(kind,chosen.isEmpty()?"Select a file":"Select Analyze");
+                    }
+                    sync_analysis_fields(kind);
+                });
+            }
+        }
+        QStringList compatible;
+        for(const auto& file:files)if(library_view_->analysis_matches(file,required,kind==CompareService))compatible<<file;
+        if(kind==CompareService&&compatible.size()<2){
+            const auto* item=groups_->currentItem();
+            if(item&&!database_.isEmpty()&&QFileInfo(review_root_).canonicalFilePath()==QFileInfo(v.root).canonicalFilePath()){
+                const auto a=item->data(0,Qt::UserRole).toString(),b=item->data(1,Qt::UserRole).toString();
+                if(library_view_->analysis_matches(a,required,true)&&library_view_->analysis_matches(b,required,true))compatible={a,b};
+            }
+        }
+        if(changed||!compatible.isEmpty()){
+            v.source->setText(compatible.isEmpty()?QString():QDir::toNativeSeparators(compatible.first()));
+            v.reference->setText(compatible.size()<2?QString():QDir::toNativeSeparators(compatible[1]));
+            if(auto* selection=v.mediaFiles->selectionModel()){
+                const QSignalBlocker blocker(selection);selection->clearSelection();
+                const auto rootIndex=v.mediaFiles->rootIndex();auto* model=v.mediaFiles->model();
+                for(int row=0;row<model->rowCount(rootIndex);++row){
+                    const auto index=model->index(row,0,rootIndex);
+                    if(compatible.contains(index.data(QFileSystemModel::FilePathRole).toString())){
+                        selection->select(index,QItemSelectionModel::Select);
+                        v.mediaFiles->scrollTo(index);
+                    }
+                }
+            }
+        }
+        sync_analysis_fields(kind);
+    }else{
+        v.source->setText(files.isEmpty()?QString():QDir::toNativeSeparators(files.first()));
+        v.reference->clear();v.files->setPlainText(files.join('\n'));
+        if(kind==ArchiveService){
+            const auto* item=groups_->currentItem();
+            if(item&&!database_.isEmpty()&&QFileInfo(review_root_).canonicalFilePath()==QFileInfo(v.root).canonicalFilePath()){
+                v.source->setText(item->data(0,Qt::UserRole).toString());v.reference->setText(item->data(1,Qt::UserRole).toString());
+            }
         }
     }
     service_status(kind,v.root.isEmpty()&&kind!=RecoveryService?"Choose a folder in Library":"Select inputs");
@@ -167,10 +247,14 @@ void Window::select_service(int kind){
     if(kind<0||kind>=ServiceCount)return;
     const int index=first_service_page_+kind;
     const int previous=pages_->currentIndex()-first_service_page_;
-    const bool withinAnalysis=kind>=ImageService&&kind<=AudioService&&previous>=ImageService&&previous<=AudioService;
+    const bool analysis=kind>=CompareService&&kind<=AudioService;
+    const bool withinAnalysis=analysis&&previous>=CompareService&&previous<=AudioService;
     if(pages_->currentIndex()!=index)pages_->setCurrentIndex(index);
     if(!service_active_||service_owner_!=kind){
-        if(services_[kind].root!=library_view_->current_directory()||(!withinAnalysis&&!library_view_->selected_files().isEmpty()))
+        if(services_[kind].root!=library_view_->current_directory()||
+            (analysis&&(services_[kind].scopeKey!=library_view_->analysis_scope_key()||
+                (!withinAnalysis&&services_[kind].librarySelection!=library_view_->selected_files())))||
+            (!analysis&&!library_view_->selected_files().isEmpty()))
             sync_service_input(kind);
         if((kind==VideoService||kind==AudioService)&&
             (services_[kind].results->count()==0||services_[kind].results->property("configurationRoot").toString()!=services_[kind].root))
@@ -187,6 +271,8 @@ void Window::refresh_service_controls(){
         v.approve->setVisible(static_cast<bool>(v.approval));v.approve->setEnabled(inputAllowed&&static_cast<bool>(v.approval));
         for(auto* field:{v.source,v.reference,v.parameter})field->setEnabled(!service_active_||service_owner_!=kind);
         v.files->setEnabled(!service_active_||service_owner_!=kind);v.operation->setEnabled(!service_active_||service_owner_!=kind);
+        if(v.mediaFiles)v.mediaFiles->setEnabled(idle);
+        if(v.mediaFilter)v.mediaFilter->setEnabled(idle);
     }
 }
 void Window::service_status(int kind,const QString& message){
@@ -288,7 +374,8 @@ void Window::service_run(int kind){
     }
     if(kind==CompareService){
         const auto a=service_source(root,v.source->text()),b=service_source(root,v.reference->text());
-        if(a.isEmpty()||b.isEmpty()||a==b){service_status(kind,"Select two different files within the Library folder");return;}
+        if(a.isEmpty()||b.isEmpty()||a==b||!library_view_->analysis_matches(a,LibraryView::Mode::All,true)||
+            !library_view_->analysis_matches(b,LibraryView::Mode::All,true)){service_status(kind,"Select two different files from the current Library collection");return;}
         const auto ak=LibraryDetails::media_kind(a),bk=LibraryDetails::media_kind(b);
         if((ak!="image"&&ak!="video")||ak!=bk){service_status(kind,"Choose two images or two videos");return;}
         const QFileInfo ai(a),bi(b);
@@ -312,7 +399,7 @@ void Window::service_run(int kind){
                 auto* panel=new QWidget;auto* row=new QHBoxLayout(panel);
                 for(const auto& entry:{std::pair{a,first},std::pair{b,second}}){
                     auto* col=new QVBoxLayout;auto* name=new QLabel(QFileInfo(entry.first).fileName());name->setTextFormat(Qt::PlainText);name->setWordWrap(true);col->addWidget(name);
-                    auto* image=new QLabel;image->setAlignment(Qt::AlignCenter);image->setPixmap(QPixmap::fromImage(entry.second).scaled(320,320,Qt::KeepAspectRatio,Qt::SmoothTransformation));col->addWidget(image,1);row->addLayout(col,1);
+                    auto* preview=new EvidenceCanvas;preview->set_image(entry.second);col->addWidget(preview,1);row->addLayout(col,1);
                 }
                 view.results->addTab(panel,"Side by side");view.summary->setText("Display previews · not duplicate authority");service_status(kind,"Preview comparison complete");
             });
@@ -321,13 +408,10 @@ void Window::service_run(int kind){
     }
     if(kind==ImageService){
         if(v.operation->currentText()!="Evidence heatmaps"){service_status(kind,"Select an image evidence operation");return;}
-        if(v.source->text().trimmed().isEmpty()){
-            const auto selected=QFileDialog::getOpenFileName(this,"Choose image",root);
-            if(selected.isEmpty()){service_status(kind,"No image selected");return;}
-            v.source->setText(QDir::toNativeSeparators(selected));
-        }
         const auto source=image_service_source(root,v.source->text());
-        if(source.isEmpty()){service_status(kind,"Choose a supported local image");return;}
+        if(source.isEmpty()||!library_view_->analysis_matches(source,LibraryView::Mode::Images)){
+            service_status(kind,"Choose a supported local image");return;
+        }
         inspect_image_maps(source);return;
     }
     if(!anchor()){service_status(kind,"Valid independently retained transaction anchor required");return;}
