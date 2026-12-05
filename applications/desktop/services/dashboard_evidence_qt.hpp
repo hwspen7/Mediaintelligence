@@ -3,6 +3,7 @@
 #include "library_preview_runtime.hpp"
 #include "dashboard_image_evidence.hpp"
 #include "dashboard_mos_qt.hpp"
+#include "dashboard_journal_qt.hpp"
 #include <QtWidgets>
 #include <QtSql>
 #include <QCryptographicHash>
@@ -37,7 +38,7 @@ struct State{
     Summary overall;QMap<QString,Summary> volumes;
     QString stage,error;bool running{},inventory_complete{},analysis_complete{},similarity_complete{},index_published{};
     QStringList scanned_drives;
-    Count hash_reused{},pairs_filtered{};
+    Count hash_reused{},pairs_filtered{},directories_reused{},directories_enumerated{};
     Count excluded{},errors{},added{},changed{},unchanged{},removed{},pairs_total{},pairs_checked{},pairs_unavailable{};
 };
 inline QString count_text(Count n){return QLocale().toString(static_cast<qulonglong>(n));}
@@ -316,8 +317,13 @@ public:
            !q.exec("CREATE TABLE IF NOT EXISTS inventory_v2(scope TEXT,k TEXT,root TEXT,body BLOB NOT NULL,PRIMARY KEY(scope,k)) WITHOUT ROWID")||
            !q.exec("CREATE TABLE IF NOT EXISTS pending_v2(scope TEXT,k TEXT,root TEXT,rev TEXT,body BLOB NOT NULL,PRIMARY KEY(scope,k)) WITHOUT ROWID")||
            !q.exec("CREATE INDEX IF NOT EXISTS inventory_root ON inventory_v2(scope,root)")||
-           !q.exec("CREATE INDEX IF NOT EXISTS pending_revision ON pending_v2(scope,rev,root)")){db_.close();return;}
-        for(const auto* table:{"proofs","inventory_v2","pending_v2"}){
+           !q.exec("CREATE INDEX IF NOT EXISTS pending_revision ON pending_v2(scope,rev,root)")||
+           !q.exec("CREATE TABLE IF NOT EXISTS listings(scope TEXT,k TEXT,root TEXT,part INTEGER,body BLOB NOT NULL,PRIMARY KEY(scope,k,part)) WITHOUT ROWID")||
+           !q.exec("CREATE TABLE IF NOT EXISTS pending_listings(scope TEXT,k TEXT,root TEXT,rev TEXT,part INTEGER,body BLOB NOT NULL,PRIMARY KEY(scope,k,part)) WITHOUT ROWID")||
+           !q.exec("CREATE INDEX IF NOT EXISTS listing_root ON listings(scope,root)")||
+           !q.exec("CREATE INDEX IF NOT EXISTS pending_listing_root ON pending_listings(scope,rev,root)")||
+           !q.exec("CREATE TABLE IF NOT EXISTS journals(scope TEXT,k TEXT,body BLOB NOT NULL,PRIMARY KEY(scope,k)) WITHOUT ROWID")){db_.close();return;}
+        for(const auto* table:{"proofs","inventory_v2","pending_v2","listings","pending_listings","journals"}){
             q.prepare(QString("DELETE FROM ")+QString::fromLatin1(table)+" WHERE scope<>?");q.addBindValue(generation_);
             if(!q.exec()){db_.close();return;}
         }
@@ -325,7 +331,7 @@ public:
     }
     ~Cache(){if(db_.isValid()){db_.close();db_=QSqlDatabase();QSqlDatabase::removeDatabase(connection_);}}
     QJsonObject read(const QString& table,const QString& key){
-        if(!db_.isOpen()||(table!="proofs"&&table!="inventory_v2"&&table!="pending_v2"))return {};
+        if(!db_.isOpen()||(table!="proofs"&&table!="inventory_v2"&&table!="pending_v2"&&table!="journals"))return {};
         QSqlQuery q(db_);q.prepare("SELECT body FROM "+table+" WHERE scope=? AND k=?");q.addBindValue(generation_);q.addBindValue(key);
         if(!q.exec()||!q.next())return {};
         return read_body(q.value(0).toByteArray(),key);
@@ -366,7 +372,55 @@ public:
         // Restart reconciles current directory entries and identity before reuse.
         if(!put("pending_v2",key,row))write_failed_=true;
     }
-    void finish(bool complete,const QStringList& roots,State& state){
+    struct Listing{QStringList files,folders;Count excluded{};};
+    QJsonObject previous_journal(const QString& root){return read("journals",root_key(root));}
+    std::optional<Listing> previous_listing(const QString& root,const QString& path,quint64 id){
+        if(!active_||!id)return {};
+        const auto key=root_key(path);QSqlQuery q(db_);
+        q.prepare("SELECT part,body FROM listings WHERE scope=? AND k=? AND root=? ORDER BY part");
+        q.addBindValue(generation_);q.addBindValue(key);q.addBindValue(root_key(root));
+        if(!q.exec()||!q.next()||q.value(0).toInt()!=0)return {};
+        const auto head=read_body(q.value(1).toByteArray(),key+":0");
+        if(head.value("root").toString()!=root||head.value("path").toString()!=path||head.value("id").toString()!=QString::number(id))return {};
+        const auto parts=head.value("parts").toInt(-1),count=head.value("count").toInteger(-1),excluded=head.value("excluded").toInteger(-1);
+        if(parts<0||parts>200000||count<0||count>2000000||excluded<0)return {};
+        Listing result;result.excluded=static_cast<Count>(excluded);QSet<QString> seen;
+        for(int i=1;i<=parts;++i){
+            if(!q.next()||q.value(0).toInt()!=i)return {};
+            const auto data=read_body(q.value(1).toByteArray(),key+":"+QString::number(i)).value("entries").toArray();
+            if(data.isEmpty())return {};
+            for(const auto& value:data){
+                const auto row=value.toArray();if(row.size()!=2||!row[0].isString()||!row[1].isBool())return {};
+                const auto name=row[0].toString();if(!quick_scan::component_name(name)||quick_scan::excluded_name(name)||name.endsWith('.')||name.endsWith(' ')||seen.contains(name))return {};
+                seen.insert(name);if(seen.size()>count)return {};
+                (row[1].toBool()?result.folders:result.files)<<name;
+            }
+        }
+        if(q.next()||q.lastError().isValid()||seen.size()!=count)return {};
+        return result;
+    }
+    bool save_listing(const QString& root,const QString& path,quint64 id,const Listing& listing){
+        if(!active_||!quick_scan_authority::active(generation_))return false;
+        const auto key=root_key(path);
+        const auto write=[&](int part,const QJsonObject& data){
+            const auto body=quick_scan_authority::protect(QJsonDocument(QJsonObject{{"scope",generation_},{"key",key+":"+QString::number(part)},{"data",data}}).toJson(QJsonDocument::Compact),true);
+            if(body.isEmpty())return false;
+            QSqlQuery q(db_);q.prepare("INSERT OR REPLACE INTO pending_listings VALUES(?,?,?,?,?,?)");
+            q.addBindValue(generation_);q.addBindValue(key);q.addBindValue(root_key(root));q.addBindValue(revision_);q.addBindValue(part);q.addBindValue(body);return q.exec();
+        };
+        int part=0;QJsonArray chunk;qsizetype budget=0;
+        const auto flush=[&]{if(chunk.isEmpty())return true;if(!write(++part,QJsonObject{{"entries",chunk}}))return false;chunk={};budget=0;return true;};
+        for(const auto* list:{&listing.folders,&listing.files})for(const auto& name:*list){
+            // UTF-8 and JSON escaping upper bound per UTF-16 code unit.
+            const auto cost=6*name.size()+32;if(budget+cost>16000&&!flush())return false;
+            budget+=cost;chunk.append(QJsonArray{name,list==&listing.folders});
+        }
+        if(!flush())return false;
+        const auto count=listing.files.size()+listing.folders.size();
+        return write(0,QJsonObject{{"root",root},{"path",path},{"id",QString::number(id)},{"parts",part},
+            {"count",static_cast<qint64>(count)},{"excluded",static_cast<qint64>(listing.excluded)}});
+    }
+    void finish(bool complete,const QStringList& roots,State& state,const QMap<QString,QJsonObject>& anchors){
         if(!active_||write_failed_||!complete||roots.isEmpty()||!quick_scan_authority::active(generation_)||!db_.transaction())return;
         QSqlQuery q(db_);Count removed=0;bool ok=true;
         for(const auto& root:roots){
@@ -377,6 +431,16 @@ public:
             q.prepare("INSERT OR REPLACE INTO inventory_v2 SELECT scope,k,root,body FROM pending_v2 WHERE scope=? AND root=? AND rev=?");
             q.addBindValue(generation_);q.addBindValue(key);q.addBindValue(revision_);if(!q.exec()){ok=false;break;}
             q.prepare("DELETE FROM pending_v2 WHERE scope=? AND root=?");q.addBindValue(generation_);q.addBindValue(key);if(!q.exec()){ok=false;break;}
+            q.prepare("DELETE FROM listings WHERE scope=? AND root=?");q.addBindValue(generation_);q.addBindValue(key);if(!q.exec()){ok=false;break;}
+            q.prepare("INSERT OR REPLACE INTO listings SELECT scope,k,root,part,body FROM pending_listings WHERE scope=? AND root=? AND rev=?");
+            q.addBindValue(generation_);q.addBindValue(key);q.addBindValue(revision_);if(!q.exec()){ok=false;break;}
+            q.prepare("DELETE FROM pending_listings WHERE scope=? AND root=?");q.addBindValue(generation_);q.addBindValue(key);if(!q.exec()){ok=false;break;}
+            q.prepare("DELETE FROM journals WHERE scope=? AND k=?");q.addBindValue(generation_);q.addBindValue(key);if(!q.exec()){ok=false;break;}
+            if(anchors.contains(root)){
+                const auto body=quick_scan_authority::protect(QJsonDocument(QJsonObject{{"scope",generation_},{"key",key},{"data",anchors.value(root)}}).toJson(QJsonDocument::Compact),true);
+                if(body.isEmpty()){ok=false;break;}
+                q.prepare("INSERT INTO journals VALUES(?,?,?)");q.addBindValue(generation_);q.addBindValue(key);q.addBindValue(body);if(!q.exec()){ok=false;break;}
+            }
         }
         if(!ok||!quick_scan_authority::active(generation_)||!db_.commit()){db_.rollback();return;}
         state.removed=removed;state.index_published=true;
@@ -394,6 +458,9 @@ class Runner{
     LibraryPreviewRuntime runtime_;std::unique_ptr<Cache> cache_;std::vector<Entry> entries_;
     dashboard_mos_qt::Model visual_model_,audio_model_;
     QHash<QString,QString> binary_hashes_;
+    std::optional<QSet<quint64>> dirty_directories_;
+    QMap<QString,QSet<quint64>> observed_ids_;
+    QMap<QString,QJsonObject> journal_anchors_;
     bool live(){
         if(stop_.load()||revoked_)return false;
         if(!grant_timer_.isValid()||grant_timer_.elapsed()>=250){
@@ -521,38 +588,62 @@ class Runner{
         if(!live()||limited_)return;
         if(depth>128){++state_.errors;return;}
         auto directory=open_dir(path,true);if(!directory){++state_.errors;return;}
+        const auto id=dashboard_journal_qt::file_reference(directory->value);
+        if(id)observed_ids_[root].insert(id);
         const auto drive=root.left(3).toUpper();
         const auto parent=path==root?QString():QFileInfo(path).absolutePath();
         for(auto* summary:{&state_.overall,&state_.volumes[drive]}){
             summary->folders[path];summary->parents[path]=parent;
         }
-        WIN32_FIND_DATAW data{};
-        const auto pattern=quick_scan::extended(path+(path.endsWith('/')?QString():QString("/"))+"*").toStdWString();
-        struct Find{HANDLE handle;~Find(){if(handle!=INVALID_HANDLE_VALUE)FindClose(handle);}} find{FindFirstFileW(pattern.c_str(),&data)};
-        if(find.handle==INVALID_HANDLE_VALUE){if(GetLastError()!=ERROR_FILE_NOT_FOUND)++state_.errors;return;}
-        do{
-            if(!live())return;
-            const auto name=QString::fromWCharArray(data.cFileName);if(name=="."||name=="..")continue;
-            if(!quick_scan::component_name(name)||quick_scan::excluded_name(name)||(data.dwFileAttributes&quick_scan::excluded)){++state_.excluded;continue;}
+        std::optional<Cache::Listing> prior;
+        if(id&&dirty_directories_&&!dirty_directories_->contains(id))prior=cache_->previous_listing(root,path,id);
+        Cache::Listing listing;
+        if(prior){listing=std::move(*prior);++state_.directories_reused;}
+        else{
+            ++state_.directories_enumerated;WIN32_FIND_DATAW data{};
+            const auto pattern=quick_scan::extended(path+(path.endsWith('/')?QString():QString("/"))+"*").toStdWString();
+            struct Find{HANDLE handle;~Find(){if(handle!=INVALID_HANDLE_VALUE)FindClose(handle);}} find{FindFirstFileW(pattern.c_str(),&data)};
+            if(find.handle==INVALID_HANDLE_VALUE){
+                if(GetLastError()!=ERROR_FILE_NOT_FOUND){++state_.errors;return;}
+            }else{
+                do{
+                    if(!live())return;
+                    const auto name=QString::fromWCharArray(data.cFileName);if(name=="."||name=="..")continue;
+                    if(!quick_scan::component_name(name)||quick_scan::excluded_name(name)||name.endsWith('.')||name.endsWith(' ')||(data.dwFileAttributes&quick_scan::excluded)){++listing.excluded;continue;}
+                    if(data.dwFileAttributes&FILE_ATTRIBUTE_DIRECTORY)listing.folders<<name;
+                    else{
+                        const auto extension=("."+QFileInfo(name).suffix().toLower()).toUtf8();
+                        if(media::find_format(std::u8string_view(reinterpret_cast<const char8_t*>(extension.constData()),static_cast<std::size_t>(extension.size()))))listing.files<<name;
+                    }
+                    if(listing.files.size()+listing.folders.size()>2000000){limited_=true;return;}
+                }while(FindNextFileW(find.handle,&data));
+                if(GetLastError()!=ERROR_NO_MORE_FILES){++state_.errors;return;}
+            }
+        }
+        if(!cache_->save_listing(root,path,id,listing)){++state_.errors;return;}
+        state_.excluded+=listing.excluded;
+        for(const auto& name:listing.files){
+            if(!live()||limited_)return;
             const auto child=path+(path.endsWith('/')?QString():QString("/"))+name;
-            if(data.dwFileAttributes&FILE_ATTRIBUTE_DIRECTORY){walk(root,child,volume,depth+1);if(limited_)return;continue;}
             const auto extension=("."+QFileInfo(name).suffix().toLower()).toUtf8();
             const auto* format=media::find_format(std::u8string_view(reinterpret_cast<const char8_t*>(extension.constData()),static_cast<std::size_t>(extension.size())));
-            if(!format)continue;
+            if(!format){++state_.errors;continue;}
             if(entries_.size()>=2000000){limited_=true;return;}
-            Entry e;e.path=child;e.root=root;e.drive=root.left(3).toUpper();e.volume=volume;e.family=storage_profile_qt::family(*format)-1;
-            each(e,[](Summary& s){++s.discovered;});
-            Locked lock;if(!open_file(child,lock)||!observe(e,lock.file->value)){++state_.errors;each(e,[](Summary& s){++s.unavailable;s.add("Integrity","Source inaccessible");});continue;}
+            Entry e;e.path=child;e.root=root;e.drive=drive;e.volume=volume;e.family=storage_profile_qt::family(*format)-1;
+            each(e,[](Summary& sum){++sum.discovered;});
+            Locked lock;if(!open_file(child,lock)||!observe(e,lock.file->value)){++state_.errors;each(e,[](Summary& sum){++sum.unavailable;sum.add("Integrity","Source inaccessible");});continue;}
+            const auto reference=dashboard_journal_qt::file_reference(lock.file->value);if(reference)observed_ids_[root].insert(reference);
             for(auto folder=path;;folder=QFileInfo(folder).absolutePath()){
                 const storage_profile::Count delta{1,e.bytes};
                 if(!state_.overall.folders[folder].merge(delta)||!state_.volumes[e.drive].folders[folder].merge(delta)){++state_.errors;limited_=true;return;}
                 if(folder==root)break;
                 if(!quick_scan::contains_path(root,folder)||folder.size()<=3){++state_.errors;return;}
             }
-            analyze(e,lock.file->value);entries_.push_back(std::move(e));
-            publish("Analyzing authorized media");
-        }while(FindNextFileW(find.handle,&data));
-        if(GetLastError()!=ERROR_NO_MORE_FILES)++state_.errors;
+            analyze(e,lock.file->value);entries_.push_back(std::move(e));publish("Analyzing authorized media");
+        }
+        for(const auto& name:listing.folders){
+            if(!live()||limited_)return;walk(root,path+(path.endsWith('/')?QString():QString("/"))+name,volume,depth+1);
+        }
     }
     bool equal(const Entry& a,const Entry& b){
         if(a.bytes!=b.bytes||a.sha!=b.sha)return false;Locked x,y;
@@ -786,12 +877,28 @@ public:
             for(auto it=roots_.begin();it!=roots_.end();++it){
                 if(!live()||limited_)break;
                 Locked guard;if(!lock_chain(it.key(),it.value().toString(),it.key(),guard)){++state_.errors;continue;}
-                const auto volume=quick_scan::identity_volume(it.value().toString());walk(it.key(),it.key(),volume,0);
+                const auto volume=quick_scan::identity_volume(it.value().toString());
+                dashboard_journal_qt::Journal journal(it.key().left(3).toUpper(),volume);
+                const auto initial=journal.cursor();dirty_directories_.reset();
+                if(initial){
+                    const auto previous=dashboard_journal_qt::previous(cache_->previous_journal(it.key()),*initial);
+                    if(previous)dirty_directories_=journal.changes(*previous,*initial,[this]{return live();});
+                }
+                walk(it.key(),it.key(),volume,0);
+                if(initial&&live()){
+                    const auto end=journal.cursor();
+                    const auto changes=end?journal.changes(*initial,*end,[this]{return live();}):std::nullopt;
+                    if(!changes){if(dirty_directories_)++state_.errors;}
+                    else if(changes->intersects(observed_ids_.value(it.key())))++state_.errors;
+                    else journal_anchors_.insert(it.key(),end->json());
+                }
+                if(quick_scan::root_identity(it.key())!=it.value().toString())++state_.errors;
+                dirty_directories_.reset();
             }
             state_.inventory_complete=!limited_&&live()&&!state_.errors;
             // Inventory pruning only for an explicitly complete all-roots
             // session. A single-volume or interrupted scan cannot erase others.
-            cache_->finish(state_.inventory_complete,roots_.keys(),state_);
+            cache_->finish(state_.inventory_complete,roots_.keys(),state_,journal_anchors_);
             state_.analysis_complete=state_.inventory_complete&&state_.overall.decoded==state_.overall.discovered;
             outliers();const auto reps=exact();publish("Verified exact content groups");
             if(live())similarities(reps);
@@ -892,7 +999,7 @@ inline QWidget* panel(const State& state,const QString& drive,int tab,const std:
         QObject::connect(open,&QPushButton::clicked,page,[=]{if(open_folder&&!current->isEmpty())open_folder(*current);});refresh();tabs->addTab(page,"Directories");
     }
     add("Scan",{},{{"Inventory",state.inventory_complete?"Complete scanned scope":"Partial / not indexed"},
-        {"Reused content hashes",count_text(state.hash_reused)},{"Index revision",state.index_published?"Committed":"Not published"},
+        {"Reused content hashes",count_text(state.hash_reused)},{"Reused / enumerated directories",count_text(state.directories_reused)+" / "+count_text(state.directories_enumerated)},{"Index revision",state.index_published?"Committed":"Not published"},
         {"Added / changed",count_text(state.added)+" / "+count_text(state.changed)},{"Unchanged / removed",count_text(state.unchanged)+" / "+count_text(state.removed)},
         {"Excluded / errors",count_text(state.excluded)+" / "+count_text(state.errors)},{"Pair comparisons",count_text(state.pairs_checked)+" / "+count_text(state.pairs_total)},
         {"Proven non-candidates",count_text(state.pairs_filtered)},{"Unavailable pairs",count_text(state.pairs_unavailable)},{"Similarity coverage",state.similarity_complete?"Complete":"Partial / unavailable"}});
