@@ -12,6 +12,7 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import time
 
 
 def run(cli: Path, root: Path, workspace: Path) -> None:
@@ -23,6 +24,8 @@ def run(cli: Path, root: Path, workspace: Path) -> None:
             db.execute("CREATE TABLE file(sha TEXT NOT NULL,path TEXT NOT NULL UNIQUE)")
             count = 0
             complete = False
+            last_progress = time.monotonic()
+            print('MI_SCAN_PROGRESS {"stage":"Reading media","done":0}', file=sys.stderr, flush=True)
             with tempfile.TemporaryFile(dir=workspace) as errors, subprocess.Popen(
                     [str(cli), "review-inventory-jsonl", str(root)],
                     stdout=subprocess.PIPE, stderr=errors) as child:
@@ -49,6 +52,10 @@ def run(cli: Path, root: Path, workspace: Path) -> None:
                             raise ValueError("Invalid native inventory identity")
                         db.execute("INSERT INTO file VALUES(?,?)", (sha, path))
                         count += 1
+                        now = time.monotonic()
+                        if now-last_progress >= 1:
+                            print("MI_SCAN_PROGRESS " + json.dumps({"stage":"Reading media","done":count}), file=sys.stderr, flush=True)
+                            last_progress = now
                         if count > 2_000_000:
                             raise ValueError("Native inventory exceeds file budget")
                     errors.seek(max(0, errors.seek(0, 2)-2048))
@@ -60,6 +67,7 @@ def run(cli: Path, root: Path, workspace: Path) -> None:
                         child.kill()
                         child.wait()
             db.execute("CREATE INDEX by_digest ON file(sha,path)")
+            print("MI_SCAN_PROGRESS " + json.dumps({"stage":"Finding exact duplicates","done":count}), file=sys.stderr, flush=True)
             groups, members = db.execute("SELECT count(*),coalesce(sum(n),0) FROM ("
                                          "SELECT count(*) n FROM file GROUP BY sha HAVING n>1)").fetchone()
             print(f"Verified groups: {groups}")

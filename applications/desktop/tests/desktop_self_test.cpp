@@ -622,6 +622,36 @@ bool Window::self_test(){
             if(!closeRequested||!closeAccepted||!cancelled)return fail(__LINE__,"closing client cancels independent semantic process");
         }
         {
+            // A long-running read-only scan must never trap the user in the
+            // frameless window or leave its child process running after close.
+            QTemporaryDir fixture;
+            if(!fixture.isValid())return fail(__LINE__,"foreground scan cancellation fixture");
+            const auto previousKind=scan_kind_;
+            const auto previousSource=scan_source_;
+            const bool wasVisible=isVisible();
+            pages->setCurrentIndex(scan_page_index_);scan_kind_=1;scan_active_=true;
+            scan_source_=fixture.path();refresh_scan_controls();
+            start(QCoreApplication::applicationFilePath(),{"--scan-close-probe"},[](const QByteArray&){});
+            QEventLoop loop;QTimer poll,deadline;poll.setInterval(20);deadline.setSingleShot(true);
+            bool requested=false,accepted=false;
+            connect(&poll,&QTimer::timeout,&loop,[&]{
+                if(!requested&&process_.state()==QProcess::Running&&task_progress_done_==25&&task_progress_total_==100){
+                    QCloseEvent event;closeEvent(&event);requested=true;
+                    accepted=scan_close_pending_&&!isVisible()&&scan_cancel_requested_&&!event.isAccepted();
+                    scan_close_pending_=false; // Keep the test event loop alive.
+                }
+                if(requested&&process_.state()==QProcess::NotRunning&&!scan_active_)loop.quit();
+            });
+            connect(&deadline,&QTimer::timeout,&loop,&QEventLoop::quit);
+            poll.start();deadline.start(8000);loop.exec();poll.stop();
+            const bool cancelled=scan_status_->text()=="Cancelled"&&!scan_job_&&
+                process_.state()==QProcess::NotRunning&&!scan_active_;
+            if(process_.state()!=QProcess::NotRunning){process_.kill();process_.waitForFinished(2000);}
+            scan_close_pending_=false;scan_kind_=previousKind;scan_source_=previousSource;
+            if(wasVisible)show();
+            if(!requested||!accepted||!cancelled)return fail(__LINE__,"closing client cancels foreground scan and reports progress");
+        }
+        {
             // Exercise the actual argument builder without a model download
             // or a modal dialog. Preserve settings-driven expert capabilities.
             QStringList options;QString error;

@@ -56,6 +56,12 @@ int main(int argc,char** argv){
     if(argc>1&&std::strcmp(argv[1],"--semantic-close-probe")==0){
         QCoreApplication probe(argc,argv);QTimer::singleShot(30000,&probe,&QCoreApplication::quit);return probe.exec();
     }
+    if(argc>1&&std::strcmp(argv[1],"--scan-close-probe")==0){
+        QCoreApplication probe(argc,argv);
+        std::fputs("MI_SCAN_PROGRESS {\"stage\":\"Discovering media\",\"done\":25,\"total\":100}\n",stderr);
+        std::fflush(stderr);
+        QTimer::singleShot(30000,&probe,&QCoreApplication::quit);return probe.exec();
+    }
     if(argc>1&&std::strcmp(argv[1],"--semantic-responsiveness-probe")==0){
         QCoreApplication probe(argc,argv);
         std::fputs("MI_SEMANTIC_PROGRESS {\"stage\":\"Classifying\",\"done\":25,\"total\":100,\"device\":\"cuda\"}\n",stderr);std::fflush(stderr);

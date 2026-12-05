@@ -72,6 +72,10 @@ class Window final : public QMainWindow {
     std::function<void(const QByteArray&)> completed_;
     std::function<void(const QString&)> failed_;
     QString task_error_;
+    QString task_stage_;
+    qint64 task_progress_done_=-1,task_progress_total_=-1;
+    QByteArray task_stderr_line_;
+    void read_task_diagnostics(const QByteArray& bytes);
     bool output_overflow_{};
     QElapsedTimer task_clock_;
     QTimer task_timer_;
@@ -99,10 +103,16 @@ class Window final : public QMainWindow {
     static constexpr int scan_page_index_=8;
     int scan_kind_=0;
     bool use_current_path_=false,scan_active_=false;
+    bool scan_cancel_requested_=false,scan_close_pending_=false;
+    void* scan_job_=nullptr;
+    QString scan_partial_file_;
+    void cancel_scan();
+    void complete_scan_close();
+    void release_scan_job();
     QString scan_source_,scan_database_,scan_result_source_;
     QLabel *scan_title_=nullptr,*scan_path_=nullptr,*scan_status_=nullptr;
     QComboBox* scan_mode_=nullptr,*scan_category_=nullptr;
-    QPushButton *scan_start_=nullptr,*scan_results_=nullptr;
+    QPushButton *scan_start_=nullptr,*scan_cancel_=nullptr,*scan_results_=nullptr;
     QProgressBar* scan_progress_=nullptr;
     QTreeWidget* scan_evidence_=nullptr;
     QLabel *scan_result_heading_=nullptr,*scan_result_caption_=nullptr;

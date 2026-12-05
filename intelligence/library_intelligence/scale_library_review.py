@@ -21,6 +21,7 @@ from pathlib import Path
 import sqlite3
 import subprocess
 import tempfile
+import time
 from intelligence.library_intelligence.edit_library_index import stream_index
 
 FULL = {"image_full_candidate", "video_full_candidate"}
@@ -35,15 +36,20 @@ def digest(p):
         return hashlib.file_digest(f, "sha256").hexdigest()
 def identity(p):
     return [p, p.stat().st_size, digest(p)]
+def emit_scan_progress(stage, done, total=None):
+    print("MI_SCAN_PROGRESS " + json.dumps({"stage":stage,"done":done,"total":total}),
+          file=_repository_sys.stderr, flush=True)
 def run(exe, args, timeout=1800):
     result = subprocess.run([str(exe), *map(str,args)], capture_output=True, timeout=timeout)
     require(result.returncode == 0, f"Native exit {result.returncode} (0x{result.returncode & 0xffffffff:08x}): " + result.stderr.decode("utf-8",errors="replace")[-4000:])
     return result.stdout.decode("utf-8")
-def inventory(cli, root, log):
+def inventory(cli, root, log, stage="Discovering media"):
     with log.open("ab") as error, subprocess.Popen([str(cli),"inventory-jsonl",str(root)],
             stdout=subprocess.PIPE,stderr=error) as proc:
         count=0
         footer=False
+        last_progress=time.monotonic()
+        emit_scan_progress(stage,0)
         try:
             for raw in proc.stdout:
                 require(not footer and len(raw)<=262144,"Invalid native inventory framing")
@@ -54,6 +60,10 @@ def inventory(cli, root, log):
                 else:
                     require(row["kind"]=="file" and row["media"] in ("image","video"),"Invalid native inventory")
                     count+=1
+                    now=time.monotonic()
+                    if now-last_progress>=1:
+                        emit_scan_progress(stage,count)
+                        last_progress=now
                     yield row
             code=proc.wait()
             if(code!=0 or not footer):
@@ -62,6 +72,7 @@ def inventory(cli, root, log):
                     diagnostics.seek(max(0,diagnostics.seek(0,2)-2048))
                     detail=diagnostics.read().decode("utf-8",errors="replace").strip()
                 raise RuntimeError(f"Native inventory failed (exit {code}): {detail or 'completion record missing'}")
+            emit_scan_progress(stage,count)
         finally:
             if proc.poll() is None:
                 proc.kill()
@@ -367,6 +378,7 @@ def main():
     a.output=a.output.resolve()
     require(not a.output.exists() and not a.output.is_relative_to(a.library) and not a.workspace.is_relative_to(a.library)
             and not a.library.is_relative_to(a.workspace),"Output/workspace must be new and outside library")
+    emit_scan_progress("Verifying model",0)
     require(digest(a.model)==a.model_sha256,"Primary model identity mismatch")
     require(1<=a.max_tiles<=1000000 and 1<=a.max_candidates<=10000000,"Invalid work budget")
     require(1<=a.max_edit_postings<=200000000 and 1<=a.max_edit_join_work<=1000000000,"Invalid edit index budget")
@@ -388,6 +400,7 @@ def main():
         db.execute("INSERT INTO metadata VALUES('status','incomplete')")
         db.commit()
         n=db.execute("SELECT count(*) FROM file").fetchone()[0]
+        emit_scan_progress("Finding candidates",n)
         blocks=(n+a.block-1)//a.block
         sparse=a.mode=="sparse"
         if sparse:
@@ -399,6 +412,7 @@ def main():
             channels=0
             total=blocks*(blocks+1)//2
         require(total<=a.max_tiles,"Tile budget exceeded; no complete report published")
+        emit_scan_progress("Reviewing matches",0,total)
         db.execute("INSERT INTO metadata VALUES('mode',?)",(a.mode,))
         db.execute("INSERT INTO metadata VALUES('library',?)",(str(a.library),))
         db.execute("INSERT INTO metadata VALUES('primary_model_sha256',?)",(a.model_sha256,))
@@ -409,7 +423,7 @@ def main():
         with tempfile.TemporaryDirectory(prefix="tile-review-",dir=a.workspace/"temporary") as temp:
             manifest=Path(temp)/"subset.txt"
             tasks=db.execute("SELECT i,j FROM schedule ORDER BY i,j") if sparse else ((i,j) for i in range(blocks) for j in range(i,blocks))
-            for i,j in tasks:
+            for tile_number,(i,j) in enumerate(tasks,1):
                     rows=db.execute("SELECT id,path,sha FROM file WHERE id BETWEEN ? AND ? OR id BETWEEN ? AND ? ORDER BY id",
                         (i*a.block+1,(i+1)*a.block,j*a.block+1,(j+1)*a.block)).fetchall()
                     expected={path:(k,sha) for k,path,sha in rows}
@@ -427,6 +441,7 @@ def main():
                     with db:
                         ingest(db,report,expected,a.library,i,j,a.block,sparse)
                         db.execute("INSERT INTO tile VALUES(?,?)",(i,j))
+                    emit_scan_progress("Reviewing matches",tile_number,total)
         precision=None
         if a.trusted_image_precision:
             from intelligence.image_forensics.image_precision_review import build_precision_index
@@ -434,7 +449,7 @@ def main():
         # Verify the full namespace again, with the same native inventory.
         observed=0
         db.execute("CREATE TEMP TABLE observed(path TEXT PRIMARY KEY)")
-        for row in inventory(a.cli,a.library,log):
+        for row in inventory(a.cli,a.library,log,"Verifying media"):
             db.execute("INSERT INTO observed VALUES(?)",(row["path"],))
             require(db.execute("SELECT 1 FROM file WHERE path=? AND media=? AND sha=? AND identity=?",
                 (row["path"],row["media"],row["sha256"],row["identity"])).fetchone() is not None,

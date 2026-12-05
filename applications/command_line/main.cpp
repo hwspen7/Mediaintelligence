@@ -32,6 +32,7 @@
 #include "professional_media/exr_structured_review.hpp"
 #include "professional_media/raw_mosaic.hpp"
 #include <memory>
+#include <chrono>
 #include <sstream>
 #include <iomanip>
 #include <charconv>
@@ -226,6 +227,8 @@ int run(const std::vector<fs::path>& args) {
         // Existing identity-bearing inventory commands retain their strict policy.
         const auto root=media::checked_absolute_path(args[1]);
         std::size_t count=0;
+        auto last_progress=std::chrono::steady_clock::now();
+        std::cerr<<"MI_SCAN_PROGRESS {\"stage\":\"Reading media\",\"done\":0}\n";
         const auto result=media::scan_stream(root,[&](const media::MediaFile& file){
             // AppleDouble resource-fork sidecars inherit the real media file's
             // extension but contain metadata, not decodable media content.
@@ -247,9 +250,16 @@ int run(const std::vector<fs::path>& args) {
             std::cout<<",\"bytes\":"<<file.size<<",\"sha256\":";
             json_string(evidence.sha256);
             std::cout<<",\"review_only\":true,\"mutation_authorized\":false}\n";
-            ++count;return true;
+            ++count;
+            const auto now=std::chrono::steady_clock::now();
+            if(now-last_progress>=std::chrono::seconds(1)){
+                std::cerr<<"MI_SCAN_PROGRESS {\"stage\":\"Reading media\",\"done\":"<<count<<"}\n";
+                last_progress=now;
+            }
+            return true;
         });
         if(!result.complete()){issues(result.issues);return 1;}
+        std::cerr<<"MI_SCAN_PROGRESS {\"stage\":\"Reading media\",\"done\":"<<count<<"}\n";
         std::cout<<"{\"kind\":\"footer\",\"complete\":true,\"review_only\":true,\"mutation_authorized\":false,\"files\":"<<count
             <<",\"skipped_links\":"<<result.skipped_links<<"}\n";
         return 0;

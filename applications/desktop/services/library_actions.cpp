@@ -208,6 +208,8 @@ void Window::build_scan(){
     scan_mode_->setToolTip("Advanced uses the search strategy configured in Settings.");
     heading->addWidget(scan_mode_);
     scan_start_=new QPushButton("Start scan");scan_start_->setObjectName("scanStart");mark_primary(scan_start_);heading->addWidget(scan_start_);
+    scan_cancel_=new QPushButton("Cancel");scan_cancel_->setObjectName("scanCancel");scan_cancel_->hide();heading->addWidget(scan_cancel_);
+    connect(scan_cancel_,&QPushButton::clicked,this,[this]{cancel_scan();});
     semantic_cancel_=new QPushButton("Cancel");semantic_cancel_->setObjectName("semanticCancel");semantic_cancel_->hide();heading->addWidget(semantic_cancel_);
     connect(semantic_cancel_,&QPushButton::clicked,this,[this]{cancel_semantic_job();});
     column->addLayout(heading);
@@ -359,7 +361,7 @@ void Window::change_scan_page(int delta){
     if(next<0||next>=report.value("row_count").toInteger())return;
     auto result=std::make_shared<QJsonObject>();auto error=std::make_shared<QString>();
     auto* worker=QThread::create([kind,report,next,result,error]{
-        try{*result=(kind==0||kind==2)?scan_file_page(report,kind,next):scan_sql_preview(report,report.value("database").toString(),kind==3,next);}
+        try{*result=(kind==0||kind==2)?scan_file_page(report,kind,next):scan_sql_preview(report,report.value("database").toString(),kind==3,next,report.value("category_filter").toString());}
         catch(const std::exception& exc){*error=QString::fromUtf8(exc.what());}catch(...){*error="Unable to load result page";}
     });
     scan_worker_=worker;refresh_scan_controls();
@@ -368,6 +370,7 @@ void Window::change_scan_page(int delta){
         if(error->isEmpty()&&!result->isEmpty()){scan_reports_[kind]=*result;if(scan_kind_==kind)render_scan_report();}
         else if(scan_kind_==kind)scan_status_->setText(*error);
         refresh_scan_controls();
+        complete_scan_close();
     });
     worker->start();
 }
@@ -398,6 +401,7 @@ void Window::change_scan_category(const QString& category){
         if(error->isEmpty()&&!result->isEmpty()){scan_reports_[kind]=*result;if(scan_kind_==kind)render_scan_report();}
         else if(scan_kind_==kind){scan_status_->setText(*error);render_scan_report();}
         refresh_scan_controls();
+        complete_scan_close();
     });
     worker->start();
 }
@@ -429,6 +433,7 @@ void Window::update_scan_path(){
 }
 void Window::refresh_scan_controls(){
     if(!scan_start_)return;
+    scan_cancel_->setVisible(scan_active_&&!scan_cancel_requested_);
     semantic_cancel_->setVisible(scan_kind_==3&&semantic_running_);semantic_cancel_->setEnabled(semantic_running_&&!semantic_cancel_requested_);
     scan_start_->setEnabled(!semantic_running_&&!scan_active_&&!scan_worker_&&process_.state()==QProcess::NotRunning&&use_current_path_&&library_view_&&!library_view_->current_directory().isEmpty());
     scan_mode_->setEnabled(!scan_active_&&scan_kind_==1);
@@ -458,6 +463,7 @@ void Window::begin_scan(){
     if(semantic_running_||scan_active_||scan_worker_||process_.state()!=QProcess::NotRunning||!use_current_path_||!library_view_)return;
     const auto current=library_view_->current_directory();
     if(current.isEmpty()||!QFileInfo(current).isDir())return;
+    scan_cancel_requested_=false;scan_partial_file_.clear();
     scan_source_=current;scan_result_source_=current;scan_database_.clear();scan_reports_[scan_kind_]=QJsonObject();render_scan_report();
     scan_active_=true;scan_status_->setText("Preparing");scan_progress_->setRange(0,0);scan_progress_->show();
     if(scan_kind_!=3)if(auto* ribbon=findChild<QFrame*>("commandRibbon")){
@@ -480,14 +486,40 @@ void Window::begin_scan(){
     if(process_.state()==QProcess::NotRunning&&!scan_worker_&&scan_active_)finish_scan("Scan not started");
 }
 void Window::finish_scan(const QString& status){
+    const bool cancelled=scan_cancel_requested_;
     scan_active_=false;
+    scan_cancel_requested_=false;
     for(const auto& button:scan_disabled_commands_)if(button)button->setEnabled(true);
     scan_disabled_commands_.clear();
     if(scan_progress_)scan_progress_->hide();
-    if(scan_status_)scan_status_->setText(status);
+    if(cancelled&&!scan_partial_file_.isEmpty()){
+        QStringList pendingFiles{scan_partial_file_};
+        if(scan_partial_file_.endsWith(".sqlite"))pendingFiles<<scan_partial_file_+"-journal"<<scan_partial_file_+"-wal"<<scan_partial_file_+"-shm";
+        for(const auto& filename:pendingFiles){
+            const QFileInfo pending(filename);
+            if(pending.isFile()&&!pending.isSymLink()&&pending.absolutePath()==QFileInfo(path(workspace_)).absoluteFilePath())QFile::remove(filename);
+        }
+    }
+    scan_partial_file_.clear();
+    if(scan_status_)scan_status_->setText(cancelled?"Cancelled":status);
     update_semantic_activity();
     update_overview_detail();
-    update_scan_path();complete_semantic_close();
+    update_scan_path();complete_semantic_close();complete_scan_close();
+}
+void Window::cancel_scan(){
+    if(!scan_active_||scan_cancel_requested_)return;
+    scan_cancel_requested_=true;
+    scan_status_->setText("Cancelling");
+    refresh_scan_controls();
+#ifdef Q_OS_WIN
+    if(scan_job_)TerminateJobObject(static_cast<HANDLE>(scan_job_),125);
+#endif
+    if(process_.state()!=QProcess::NotRunning)process_.kill();
+    else if(!scan_worker_)finish_scan("Cancelled");
+}
+void Window::complete_scan_close(){
+    if(scan_close_pending_&&!scan_active_&&!scan_worker_&&process_.state()==QProcess::NotRunning)
+        QTimer::singleShot(0,this,[this]{if(scan_close_pending_)QCoreApplication::quit();});
 }
 void Window::show_scan_evidence(const QJsonObject& result){
     scan_reports_[scan_kind_]=result;scan_database_=result.value("database").toString();scan_result_source_=result.value("library").toString();
@@ -504,6 +536,7 @@ void Window::validate_scan_report(std::function<QJsonObject()> validate){
     scan_worker_=worker;
     connect(worker,&QThread::finished,this,[this,worker,result,error]{
         scan_worker_=nullptr;worker->deleteLater();
+        if(scan_cancel_requested_){finish_scan("Cancelled");return;}
         if(!error->isEmpty()||result->isEmpty()){append(*error);finish_scan("Evidence verification failed");return;}
         show_scan_evidence(*result);
     });
@@ -732,6 +765,7 @@ void Window::scan_library(bool advanced){
     if(!similarity_options(advanced,options,optionError)){scan_problem("Similar Media",optionError);return;}
     const auto out=QDir(path(workspace_)).filePath("review-"+QUuid::createUuid().toString(QUuid::WithoutBraces)+".sqlite");
     if(QFileInfo::exists(out))return;
+    if(scan_active_)scan_partial_file_=out;
     const auto script=QDir(path(repo_)).filePath("intelligence/library_intelligence/scale_library_review.py");
     if(!QFileInfo(script).isFile()){append("Library analysis module missing");return;}
     const auto source=scan_root();

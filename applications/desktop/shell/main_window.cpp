@@ -258,6 +258,13 @@ bool Window::nativeEvent(const QByteArray& event_type,void* message,qintptr* res
     }
 #endif
 void Window::closeEvent(QCloseEvent* event){
+        if((scan_active_&&scan_kind_!=3)||(!scan_active_&&scan_worker_)){
+            scan_close_pending_=true;
+            event->ignore();hide();
+            if(scan_active_)cancel_scan();
+            else complete_scan_close();
+            return;
+        }
         // A read-only classification is cancellable. Only foreground work
         // with an independent transaction lifecycle retains the close guard.
         if(semantic_running_||(scan_active_&&scan_kind_==3)){
@@ -269,6 +276,7 @@ void Window::closeEvent(QCloseEvent* event){
             semantic_close_pending_=true;
             event->ignore();hide();
             if(semantic_running_)cancel_semantic_job();
+            else if(scan_active_)cancel_scan();
             else complete_semantic_close();
             return;
         }
