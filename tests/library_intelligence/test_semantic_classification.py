@@ -71,6 +71,25 @@ class SemanticTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             list(semantic.inventory(stream([malformed])))
 
+    def test_cancellation_never_publishes_partial_rows(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root/"a.png").write_bytes(b"x")
+            db = sqlite3.connect(":memory:")
+            semantic.create_database(db, root, "b"*64, "cpu")
+            def decode(*_):
+                semantic.CANCELLED.set()
+                return bytes(3), 1, 1
+            try:
+                with self.assertRaises(semantic.ScanCancelled):
+                    semantic.classify_rows(db, iter([row("a.png")]), root,
+                                           lambda *_: [0.91]+[0.01]*9, decode)
+                self.assertEqual(db.execute("SELECT count(*) FROM classification").fetchone()[0], 0)
+                self.assertEqual(db.execute("SELECT value FROM metadata WHERE key='status'").fetchone()[0], "incomplete")
+            finally:
+                semantic.CANCELLED.clear()
+                db.close()
+
     def test_parallel_batch_matches_serial(self):
         import threading
         import time

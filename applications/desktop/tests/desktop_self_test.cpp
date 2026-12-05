@@ -545,6 +545,35 @@ bool Window::self_test(){
             pages->setCurrentIndex(scan_page_index_);folders->setCurrentRow(3);
         }
         {
+            QTemporaryDir fixture;
+            if(!fixture.isValid())return fail(__LINE__,"semantic cancellation fixture");
+            const bool wasVisible=isVisible();
+            start_semantic_job(QCoreApplication::applicationFilePath(),{"--semantic-close-probe"},
+                fixture.path(),fixture.filePath("unpublished.sqlite"),QString(64,'a'));
+            QEventLoop loop;QTimer poll,deadline;poll.setInterval(20);deadline.setSingleShot(true);
+            bool closeRequested=false,closeAccepted=false;
+            connect(&poll,&QTimer::timeout,&loop,[&]{
+                if(!closeRequested&&semantic_process_&&semantic_process_->state()==QProcess::Running){
+                    QCloseEvent event;
+                    closeEvent(&event);
+                    closeRequested=true;
+                    closeAccepted=semantic_close_pending_&&!isVisible()&&semantic_cancel_requested_&&!event.isAccepted();
+                    // The actual client would quit after cleanup. The test
+                    // deliberately keeps its event loop for later checks.
+                    semantic_close_pending_=false;
+                }
+                if(!semantic_running_)loop.quit();
+            });
+            connect(&deadline,&QTimer::timeout,&loop,&QEventLoop::quit);
+            poll.start();deadline.start(8000);loop.exec();poll.stop();
+            const bool cancelled=!semantic_running_&&!semantic_process_&&!semantic_job_&&
+                semantic_status_=="Cancelled"&&!QFileInfo(fixture.filePath("unpublished.sqlite")).exists();
+            if(semantic_process_){semantic_process_->kill();semantic_process_->waitForFinished(2000);}
+            semantic_close_pending_=false;
+            if(wasVisible)show();
+            if(!closeRequested||!closeAccepted||!cancelled)return fail(__LINE__,"closing client cancels independent semantic process");
+        }
+        {
             // Exercise the actual argument builder without a model download
             // or a modal dialog. Preserve settings-driven expert capabilities.
             QStringList options;QString error;

@@ -939,7 +939,13 @@ void Window::start_semantic_job(const QString& program,const QStringList& argume
     // A production Python process must wait for the desktop's authorization
     // byte before reading media or spawning any children.
     const bool python=QFileInfo(program).fileName().startsWith("python",Qt::CaseInsensitive);
-    if(python)semantic_staging_=database+".partial";
+    if(python){
+        const auto staging=database+".partial";
+        if(QFileInfo::exists(staging)||QFileInfo(staging).isSymLink()){
+            semantic_process_=nullptr;child->deleteLater();finish_semantic_job("Classification staging already exists");return;
+        }
+        semantic_staging_=staging;
+    }
     child->setArguments(python?QStringList{"-B","-u"}+arguments+QStringList{"--desktop-controlled"}:arguments);
     connect(child,&QProcess::started,this,[this,child,python]{
         if(semantic_process_!=child)return;

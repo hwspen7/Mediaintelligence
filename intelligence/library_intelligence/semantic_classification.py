@@ -57,10 +57,12 @@ def check_cancelled():
 
 def desktop_control():
     # The desktop assigns our process to its Windows job before sending G.
-    require(sys.stdin.buffer.read(1) == b"G", "Desktop process authorization missing")
+    require(os.read(sys.stdin.fileno(), 1) == b"G", "Desktop process authorization missing")
     def watch():
         try:
-            sys.stdin.buffer.read(1)
+            # An OS-level read avoids holding a buffered Python I/O lock
+            # during interpreter shutdown when the desktop keeps the pipe open.
+            os.read(sys.stdin.fileno(), 1)
         finally:
             CANCELLED.set()
     threading.Thread(target=watch, daemon=True, name="desktop-cancel").start()
@@ -462,6 +464,7 @@ def discover_inventory(cli, root, discovery, device):
 
 
 def scan(args):
+    check_cancelled()
     started = time.monotonic()
     root = args.library.resolve(strict=True)
     workspace = args.workspace.resolve(strict=True)
