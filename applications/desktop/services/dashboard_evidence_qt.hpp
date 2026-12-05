@@ -491,7 +491,7 @@ class Runner{
     bool live(){
         if(stop_.load()||revoked_)return false;
         if(!grant_timer_.isValid()||grant_timer_.elapsed()>=250){
-            grant_timer_.restart();grant_valid_=quick_scan_authority::active(generation_);revoked_=!grant_valid_;
+            grant_timer_.restart();grant_valid_=quick_scan_authority::content_active(generation_);revoked_=!grant_valid_;
         }
         return grant_valid_;
     }
@@ -894,7 +894,7 @@ public:
         state_.running=true;
         try{
             const auto grant=quick_scan_authority::load();const auto approved=grant.value("roots").toObject();
-            if(grant.value("generation").toString()!=generation_||roots_.isEmpty()){state_.error="Analysis authorization unavailable";publish("Analysis unavailable",true);return;}
+            if(grant.value("generation").toString()!=generation_||!quick_scan_authority::content_analysis(grant)||roots_.isEmpty()){state_.error="Analysis authorization unavailable";publish("Analysis unavailable",true);return;}
             for(auto it=roots_.begin();it!=roots_.end();++it)if(approved.value(it.key())!=it.value()){state_.error="Analysis scope changed";publish("Analysis unavailable",true);return;}
             for(auto it=roots_.begin();it!=roots_.end();++it){const auto drive=it.key().left(3).toUpper();if(!state_.scanned_drives.contains(drive))state_.scanned_drives<<drive;}
             visual_model_.load(qEnvironmentVariable("MEDIA_DASHBOARD_VISUAL_MOS_MODEL"),qEnvironmentVariable("MEDIA_DASHBOARD_VISUAL_MOS_SHA256"),false);

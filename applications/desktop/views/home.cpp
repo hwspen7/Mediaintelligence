@@ -163,7 +163,8 @@ public:
             }
             append(folder,false);checks.last()->setChecked(true);
         });
-        automatic_choice=new QCheckBox("Scan approved folders when MediaIntelligence opens",this);
+        automatic_choice=new QCheckBox("Include automatic media content analysis",this);
+        automatic_choice->setToolTip("Read media contents in approved folders to calculate quality, integrity and similarity. Files are never modified.");
         automatic_choice->setObjectName("automaticScanConsent");
         automatic_choice->setChecked(automatic_enabled);
         content_layout->addWidget(automatic_choice);
@@ -321,13 +322,9 @@ HomePage::HomePage(QWidget* parent):QWidget(parent),
     auto* top=new QHBoxLayout;
     heading_=plain_label("All Storage","pageTitle");top->addWidget(heading_);top->addStretch();
     scan_status_=plain_label(QString(),"homeScanStatus");scan_status_->setMaximumWidth(190);top->addWidget(scan_status_);
-    refresh_=new QPushButton("Refresh");refresh_->setObjectName("homeRefresh");
-    refresh_->setToolTip("Refresh disk capacity and automatically authorized media statistics");
-    cancel_=new QPushButton("Cancel");cancel_->setObjectName("homeCancelScan");cancel_->hide();
-    intelligence_start_=new QPushButton("Analyze media");intelligence_start_->setObjectName("homeIntelligenceStart");
-    intelligence_stop_=new QPushButton("Stop analysis");intelligence_stop_->setObjectName("homeIntelligenceStop");
-    top->addWidget(intelligence_start_);top->addWidget(intelligence_stop_);
-    top->addWidget(refresh_);top->addWidget(cancel_);layout->addLayout(top);
+    cancel_=new QPushButton("Stop");cancel_->setObjectName("homeCancelScan");cancel_->hide();
+    cancel_->setToolTip("Stop automatic scanning for this session");
+    top->addWidget(cancel_);layout->addLayout(top);
     auto* section_bar=new QWidget;section_bar->setObjectName("homeDashboardNavigation");auto* section_row=new QHBoxLayout(section_bar);
     section_row->setContentsMargins(0,0,0,0);section_row->setSpacing(5);
     sections_=new QButtonGroup(this);sections_->setExclusive(true);
@@ -338,15 +335,13 @@ HomePage::HomePage(QWidget* parent):QWidget(parent),
     }
     sections_->button(0)->setChecked(true);section_row->addStretch(1);layout->addWidget(section_bar);
     connect(sections_,&QButtonGroup::idClicked,this,[this](int section){select_dashboard_section(section);});
-    connect(intelligence_start_,&QPushButton::clicked,this,[this]{start_deep();});
-    connect(intelligence_stop_,&QPushButton::clicked,this,[this]{clear_deep(false);render();scan_status_->setText("Analysis stopped");});
     auto* content=new QWidget;content->setObjectName("homeStorageContent");
     devices_layout_=new QVBoxLayout(content);devices_layout_->setContentsMargins(0,0,0,0);devices_layout_->setSpacing(7);
     layout->addWidget(content,1);
-    connect(refresh_,&QPushButton::clicked,this,[this]{if(!busy()){refresh();queue_automatic_scan();}});
     connect(cancel_,&QPushButton::clicked,this,[this]{
-        startup_scan_.stop();
-        if(stop_scan())scan_status_->setText("Quick Scan cancelled");
+        scans_paused_=true;automatic_cycle_=false;startup_scan_.stop();rescan_.stop();
+        const bool stopped=stop_scan();clear_deep(false);render();
+        scan_status_->setText(stopped?"Automatic scanning stopped":"Stopping scan; termination not confirmed");
     });
     connect(&task_,&QProcess::started,this,[this]{
         if(mode_=="scan"){
@@ -399,7 +394,7 @@ HomePage::HomePage(QWidget* parent):QWidget(parent),
     });
     access_monitor_.setInterval(1000);
     connect(&access_monitor_,&QTimer::timeout,this,[this]{
-        if(!deep_generation_.isEmpty()&&!quick_scan_authority::active(deep_generation_)){clear_deep(true);render();}
+        if(!deep_generation_.isEmpty()&&!quick_scan_authority::content_active(deep_generation_)){clear_deep(true);automatic_cycle_=false;rescan_.stop();render();}
         if(scan_generation_.isEmpty()||(!busy()&&scan_result_.isEmpty()))return;
         if(!quick_scan_authority::active(scan_generation_)){
             const bool stopped=stop_scan();
@@ -410,15 +405,15 @@ HomePage::HomePage(QWidget* parent):QWidget(parent),
     access_monitor_.start();
     startup_scan_.setSingleShot(true);
     connect(&startup_scan_,&QTimer::timeout,this,[this]{
-        if(!quick_scan_authority::automatic(quick_scan_authority::load()))return;
-        if(busy()){
-            if(mode_=="storage")startup_scan_.start(250);
-            return;
-        }
-        scan_authorized(true);
+        if(scans_paused_||!quick_scan_authority::automatic(quick_scan_authority::load()))return;
+        if(busy()||deep_->busy()){startup_scan_.start(500);return;}
+        automatic_cycle_=true;scan_authorized(true);
+        if(!busy())finish_automatic_cycle();
     });
+    rescan_.setSingleShot(true);rescan_.setInterval(15*60*1000);
+    connect(&rescan_,&QTimer::timeout,this,[this]{queue_automatic_scan();});
     device_monitor_.setInterval(10000);
-    connect(&device_monitor_,&QTimer::timeout,this,[this]{if(isVisible()&&!busy())launch("storage",{"--storage-overview"});});
+    connect(&device_monitor_,&QTimer::timeout,this,[this]{if(isVisible()&&!busy()&&!deep_->busy()&&!automatic_cycle_)launch("storage",{"--storage-overview"});});
     render();
 }
 HomePage::~HomePage(){
@@ -430,7 +425,7 @@ HomePage::~HomePage(){
 bool HomePage::busy()const{return task_.state()!=QProcess::NotRunning;}
 void HomePage::launch(const QString& mode,const QStringList& arguments){
     if(busy())return;
-    mode_=mode;discarded_=false;output_.clear();refresh_->setEnabled(false);cancel_->setVisible(mode=="scan");
+    mode_=mode;discarded_=false;output_.clear();cancel_->setVisible(mode=="scan");
     scan_lines_.reset();task_.setProperty("scanVisited",QVariant::fromValue<qulonglong>(0));
     task_.setStandardErrorFile(QString());
     timeout_.start(mode=="scan"?75000:12000);
@@ -442,7 +437,7 @@ void HomePage::refresh(){
     launch("storage",{"--storage-overview"});
 }
 void HomePage::first_launch(){
-    device_monitor_.start();
+    automatic_started_=true;device_monitor_.start();
     queue_automatic_scan();
 }
 void HomePage::configure(bool first){
@@ -460,7 +455,7 @@ QWidget* HomePage::create_access_panel(QWidget* parent){
     }
 #endif
     const auto current_grant=quick_scan_authority::load();
-    auto* panel=new AccessPanel(candidates,approved_,quick_scan_authority::automatic(current_grant),parent);
+    auto* panel=new AccessPanel(candidates,approved_,quick_scan_authority::content_analysis(current_grant),parent);
     panel->on_save=[this,panel](const QStringList& selected,bool automatic){
         save_access(selected,automatic);
         panel->status->setText(scan_status_->text().isEmpty()?"Access saved":scan_status_->text());
@@ -485,8 +480,8 @@ void HomePage::save_access(const QStringList& selected,bool automatic){
     revoke();
     if(busy()&&mode_=="scan")return;
     if(!quick_scan_authority::load().isEmpty()){scan_status_->setText("Could not replace prior access safely");return;}
-    if(!quick_scan_authority::save(bound,automatic)){scan_status_->setText("Access preferences could not be saved");return;}
-    approved_=bound.keys();
+    if(!quick_scan_authority::save(bound,!quick_scan_authority::qualification_profile()||automatic,automatic)){scan_status_->setText("Access preferences could not be saved");return;}
+    approved_=bound.keys();scans_paused_=false;
     if(access_panel_){
         auto* panel=static_cast<AccessPanel*>(access_panel_.data());
         for(qsizetype i=0;i<panel->checks.size();++i)
@@ -517,9 +512,10 @@ bool HomePage::access_dialog_self_test(){
     if(!manage.automatic_choice->isChecked())return false;
     const QJsonObject legacy{{"roots",QJsonObject{{"C:/Pictures","fixture"}}}};
     auto consent=legacy;consent["automatic"]=true;
-    if(quick_scan_authority::automatic(legacy)||!quick_scan_authority::automatic(consent))return false;
+    if(quick_scan_authority::automatic(legacy)||!quick_scan_authority::automatic(consent)||quick_scan_authority::content_analysis(consent))return false;
+    consent["content_analysis"]=true;if(!quick_scan_authority::content_analysis(consent))return false;
     consent["automatic"]=false;
-    if(quick_scan_authority::automatic(consent))return false;
+    if(quick_scan_authority::automatic(consent)||quick_scan_authority::content_analysis(consent))return false;
     consent["automatic"]=true;consent["roots"]=QJsonObject{};
     return !quick_scan_authority::automatic(consent);
 }
@@ -545,8 +541,8 @@ bool HomePage::stop_scan(){
     return true;
 }
 void HomePage::revoke(){
+    scans_paused_=true;automatic_cycle_=false;startup_scan_.stop();rescan_.stop();
     clear_deep(true);
-    startup_scan_.stop();
     const bool cleared=quick_scan_authority::clear();
     const bool stopped=stop_scan();
     approved_.clear();scan_generation_.clear();scan_run_.clear();clear_scan_results();output_.clear();
@@ -559,13 +555,17 @@ void HomePage::revoke(){
     scan_status_->setText(!cleared?"Could not persist access revocation":!stopped?"Stopping scan; termination not confirmed":"");
 }
 void HomePage::queue_automatic_scan(){
-    if(!approved_.isEmpty()&&quick_scan_authority::automatic(quick_scan_authority::load()))startup_scan_.start(300);
+    if(scans_paused_||approved_.isEmpty()||!quick_scan_authority::automatic(quick_scan_authority::load()))return;
+    rescan_.stop();startup_scan_.start(300);
+}
+void HomePage::finish_automatic_cycle(){
+    automatic_cycle_=false;update_deep_controls();
+    if(automatic_started_&&!scans_paused_&&quick_scan_authority::automatic(quick_scan_authority::load()))rescan_.start();
 }
 void HomePage::scan(){
-    startup_scan_.stop();
-    if(busy())return;
-    if(approved_.isEmpty()){configure();if(approved_.isEmpty())return;startup_scan_.stop();}
-    scan_authorized(false);
+    // Legacy application callers only queue the same automatic route.
+    if(approved_.isEmpty()){configure();return;}
+    queue_automatic_scan();
 }
 void HomePage::scan_authorized(bool automatic){
     if(busy()||deep_->busy()||approved_.isEmpty())return;
@@ -651,7 +651,15 @@ void HomePage::finish(bool success){
     if(output_.size()+tail.size()>256*1024)discarded_=true;else output_+=tail;
     const auto response_payload=std::exchange(output_,QByteArray{});
     request_.fill(0);request_.clear();
-    refresh_->setEnabled(true);cancel_->hide();
+    update_deep_controls();
+    const bool automatic_metadata=mode_=="scan"&&automatic_cycle_;
+    // Schedule after the process-finished handler returns, including partial or
+    // failed metadata passes. Deep analysis independently verifies each root.
+    if(automatic_metadata)QTimer::singleShot(0,this,[this]{
+        if(!automatic_cycle_||scans_paused_)return;
+        if(quick_scan_authority::content_analysis(quick_scan_authority::load()))start_deep();
+        else finish_automatic_cycle();
+    });
     const bool live=mode_!="scan"||quick_scan_authority::live(scan_generation_,scan_run_);
     if(mode_=="scan")quick_scan_authority::release(scan_run_);
     if(discarded_){if(mode_=="scan"){clear_scan_results();render();}return;}
@@ -695,7 +703,7 @@ void HomePage::finish(bool success){
             bool same=false;
             for(const auto& item:devices_){const auto d=item.toObject();
                 if(d.value("root").toString()==it.key()&&d.value("volume_id")==it.value().toObject().value("volume_id")){same=true;break;}}
-            if(!same){clear_scan_results();results_invalidated=true;scan_status_->setText("Storage changed; run Quick Scan again");break;}
+            if(!same){clear_scan_results();results_invalidated=true;scan_status_->setText("Storage changed; automatic scan pending");break;}
         }
         if(prior_devices!=devices_||results_invalidated||prior_selection!=selected_volume_)render();
         if(scan_status_->text()=="Reading storage information..."||scan_status_->text().startsWith("Storage refresh failed")||
@@ -708,7 +716,9 @@ void HomePage::finish(bool success){
             }
             return result;
         };
-        if((nav_signature(prior_devices)!=nav_signature(devices_)||prior_selection!=selected_volume_)&&navigation_changed_)navigation_changed_();
+        const bool volume_changed=nav_signature(prior_devices)!=nav_signature(devices_);
+        if((volume_changed||prior_selection!=selected_volume_)&&navigation_changed_)navigation_changed_();
+        if(automatic_started_&&volume_changed&&!automatic_cycle_)queue_automatic_scan();
     }else{
         if(!validate_scan_report(report)){
             clear_scan_results();render();scan_status_->setText("Invalid scan result; no results published");return;
@@ -791,38 +801,37 @@ void HomePage::select_dashboard_section(int section){
     dashboard_section_=section;if(auto* button=sections_->button(section))button->setChecked(true);render();
 }
 void HomePage::update_deep_controls(){
-    intelligence_start_->setVisible(!deep_state_->running);
-    intelligence_start_->setEnabled(!busy()&&!approved_.isEmpty()&&!deep_->busy());
-    intelligence_stop_->setVisible(deep_state_->running);
+    cancel_->setVisible(!scans_paused_&&(automatic_cycle_||deep_state_->running||(busy()&&mode_=="scan")));
 }
 void HomePage::clear_deep(bool purge){
     ++deep_serial_;deep_->cancel();deep_generation_.clear();*deep_state_=dashboard_evidence_qt::State{};
     if(purge)dashboard_evidence_qt::purge();
 }
 void HomePage::start_deep(){
-    if(busy()||deep_->busy())return;
-    const auto grant=quick_scan_authority::load();const auto roots=grant.value("roots").toObject();
+    if(scans_paused_||!automatic_cycle_){finish_automatic_cycle();return;}
+    if(busy()||deep_->busy()){QTimer::singleShot(500,this,[this]{if(automatic_cycle_)start_deep();});return;}
+    const auto grant=quick_scan_authority::load();
+    if(!quick_scan_authority::content_analysis(grant)){finish_automatic_cycle();return;}
+    const auto roots=grant.value("roots").toObject();
     QJsonObject selected;
 #ifdef Q_OS_WIN
     for(auto it=roots.begin();it!=roots.end();++it){
-        if(!selected_volume_.isEmpty()&&it.key().left(3).compare(selected_volume_,Qt::CaseInsensitive)!=0)continue;
         if(!quick_scan::fixed_path(it.key())||quick_scan::root_identity(it.key())!=it.value().toString())continue;
         bool nested=false;for(auto other=roots.begin();other!=roots.end();++other)
             if(other.key().compare(it.key(),Qt::CaseInsensitive)!=0&&quick_scan::contains_path(other.key(),it.key())){nested=true;break;}
         if(!nested)selected.insert(it.key(),it.value());
     }
 #endif
-    if(selected.isEmpty()){scan_status_->setText("No verified approved folders");return;}
-    if(QMessageBox::question(this,"Analyze authorized media contents","Read the selected approved media contents using the isolated native engine? Exact and exhaustive similarity review may take substantial time. No source files are changed or deleted.",
-        QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes)return;
-    if(quick_scan_authority::load()!=grant)return;
+    if(selected.isEmpty()){scan_status_->setText("No verified approved folders");finish_automatic_cycle();return;}
+    if(quick_scan_authority::load()!=grant){finish_automatic_cycle();return;}
     startup_scan_.stop();clear_deep(false);const auto serial=deep_serial_;
     deep_generation_=grant.value("generation").toString();deep_state_->running=true;deep_state_->stage="Starting";
     if(!deep_->start(this,deep_generation_,selected,QCoreApplication::applicationDirPath(),[this,serial](dashboard_evidence_qt::State state){
-        if(serial!=deep_serial_||!quick_scan_authority::active(deep_generation_))return;
+        if(serial!=deep_serial_||!quick_scan_authority::content_active(deep_generation_))return;
         *deep_state_=std::move(state);scan_status_->setText(deep_state_->error.isEmpty()?deep_state_->stage:deep_state_->error);
+        if(!deep_state_->running)finish_automatic_cycle();
         render();
-    })){clear_deep(false);scan_status_->setText("Analysis could not start");}
+    })){clear_deep(false);scan_status_->setText("Analysis could not start");finish_automatic_cycle();}
     render();
 }
 void HomePage::render(){
@@ -894,7 +903,7 @@ void HomePage::render(){
     const auto summary=all?deep.overall:deep.volumes.value(selected_volume_);
     const bool analyzed=all?!deep.scanned_drives.isEmpty():deep.scanned_drives.contains(selected_volume_);
     if(dashboard_section_>=2){
-        auto* scope=plain_label(!analyzed?QString("Not analyzed"):QString("Analyzed scope: ")+deep.scanned_drives.join(", ")+(deep.running?" · In progress":deep.inventory_complete?" · Observed scope complete":" · Partial"),"storageSubtle");
+        auto* scope=plain_label(!analyzed?(deep.running?QString("Analyzing media"):quick_scan_authority::content_analysis(quick_scan_authority::load())?QString("Awaiting automatic content analysis"):QString("Content analysis requires Privacy access")):QString("Analyzed scope: ")+deep.scanned_drives.join(", ")+(deep.running?" · In progress":deep.inventory_complete?" · Observed scope complete":" · Partial"),"storageSubtle");
         scope->setMinimumWidth(0);scope->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);devices_layout_->addWidget(scope,0);
     }
     const auto open_folder=[this](const QString& path){open_approved_directory(path);};

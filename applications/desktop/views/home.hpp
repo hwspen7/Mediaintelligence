@@ -12,11 +12,12 @@
 namespace dashboard_evidence_qt {class Controller;struct State;}
 class HomePage final : public QWidget{
     QProcess task_;
-    QTimer timeout_,access_monitor_,device_monitor_,startup_scan_;
+    QTimer timeout_,access_monitor_,device_monitor_,startup_scan_,rescan_;
     QVBoxLayout* devices_layout_{};
     QLabel* heading_{};
     QLabel* scan_status_{};
-    QPushButton *refresh_{},*cancel_{},*intelligence_start_{},*intelligence_stop_{};
+    QPushButton* cancel_{};
+    bool scans_paused_{},automatic_cycle_{},automatic_started_{};
     QButtonGroup* sections_{};int dashboard_section_{};
     std::unique_ptr<dashboard_evidence_qt::Controller> deep_;
     std::unique_ptr<dashboard_evidence_qt::State> deep_state_;
@@ -25,6 +26,7 @@ class HomePage final : public QWidget{
     void start_deep();
     void clear_deep(bool purge);
     void update_deep_controls();
+    void finish_automatic_cycle();
     QJsonArray devices_;
     QJsonObject scan_result_;
     QString selected_volume_;

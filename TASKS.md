@@ -163,3 +163,7 @@ Removed nested QTabWidget and separate Intelligence toggle from the Home runtime
 ## Compact Home build correction
 
 Source review following the reported failed Windows build of b5628ae identified that `category_names` remained in the composition legend after its declaration was inadvertently removed during the render refactor. Restored the declaration. The actual compiler diagnostic was not included in the owner excerpt; additional errors, if any, require the full build log. No warning policy changed.
+
+## Automatic scan lifecycle
+
+Home no longer exposes manual Refresh or Analyze media controls. New Privacy saves enable automatic metadata scans; a separate persisted content-analysis consent controls automatic native content reads. Legacy metadata-only grants do not silently acquire content authority. Metadata completion (including partial/failure) queues independently validated full-approved-scope content analysis. Stop pauses the session; a completed cycle schedules a 15-minute idle reconciliation, and device identity changes queue a new cycle. Content worker rechecks persisted consent. Existing qualification metadata fixture retains its explicit test-only mode. No Windows execution performed.

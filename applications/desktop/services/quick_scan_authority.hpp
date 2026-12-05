@@ -69,7 +69,8 @@ inline QJsonObject load(){
     const auto plain=protect(blob,false);
     const auto grant=QJsonDocument::fromJson(plain).object();
     if(grant.value("schema").toInt()!=1||QUuid(grant.value("generation").toString()).isNull()||
-        !grant.value("roots").isObject()||(grant.contains("automatic")&&!grant.value("automatic").isBool()))return {};
+        !grant.value("roots").isObject()||(grant.contains("automatic")&&!grant.value("automatic").isBool())||
+        (grant.contains("content_analysis")&&!grant.value("content_analysis").isBool()))return {};
     const auto roots=grant.value("roots").toObject();
     if(roots.isEmpty()||roots.size()>max_roots)return {};
     for(auto it=roots.begin();it!=roots.end();++it)
@@ -86,11 +87,14 @@ inline bool automatic(const QJsonObject& grant){
     // Legacy manual grants never acquire automatic execution implicitly.
     return grant.value("automatic").isBool()&&grant.value("automatic").toBool()&&!grant.value("roots").toObject().isEmpty();
 }
-inline bool save(const QJsonObject& roots,bool automatic_scan=false){
+inline bool content_analysis(const QJsonObject& grant){
+    return automatic(grant)&&grant.value("content_analysis").isBool()&&grant.value("content_analysis").toBool();
+}
+inline bool save(const QJsonObject& roots,bool automatic_scan=false,bool content=false){
     if(roots.isEmpty())return clear();
     if(roots.size()>max_roots)return false;
     for(auto it=roots.begin();it!=roots.end();++it)if(it.key().isEmpty()||it.value().toString().isEmpty())return false;
-    const QJsonObject grant{{"schema",1},{"generation",QUuid::createUuid().toString(QUuid::WithoutBraces)},{"roots",roots},{"automatic",automatic_scan}};
+    const QJsonObject grant{{"schema",1},{"generation",QUuid::createUuid().toString(QUuid::WithoutBraces)},{"roots",roots},{"automatic",automatic_scan},{"content_analysis",automatic_scan&&content}};
     const auto blob=protect(QJsonDocument(grant).toJson(QJsonDocument::Compact),true);
     if(blob.isEmpty())return false;
     auto prefs=preferences();prefs.remove("quickScan/locations");prefs.remove(lease_key);prefs.remove("quickScan/protectedDashboardHistory");prefs.setValue(grant_key,blob);
@@ -99,6 +103,9 @@ inline bool save(const QJsonObject& roots,bool automatic_scan=false){
 }
 inline bool active(const QString& generation){
     return !generation.isEmpty()&&load().value("generation").toString()==generation;
+}
+inline bool content_active(const QString& generation){
+    const auto grant=load();return !generation.isEmpty()&&grant.value("generation").toString()==generation&&content_analysis(grant);
 }
 inline QJsonObject request(const QJsonObject& grant,const QStringList& roots){
     QJsonObject selected;
