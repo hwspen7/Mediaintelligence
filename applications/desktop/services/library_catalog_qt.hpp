@@ -1,4 +1,5 @@
 #pragma once
+#include "media_discovery_policy.hpp"
 #include <QAbstractTableModel>
 #include <QFileInfo>
 #include <QDir>
@@ -109,8 +110,9 @@ public:
 #else
                     QFileInfo f(QString::fromStdString(it->path().native()));
 #endif
-                    if(!f.isHidden()&&!f.isSymLink()){
+                    if(!media_discovery_policy::excluded_entry(f)){
                         if(f.isDir()){
+                            if(media_discovery_policy::excluded_directory(f.fileName())||media_discovery_policy::repository_directory(f.absoluteFilePath())){it.increment(error);continue;}
 #ifdef Q_OS_WIN
                             if(!f.isJunction()&&f.isReadable())self(self,it->path(),depth+1);
 #else

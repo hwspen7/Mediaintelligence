@@ -394,8 +394,8 @@ bool LibraryView::discovery_running()const{return automatic_&&catalog_->running(
 bool LibraryView::allows_source(const QString& source)const{
     if(!automatic_)return within_root(root_,source);
     const QFileInfo info(source);
-    if(!info.isFile()||info.isSymLink()||!matches_media(info.fileName(),Mode::All)||!catalog_->pathIndex(info.absoluteFilePath()).isValid())return false;
-    for(const auto& root:catalog_->roots())if(within_root(root,source))return true;
+    if(!info.isFile()||media_discovery_policy::excluded_entry(info)||!matches_media(info.fileName(),Mode::All)||!catalog_->pathIndex(info.absoluteFilePath()).isValid())return false;
+    for(const auto& root:catalog_->roots())if(media_discovery_policy::allowed_relative_path(root,info.absoluteFilePath())&&within_root(root,source))return true;
     return false;
 }
 

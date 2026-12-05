@@ -475,15 +475,26 @@ bool Window::self_test(){
         for(const auto& path:QStringList{autoFixture.filePath("nested/deep/one.PNG"),autoFixture.filePath("nested/two.mp4"),autoFixture.filePath("notes.txt"),secondFixture.filePath("three.wav")}){
             QFile file(path);if(!file.open(QIODevice::WriteOnly))return fail(__LINE__,"recursive media fixture",path);
         }
+        // Mixed personal media and installation/cache/dependency trees.
+        const QStringList excludedPaths{"Windows/System32","Program Files/App","Program Files (x86)/App","ProgramData/App",
+            "Users/Test/AppData/Local/Browser","Application_Desktop/Editor","Development/SDK","project/node_modules/pkg",
+            "Browser/Code Cache","project/build","repo/.git","repo/assets","personal/.cache","System Volume Information","$Recycle.Bin"};
+        for(const auto& folder:excludedPaths){
+            if(!QDir(autoFixture.path()).mkpath(folder))return fail(__LINE__,"excluded discovery directory fixture",folder);
+            QFile file(autoFixture.filePath(folder+"/resource.png"));if(!file.open(QIODevice::WriteOnly))return fail(__LINE__,"excluded discovery file fixture",folder);
+        }
+        if(!QDir(autoFixture.path()).mkpath("Pictures/Windows photography"))return fail(__LINE__,"personal media directory fixture");
+        {QFile svg(autoFixture.filePath("Pictures/Windows photography/illustration.svg"));if(!svg.open(QIODevice::WriteOnly))return fail(__LINE__,"personal SVG fixture");}
         library_view_->browse_disks({autoFixture.path(),secondFixture.path()});
         auto* autoGrid=library_view_->findChild<QListView*>("libraryItems");
         QElapsedTimer discover;discover.start();
         while(library_view_->discovery_running()&&discover.elapsed()<5000){QEventLoop loop;QTimer::singleShot(25,&loop,&QEventLoop::quit);loop.exec();}
-        if(!autoGrid||library_view_->discovery_running()||autoGrid->model()->rowCount()!=3)return fail(__LINE__,"recursive automatic media discovery");
-        library_view_->select_disk(autoFixture.path());if(autoGrid->model()->rowCount()!=2)return fail(__LINE__,"automatic disk scope");
-        library_view_->select_mode(LibraryView::Mode::Images);if(autoGrid->model()->rowCount()!=1)return fail(__LINE__,"automatic category scope");
+        if(!autoGrid||library_view_->discovery_running()||autoGrid->model()->rowCount()!=4)return fail(__LINE__,"recursive automatic media discovery with system exclusions");
+        library_view_->select_disk(autoFixture.path());if(autoGrid->model()->rowCount()!=3)return fail(__LINE__,"automatic disk scope");
+        library_view_->select_mode(LibraryView::Mode::Images);if(autoGrid->model()->rowCount()!=2)return fail(__LINE__,"automatic category scope");
         library_view_->select_disk({});library_view_->select_mode(LibraryView::Mode::All);
-        if(autoGrid->model()->rowCount()!=3)return fail(__LINE__,"all disks media scope");
+        if(autoGrid->model()->rowCount()!=4)return fail(__LINE__,"all disks media scope");
+        if(!library_view_->allows_source(autoFixture.filePath("Pictures/Windows photography/illustration.svg"))||library_view_->allows_source(autoFixture.filePath("Windows/System32/resource.png"))||library_view_->allows_source(autoFixture.filePath("repo/assets/resource.png")))return fail(__LINE__,"discovery scope enforcement");
         library_view_->set_library({});
         library_->clear();
         findChild<QToolButton*>("commandReview")->menu()->actions().first()->trigger();

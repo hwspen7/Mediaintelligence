@@ -1,5 +1,6 @@
 #pragma once
 #include "quick_scan_authority.hpp"
+#include "media_discovery_policy.hpp"
 #include "quick_scan_process.hpp"
 #include "quick_scan_network.hpp"
 #include "storage_profile_qt.hpp"
@@ -290,8 +291,7 @@ struct Handle{
     Handle(const Handle&)=delete;
     Handle& operator=(const Handle&)=delete;
 };
-inline constexpr DWORD excluded=FILE_ATTRIBUTE_REPARSE_POINT|FILE_ATTRIBUTE_HIDDEN|
-    FILE_ATTRIBUTE_SYSTEM|FILE_ATTRIBUTE_OFFLINE|0x00040000u|0x00400000u;
+inline constexpr DWORD excluded=media_discovery_policy::excluded_attributes;
 inline bool safe_directory(HANDLE h,bool volume_root=false){
     BY_HANDLE_FILE_INFORMATION info{};
     const DWORD prohibited=volume_root?excluded&~(FILE_ATTRIBUTE_HIDDEN|FILE_ATTRIBUTE_SYSTEM):excluded;
@@ -357,9 +357,7 @@ inline QString directory_identity(HANDLE handle,const QString& path){
 }
 inline QString identity_volume(const QString& identity){return identity.section('|',0,0);}
 inline bool excluded_name(const QString& name){
-    static const QStringList names{"Windows","Program Files","Program Files (x86)","ProgramData",
-        "System Volume Information","$Recycle.Bin","AppData"};
-    return names.contains(name,Qt::CaseInsensitive);
+    return media_discovery_policy::excluded_directory(name);
 }
 inline void enumerate_handle(HANDLE handle,const QString& path,Totals& totals,unsigned depth){
     if(depth>128){++totals.errors;return;}
