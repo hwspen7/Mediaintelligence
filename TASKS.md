@@ -147,3 +147,7 @@ Recheck authorization/root identity and NTFS changes after native pair compariso
 ## Final snapshot guard and local build handoff
 
 The non-USN enumeration path now arms a subtree change notification before traversing and checks it after comparisons; signaled or unavailable notifications prevent a complete inventory publication. Native audit requests reuse the already validated worker command. Explicit Qt and standard-library dependencies were added. No Windows execution performed. All 22 features now have production data paths, but scope limitations in the preceding sections remain and this is not an all-22 verification or release claim.
+
+## Windows build feedback — 2026-12-04
+
+Owner reported MSVC C4456 at dashboard_evidence_qt.hpp:717, promoted to C2220 by /WX, while building 0d050fea. Renamed the inner allocation verification flag to `allocation_verified` to eliminate shadowing of the outer verified duplicate buckets. No algorithm or compiler warning policy changed. Rebuild pending; no acceptance status upgraded.

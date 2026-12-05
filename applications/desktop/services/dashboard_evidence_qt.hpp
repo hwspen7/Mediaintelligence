@@ -714,17 +714,17 @@ class Runner{
                 for(std::size_t i=0;i<bucket.size();++i){
                     const auto& e=entries_[static_cast<std::size_t>(bucket[i])];++state_.volumes[e.drive].duplicate_members;if(!i)continue;
                     Locked lock;Entry now=e;now.object.clear();now.allocation_known=false;now.allocated=0;
-                    bool verified=!e.object.isEmpty()&&locked(e,lock)&&observe(now,lock.file->value)&&physical_extents(now,lock.file->value);
-                    if(verified){
+                    bool allocation_verified=!e.object.isEmpty()&&locked(e,lock)&&observe(now,lock.file->value)&&physical_extents(now,lock.file->value);
+                    if(allocation_verified){
                         auto& extents=observed_extents[e.volume];
                         for(const auto& extent:now.allocation_extents){
                             auto next=extents.lowerBound(extent.first);
-                            if(next!=extents.end()&&next.key()<extent.second){verified=false;break;}
-                            if(next!=extents.begin()){auto prior=next;--prior;if(prior.value()>extent.first){verified=false;break;}}
+                            if(next!=extents.end()&&next.key()<extent.second){allocation_verified=false;break;}
+                            if(next!=extents.begin()){auto prior=next;--prior;if(prior.value()>extent.first){allocation_verified=false;break;}}
                         }
-                        if(verified)for(const auto& extent:now.allocation_extents)extents.insert(extent.first,extent.second);
+                        if(allocation_verified)for(const auto& extent:now.allocation_extents)extents.insert(extent.first,extent.second);
                     }
-                    if(verified)each(e,[&](Summary& sum){if(now.allocated<=std::numeric_limits<Count>::max()-sum.allocation_candidates)sum.allocation_candidates+=now.allocated;});
+                    if(allocation_verified)each(e,[&](Summary& sum){if(now.allocated<=std::numeric_limits<Count>::max()-sum.allocation_candidates)sum.allocation_candidates+=now.allocated;});
                     else each(e,[](Summary& sum){++sum.allocation_unknown;});
                 }
             }
