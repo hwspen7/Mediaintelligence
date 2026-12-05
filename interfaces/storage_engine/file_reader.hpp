@@ -64,9 +64,36 @@ public:
     [[nodiscard]] std::uintptr_t duplicate_worker_read_handle() const;
 #endif
 private:
+#ifdef _WIN32
+    friend class ReadOnlyMediaSnapshot;
+    FileReader(const std::filesystem::path& path,bool allow_exfat_snapshot);
+#endif
     struct State;
     std::unique_ptr<State> state_;
 };
+
+#ifdef _WIN32
+// Explicit read-only staging. Legacy FAT identity never enters the index
+// or mutation authorization. Original and staged bytes are locked.
+class ReadOnlyMediaSnapshot {
+public:
+    static bool is_exfat(const std::filesystem::path& path);
+    // Content-only observation under a locked source handle. No reusable file
+    // identity is exposed; never use this evidence to authorize mutation.
+    struct ContentEvidence { std::uint64_t size{}; std::string sha256; };
+    [[nodiscard]] static ContentEvidence hash_source(const std::filesystem::path& source,std::stop_token stop={});
+    ReadOnlyMediaSnapshot(const std::filesystem::path& source,const std::filesystem::path& workspace);
+    ~ReadOnlyMediaSnapshot();
+    ReadOnlyMediaSnapshot(const ReadOnlyMediaSnapshot&)=delete;
+    ReadOnlyMediaSnapshot& operator=(const ReadOnlyMediaSnapshot&)=delete;
+    [[nodiscard]] const std::filesystem::path& path() const noexcept{return file_;}
+private:
+    std::unique_ptr<FileReader> source_,staged_;
+    std::filesystem::path directory_,file_;
+    bool owns_directory_{},owns_file_{};
+    void cleanup() noexcept;
+};
+#endif
 
 [[nodiscard]] std::string sha256_bytes(std::span<std::byte> bytes);
 

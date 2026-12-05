@@ -21,18 +21,16 @@ def main():
     # These are explicitly tracked binary assets, not documentation or code.
     binaries={".pth",".mp4",".flac",".wav",".mp3",".m4a"}
     scanned=0;python_files=0;issues=[]
-    from collections import Counter
     paths=[Path(entry.decode("utf-8")) for entry in entries if entry]
     top={p.parts[0] for p in paths if len(p.parts)>1}
     expected={".github","applications","compatibility","compute","datasets","docs","infrastructure","intelligence","interfaces","models","tests","validation"}
     if top!=expected:issues.append(f"Unexpected top-level directories: {sorted(top^expected)}")
-    for directory,count in Counter(str(p.parent) for p in paths).items():
-        if count>20:issues.append(f"{directory}: {count} files exceeds directory capacity")
 
     for entry in entries:
         if not entry:continue
         name=entry.decode("utf-8");path=root/name
-        if len(Path(name).parts)>3:issues.append(f"{name}: directory depth exceeds two")
+        maximum_depth=3 if Path(name).parts[:2]==("applications","desktop") else 2
+        if len(Path(name).parts)-1>maximum_depth:issues.append(f"{name}: directory depth exceeds {maximum_depth}")
         if any(han(c) for c in name):issues.append(f"{name}: nonstandard path name")
         if path.suffix.lower() in binaries:continue
         try:

@@ -31,13 +31,29 @@ def digest(p):
 
 VERSION=re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}\Z")
 REQUIRED={"media_cli.exe","media_bmp_worker.exe","media_video_worker.exe","media_library_review.exe","media_archive_review.exe"}
+DESKTOP_REQUIRED={"media_desktop.exe","media_quick_scan_worker.exe"}
+SCAN_REQUIRED={
+    "runtime/python/python.exe",
+    "intelligence/library_intelligence/semantic_classification.py",
+    "intelligence/library_intelligence/exact_review.py",
+    "intelligence/library_intelligence/scale_library_review.py",
+    "intelligence/library_intelligence/edit_library_index.py",
+    "models/semantic/manifest.sha256",
+    "models/similarity/mobilenet_v3_large.onnx",
+    "models/similarity/manifest.json",
+    "qt.conf","qt-plugins/platforms/qwindows.dll","qt-plugins/sqldrivers/qsqlite.dll",
+    "media_dashboard_scheduler.exe","onnxruntime.dll",
+    *{"models/semantic/clip-vit-base-patch32/"+name for name in
+      ("manifest.json","config.json","preprocessor_config.json","merges.txt","vocab.json",
+       "tokenizer.json","tokenizer_config.json","special_tokens_map.json","model.safetensors")},
+}
 REQUIRED_LICENSES={"licenses/libwebp-COPYING": "5aec868f669e384a22372a4e8a1a6cd7d44c64cd451f960ca69cc170d1e13acf"}
 DEVICES={"CON","PRN","AUX","NUL",*(f"COM{i}" for i in range(1,10)),*(f"LPT{i}" for i in range(1,10))}
 
 def safe_name(name):
     require(isinstance(name,str) and len(name)<=240 and "\\" not in name and ":" not in name and
         all(p and p not in (".","..") and not p.endswith(("."," ")) and p.split(".")[0].upper() not in DEVICES
-            and re.fullmatch(r"[A-Za-z0-9_. -]+",p) for p in name.split("/")),"Unsafe package path")
+            and re.fullmatch(r"[A-Za-z0-9_. +@,-]+",p) for p in name.split("/")),"Unsafe package path")
     return PurePosixPath(name)
 
 def ordinary(path):
@@ -55,13 +71,13 @@ def directory(path):
 def load_manifest(path,expected):
     require(ordinary(path) and re.fullmatch("[0-9a-f]{64}",expected or "") and digest(path)==expected,
         "Untrusted package manifest digest")
-    require(path.stat().st_size<=8*1024**2,"Manifest budget")
+    require(path.stat().st_size<=32*1024**2,"Manifest budget")
     m=json.loads(path.read_text(encoding="utf-8"))
     require(isinstance(m,dict) and m.get("profile","standard")=="standard" and
         m.get("release_authorized",True) is True,
         "Qualification-only candidates cannot be installed as a release")
     require(m["schema"]==1 and VERSION.fullmatch(m["version"]) and isinstance(m["files"],list) and
-        1<=len(m["files"])<=10000,"Invalid package manifest")
+        1<=len(m["files"])<=100000,"Invalid package manifest")
     seen=set();total=0
     for row in m["files"]:
         pathkey=safe_name(row["path"]).as_posix().lower()
@@ -69,6 +85,8 @@ def load_manifest(path,expected):
         require(pathkey not in seen and type(row["bytes"]) is int and 0<=row["bytes"]<=8*1024**3 and
             re.fullmatch("[0-9a-f]{64}",row["sha256"]),"Invalid package entry")
         seen.add(pathkey);total+=row["bytes"]
+    require(not (seen & DESKTOP_REQUIRED) or DESKTOP_REQUIRED|SCAN_REQUIRED<=seen,
+        "Incomplete desktop security, runtime or default model payload")
     require({name.lower() for name in REQUIRED|REQUIRED_LICENSES.keys()}<=seen and total<=32*1024**3,
         "Missing runtime files or codec license")
     for row in m["files"]:

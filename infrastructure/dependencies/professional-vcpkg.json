@@ -56,7 +56,8 @@
         "ffprobe",
         "opus",
         "vorbis",
-        "theora"
+        "theora",
+        "zlib"
       ]
     }
   ]

@@ -64,11 +64,27 @@ def main():
             source=path.read_bytes()
             path.write_bytes(source[:64]);run(*command,good=False)
             path.write_bytes(source)
-        # A full-reference comparison must no longer fail at the old limit.
-        reference=json.loads(run(cli,"image-reference-quality-appcontainer",workspace,worker,worker.stat().st_size,digest,
-                                 root/"large.png",root/"large.bmp"))
-        if reference["mse"]!=0 or abs(reference["ssim"]-1)>1e-10:
-            raise RuntimeError("Large identical reference quality oracle")
+        # Exact equality is defined on the same prequantization color domain.
+        # An ICC transform and unmanaged BMP decoding need not produce bitwise
+        # identical floating-point samples, even for equal RGB8 code values.
+        identical=root/"identical.png"
+        identical.write_bytes((root/"large.png").read_bytes())
+        common=(cli,"image-reference-quality-appcontainer",workspace,worker,worker.stat().st_size,digest)
+        reference=json.loads(run(*common,root/"large.png",identical))
+        if (reference["width"],reference["height"])!=(w,h) or reference["mse"]!=0 or abs(reference["ssim"]-1)>1e-10 or not reference["identical_luma"]:
+            raise RuntimeError(f"Large identical reference quality oracle: {reference}")
+        if reference["left_sample_domain"]!="icc_srgb_prequantization" or reference["right_sample_domain"]!=reference["left_sample_domain"]:
+            raise RuntimeError(f"Identical reference sample domain: {reference}")
+        # Preserve the cross-format comparison and validate its actual domain.
+        # The earlier independent managed RGB oracle bounds each channel by two
+        # codes; add half a code for prequantization vs the RGB8 export.
+        cross=json.loads(run(*common,root/"large.png",root/"large.bmp"))
+        if (cross["width"],cross["height"])!=(w,h) or cross["left_sample_domain"]!="icc_srgb_prequantization" or cross["right_sample_domain"]!="native_rgb8":
+            raise RuntimeError(f"Large cross-format reference domain: {cross}")
+        if not (0<=cross["mse"]<=(2.5/255)**2 and .999<=cross["ssim"]<=1):
+            raise RuntimeError(f"Large cross-format color reference oracle: {cross}")
+        cases.append({"reference":"identical_managed","mse":reference["mse"],"ssim":reference["ssim"]})
+        cases.append({"reference":"managed_png_vs_native_bmp","evidence":cross})
     a.output.parent.mkdir(parents=True,exist_ok=True)
     with a.output.open("x",encoding="utf-8") as stream:
         json.dump({"passed":True,"worker_sha256":digest,"cases":cases},stream,indent=2)

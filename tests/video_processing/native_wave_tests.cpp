@@ -60,6 +60,21 @@ int main(){
         std::array<std::byte,8> wire{};
         media::audio_put_double(wire,0,f64);
         require(media::audio_wire_double(wire,0)==f64,"Binary64 IPC preservation");
+        require(decode(fixture(32,3,std::bit_cast<std::uint32_t>(1.25f)))==1.25,"Float32 overshoot preserved");
+        rejects([]{static_cast<void>(decode(fixture(64,3,std::bit_cast<std::uint64_t>(17.))));});
+        media::AudioFingerprintBuilder high(8000,1,media::audio_frame_limit,media::AudioSampleDomain::bounded_float64);
+        values[0]=1.25;
+        for(unsigned i=0;i<media::audio_window;++i)high.append_frame(values);
+        const auto loud=high.finish();
+        std::vector<std::byte> encoded(media::audio_wire_header+loud.frames.size()*media::audio_wire_frame+media::audio_quality_bytes);
+        const auto n=media::write_audio_samples(encoded,loud);
+        const auto decoded=media::parse_audio_samples(std::span(encoded).first(n));
+        require(decoded.sample_domain==media::AudioSampleDomain::bounded_float64&&decoded.rms==1.25&&
+            decoded.peak_amplitude==1.25&&decoded.clipped_samples==media::audio_window,"Float64 overshoot wire round trip");
+        media::wire_write(encoded,44,0);
+        bool wrong_domain=false;
+        try{static_cast<void>(media::parse_audio_samples(encoded));}catch(const std::invalid_argument&){wrong_domain=true;}
+        require(wrong_domain,"Overshoot cannot masquerade as unit domain");
         std::cout<<"Native WAVE and Float64 metric tests passed\n";
         return 0;
     }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}

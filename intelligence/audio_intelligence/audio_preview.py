@@ -15,7 +15,7 @@ from pathlib import Path
 import numpy as np
 from intelligence.audio_intelligence.audio_enhancement import digest,require,read_pcm
 
-def preview(source,expected,output):
+def preview(source,expected,output,*,spectrum_only=False):
     require(digest(source)==expected and not output.exists(),"Preview identity/output")
     x,rate=read_pcm(source,max_seconds=120)
     require(x.shape[1]<=2 and rate<=96000,"Audition requires mono/stereo")
@@ -33,11 +33,14 @@ def preview(source,expected,output):
     output.mkdir()
     # No per-channel normalization. Conversion to PCM16 is explicit and
     # applies only to the temporary audition, not the lossless derivative.
-    raw=output/"audition.pcm"
-    with raw.open("xb") as f:f.write(np.rint(np.clip(x,-1,32767/32768)*32768).astype("<i2").tobytes())
-    data={"complete":True,"source_sha256":expected,"raw_sha256":digest(raw),"rate":rate,
+    data={"complete":True,"source_sha256":expected,"rate":rate,
         "channels":x.shape[1],"frames":n,"waveform":waveform,"spectrogram":spec,
-        "spectrum_db_range":[-90,0],"frequency_max_hz":rate/2,"review_only":True}
+        "spectrum_db_range":[-90,0],"frequency_max_hz":rate/2,"review_only":True,
+        "mutation_authorized":False}
+    if not spectrum_only:
+        raw=output/"audition.pcm"
+        with raw.open("xb") as f:f.write(np.rint(np.clip(x,-1,32767/32768)*32768).astype("<i2").tobytes())
+        data["raw_sha256"]=digest(raw)
     with (output/"preview.json").open("x",encoding="utf-8") as f:json.dump(data,f,allow_nan=False)
     return data
 
@@ -45,6 +48,7 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--source",type=Path,required=True);p.add_argument("--source-sha256",required=True)
     p.add_argument("--output",type=Path,required=True);p.add_argument("--trusted-pcm",action="store_true",required=True)
-    a=p.parse_args();data=preview(a.source,a.source_sha256,a.output)
+    p.add_argument("--spectrum-only",action="store_true")
+    a=p.parse_args();data=preview(a.source,a.source_sha256,a.output,spectrum_only=a.spectrum_only)
     print(json.dumps({"complete":True,"frames":data["frames"]}))
 if __name__=="__main__":main()

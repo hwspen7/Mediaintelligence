@@ -478,18 +478,73 @@ if(MEDIA_BUILD_QT)
     message(FATAL_ERROR "Desktop review requires Windows and native ONNX/HNSW targets")
   endif()
   find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets Sql OPTIONAL_COMPONENTS Multimedia)
-  qt_add_executable(media_desktop WIN32 applications/desktop/main.cpp)
-  target_link_libraries(media_desktop PRIVATE Qt6::Widgets Qt6::Sql)
+  include(applications/desktop/sources.cmake)
+  add_executable(media_quick_scan_worker applications/media_workers/quick_scan_main.cpp)
+  target_include_directories(media_quick_scan_worker PRIVATE interfaces)
+  target_compile_definitions(media_quick_scan_worker PRIVATE _WIN32_WINNT=0x0A00 WINVER=0x0A00)
+  target_link_libraries(media_quick_scan_worker PRIVATE advapi32 ws2_32)
+  if(MSVC)
+    set_property(TARGET media_quick_scan_worker PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+  endif()
+  media_warnings(media_quick_scan_worker)
+  qt_add_executable(media_desktop WIN32 ${MEDIA_DESKTOP_SOURCES})
+  set_target_properties(media_desktop PROPERTIES AUTORCC ON)
+  target_link_libraries(media_desktop PRIVATE Qt6::Widgets Qt6::Sql dwmapi ole32 shell32 gdi32 uuid advapi32 crypt32 userenv ws2_32)
+  target_compile_definitions(media_desktop PRIVATE _WIN32_WINNT=0x0A00 WINVER=0x0A00)
   if(TARGET Qt6::Multimedia)
     target_link_libraries(media_desktop PRIVATE Qt6::Multimedia)
     target_compile_definitions(media_desktop PRIVATE MEDIA_AUDIO_PLAYBACK=1)
   endif()
   media_warnings(media_desktop)
-  add_dependencies(media_desktop media_cli media_library_review media_archive_review)
+  media_deploy_desktop_runtime(media_desktop)
+  add_dependencies(media_desktop media_cli media_library_review media_archive_review media_bmp_worker media_video_worker media_quick_scan_worker)
+  target_compile_definitions(media_desktop PRIVATE MEDIA_DESKTOP_NATIVE_PREVIEW=1)
+  # A standalone Go planner has no native media authority. Build it when
+  # the Go toolchain is present; absent deployment uses a serial fallback.
+  option(MEDIA_REQUIRE_GO_SCHEDULER "Require Go scheduler for desktop build" OFF)
+  find_program(MEDIA_GO_EXECUTABLE NAMES go HINTS "$ENV{GOROOT}/bin" "E:/Development/Go/bin" "C:/Program Files/Go/bin")
+  if(MEDIA_GO_EXECUTABLE)
+    set(MEDIA_GO_SCHEDULER_DIR "${CMAKE_CURRENT_SOURCE_DIR}/compute/execution_runtime/go_scheduler")
+    set(MEDIA_GO_SCHEDULER_EXE "${CMAKE_CURRENT_BINARY_DIR}/media_dashboard_scheduler.exe")
+    add_custom_command(OUTPUT "${MEDIA_GO_SCHEDULER_EXE}"
+      COMMAND "${CMAKE_COMMAND}" -E env CGO_ENABLED=0 GOTOOLCHAIN=local "${MEDIA_GO_EXECUTABLE}" build -trimpath -o "${MEDIA_GO_SCHEDULER_EXE}" .
+      WORKING_DIRECTORY "${MEDIA_GO_SCHEDULER_DIR}"
+      DEPENDS "${MEDIA_GO_SCHEDULER_DIR}/main.go" "${MEDIA_GO_SCHEDULER_DIR}/go.mod"
+      VERBATIM)
+    add_custom_target(media_dashboard_scheduler ALL
+      COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${MEDIA_GO_SCHEDULER_EXE}" "$<TARGET_FILE_DIR:media_desktop>/media_dashboard_scheduler.exe"
+      DEPENDS "${MEDIA_GO_SCHEDULER_EXE}" media_desktop VERBATIM)
+    if(BUILD_TESTING)
+      add_test(NAME dashboard_go_scheduler COMMAND "${MEDIA_GO_EXECUTABLE}" test ./...)
+      set_tests_properties(dashboard_go_scheduler PROPERTIES WORKING_DIRECTORY "${MEDIA_GO_SCHEDULER_DIR}" ENVIRONMENT "CGO_ENABLED=0;GOTOOLCHAIN=local" TIMEOUT 120)
+    endif()
+  elseif(MEDIA_REQUIRE_GO_SCHEDULER)
+    message(FATAL_ERROR "Go 1.22 or later required for the accelerated desktop build")
+  else()
+    message(STATUS "Go SDK unavailable: dashboard uses serial native execution")
+  endif()
+
   if(BUILD_TESTING)
+    target_compile_definitions(media_desktop PRIVATE MEDIA_DASHBOARD_QUALIFICATION=1)
+    foreach(case IN ITEMS 01_volume_utilization 02_media_composition 03_file_size_distribution 04_file_format_ranking 05_directory_footprint 06_media_age_heatmap 21_media_density)
+      add_test(NAME dashboard_e2e_${case} COMMAND media_desktop --dashboard-e2e ${case})
+      set_tests_properties(dashboard_e2e_${case} PROPERTIES
+        TIMEOUT 110
+        RESOURCE_LOCK media_quick_scan
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_PLUGIN_PATH=$<TARGET_FILE_DIR:media_desktop>/qt-plugins;QT_QPA_PLATFORM_PLUGIN_PATH=$<TARGET_FILE_DIR:media_desktop>/qt-plugins/platforms;MEDIA_DASHBOARD_EVIDENCE_DIR=${CMAKE_CURRENT_BINARY_DIR}/dashboard-evidence")
+    endforeach()
+
     add_test(NAME desktop_smoke COMMAND media_desktop --smoke)
     add_test(NAME desktop_review_self_test COMMAND media_desktop --self-test)
-    set_tests_properties(desktop_smoke desktop_review_self_test PROPERTIES TIMEOUT 60 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    set_tests_properties(desktop_review_self_test PROPERTIES RESOURCE_LOCK media_quick_scan)
+    add_test(NAME desktop_business_self_test COMMAND media_desktop --business-self-test)
+    add_test(NAME desktop_thumbnail_self_test COMMAND media_desktop --thumbnail-self-test)
+    set_tests_properties(desktop_business_self_test desktop_thumbnail_self_test PROPERTIES
+      TIMEOUT 120
+      ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_PLUGIN_PATH=$<TARGET_FILE_DIR:media_desktop>/qt-plugins;QT_QPA_PLATFORM_PLUGIN_PATH=$<TARGET_FILE_DIR:media_desktop>/qt-plugins/platforms")
+    set_tests_properties(desktop_smoke desktop_review_self_test PROPERTIES
+      TIMEOUT 60
+      ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_PLUGIN_PATH=$<TARGET_FILE_DIR:media_desktop>/qt-plugins;QT_QPA_PLATFORM_PLUGIN_PATH=$<TARGET_FILE_DIR:media_desktop>/qt-plugins/platforms")
   endif()
 endif()
 

@@ -9,7 +9,7 @@ import json
 import sqlite3
 import unittest
 from pathlib import Path
-from intelligence.library_intelligence.scale_library_review import build_catalog, groups, ingest, FULL
+from intelligence.library_intelligence.scale_library_review import build_catalog, groups, ingest, exact_candidate_summary, FULL
 from validation.library_integrity.verify_p0_corpus import intervals, iou
 
 def rows():
@@ -37,6 +37,21 @@ class P0Logic(unittest.TestCase):
             self.add(a,b,"exact",1.)
         self.assertEqual(groups(self.db,"exact",("exact",)),1)
         self.assertEqual(self.db.execute("SELECT count(*) FROM grouped").fetchone(),(3,))
+    def test_exact_candidate_summary(self):
+        for i in range(1,5):
+            self.db.execute("UPDATE file SET sha=?,identity=? WHERE id=?",
+                            ("a"*64,f"7:{i:032x}:123:0:0:0:0",i))
+        self.add(1,2,"exact",1.)
+        self.add(1,3,"exact",1.)
+        self.add(2,3,"exact",1.)
+        self.add(3,4,"image_full_candidate",.99)
+        self.assertEqual(groups(self.db,"exact",("exact",)),1)
+        groups(self.db,"near",tuple(FULL))
+        self.assertEqual(exact_candidate_summary(self.db),
+                         {"exact_candidate_count":2,"exact_candidate_logical_bytes":246})
+        self.db.execute("UPDATE file SET identity='invalid' WHERE id=2")
+        with self.assertRaises(ValueError):
+            exact_candidate_summary(self.db)
     def test_sparse_verification_not_retrieval(self):
         self.db.execute("CREATE TABLE candidate(a INTEGER,b INTEGER,PRIMARY KEY(a,b))")
         self.db.execute("INSERT INTO candidate VALUES(1,3)")

@@ -3,6 +3,7 @@
 #include "system_security/io_faults.hpp"
 #endif
 #include "system_security/path_policy.hpp"
+#include "system_security/private_workspace.hpp"
 #include "execution_runtime/resource_budget.hpp"
 #include <algorithm>
 #include <array>
@@ -19,6 +20,7 @@
 #include <bcrypt.h>
 #include <aclapi.h>
 #include <sddl.h>
+#include <objbase.h>
 #else
 #include <cerrno>
 #include <fcntl.h>
@@ -121,6 +123,7 @@ struct FileReader::State {
     ResourceBudget::Lease handles;
 #ifdef _WIN32
     HANDLE handle = INVALID_HANDLE_VALUE;
+    bool exfat_snapshot=false;
     std::vector<HANDLE> directories;
     ~State() {
         if (handle != INVALID_HANDLE_VALUE) CloseHandle(handle);
@@ -161,7 +164,13 @@ struct FileReader::State {
 #endif
 };
 
-FileReader::FileReader(const std::filesystem::path& path) : state_(std::make_unique<State>()) {
+#ifdef _WIN32
+FileReader::FileReader(const std::filesystem::path& path):FileReader(path,false){}
+FileReader::FileReader(const std::filesystem::path& path,bool allow_exfat_snapshot)
+#else
+FileReader::FileReader(const std::filesystem::path& path)
+#endif
+    :state_(std::make_unique<State>()) {
     const auto absolute = checked_absolute_path(path);
     if (!absolute.has_filename()) throw std::runtime_error("File path requires a filename");
     const auto relative=absolute.parent_path().relative_path();
@@ -180,6 +189,15 @@ FileReader::FileReader(const std::filesystem::path& path) : state_(std::make_uni
     if (state_->handle == INVALID_HANDLE_VALUE) os_error("Open file");
     if (GetFileType(state_->handle) != FILE_TYPE_DISK)
         throw std::runtime_error("Not a disk file");
+    // Check the actual opened volume, not only a drive-letter probe. exFAT
+    // identifiers can change on rename; never admit them to stable identity APIs.
+    wchar_t fs_name[32]{};
+    if(!GetVolumeInformationByHandleW(state_->handle,nullptr,0,nullptr,nullptr,nullptr,fs_name,
+        static_cast<DWORD>(std::size(fs_name))))os_error("Query source filesystem");
+    const bool exfat=CompareStringOrdinal(fs_name,-1,L"exFAT",-1,TRUE)==CSTR_EQUAL;
+    if(exfat&&!allow_exfat_snapshot)
+        throw std::runtime_error("exFAT source requires read-only content observation or snapshot; stable file identity unavailable");
+    state_->exfat_snapshot=exfat;
 #else
     // At most two directory descriptors during traversal, plus file descriptor.
     state_->handles=reader_handle_budget().acquire_now(3);
@@ -203,13 +221,31 @@ std::uintptr_t FileReader::duplicate_worker_read_handle() const{
 FileIdentity FileReader::identity() const {
     FileIdentity result;
 #ifdef _WIN32
+    if(state_->exfat_snapshot){
+        BY_HANDLE_FILE_INFORMATION legacy{};
+        if(!GetFileInformationByHandle(state_->handle,&legacy))os_error("Read exFAT snapshot identity");
+        if(legacy.dwFileAttributes&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT))
+            throw std::runtime_error("Not a regular non-reparse file");
+        const auto object=(static_cast<std::uint64_t>(legacy.nFileIndexHigh)<<32)|legacy.nFileIndexLow;
+        result.volume=legacy.dwVolumeSerialNumber;
+        std::memcpy(result.object.data(),&object,sizeof(object));
+        result.size=(static_cast<std::uint64_t>(legacy.nFileSizeHigh)<<32)|legacy.nFileSizeLow;
+        ULARGE_INTEGER modified{};
+        modified.LowPart=legacy.ftLastWriteTime.dwLowDateTime;
+        modified.HighPart=legacy.ftLastWriteTime.dwHighDateTime;
+        result.modified=static_cast<std::int64_t>(modified.QuadPart);
+        // No fabricated ChangeTime. Only valid for the locked snapshot source.
+        return result;
+    }
     FILE_ID_INFO id{};
     FILE_BASIC_INFO basic{};
     FILE_STANDARD_INFO standard{};
-    if (!GetFileInformationByHandleEx(state_->handle, FileIdInfo, &id, sizeof(id)) ||
-        !GetFileInformationByHandleEx(state_->handle, FileBasicInfo, &basic, sizeof(basic)) ||
-        !GetFileInformationByHandleEx(state_->handle, FileStandardInfo, &standard, sizeof(standard)))
-        os_error("Read file identity");
+    if (!GetFileInformationByHandleEx(state_->handle, FileIdInfo, &id, sizeof(id)))
+        os_error("Read file identity (FileIdInfo)");
+    if (!GetFileInformationByHandleEx(state_->handle, FileBasicInfo, &basic, sizeof(basic)))
+        os_error("Read file identity (FileBasicInfo)");
+    if (!GetFileInformationByHandleEx(state_->handle, FileStandardInfo, &standard, sizeof(standard)))
+        os_error("Read file identity (FileStandardInfo)");
     if (standard.Directory || standard.DeletePending || (basic.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) ||
         standard.EndOfFile.QuadPart < 0)
         throw std::runtime_error("Not a regular non-reparse file");
@@ -239,6 +275,7 @@ FileMetadata FileReader::metadata() const {
     const auto before=identity();
     FileMetadata out;
 #ifdef _WIN32
+    if(state_->exfat_snapshot)throw std::runtime_error("Snapshot cannot authorize metadata or transactions");
     FILE_BASIC_INFO basic{};
     FILE_STANDARD_INFO standard{};
     if(!GetFileInformationByHandleEx(state_->handle,FileBasicInfo,&basic,sizeof(basic))||
@@ -359,6 +396,103 @@ std::size_t FileReader::read(std::span<std::byte> buffer) {
     return static_cast<std::size_t>(actual);
 #endif
 }
+
+#ifdef _WIN32
+bool ReadOnlyMediaSnapshot::is_exfat(const std::filesystem::path& input){
+    const auto path=checked_absolute_path(input);
+    auto root=path.root_path();root.make_preferred();
+    wchar_t filesystem[32]{};
+    if(!GetVolumeInformationW(root.c_str(),nullptr,0,nullptr,nullptr,nullptr,
+        filesystem,static_cast<DWORD>(std::size(filesystem))))os_error("Query media source filesystem");
+    return CompareStringOrdinal(filesystem,-1,L"exFAT",-1,TRUE)==CSTR_EQUAL;
+}
+
+ReadOnlyMediaSnapshot::ContentEvidence ReadOnlyMediaSnapshot::hash_source(const std::filesystem::path& source,std::stop_token stop){
+    check_stop(stop);
+    FileReader reader(source,true);
+    const auto initial=reader.identity();
+    Digest digest;
+    std::vector<std::byte> buffer(block_size);
+    std::uint64_t total=0;
+    while(const auto count=fill(reader,buffer,stop)){
+        if(count>initial.size-total)throw std::runtime_error("Read-only source grew");
+        digest.update(std::span(buffer).first(count));
+        total+=count;
+    }
+    check_stop(stop);
+    if(total!=initial.size||reader.identity()!=initial)
+        throw std::runtime_error("Read-only source changed");
+    // Reopen the same path while its original handle and parents remain locked.
+    FileReader reopened(source,true);
+    if(reopened.identity()!=initial)throw std::runtime_error("Read-only source path changed");
+    const auto bytes=digest.finish();
+    constexpr char hex[]="0123456789abcdef";
+    std::string sha;sha.reserve(64);
+    for(const auto byte:bytes){sha.push_back(hex[byte>>4]);sha.push_back(hex[byte&15]);}
+    return {total,std::move(sha)};
+}
+
+ReadOnlyMediaSnapshot::ReadOnlyMediaSnapshot(const std::filesystem::path& source,const std::filesystem::path& workspace){
+    try{
+        const auto layout=open_workspace_layout(workspace);
+        source_.reset(new FileReader(source,true));
+        const auto initial=source_->identity();
+        constexpr std::uint64_t limit=8ull*1024*1024*1024;
+        if(initial.size>limit)throw std::runtime_error("Media exceeds the 8 GiB snapshot budget");
+        const auto capacity=std::filesystem::space(layout.temporary);
+        if(capacity.available<initial.size||capacity.available-initial.size<64ull*1024*1024)
+            throw std::runtime_error("Insufficient private workspace space for media snapshot");
+        GUID id{};
+        if(FAILED(CoCreateGuid(&id)))throw std::runtime_error("Create snapshot identifier");
+        wchar_t name[40]{};
+        if(!StringFromGUID2(id,name,static_cast<int>(std::size(name))))throw std::runtime_error("Format snapshot identifier");
+        directory_=layout.temporary/(std::wstring(L"media-snapshot-")+name);
+        static_cast<void>(create_private_workspace(directory_));
+        owns_directory_=true;
+        file_=directory_/checked_absolute_path(source).filename();
+        Digest digest;
+        {
+            struct Output{
+                HANDLE value=INVALID_HANDLE_VALUE;
+                ~Output(){if(value!=INVALID_HANDLE_VALUE)CloseHandle(value);}
+            } output;
+            output.value=CreateFileW(win32_file_path(file_).c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,
+                FILE_ATTRIBUTE_NORMAL|FILE_FLAG_SEQUENTIAL_SCAN,nullptr);
+            if(output.value==INVALID_HANDLE_VALUE)os_error("Create private media snapshot");
+            owns_file_=true;
+            std::vector<std::byte> buffer(block_size);
+            std::uint64_t total=0;
+            while(const auto count=fill(*source_,buffer,{})){
+                if(count>initial.size-total)throw std::runtime_error("Snapshot source grew");
+                DWORD written{};
+                if(!WriteFile(output.value,buffer.data(),static_cast<DWORD>(count),&written,nullptr))os_error("Write media snapshot");
+                if(written!=count)throw std::runtime_error("Incomplete snapshot write");
+                digest.update(std::span(buffer).first(count));
+                total+=count;
+            }
+            if(total!=initial.size||source_->identity()!=initial)throw std::runtime_error("Snapshot source changed");
+            if(!FlushFileBuffers(output.value))os_error("Flush media snapshot");
+        }
+        staged_=std::make_unique<FileReader>(file_);
+        const auto raw=digest.finish();
+        constexpr char hex[]="0123456789abcdef";
+        std::string expected;
+        for(const auto byte:raw){expected.push_back(hex[byte>>4]);expected.push_back(hex[byte&15]);}
+        const auto staged=fingerprint(file_);
+        if(staged.identity.size!=initial.size||staged.sha256!=expected||source_->identity()!=initial)
+            throw std::runtime_error("Media snapshot verification failed");
+    }catch(...){cleanup();throw;}
+}
+
+void ReadOnlyMediaSnapshot::cleanup() noexcept{
+    staged_.reset();
+    try{
+        if(owns_file_)static_cast<void>(DeleteFileW(win32_file_path(file_).c_str()));
+        if(owns_directory_)static_cast<void>(RemoveDirectoryW(win32_file_path(directory_).c_str()));
+    }catch(...){}
+}
+ReadOnlyMediaSnapshot::~ReadOnlyMediaSnapshot(){cleanup();}
+#endif
 
 std::string sha256_bytes(std::span<std::byte> bytes) {
     Digest digest;

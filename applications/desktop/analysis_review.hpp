@@ -51,6 +51,32 @@ inline bool accepted(const QJsonObject& e,const QString& sha){
         e.value("review_only").isBool()&&e.value("review_only").toBool()&&
         e.value("complete").isBool()&&!e.value("mutation_authorized").toBool(true);
 }
+inline bool native_available(const QJsonObject& e){
+    if(!accepted(e,e.value("source_sha256").toString()))return false;
+    const auto n=e.value("native_precision").toObject();
+    if(n.value("complete").toBool()&&!n.value("pages").toArray().isEmpty())return true;
+    return e.value("quality_scope").toString()=="all_exr_parts_levels_channels"&&
+        e.value("complete").toBool()&&digest(e.value("native_layout_sha256").toString())&&
+        !e.value("channels").toArray().isEmpty();
+}
+inline bool color_available(const QJsonObject& e){
+    if(!accepted(e,e.value("source_sha256").toString()))return false;
+    const auto domain=e.value("sample_domain").toString();
+    if(e.value("visual_projection_complete").toBool()&&
+        (domain.startsWith("icc_")||domain.startsWith("nclx_")||domain.startsWith("exif_")||domain.startsWith("assumed_srgb")))return true;
+    if(e.value("alpha_evidence").toObject().value("pixels").toDouble()>0)return true;
+    const auto frames=e.value("frames").toArray();
+    if(e.value("color_policy").toString()=="per_frame"&&!frames.isEmpty()){
+        for(const auto& frame:frames){
+            const auto color=frame.toObject().value("color_domain").toInt(-1);
+            if(color<1||color>6)return false;
+        }
+        return true;
+    }
+    for(const auto& part:e.value("parts").toArray())
+        if(part.toObject().value("chromaticities").toArray().size()==8)return true;
+    return false;
+}
 inline bool archive_category(const QString& v){return v=="exact"||v=="near";}
 inline QString item_name(const QString& key,const QJsonValue& v,qsizetype i){
     const auto o=v.toObject();

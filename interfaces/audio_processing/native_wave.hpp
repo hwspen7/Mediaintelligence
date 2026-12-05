@@ -10,6 +10,7 @@
 #include <vector>
 #include <algorithm>
 #include <string_view>
+#include "audio_processing/audio_channel_quality.hpp"
 
 namespace media::wave {
 enum class Encoding { signed_pcm, unsigned_pcm8, ieee_float };
@@ -127,7 +128,7 @@ inline double sample(std::span<const std::byte> bytes,const Format& f){
         const auto raw=le(bytes,0,f.container_bits/8);
         const double v=f.container_bits==32?
             static_cast<double>(std::bit_cast<float>(static_cast<std::uint32_t>(raw))):std::bit_cast<double>(raw);
-        if(!std::isfinite(v)||v< -1.||v>1.)throw std::runtime_error("WAVE float outside analysis domain");
+        if(!std::isfinite(v)||std::abs(v)>audio_float_amplitude_limit)throw std::runtime_error("WAVE float outside bounded analysis domain");
         return v;
     }
     if(f.encoding==Encoding::unsigned_pcm8)
