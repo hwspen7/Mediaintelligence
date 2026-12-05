@@ -2,6 +2,7 @@
 #include "../components/icons.hpp"
 #include "../components/storage_charts.hpp"
 #include "../services/quick_scan.hpp"
+#include "../services/dashboard_evidence_qt.hpp"
 #include "../services/dashboard_charts_qt.hpp"
 #include "../services/dashboard_history_qt.hpp"
 #include <QSaveFile>
@@ -321,7 +322,8 @@ bool valid_types(const QJsonArray& types){
     return true;
 }
 }
-HomePage::HomePage(QWidget* parent):QWidget(parent){
+HomePage::HomePage(QWidget* parent):QWidget(parent),
+    deep_(std::make_unique<dashboard_evidence_qt::Controller>()),deep_state_(std::make_unique<dashboard_evidence_qt::State>()){
     setObjectName("homePage");
     const auto saved=quick_scan_authority::load().value("roots").toObject();
     for(const auto& path:saved.keys())
@@ -333,7 +335,14 @@ HomePage::HomePage(QWidget* parent):QWidget(parent){
     refresh_=new QPushButton("Refresh");refresh_->setObjectName("homeRefresh");
     refresh_->setToolTip("Refresh disk capacity and automatically authorized media statistics");
     cancel_=new QPushButton("Cancel");cancel_->setObjectName("homeCancelScan");cancel_->hide();
+    intelligence_toggle_=new QPushButton("Intelligence");intelligence_toggle_->setObjectName("homeIntelligenceToggle");intelligence_toggle_->setCheckable(true);
+    intelligence_start_=new QPushButton("Analyze media contents");intelligence_start_->setObjectName("homeIntelligenceStart");
+    intelligence_stop_=new QPushButton("Stop analysis");intelligence_stop_->setObjectName("homeIntelligenceStop");
+    top->addWidget(intelligence_toggle_);top->addWidget(intelligence_start_);top->addWidget(intelligence_stop_);
     top->addWidget(refresh_);top->addWidget(cancel_);layout->addLayout(top);
+    connect(intelligence_toggle_,&QPushButton::toggled,this,[this](bool enabled){intelligence_mode_=enabled;render();});
+    connect(intelligence_start_,&QPushButton::clicked,this,[this]{start_deep();});
+    connect(intelligence_stop_,&QPushButton::clicked,this,[this]{clear_deep(false);render();scan_status_->setText("Analysis stopped");});
     auto* content=new QWidget;content->setObjectName("homeStorageContent");
     devices_layout_=new QVBoxLayout(content);devices_layout_->setContentsMargins(0,0,0,0);devices_layout_->setSpacing(7);
     layout->addWidget(content,1);
@@ -393,6 +402,7 @@ HomePage::HomePage(QWidget* parent):QWidget(parent){
     });
     access_monitor_.setInterval(1000);
     connect(&access_monitor_,&QTimer::timeout,this,[this]{
+        if(!deep_generation_.isEmpty()&&!quick_scan_authority::active(deep_generation_)){clear_deep(true);render();}
         if(scan_generation_.isEmpty()||(!busy()&&scan_result_.isEmpty()))return;
         if(!quick_scan_authority::active(scan_generation_)){
             const bool stopped=stop_scan();
@@ -415,6 +425,7 @@ HomePage::HomePage(QWidget* parent):QWidget(parent){
     render();
 }
 HomePage::~HomePage(){
+    ++deep_serial_;deep_->cancel();
     QObject::disconnect(&task_,nullptr,this,nullptr);
     if(mode_=="scan")quick_scan_authority::release(scan_run_);
     if(task_.state()!=QProcess::NotRunning){task_.kill();task_.waitForFinished(1000);}
@@ -537,6 +548,7 @@ bool HomePage::stop_scan(){
     return true;
 }
 void HomePage::revoke(){
+    clear_deep(true);
     startup_scan_.stop();
     const bool cleared=quick_scan_authority::clear();
     const bool stopped=stop_scan();
@@ -559,7 +571,7 @@ void HomePage::scan(){
     scan_authorized(false);
 }
 void HomePage::scan_authorized(bool automatic){
-    if(busy()||approved_.isEmpty())return;
+    if(busy()||deep_->busy()||approved_.isEmpty())return;
     // Both paths use the same identity checks, short-lived lease and worker.
     // Automatic execution additionally requires explicit stored startup consent.
     const auto grant=quick_scan_authority::load();
@@ -670,6 +682,12 @@ void HomePage::finish(bool success){
         const auto prior_selection=selected_volume_;
         bool results_invalidated=false;
         devices_=checked;
+        if(!deep_generation_.isEmpty()){
+            QJsonObject before,after;
+            for(const auto& value:prior_devices){const auto d=value.toObject();before.insert(d.value("root").toString(),d.value("volume_id"));}
+            for(const auto& value:devices_){const auto d=value.toObject();after.insert(d.value("root").toString(),d.value("volume_id"));}
+            if(before!=after){clear_deep(false);results_invalidated=true;}
+        }
         if(!selected_volume_.isEmpty()){
             bool remains=false;
             for(const auto& item:devices_)if(item.toObject().value("root").toString()==selected_volume_)remains=true;
@@ -771,8 +789,44 @@ void HomePage::open_approved_directory(const QString& path){
     Q_UNUSED(path);
 #endif
 }
+void HomePage::update_deep_controls(){
+    intelligence_toggle_->setText(intelligence_mode_?"Overview":"Intelligence");
+    intelligence_start_->setVisible(intelligence_mode_&&!deep_state_->running);
+    intelligence_start_->setEnabled(!busy()&&!approved_.isEmpty()&&!deep_->busy());
+    intelligence_stop_->setVisible(intelligence_mode_&&deep_state_->running);
+}
+void HomePage::clear_deep(bool purge){
+    ++deep_serial_;deep_->cancel();deep_generation_.clear();*deep_state_=dashboard_evidence_qt::State{};
+    if(purge)dashboard_evidence_qt::purge();
+}
+void HomePage::start_deep(){
+    if(busy()||deep_->busy())return;
+    const auto grant=quick_scan_authority::load();const auto roots=grant.value("roots").toObject();
+    QJsonObject selected;
+#ifdef Q_OS_WIN
+    for(auto it=roots.begin();it!=roots.end();++it){
+        if(!selected_volume_.isEmpty()&&it.key().left(3).compare(selected_volume_,Qt::CaseInsensitive)!=0)continue;
+        if(!quick_scan::fixed_path(it.key())||quick_scan::root_identity(it.key())!=it.value().toString())continue;
+        bool nested=false;for(auto other=roots.begin();other!=roots.end();++other)
+            if(other.key().compare(it.key(),Qt::CaseInsensitive)!=0&&quick_scan::contains_path(other.key(),it.key())){nested=true;break;}
+        if(!nested)selected.insert(it.key(),it.value());
+    }
+#endif
+    if(selected.isEmpty()){scan_status_->setText("No verified approved folders");return;}
+    if(QMessageBox::question(this,"Analyze authorized media contents","Read the selected approved media contents using the isolated native engine? Exact and exhaustive similarity review may take substantial time. No source files are changed or deleted.",
+        QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes)return;
+    if(quick_scan_authority::load()!=grant)return;
+    startup_scan_.stop();clear_deep(false);const auto serial=deep_serial_;
+    deep_generation_=grant.value("generation").toString();deep_state_->running=true;deep_state_->stage="Starting";
+    if(!deep_->start(this,deep_generation_,selected,QCoreApplication::applicationDirPath(),[this,serial](dashboard_evidence_qt::State state){
+        if(serial!=deep_serial_||!quick_scan_authority::active(deep_generation_))return;
+        *deep_state_=std::move(state);scan_status_->setText(deep_state_->error.isEmpty()?deep_state_->stage:deep_state_->error);
+        if(intelligence_mode_)render();else update_deep_controls();
+    })){clear_deep(false);scan_status_->setText("Analysis could not start");}
+    render();
+}
 void HomePage::render(){
-    clear_layout(devices_layout_);
+    clear_layout(devices_layout_);update_deep_controls();
     QJsonArray visible_volumes;
     qint64 capacity_sum=0,free_sum=0;
     QSet<QString> counted;
@@ -832,6 +886,10 @@ void HomePage::render(){
         metric("Media density",ratio,QString("Logical media bytes / used disk bytes; ")+(complete?"approved scope":"partial scan"),DesktopGlyph::Files);
     }
     metric_layout->addLayout(metric_row);devices_layout_->addWidget(metrics,0);
+    if(intelligence_mode_){
+        devices_layout_->addWidget(dashboard_evidence_qt::panel(*deep_state_,selected_volume_,intelligence_tab_,[this](int index){intelligence_tab_=index;}),1);
+        return;
+    }
     if(!all&&!scanned){
         auto* row=new QHBoxLayout;row->setSpacing(8);
         QVBoxLayout* usage_layout{};auto* usage_panel=dashboard_card("storagePanel",usage_layout);

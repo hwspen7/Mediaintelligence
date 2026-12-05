@@ -1,0 +1,560 @@
+#pragma once
+#include "quick_scan.hpp"
+#include "library_preview_runtime.hpp"
+#include <QtWidgets>
+#include <QtSql>
+#include <QCryptographicHash>
+#include <QPointer>
+#include <QElapsedTimer>
+#include <atomic>
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <vector>
+
+namespace dashboard_evidence_qt {
+using Count=quint64;
+struct Summary{
+    Count discovered{},hashed{},decoded{},reused{},unavailable{},exact_groups{},duplicate_members{},cross_volume_groups{};
+    Count allocation_candidates{},allocation_unknown{},similarity_edges{},similarity_clusters{};
+    QMap<QString,QMap<QString,Count>> distributions;
+    void add(const QString& dimension,const QString& value,Count count=1){
+        auto& cell=distributions[dimension][value];if(count<=std::numeric_limits<Count>::max()-cell)cell+=count;
+    }
+};
+struct State{
+    Summary overall;QMap<QString,Summary> volumes;
+    QString stage,error;bool running{},inventory_complete{},analysis_complete{},similarity_complete{};
+    Count excluded{},errors{},added{},changed{},unchanged{},removed{},pairs_total{},pairs_checked{},pairs_unavailable{};
+};
+inline QString count_text(Count n){return QLocale().toString(static_cast<qulonglong>(n));}
+inline QString bytes_text(Count n){
+    double v=static_cast<double>(n);const QStringList units{"B","KiB","MiB","GiB","TiB","PiB"};qsizetype i=0;
+    while(v>=1024&&i<units.size()-1){v/=1024;++i;}return QString::number(v,'f',i?1:0)+" "+units[i];
+}
+inline QByteArray hash_bytes(const QByteArray& bytes){return QCryptographicHash::hash(bytes,QCryptographicHash::Sha256).toHex();}
+inline bool valid_sha(const QString& s){
+    if(s.size()!=64)return false;for(auto c:s)if(!((c>='0'&&c<='9')||(c>='a'&&c<='f')))return false;return true;
+}
+inline QString bounded_text(const QJsonValue& v){
+    if(!v.isString())return {};const auto s=v.toString();if(s.size()>80)return {};
+    for(auto c:s)if(c.unicode()<32)return {};return s;
+}
+inline QString positive(const QJsonValue& value,qint64 maximum){
+    const auto n=value.toInteger(-1);return n>0&&n<=maximum?QString::number(n):QString();
+}
+inline bool fraction(const QJsonValue& value,double& out){
+    if(!value.isDouble())return false;out=value.toDouble();return std::isfinite(out)&&out>=0&&out<=1;
+}
+inline QString band(double seconds){
+    if(!std::isfinite(seconds)||seconds<0)return "Unknown";
+    return seconds<10?"<10 s":seconds<60?"10–60 s":seconds<300?"1–5 min":seconds<1800?"5–30 min":seconds<7200?"30–120 min":"2 h+";
+}
+inline QString diagnostic(const QJsonValue& value){
+    double v{};if(!fraction(value,v))return "Unknown";
+    return v==0?"0":v<.01?"0–1%":v<.05?"1–5%":v<.2?"5–20%":"20%+";
+}
+inline QString tag_status(const QJsonValue& value){
+    const auto n=value.toInt(-1);return n==1?"Present":n==2?"Absent in inspected dictionaries":"Unknown";
+}
+// Keep only bounded, authenticated evidence. A successful report is not a
+// checksum guarantee for every ancillary stream or the entire container.
+inline QJsonObject facts(const QJsonObject& raw,const QString& digest,unsigned family){
+    if(!valid_sha(digest)||raw.value("source_sha256").toString()!=digest||
+        !raw.value("review_only").toBool()||!raw.value("mutation_authorized").isBool()||raw.value("mutation_authorized").toBool()||
+        !raw.value("complete").isBool())return {};
+    QJsonObject result{{"sha",digest},{"complete",raw.value("complete")},{"scope",bounded_text(raw.value("quality_scope"))}};
+    const auto scope=result.value("scope").toString();
+    if(family==2)result["scope"]="decoded_primary_audio";
+    const auto copy=[&](const QString& key,const QJsonValue& v){if(v.isDouble()&&std::isfinite(v.toDouble()))result.insert(key,v);};
+    copy("width",raw.value("width"));copy("height",raw.value("height"));
+    const auto audio=raw.value("audio").toObject();
+    if(!audio.isEmpty()){copy("rate",audio.value("rate"));copy("channels",audio.value("channels"));copy("decoded_seconds",audio.value("decoded_seconds"));}
+    copy("duration_estimate_seconds",raw.value("duration_estimate_seconds"));
+    copy("source_bit_depth",raw.value("source_bit_depth"));copy("source_tags",raw.value("source_tags"));
+    copy("source_transfer_mask",raw.value("source_transfer_mask"));copy("source_hdr_metadata_mask",raw.value("source_hdr_metadata_mask"));
+    copy("color_profile",raw.value("color_profile"));
+    result["source_codec"]=bounded_text(raw.value("source_codec"));
+    result["sample_domain"]=bounded_text(raw.value("sample_domain"));
+    result["visual_projection_complete"]=raw.value("visual_projection_complete").toBool(false);
+    const auto quality=family==0?raw.value("quality").toObject():raw;
+    if(family==2)copy("clipped_fraction",audio.value("pcm_clipped_fraction"));else copy("clipped_fraction",quality.value("clipped_fraction"));
+    const auto perceptual=quality.value("perceptual").toObject();
+    copy("blur",perceptual.value("blur_reblur"));copy("blur_support",perceptual.value("blur_support"));
+    copy("noise",perceptual.value("haar_noise_mad"));copy("noise_samples",perceptual.value("noise_samples"));
+    copy("ringing",perceptual.value("ringing_proxy"));copy("grid",perceptual.value("weak_grid"));
+    if(scope=="all_sequence_frames"){
+        const auto frames=raw.value("frames").toArray();result["frames"]=frames.size();
+        // The first frame's geometry is a separately labelled observation,
+        // never an assertion that every page has that size.
+        if(!frames.isEmpty()){
+            const auto first=frames.first().toObject();copy("width",first.value("width"));copy("height",first.value("height"));
+        }
+    }
+    return result;
+}
+inline void aggregate(Summary& s,const QJsonObject& f,unsigned family){
+    const QString medium=family==0?"Image":family==1?"Video":"Audio";
+    const auto scope=f.value("scope").toString();
+    if(f.isEmpty()){++s.unavailable;s.add("Integrity","Decode unavailable — reason not certified");s.add("Quality",medium+" · unavailable");s.add("Metadata",medium+" · unknown");return;}
+    const bool full=f.value("complete").toBool();
+    s.add("Integrity",!full?"Partial report":scope=="sampled_full_visible_frames"?"Sampled visible frames":
+        scope=="native_samples_only"?"Native samples only":scope=="all_exr_parts_levels_channels"?"All EXR parts/levels/channels":
+        scope=="all_sequence_frames"?"All sequence frames":scope=="all_decoded_visible_frames"?"All visible video frames":
+        scope=="decoded_primary_audio"?"Primary audio decoded":scope=="single_full_image"?"Image decoded":"Reported scope unknown");
+    double clip{};
+    s.add("Quality",medium+" · clipping "+diagnostic(f.value("clipped_fraction")));
+    if(family!=2){
+        const bool supported=fraction(f.value("blur_support"),clip)&&clip>=.002;
+        s.add("Blur evidence",medium+" · "+(supported?diagnostic(f.value("blur")):QString("Insufficient support")));
+        const bool noise_supported=f.value("noise_samples").toInteger(-1)>=64;
+        s.add("Noise evidence",medium+" · "+(noise_supported?diagnostic(f.value("noise")):QString("Insufficient support")));
+        const auto w=positive(f.value("width"),1000000),h=positive(f.value("height"),1000000);
+        s.add("Resolution",w.isEmpty()||h.isEmpty()?"Unknown":w+" × "+h+(scope=="all_sequence_frames"?" (first frame)":""));
+    }
+    if(family!=0){
+        const auto codec=bounded_text(f.value("source_codec"));s.add("Source codec",codec.isEmpty()?"Unknown":codec);
+        const auto depth=positive(f.value("source_bit_depth"),64);
+        s.add("Source depth",depth.isEmpty()?"Unknown":depth+" bit");
+        s.add("Metadata",medium+" · tags "+tag_status(f.value("source_tags")));
+        if(family==1){
+            s.add("Duration estimate",f.value("duration_estimate_seconds").isDouble()?band(f.value("duration_estimate_seconds").toDouble()):"Unknown");
+            const auto mask=f.value("source_transfer_mask").toInt(-1),hdr=f.value("source_hdr_metadata_mask").toInt(-1),profile=f.value("color_profile").toInt(-1);
+            QString transfer="Unknown";
+            if(mask==2)transfer="Declared SDR";else if(mask==4)transfer="PQ";else if(mask==8)transfer="HLG";
+            else if(mask==16)transfer="Linear";else if(mask==32)transfer="Other";else if(mask>1&&(mask&(mask-1)))transfer="Mixed or partially unknown";
+            else if(profile==2||profile==5)transfer="PQ decoded";else if(profile==3||profile==6)transfer="HLG decoded";
+            s.add("HDR transfer",transfer);
+            if(hdr>0&&hdr<=15){if(hdr&1)s.add("HDR side data","Mastering display");if(hdr&2)s.add("HDR side data","Content light");if(hdr&4)s.add("HDR side data","HDR10+ side data");if(hdr&8)s.add("HDR side data","Dolby Vision side data");}
+            else s.add("HDR side data","Not observed / unknown");
+        }
+        if(family==2||f.contains("rate")){
+            const auto rate=positive(f.value("rate"),768000),channels=positive(f.value("channels"),64);
+            s.add("Audio rate",rate.isEmpty()?"Unknown":rate+" Hz");s.add("Audio channels",channels.isEmpty()?"Unknown":channels);
+            s.add("Decoded audio duration",f.value("decoded_seconds").isDouble()?band(f.value("decoded_seconds").toDouble()):"Unknown");
+        }
+    }else{
+        const auto domain=f.value("sample_domain").toString();
+        s.add("Metadata",domain.startsWith("icc_")?"Image · ICC used":"Image · ICC unknown");
+        s.add("Metadata",domain.startsWith("exif_")?"Image · EXIF used":"Image · EXIF unknown");
+        s.add("HDR transfer",domain.contains("native_exr")||domain.contains("rgbe")||domain.contains("pfm")?"Image · native/linear evidence":"Image · transfer unknown");
+    }
+}
+#ifdef Q_OS_WIN
+struct Locked {
+    std::vector<std::unique_ptr<quick_scan::Handle>> directories;
+    std::unique_ptr<quick_scan::Handle> file;
+};
+inline std::unique_ptr<quick_scan::Handle> open_dir(const QString& path,bool list){
+    const auto native=quick_scan::extended(path).toStdWString();
+    auto h=std::make_unique<quick_scan::Handle>(CreateFileW(native.c_str(),FILE_READ_ATTRIBUTES|(list?FILE_LIST_DIRECTORY:0u),
+        FILE_SHARE_READ|FILE_SHARE_WRITE,nullptr,OPEN_EXISTING,FILE_FLAG_BACKUP_SEMANTICS|FILE_FLAG_OPEN_REPARSE_POINT,nullptr));
+    if(!quick_scan::safe_directory(h->value,path.size()==3)||!quick_scan::same_path(h->value,path))return {};
+    return h;
+}
+inline bool lock_chain(const QString& root,const QString& expected,const QString& directory,Locked& lock){
+    if(!quick_scan::fixed_path(root)||!quick_scan::contains_path(root,directory))return false;
+    auto path=root.left(3).toUpper();auto base=open_dir(path,path==directory);if(!base)return false;
+    lock.directories.push_back(std::move(base));
+    bool root_verified=path.compare(root,Qt::CaseInsensitive)==0&&quick_scan::directory_identity(lock.directories.back()->value,path)==expected;
+    for(const auto& part:directory.mid(3).split('/',Qt::SkipEmptyParts)){
+        if(!quick_scan::component_name(part)||quick_scan::excluded_name(part))return false;
+        path+=(path.endsWith('/')?QString():QString("/"))+part;
+        auto next=open_dir(path,path==directory);if(!next)return false;
+        if(path.compare(root,Qt::CaseInsensitive)==0)root_verified=quick_scan::directory_identity(next->value,path)==expected;
+        lock.directories.push_back(std::move(next));
+    }
+    return root_verified;
+}
+inline bool open_file(const QString& path,Locked& lock){
+    const auto native=quick_scan::extended(path).toStdWString();
+    auto f=std::make_unique<quick_scan::Handle>(CreateFileW(native.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,
+        OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT|FILE_FLAG_SEQUENTIAL_SCAN,nullptr));
+    BY_HANDLE_FILE_INFORMATION info{};
+    if(f->value==INVALID_HANDLE_VALUE||GetFileType(f->value)!=FILE_TYPE_DISK||!GetFileInformationByHandle(f->value,&info)||
+        (info.dwFileAttributes&(quick_scan::excluded|FILE_ATTRIBUTE_DIRECTORY))||!quick_scan::same_path(f->value,path))return false;
+    lock.file=std::move(f);return true;
+}
+inline bool rewind(HANDLE h){LARGE_INTEGER zero{};return SetFilePointerEx(h,zero,nullptr,FILE_BEGIN)!=FALSE;}
+struct Entry{
+    QString path,root,drive,volume,object,sha;unsigned family{};Count bytes{},allocated{},modified{};
+    bool allocation_known{},decoded{};
+};
+inline bool observe(Entry& e,HANDLE h){
+    BY_HANDLE_FILE_INFORMATION info{};FILE_STANDARD_INFO standard{};
+    if(!GetFileInformationByHandle(h,&info)||!GetFileInformationByHandleEx(h,FileStandardInfo,&standard,sizeof(standard))||
+        standard.EndOfFile.QuadPart<0||standard.Directory||standard.DeletePending)return false;
+    e.bytes=static_cast<Count>(standard.EndOfFile.QuadPart);
+    e.modified=(static_cast<Count>(info.ftLastWriteTime.dwHighDateTime)<<32)|info.ftLastWriteTime.dwLowDateTime;
+    const auto index=(static_cast<Count>(info.nFileIndexHigh)<<32)|info.nFileIndexLow;
+    if(index)e.object=e.volume+"|"+QString::number(static_cast<quint32>(info.dwVolumeSerialNumber),16)+"|"+QString::number(index,16);
+    wchar_t fs[32]{};DWORD flags{};const auto native=QDir::toNativeSeparators(e.drive).toStdWString();
+    // Report only a conservative allocated-byte candidate. A logical extent,
+    // hardlink, shared extent, cloud placeholder or unknown FS is not evidence.
+    if(GetVolumeInformationW(native.c_str(),nullptr,0,nullptr,nullptr,&flags,fs,32)&&QString::fromWCharArray(fs)=="NTFS"&&
+        !(flags&0x08000000u)&&!(info.dwFileAttributes&(FILE_ATTRIBUTE_COMPRESSED|FILE_ATTRIBUTE_SPARSE_FILE|FILE_ATTRIBUTE_ENCRYPTED))&&
+        standard.NumberOfLinks==1&&info.nNumberOfLinks==1&&!e.object.isEmpty()&&standard.AllocationSize.QuadPart>=0){
+        e.allocation_known=true;e.allocated=static_cast<Count>(standard.AllocationSize.QuadPart);
+    }
+    return true;
+}
+inline QString cache_path(){return QDir(QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation)).filePath("dashboard-evidence.sqlite");}
+class Cache{
+    QString connection_,generation_;QSqlDatabase db_;bool transaction_{};QString revision_;
+public:
+    explicit Cache(QString generation):connection_("dashboard-"+QUuid::createUuid().toString(QUuid::WithoutBraces)),generation_(std::move(generation)){
+        const auto path=cache_path();const QFileInfo parent(QFileInfo(path).absolutePath());
+        if(parent.filePath().isEmpty()||!QDir().mkpath(parent.filePath())||QFileInfo(parent.filePath()).isSymLink()||QFileInfo(path).isSymLink())return;
+        db_=QSqlDatabase::addDatabase("QSQLITE",connection_);db_.setDatabaseName(path);db_.setConnectOptions("QSQLITE_BUSY_TIMEOUT=2000");
+        if(!db_.open())return;QSqlQuery q(db_);
+        if(!q.exec("PRAGMA trusted_schema=OFF")||!q.exec("PRAGMA secure_delete=ON")||
+           !q.exec("CREATE TABLE IF NOT EXISTS proofs(scope TEXT,k TEXT,body BLOB NOT NULL,PRIMARY KEY(scope,k)) WITHOUT ROWID")||
+           !q.exec("CREATE TABLE IF NOT EXISTS inventory(scope TEXT,k TEXT,rev TEXT,body BLOB NOT NULL,PRIMARY KEY(scope,k)) WITHOUT ROWID")){db_.close();return;}
+        for(const auto* table:{"proofs","inventory"}){
+            q.prepare(QString("DELETE FROM ")+QString::fromLatin1(table)+" WHERE scope<>?");q.addBindValue(generation_);if(!q.exec()){db_.close();return;}
+        }
+    }
+    ~Cache(){if(transaction_)db_.rollback();if(db_.isValid()){db_.close();db_=QSqlDatabase();QSqlDatabase::removeDatabase(connection_);}}
+    QJsonObject read(const QString& table,const QString& key){
+        if(!db_.isOpen())return {};QSqlQuery q(db_);
+        q.prepare("SELECT body FROM "+table+" WHERE scope=? AND k=?");q.addBindValue(generation_);q.addBindValue(key);
+        if(!q.exec()||!q.next())return {};
+        const auto envelope=QJsonDocument::fromJson(quick_scan_authority::protect(q.value(0).toByteArray(),false)).object();
+        if(envelope.value("scope")!=generation_||envelope.value("key")!=key)return {};
+        return envelope.value("data").toObject();
+    }
+    bool put(const QString& table,const QString& key,const QJsonObject& data){
+        if(!db_.isOpen()||!quick_scan_authority::active(generation_))return false;
+        const auto sealed=quick_scan_authority::protect(QJsonDocument(QJsonObject{{"scope",generation_},{"key",key},{"data",data}}).toJson(QJsonDocument::Compact),true);
+        if(sealed.isEmpty())return false;
+        QSqlQuery q(db_);
+        q.prepare(table=="inventory"?"INSERT OR REPLACE INTO inventory VALUES(?,?,?,?)":"INSERT OR REPLACE INTO proofs VALUES(?,?,?)");
+        q.addBindValue(generation_);q.addBindValue(key);if(table=="inventory")q.addBindValue(revision_);q.addBindValue(sealed);return q.exec();
+    }
+    void begin(){if(db_.isOpen()){revision_=QUuid::createUuid().toString(QUuid::WithoutBraces);transaction_=db_.transaction();}}
+    void inventory(const Entry& e,State& state){
+        if(!transaction_)return;
+        const auto key=QString::fromLatin1(hash_bytes(e.path.toCaseFolded().toUtf8()));
+        const auto old=read("inventory",key);
+        const QJsonObject row{{"path",e.path},{"root",e.root},{"object",e.object},{"volume",e.volume},{"bytes",static_cast<qint64>(e.bytes)},
+            {"modified",QString::number(e.modified)},{"sha",e.sha}};
+        if(old.isEmpty())++state.added;else if(old==row)++state.unchanged;else ++state.changed;
+        if(!put("inventory",key,row)){db_.rollback();transaction_=false;}
+    }
+    void finish(bool complete,State& state){
+        if(!transaction_)return;
+        if(!complete||!quick_scan_authority::active(generation_)){db_.rollback();transaction_=false;return;}
+        QSqlQuery q(db_);q.prepare("DELETE FROM inventory WHERE scope=? AND rev<>?");q.addBindValue(generation_);q.addBindValue(revision_);
+        if(!q.exec()){db_.rollback();transaction_=false;return;}
+        const auto removed=q.numRowsAffected();if(removed>=0)state.removed=static_cast<Count>(removed);
+        if(!db_.commit()){state.removed=0;db_.rollback();}transaction_=false;
+    }
+};
+inline void purge(){
+    const auto path=cache_path();
+    if(QFileInfo(path).isFile()&&!QFileInfo(path).isSymLink())QFile::remove(path);
+    for(const auto* suffix:{"-journal","-wal","-shm"}){const auto p=path+QString::fromLatin1(suffix);if(QFileInfo(p).isFile()&&!QFileInfo(p).isSymLink())QFile::remove(p);}
+}
+class Runner{
+    QString generation_,bin_;QJsonObject roots_;std::atomic_bool& stop_;std::function<void(State)> notify_;
+    State state_;QElapsedTimer throttle_,grant_timer_;bool revoked_{},limited_{},grant_valid_{true};
+    LibraryPreviewRuntime runtime_;std::unique_ptr<Cache> cache_;std::vector<Entry> entries_;
+    QHash<QString,QString> binary_hashes_;
+    bool live(){
+        if(stop_.load()||revoked_)return false;
+        if(!grant_timer_.isValid()||grant_timer_.elapsed()>=250){
+            grant_timer_.restart();grant_valid_=quick_scan_authority::active(generation_);revoked_=!grant_valid_;
+        }
+        return grant_valid_;
+    }
+    void publish(const QString& stage,bool final=false){
+        state_.stage=stage;state_.running=!final;
+        if((final||!throttle_.isValid()||throttle_.elapsed()>=1000)&&live()){throttle_.restart();notify_(state_);}
+    }
+    template<class F>void each(const Entry& e,F fn){fn(state_.overall);fn(state_.volumes[e.drive]);}
+    QString fingerprint(HANDLE h,Count size){
+        if(!rewind(h))return {};
+        QCryptographicHash hash(QCryptographicHash::Sha256);QByteArray bytes(256*1024,Qt::Uninitialized);Count seen=0;
+        while(seen<size){
+            if(!live())return {};DWORD got{};
+            const auto want=static_cast<DWORD>(std::min<Count>(size-seen,static_cast<Count>(bytes.size())));
+            if(!ReadFile(h,bytes.data(),want,&got,nullptr)||got!=want)return {};
+            hash.addData(QByteArrayView(bytes.constData(),static_cast<qsizetype>(got)));seen+=got;
+        }
+        return QString::fromLatin1(hash.result().toHex());
+    }
+    bool locked(const Entry& e,Locked& l){
+        if(!live()||!lock_chain(e.root,roots_.value(e.root).toString(),QFileInfo(e.path).absolutePath(),l)||!open_file(e.path,l))return false;
+        Entry now=e;now.object.clear();now.allocation_known=false;now.allocated=0;
+        return observe(now,l.file->value)&&now.bytes==e.bytes&&now.modified==e.modified&&now.object==e.object&&
+            fingerprint(l.file->value,e.bytes)==e.sha;
+    }
+    QByteArray invoke(const QString& program,const QStringList& args){
+        if(!live())return {};
+        QProcess p;p.start(program,args);
+        if(!p.waitForStarted(3000))return {};
+        QByteArray result;QElapsedTimer timer;timer.start();bool valid=true;
+        while(p.state()!=QProcess::NotRunning){
+            p.waitForFinished(100);
+            const auto part=p.readAllStandardOutput();p.readAllStandardError();
+            if(part.size()>8*1024*1024-result.size()){valid=false;break;}result+=part;
+            if(!live()||timer.elapsed()>240000){valid=false;break;}
+        }
+        if(p.state()!=QProcess::NotRunning){p.kill();p.waitForFinished(3000);}
+        const auto tail=p.readAllStandardOutput();
+        if(!valid||!live()||p.exitStatus()!=QProcess::NormalExit||p.exitCode()!=0||tail.size()>8*1024*1024-result.size())return {};
+        return result+tail;
+    }
+    QString runtime_key(const QStringList& cmd){
+        if(cmd.size()!=7)return {};
+        const auto cli=cmd[0];
+        if(!binary_hashes_.contains(cli)){
+            QFile file(cli);QCryptographicHash hash(QCryptographicHash::Sha256);
+            if(!file.open(QIODevice::ReadOnly)||file.size()<=0||file.size()>128*1024*1024||!hash.addData(&file))return {};
+            binary_hashes_.insert(cli,QString::fromLatin1(hash.result().toHex()));
+        }
+        if(!valid_sha(cmd[5]))return {};
+        return binary_hashes_.value(cli)+":"+cmd[5]+":dashboard-facts-v3";
+    }
+    QStringList command(const Entry& e,const QString& mode){
+        auto cmd=runtime_.command(e.path,e.family!=0,bin_);
+        if(cmd.size()==7)cmd[1]=mode;return cmd;
+    }
+    void analyze(Entry& e,HANDLE h){
+        e.sha=fingerprint(h,e.bytes);
+        if(e.sha.isEmpty()){++state_.errors;each(e,[](Summary& s){++s.unavailable;s.add("Integrity","Source read failed");});return;}
+        each(e,[](Summary& s){++s.hashed;});cache_->inventory(e,state_);
+        auto cmd=command(e,e.family==0?"image-quality-appcontainer":e.family==1?"video-quality-all-frames-appcontainer":"audio-quality-appcontainer");
+        const auto runtime=runtime_key(cmd);
+        QJsonObject evidence;bool reused=false;
+        if(!runtime.isEmpty()){
+            const auto key=QString::fromLatin1(hash_bytes((runtime+":"+QString::number(e.family)+":"+e.sha).toUtf8()));
+            evidence=cache_->read("proofs",key);
+            if(evidence.value("sha").toString()==e.sha&&evidence.value("complete").toBool())reused=true;
+            else{
+                evidence=facts(QJsonDocument::fromJson(invoke(cmd.first(),cmd.mid(1))).object(),e.sha,e.family);
+                if(!evidence.isEmpty()&&evidence.value("complete").toBool())cache_->put("proofs",key,evidence);
+            }
+        }
+        e.decoded=!evidence.isEmpty()&&evidence.value("complete").toBool();
+        each(e,[&](Summary& s){if(e.decoded){++s.decoded;if(reused)++s.reused;}aggregate(s,evidence,e.family);});
+    }
+    void walk(const QString& root,const QString& path,const QString& volume,unsigned depth){
+        if(!live()||limited_)return;
+        if(depth>128){++state_.errors;return;}
+        auto directory=open_dir(path,true);if(!directory){++state_.errors;return;}
+        WIN32_FIND_DATAW data{};
+        const auto pattern=quick_scan::extended(path+(path.endsWith('/')?QString():QString("/"))+"*").toStdWString();
+        struct Find{HANDLE handle;~Find(){if(handle!=INVALID_HANDLE_VALUE)FindClose(handle);}} find{FindFirstFileW(pattern.c_str(),&data)};
+        if(find.handle==INVALID_HANDLE_VALUE){if(GetLastError()!=ERROR_FILE_NOT_FOUND)++state_.errors;return;}
+        do{
+            if(!live())return;
+            const auto name=QString::fromWCharArray(data.cFileName);if(name=="."||name=="..")continue;
+            if(!quick_scan::component_name(name)||quick_scan::excluded_name(name)||(data.dwFileAttributes&quick_scan::excluded)){++state_.excluded;continue;}
+            const auto child=path+(path.endsWith('/')?QString():QString("/"))+name;
+            if(data.dwFileAttributes&FILE_ATTRIBUTE_DIRECTORY){walk(root,child,volume,depth+1);if(limited_)return;continue;}
+            const auto extension=("."+QFileInfo(name).suffix().toLower()).toUtf8();
+            const auto* format=media::find_format(std::u8string_view(reinterpret_cast<const char8_t*>(extension.constData()),static_cast<std::size_t>(extension.size())));
+            if(!format)continue;
+            if(entries_.size()>=2000000){limited_=true;return;}
+            Entry e;e.path=child;e.root=root;e.drive=root.left(3).toUpper();e.volume=volume;e.family=storage_profile_qt::family(*format)-1;
+            each(e,[](Summary& s){++s.discovered;});
+            Locked lock;if(!open_file(child,lock)||!observe(e,lock.file->value)){++state_.errors;each(e,[](Summary& s){++s.unavailable;s.add("Integrity","Source inaccessible");});continue;}
+            analyze(e,lock.file->value);if(!e.sha.isEmpty())entries_.push_back(std::move(e));
+            publish("Analyzing authorized media");
+        }while(FindNextFileW(find.handle,&data));
+        if(GetLastError()!=ERROR_NO_MORE_FILES)++state_.errors;
+    }
+    bool equal(const Entry& a,const Entry& b){
+        if(a.bytes!=b.bytes||a.sha!=b.sha)return false;Locked x,y;
+        if(!locked(a,x)||!locked(b,y)||!rewind(x.file->value)||!rewind(y.file->value))return false;
+        QByteArray left(256*1024,Qt::Uninitialized),right(left.size(),Qt::Uninitialized);Count done=0;
+        while(done<a.bytes){
+            if(!live())return false;
+            const auto want=static_cast<DWORD>(std::min<Count>(a.bytes-done,static_cast<Count>(left.size())));
+            DWORD nx{},ny{};if(!ReadFile(x.file->value,left.data(),want,&nx,nullptr)||!ReadFile(y.file->value,right.data(),want,&ny,nullptr)||nx!=want||ny!=want||
+                std::memcmp(left.constData(),right.constData(),static_cast<std::size_t>(want)))return false;
+            done+=want;
+        }
+        return true;
+    }
+    std::vector<qsizetype> exact(){
+        QMap<QString,std::vector<qsizetype>> groups;
+        QSet<QString> objects;std::vector<qsizetype> representatives;
+        for(qsizetype i=0;i<static_cast<qsizetype>(entries_.size());++i){
+            if(!live())break;const auto& e=entries_[static_cast<std::size_t>(i)];
+            if(!e.object.isEmpty()&&objects.contains(e.object))continue;
+            if(!e.object.isEmpty())objects.insert(e.object);
+            groups[e.sha].push_back(i);
+        }
+        for(auto it=groups.begin();it!=groups.end()&&live();++it){
+            std::vector<std::vector<qsizetype>> verified;
+            for(auto index:it.value()){
+                const auto& e=entries_[static_cast<std::size_t>(index)];bool assigned=false;
+                for(auto& bucket:verified)if(equal(entries_[static_cast<std::size_t>(bucket.front())],e)){bucket.push_back(index);assigned=true;break;}
+                if(!assigned)verified.push_back({index});
+            }
+            for(const auto& bucket:verified){
+                representatives.push_back(bucket.front());
+                if(bucket.size()<2)continue;
+                QSet<QString> drives,volumes;for(auto index:bucket){const auto& e=entries_[static_cast<std::size_t>(index)];drives.insert(e.drive);volumes.insert(e.volume);}
+                ++state_.overall.exact_groups;state_.overall.duplicate_members+=static_cast<Count>(bucket.size());
+                if(volumes.size()>1)++state_.overall.cross_volume_groups;
+                for(const auto& drive:drives){auto& s=state_.volumes[drive];++s.exact_groups;if(volumes.size()>1)++s.cross_volume_groups;}
+                // Deterministic keeper; never delete. Only single-link distinct
+                // objects with current allocation evidence contribute candidates.
+                for(std::size_t i=0;i<bucket.size();++i){
+                    const auto& e=entries_[static_cast<std::size_t>(bucket[i])];++state_.volumes[e.drive].duplicate_members;if(!i)continue;
+                    Locked lock;Entry now=e;now.object.clear();now.allocation_known=false;now.allocated=0;
+                    if(!e.object.isEmpty()&&locked(e,lock)&&observe(now,lock.file->value)&&now.allocation_known){
+                        each(e,[&](Summary& s){if(now.allocated<=std::numeric_limits<Count>::max()-s.allocation_candidates)s.allocation_candidates+=now.allocated;});
+                    }else each(e,[](Summary& s){++s.allocation_unknown;});
+                }
+            }
+        }
+        return representatives;
+    }
+    void similarities(const std::vector<qsizetype>& reps){
+        std::array<std::vector<qsizetype>,3> families;
+        for(auto index:reps){const auto& e=entries_[static_cast<std::size_t>(index)];families[e.family].push_back(index);}
+        for(const auto& f:families){const auto n=static_cast<Count>(f.size());state_.pairs_total+=n*(n? n-1:0)/2;}
+        std::vector<qsizetype> parent(entries_.size());for(qsizetype i=0;i<static_cast<qsizetype>(parent.size());++i)parent[static_cast<std::size_t>(i)]=i;
+        const auto find=[&](qsizetype i){while(parent[static_cast<std::size_t>(i)]!=i){parent[static_cast<std::size_t>(i)]=parent[static_cast<std::size_t>(parent[static_cast<std::size_t>(i)])];i=parent[static_cast<std::size_t>(i)];}return i;};
+        for(const auto& f:families)for(std::size_t i=0;i<f.size();++i)for(std::size_t j=i+1;j<f.size();++j){
+            if(!live())return;
+            const auto& a=entries_[static_cast<std::size_t>(f[i])];const auto& b=entries_[static_cast<std::size_t>(f[j])];
+            auto cmd=command(a,a.family==0?"image-compare-appcontainer":a.family==1?"video-compare-appcontainer":"audio-compare-appcontainer");
+            const auto runtime=runtime_key(cmd);bool matched=false,known=false;
+            if(!runtime.isEmpty()){
+                const auto key=QString::fromLatin1(hash_bytes((runtime+":pair-v1:"+QString::number(a.family)+":"+std::min(a.sha,b.sha)+":"+std::max(a.sha,b.sha)).toUtf8()));
+                const auto cached=cache_->read("proofs",key);
+                if(cached.value("matched").isBool()){known=true;matched=cached.value("matched").toBool();}
+                else{
+                    Locked x,y;if(locked(a,x)&&locked(b,y)){
+                        cmd<<b.path;const auto out=invoke(cmd.first(),cmd.mid(1));
+                        if(a.family==0){
+                            const auto fields=out.trimmed().split(' ');bool ok=false;const double score=fields.isEmpty()?0:fields.first().toDouble(&ok);
+                            known=fields.size()==6&&ok&&std::isfinite(score)&&score>=0&&score<=1;matched=known&&score>=.97;
+                        }else{
+                            const auto o=QJsonDocument::fromJson(out).object();double score{},left{},right{};
+                            known=fraction(o.value("mean_similarity"),score)&&fraction(o.value("left_coverage"),left)&&fraction(o.value("right_coverage"),right);
+                            matched=known&&score>=.97&&left>=.9&&right>=.9&&(a.family==1?o.value("dense_frames").toInteger()>=3:o.value("verified").toBool());
+                        }
+                        if(known)cache_->put("proofs",key,QJsonObject{{"matched",matched}});
+                    }
+                }
+            }
+            ++state_.pairs_checked;if(!known)++state_.pairs_unavailable;
+            if(matched){
+                parent[static_cast<std::size_t>(find(f[j]))]=find(f[i]);++state_.overall.similarity_edges;
+                ++state_.volumes[a.drive].similarity_edges;if(a.drive!=b.drive)++state_.volumes[b.drive].similarity_edges;
+            }
+            publish("Comparing all distinct same-family contents");
+        }
+        QMap<qsizetype,std::vector<qsizetype>> components;for(auto i:reps)components[find(i)].push_back(i);
+        for(const auto& group:components)if(group.size()>1){
+            ++state_.overall.similarity_clusters;QSet<QString> drives;
+            for(auto i:group)drives.insert(entries_[static_cast<std::size_t>(i)].drive);
+            for(const auto& drive:drives)++state_.volumes[drive].similarity_clusters;
+        }
+        state_.similarity_complete=state_.pairs_checked==state_.pairs_total&&!state_.pairs_unavailable&&state_.inventory_complete;
+    }
+public:
+    Runner(QString generation,QJsonObject roots,QString bin,std::atomic_bool& stop,std::function<void(State)> notify):
+        generation_(std::move(generation)),bin_(std::move(bin)),roots_(std::move(roots)),stop_(stop),notify_(std::move(notify)){}
+    void run(){
+        state_.running=true;
+        try{
+            const auto grant=quick_scan_authority::load();const auto approved=grant.value("roots").toObject();
+            if(grant.value("generation").toString()!=generation_||roots_.isEmpty())return;
+            for(auto it=roots_.begin();it!=roots_.end();++it)if(approved.value(it.key())!=it.value())return;
+            cache_=std::make_unique<Cache>(generation_);cache_->begin();
+            for(auto it=roots_.begin();it!=roots_.end();++it){
+                if(!live()||limited_)break;
+                Locked guard;if(!lock_chain(it.key(),it.value().toString(),it.key(),guard)){++state_.errors;continue;}
+                const auto volume=quick_scan::identity_volume(it.value().toString());walk(it.key(),it.key(),volume,0);
+            }
+            state_.inventory_complete=!limited_&&live()&&!state_.errors;
+            // Inventory pruning only for an explicitly complete all-roots
+            // session. A single-volume or interrupted scan cannot erase others.
+            cache_->finish(state_.inventory_complete&&roots_.size()==approved.size(),state_);
+            state_.analysis_complete=state_.inventory_complete&&state_.overall.decoded==state_.overall.discovered;
+            const auto reps=exact();publish("Verified exact content groups");
+            if(live())similarities(reps);
+            publish(state_.inventory_complete&&state_.analysis_complete&&state_.similarity_complete?"Analysis complete":"Analysis incomplete / unavailable evidence",true);
+        }catch(const std::exception&){state_.error="Media analysis failed";publish("Analysis failed",true);}
+    }
+};
+#else
+inline void purge(){}
+#endif
+class Controller{
+    QThread* worker_{};std::atomic_bool stop_{false};
+public:
+    ~Controller(){cancel();}
+    bool busy()const{return worker_&&worker_->isRunning();}
+    void cancel(){stop_.store(true);if(worker_){worker_->wait();delete worker_;worker_=nullptr;}}
+    bool start(QWidget* target,QString generation,QJsonObject roots,QString bin,std::function<void(State)> callback){
+        if(busy())return false;cancel();stop_.store(false);
+#ifdef Q_OS_WIN
+        const QPointer<QWidget> context(target);
+        worker_=QThread::create([this,context,generation,roots,bin,callback]{
+            Runner runner(generation,roots,bin,stop_,[context,callback](State state){
+                if(context)QMetaObject::invokeMethod(context.data(),[context,callback,state=std::move(state)]()mutable{if(context)callback(std::move(state));},Qt::QueuedConnection);
+            });runner.run();
+        });worker_->start();return true;
+#else
+        Q_UNUSED(target);Q_UNUSED(generation);Q_UNUSED(roots);Q_UNUSED(bin);Q_UNUSED(callback);return false;
+#endif
+    }
+};
+inline QWidget* panel(const State& state,const QString& drive,int tab,const std::function<void(int)>& changed){
+    auto* view=new QWidget;view->setObjectName("homeIntelligence");auto* layout=new QVBoxLayout(view);layout->setContentsMargins(0,0,0,0);
+    const auto& summary=drive.isEmpty()?state.overall:state.volumes.value(drive);
+    auto* coverage=new QLabel(QString("Indexed %1  ·  Hashed %2  ·  Decoded %3  ·  Reused %4  ·  Unavailable %5")
+        .arg(count_text(summary.discovered),count_text(summary.hashed),count_text(summary.decoded),count_text(summary.reused),count_text(summary.unavailable)));
+    coverage->setObjectName("intelligenceCoverage");layout->addWidget(coverage);
+    auto* tabs=new QTabWidget;tabs->setObjectName("intelligenceTabs");
+    const auto add=[&](const QString& title,const QStringList& dimensions,const QList<QPair<QString,QString>>& metrics={}){
+        auto* page=new QWidget;auto* col=new QVBoxLayout(page);
+        auto* grid=new QFormLayout;
+        for(const auto& row:metrics)grid->addRow(row.first,new QLabel(row.second));col->addLayout(grid);
+        auto* selector=new QComboBox;selector->addItems(dimensions);if(dimensions.isEmpty())selector->hide();col->addWidget(selector);
+        auto* table=new QTableWidget(0,2);table->setHorizontalHeaderLabels({"Evidence","Files"});table->horizontalHeader()->setSectionResizeMode(0,QHeaderView::Stretch);
+        table->horizontalHeader()->setSectionResizeMode(1,QHeaderView::ResizeToContents);table->verticalHeader()->hide();table->setEditTriggers(QAbstractItemView::NoEditTriggers);
+        table->setSelectionMode(QAbstractItemView::NoSelection);
+        table->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);table->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        auto* nav=new QHBoxLayout;auto* previous=new QPushButton("Previous");auto* next=new QPushButton("Next");auto* position=new QLabel;nav->addWidget(previous);nav->addWidget(position,1,Qt::AlignCenter);nav->addWidget(next);
+        col->addWidget(table,1);col->addLayout(nav);
+        const auto data=summary.distributions;
+        const auto offset=std::make_shared<int>(0);
+        const auto render=[=]{
+            const auto rows=data.value(selector->currentText());const auto count=static_cast<int>(rows.size());const auto pages=qMax(1,(count+5)/6);
+            *offset=qBound(0,*offset,pages-1);table->setRowCount(0);int index=0;
+            for(auto it=rows.begin();it!=rows.end();++it,++index)if(index>=*offset*6&&index<(*offset+1)*6){
+                const auto row=table->rowCount();table->insertRow(row);table->setItem(row,0,new QTableWidgetItem(it.key()));table->setItem(row,1,new QTableWidgetItem(count_text(it.value())));
+            }
+            position->setText(QString::number(*offset+1)+" / "+QString::number(pages));previous->setEnabled(*offset>0);next->setEnabled(*offset+1<pages);
+        };
+        QObject::connect(selector,qOverload<int>(&QComboBox::currentIndexChanged),page,[=](int){*offset=0;render();});
+        QObject::connect(previous,&QPushButton::clicked,page,[=]{--*offset;render();});QObject::connect(next,&QPushButton::clicked,page,[=]{++*offset;render();});render();
+        tabs->addTab(page,title);
+    };
+    add("Quality",{"Quality","Blur evidence","Noise evidence"},{{"Rating scope","Objective diagnostics; subjective MOS requires qualified calibration"}});
+    add("Media",{"Resolution","Source codec","Source depth","Duration estimate","Decoded audio duration","Audio rate","Audio channels"});
+    add("HDR / Integrity",{"HDR transfer","HDR side data","Integrity","Metadata"});
+    add("Redundancy",{},{{"Exact groups",count_text(summary.exact_groups)},{"Verified members",count_text(summary.duplicate_members)},
+        {"Cross-volume groups",count_text(summary.cross_volume_groups)},{"Allocation candidates (not guaranteed recovery)",bytes_text(summary.allocation_candidates)},
+        {"Allocation unknown",count_text(summary.allocation_unknown)},{"Similarity candidate edges",count_text(summary.similarity_edges)},
+        {"Candidate clusters",count_text(summary.similarity_clusters)}});
+    add("Scan",{},{{"Inventory",state.inventory_complete?"Complete approved scope":"Partial / not indexed"},
+        {"Added / changed",count_text(state.added)+" / "+count_text(state.changed)},{"Unchanged / removed",count_text(state.unchanged)+" / "+count_text(state.removed)},
+        {"Excluded / errors",count_text(state.excluded)+" / "+count_text(state.errors)},{"Pair comparisons",count_text(state.pairs_checked)+" / "+count_text(state.pairs_total)},
+        {"Unavailable pairs",count_text(state.pairs_unavailable)},{"Similarity coverage",state.similarity_complete?"Complete":"Partial / unavailable"}});
+    tabs->setCurrentIndex(qBound(0,tab,tabs->count()-1));QObject::connect(tabs,&QTabWidget::currentChanged,view,[changed](int index){if(changed)changed(index);});
+    layout->addWidget(tabs,1);return view;
+}
+}

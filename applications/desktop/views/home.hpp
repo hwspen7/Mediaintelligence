@@ -6,15 +6,23 @@
 #include <QTimer>
 #include <functional>
 #include <utility>
+#include <memory>
 #include "../services/dashboard_scan_stream.hpp"
 
+namespace dashboard_evidence_qt {class Controller;struct State;}
 class HomePage final : public QWidget{
     QProcess task_;
     QTimer timeout_,access_monitor_,device_monitor_,startup_scan_;
     QVBoxLayout* devices_layout_{};
     QLabel* heading_{};
     QLabel* scan_status_{};
-    QPushButton *refresh_{},*cancel_{};
+    QPushButton *refresh_{},*cancel_{},*intelligence_toggle_{},*intelligence_start_{},*intelligence_stop_{};
+    std::unique_ptr<dashboard_evidence_qt::Controller> deep_;
+    std::unique_ptr<dashboard_evidence_qt::State> deep_state_;
+    QString deep_generation_;quint64 deep_serial_{};bool intelligence_mode_{};int intelligence_tab_{};
+    void start_deep();
+    void clear_deep(bool purge);
+    void update_deep_controls();
     QJsonArray devices_;
     QJsonObject scan_result_;
     QString selected_volume_;
