@@ -361,22 +361,23 @@ LibraryView::LibraryView(QWidget* parent):QWidget(parent){
 void LibraryView::use_model(QAbstractItemModel* model){
     if(tree_->model()==model)return;
     clear_selection();
-    auto* previous=selection_;
-    disconnect(previous,nullptr,this,nullptr);
+    QPointer<QItemSelectionModel> previous=selection_;
+    disconnect(selection_,nullptr,this,nullptr);
     tree_->setModel(model);items_->setModel(model);
-    selection_=tree_->selectionModel();items_->setSelectionModel(selection_);
+    selection_=tree_->selectionModel();auto* unused=items_->selectionModel();items_->setSelectionModel(selection_);
+    if(unused&&unused!=selection_)unused->deleteLater();
     connect(selection_,&QItemSelectionModel::selectionChanged,this,[this]{update_selection();});
-    if(previous!=selection_)previous->deleteLater();
+    if(previous&&previous.data()!=selection_)previous->deleteLater();
     tree_->setRootIndex({});items_->setRootIndex({});
 }
 
-void LibraryView::browse_disks(const QStringList& roots){
+void LibraryView::browse_disks(const QStringList& roots,bool refresh){
     if(!automatic_){
         automatic_=true;disk_scope_.clear();pending_file_.clear();thumbnails_->reset();
         use_model(catalog_proxy_);
     }
     if(!disk_scope_.isEmpty()&&!roots.contains(disk_scope_,Qt::CaseInsensitive))disk_scope_.clear();
-    catalog_->start(roots,[](const QString& name){return matches_media(name,Mode::All);});
+    catalog_->start(roots,[](const QString& name){return matches_media(name,Mode::All);},refresh);
     catalog_proxy_->sort(sort_column_,sort_order_);
     select_mode(mode_==Mode::Folders||mode_==Mode::Indexed?Mode::All:mode_);
     discovery_status_->start();
@@ -399,10 +400,11 @@ bool LibraryView::allows_source(const QString& source)const{
 }
 
 void LibraryView::set_library(const QString& path){
-    if(automatic_){automatic_=false;catalog_->stop();discovery_status_->stop();disk_scope_.clear();root_.clear();current_.clear();thumbnails_->reset();use_model(proxy_);}
+    const bool wasAutomatic=automatic_;
+    if(automatic_){automatic_=false;catalog_->stop();discovery_status_->stop();disk_scope_.clear();root_.clear();current_.clear();pending_file_.clear();thumbnails_->reset();use_model(proxy_);}
     const QFileInfo info(path);
     const auto next=path.trimmed().isEmpty()||!info.isDir()?QString():info.canonicalFilePath();
-    if(next==root_){if(!root_.isEmpty()&&current_!=root_)navigate(root_);return;}
+    if(next==root_&&!wasAutomatic){if(!root_.isEmpty()&&current_!=root_)navigate(root_);return;}
     clear_selection();
     pending_file_.clear();
     root_=next;
@@ -557,7 +559,8 @@ void Window::choose_library_source(){
     pages_->setCurrentIndex(6);
     QStringList roots;
     for(const auto& value:home_->volumes()){const auto root=value.toObject().value("root").toString();if(!root.isEmpty())roots<<root;}
-    library_view_->browse_disks(roots);library_view_->select_disk({});
+    library_view_->browse_disks(roots,!library_view_->discovery_running());library_view_->select_disk({});library_view_->select_mode(LibraryView::Mode::All);
+    if(auto* sidebar=findChild<QListWidget*>("folderNavigation")){const QSignalBlocker blocker(sidebar);sidebar->setCurrentRow(1);for(int row=0;row<sidebar->count();++row){auto* item=sidebar->item(row);if(item->flags().testFlag(Qt::ItemIsSelectable))item->setData(Qt::UserRole+4,row==1);}sidebar->viewport()->update();}
     if(roots.isEmpty()&&!home_->busy())home_->refresh();
 }
 

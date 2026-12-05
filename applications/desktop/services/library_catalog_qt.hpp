@@ -11,6 +11,7 @@
 #include <QApplication>
 #include <QStyle>
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <memory>
 #include <mutex>
@@ -79,9 +80,9 @@ public:
             default:return {};
         }
     }
-    void start(QStringList roots,std::function<bool(const QString&)> accepts){
+    void start(QStringList roots,std::function<bool(const QString&)> accepts,bool refresh=false){
         roots.removeDuplicates();roots.sort(Qt::CaseInsensitive);
-        if(roots==roots_&&state_)return;
+        if(roots==roots_&&state_&&!refresh)return;
         stop();beginResetModel();rows_.clear();paths_.clear();roots_=std::move(roots);endResetModel();
         auto state=std::make_shared<State>();state_=state;
         if(roots_.isEmpty()){state->done=true;return;}
@@ -89,13 +90,13 @@ public:
             namespace fs=std::filesystem;
             constexpr qsizetype maxRows=2000000;
             qsizetype found=0;
-            QList<QFileInfo> batch;batch.reserve(256);
+            QList<QFileInfo> batch;batch.reserve(256);auto lastPublish=std::chrono::steady_clock::now();
             const auto publish=[&]{
                 if(batch.isEmpty())return;
                 std::unique_lock lock(state->mutex);
                 state->space.wait(lock,[&]{return state->cancel||state->pending.size()<2048;});
                 if(!state->cancel)state->pending.append(batch);
-                batch.clear();
+                batch.clear();lastPublish=std::chrono::steady_clock::now();
             };
             const auto visit=[&](auto&& self,const fs::path& path,int depth)->void{
                 if(state->cancel||state->limited)return;
@@ -118,9 +119,10 @@ public:
                         }else if(f.isFile()&&accepts(f.fileName())){
                             if(found>=maxRows){state->limited=true;break;}
                             f.stat();batch.append(f);++found;
-                            if(batch.size()>=256)publish();
+                            if(batch.size()>=256||std::chrono::steady_clock::now()-lastPublish>=std::chrono::milliseconds(100))publish();
                         }
                     }
+                    if(!batch.isEmpty()&&std::chrono::steady_clock::now()-lastPublish>=std::chrono::milliseconds(100))publish();
                     it.increment(error);
                 }
             };

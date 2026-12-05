@@ -179,7 +179,9 @@ void Window::connect_navigation(QListWidget* folders,QLabel* folder_title){
     home_->bind_navigation([this,rebuild,previousVolumes=home_->volumes()]()mutable{
         const auto path=disk_path(library_->text());
         const auto currentVolumes=home_->volumes();
-        for(const auto& previous:previousVolumes){
+        const auto identities=[](const QJsonArray& volumes){QHash<QString,QString> result;for(const auto& value:volumes){const auto disk=value.toObject();result.insert(disk.value("root").toString(),disk.value("volume_id").toString());}return result;};
+        const bool changed=identities(currentVolumes)!=identities(previousVolumes);
+        if(!library_view_->automatic_mode())for(const auto& previous:previousVolumes){
             const auto prior=previous.toObject();const auto root=prior.value("root").toString();
             if(root.isEmpty()||path.compare(disk_path(root),Qt::CaseInsensitive)!=0)continue;
             bool same=false;
@@ -189,7 +191,8 @@ void Window::connect_navigation(QListWidget* folders,QLabel* folder_title){
             break;
         }
         previousVolumes=currentVolumes;
-        if(pages_->currentIndex()==6){if(library_view_->automatic_mode()){QStringList roots;for(const auto& value:currentVolumes){const auto root=value.toObject().value("root").toString();if(!root.isEmpty())roots<<root;}library_view_->browse_disks(roots);}rebuild(6);}
+        if(changed&&library_view_->automatic_mode()){QStringList roots;for(const auto& value:currentVolumes){const auto root=value.toObject().value("root").toString();if(!root.isEmpty())roots<<root;}library_view_->browse_disks(roots,true);}
+        if(pages_->currentIndex()==6)rebuild(6);
     });
     connect(library_,&QLineEdit::textChanged,this,[syncLibrary](const QString&){syncLibrary();});
     connect(pages_,&QStackedWidget::currentChanged,this,[this,rebuild](int index){

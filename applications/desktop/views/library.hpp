@@ -26,7 +26,7 @@ public:
     enum class Mode { All, Images, Videos, Audio, Folders, Indexed, FileTypes };
     explicit LibraryView(QWidget* parent=nullptr);
     void set_library(const QString& path);
-    void browse_disks(const QStringList& roots);
+    void browse_disks(const QStringList& roots,bool refresh=false);
     void select_disk(const QString& root);
     bool automatic_mode()const noexcept{return automatic_;}
     QString disk_scope()const{return disk_scope_;}

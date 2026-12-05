@@ -425,9 +425,11 @@ bool Window::self_test(){
             if((i==0||i==1||i==4||i==9||i==11)&&button->menu())return fail(__LINE__,"direct command behavior");
         }
         if(findChild<QPushButton*>("homeOpenLibrary"))return fail(__LINE__,"no folder picker control");
+        QCoreApplication::processEvents();QList<QRect> commandGeometry;for(auto* button:commands)commandGeometry<<button->geometry();
         findChild<QToolButton*>("commandHome")->click();
         if(pages->currentIndex()!=7||folders->count()!=0||folders->isVisible()||!libraryTools->isHidden())
             return fail(__LINE__,"home storage navigation");
+        QCoreApplication::processEvents();for(int i=0;i<commands.size();++i)if(commands[i]->geometry()!=commandGeometry[i])return fail(__LINE__,"same command geometry across Home and Library");
         pages->setCurrentIndex(6);
         auto* hover_button=dynamic_cast<RibbonButton*>(commands.first());
         const auto settle_hover=[]{
