@@ -39,7 +39,7 @@ class Scheduler{
     static Plan fallback(std::size_t count){
         Plan result;for(std::size_t i=0;i<count;++i)result.push_back({i});return result;
     }
-    Plan plan(const std::vector<Job>& jobs,const QString& bin,int slots,int budget,const std::function<bool()>& live){
+    Plan plan(const std::vector<Job>& jobs,const QString& bin,int concurrency_limit,int budget,const std::function<bool()>& live){
         if(jobs.empty())return {};
         if(disabled_||!live())return fallback(jobs.size());
         if(planner_.state()==QProcess::NotRunning){
@@ -51,7 +51,7 @@ class Scheduler{
         }
         QJsonArray descriptors;
         for(std::size_t i=0;i<jobs.size();++i)descriptors.append(QJsonObject{{"id",static_cast<int>(i)},{"volume",jobs[i].volume},{"weight",jobs[i].weight}});
-        const auto request=QJsonDocument(QJsonObject{{"schema",1},{"slots",slots},{"budget",budget},{"jobs",descriptors}}).toJson(QJsonDocument::Compact)+"\n";
+        const auto request=QJsonDocument(QJsonObject{{"schema",1},{"slots",concurrency_limit},{"budget",budget},{"jobs",descriptors}}).toJson(QJsonDocument::Compact)+"\n";
         if(request.size()>protocol_limit||planner_.write(request)!=request.size()){shutdown();return fallback(jobs.size());}
         QElapsedTimer deadline;deadline.start();
         while(!pending_.contains('\n')&&live()&&deadline.elapsed()<2000&&planner_.state()!=QProcess::NotRunning){
@@ -65,7 +65,7 @@ class Scheduler{
         bool valid=reply.value("schema").toInt()==1&&!reply.contains("error")&&reply.value("waves").isArray();
         for(const auto& value:reply.value("waves").toArray()){
             if(!value.isArray()){valid=false;break;}
-            const auto ids=value.toArray();if(ids.isEmpty()||ids.size()>slots){valid=false;break;}
+            const auto ids=value.toArray();if(ids.isEmpty()||ids.size()>concurrency_limit){valid=false;break;}
             Wave wave;int weight=0;QHash<QString,int> volumes;
             for(const auto& id_value:ids){
                 const int id=id_value.toInt(-1);
@@ -88,23 +88,23 @@ public:
     std::vector<QByteArray> execute(const std::vector<Job>& jobs,const QString& bin,const std::function<bool()>& live){
         std::vector<QByteArray> results(jobs.size());
         if(jobs.empty()||jobs.size()>64)return results;
-        int slots=qBound(1,QThread::idealThreadCount()/2,4),budget=4;
+        int concurrency_limit=qBound(1,QThread::idealThreadCount()/2,4),budget=4;
 #ifdef Q_OS_WIN
         MEMORYSTATUSEX memory{};memory.dwLength=sizeof(memory);
         // Conservative admission budget, not a claim that a process consumes
         // exactly this amount. Each native worker retains its own hard limit.
-        if(!GlobalMemoryStatusEx(&memory)||memory.ullAvailPhys<2ull*1024*1024*1024){slots=1;budget=2;}
-        else if(memory.ullAvailPhys<4ull*1024*1024*1024){slots=qMin(slots,2);budget=2;}
+        if(!GlobalMemoryStatusEx(&memory)||memory.ullAvailPhys<2ull*1024*1024*1024){concurrency_limit=1;budget=2;}
+        else if(memory.ullAvailPhys<4ull*1024*1024*1024){concurrency_limit=qMin(concurrency_limit,2);budget=2;}
 #endif
         QElapsedTimer batch_clock;batch_clock.start();
-        const auto waves=plan(jobs,bin,slots,budget,live);
+        const auto waves=plan(jobs,bin,concurrency_limit,budget,live);
         struct Active{std::size_t id{};std::unique_ptr<QProcess> process;QByteArray output;QElapsedTimer timer;bool failed{};};
         // Use the Go plan as the priority order, but refill a free slot
         // immediately. A slow job must not hold up an entire wave.
         Wave queue;for(const auto& wave:waves)queue.insert(queue.end(),wave.begin(),wave.end());
-        std::vector<Active> active;active.reserve(static_cast<std::size_t>(slots));
+        std::vector<Active> active;active.reserve(static_cast<std::size_t>(concurrency_limit));
         int planned_slots=1;for(const auto& wave:waves)planned_slots=qMax(planned_slots,static_cast<int>(wave.size()));
-        const auto effective_slots=accelerated()?qMin(slots,planned_slots):1;
+        const auto effective_slots=accelerated()?qMin(concurrency_limit,planned_slots):1;
         while(!queue.empty()||!active.empty()){
             const bool permitted=live();
             if(!permitted)queue.clear();
