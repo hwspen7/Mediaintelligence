@@ -12,6 +12,7 @@
 #include <QFileSystemModel>
 #include <QDir>
 #include <QFileInfo>
+#include <QHash>
 #include <QMouseEvent>
 #include <QKeyEvent>
 #include <QPainter>
@@ -23,12 +24,13 @@ namespace {
 // ancestor chain required by QFileSystemModel and persistent root indexes.
 class LibraryMediaProxy final:public QSortFilterProxyModel{
     QString directory_;
-    bool foldersOnly_{};
+    LibraryView::Mode mode_=LibraryView::Mode::All;
+    QString extension_;
 public:
     using QSortFilterProxyModel::QSortFilterProxyModel;
-    void set_scope(const QString& directory,bool foldersOnly){
-        if(directory_==directory&&foldersOnly_==foldersOnly)return;
-        directory_=directory;foldersOnly_=foldersOnly;invalidate();
+    void set_scope(const QString& directory,LibraryView::Mode mode,const QString& extension){
+        if(directory_==directory&&mode_==mode&&extension_==extension)return;
+        directory_=directory;mode_=mode;extension_=extension;invalidate();
     }
 protected:
     bool filterAcceptsRow(int row,const QModelIndex& parent)const override{
@@ -44,7 +46,14 @@ protected:
         const auto entry=fs->index(row,0,parent);
         if(!entry.isValid())return false;
         const auto info=fs->fileInfo(entry);
-        return !info.isSymLink()&&(foldersOnly_?info.isDir():info.isFile());
+        if(info.isSymLink())return false;
+        if(mode_==LibraryView::Mode::Folders){
+#ifdef Q_OS_WIN
+            if(info.isJunction())return false;
+#endif
+            return info.isDir();
+        }
+        return info.isFile()&&LibraryView::matches_media(info.fileName(),mode_,extension_);
     }
 };
 class LibraryPathLabel final:public QLabel{
@@ -68,6 +77,34 @@ QStringList LibraryView::patterns(Mode mode){
         result<<QString("*")+QString::fromUtf8(reinterpret_cast<const char*>(entry.extension.data()),static_cast<qsizetype>(entry.extension.size()));
     }
     return result;
+}
+
+bool LibraryView::matches_media(const QString& filename,Mode mode,const QString& extension){
+    // Classify the last suffix only, using the same registry as native discovery.
+    // This is a discovery rule, not evidence of decodability or file content.
+    static const auto families=[]{
+        QHash<QString,media::FormatFamily> result;
+        for(const auto& entry:media::media_formats){
+            const auto suffix=QString::fromUtf8(reinterpret_cast<const char*>(entry.extension.data()),static_cast<qsizetype>(entry.extension.size()));
+            result.insert(suffix,entry.family);
+        }
+        return result;
+    }();
+    if(mode==Mode::Folders)return false;
+    const auto dot=filename.lastIndexOf('.');
+    if(dot<=0||dot+1==filename.size())return false;
+    const auto suffix=filename.mid(dot).toLower();
+    const auto it=families.constFind(suffix);
+    if(it==families.cend())return false;
+    switch(mode){
+        case Mode::Images:return it.value()==media::FormatFamily::image;
+        case Mode::Videos:return it.value()==media::FormatFamily::video;
+        case Mode::Audio:return it.value()==media::FormatFamily::audio;
+        case Mode::FileTypes:return extension.isEmpty()||QString("*"+suffix).compare(extension,Qt::CaseInsensitive)==0;
+        case Mode::All:case Mode::Indexed:return true;
+        case Mode::Folders:return false;
+    }
+    return false;
 }
 
 bool LibraryView::within_root(const QString& root,const QString& candidate){
@@ -312,7 +349,7 @@ void LibraryView::navigate(const QString& path){
     if(!within_root(root_,path)||!QFileInfo(path).isDir())return;
     clear_selection();
     current_=QFileInfo(path).canonicalFilePath();
-    static_cast<LibraryMediaProxy*>(proxy_)->set_scope(current_,mode_==Mode::Folders);
+    static_cast<LibraryMediaProxy*>(proxy_)->set_scope(current_,mode_,types_->currentData().toString());
     const auto index=proxy_->mapFromSource(model_->setRootPath(current_));
     tree_->setRootIndex(index);
     items_->setRootIndex(index);
@@ -326,9 +363,9 @@ void LibraryView::apply_filters(){
     const auto extension=types_->currentData().toString();
     clear_selection();
     thumbnails_->set_active(mode_!=Mode::Indexed&&!root_.isEmpty());
-    model_->setNameFilters(mode_==Mode::Indexed||mode_==Mode::Folders?QStringList():
-        mode_==Mode::FileTypes&&!extension.isEmpty()?QStringList{extension}:patterns(mode_));
-    static_cast<LibraryMediaProxy*>(proxy_)->set_scope(current_,mode_==Mode::Folders);
+    // The proxy owns media classification. Keep directory ancestry in the
+    // filesystem model and avoid a second, potentially divergent wildcard rule.
+    static_cast<LibraryMediaProxy*>(proxy_)->set_scope(current_,mode_,extension);
     if(!current_.isEmpty()){const auto index=proxy_->mapFromSource(model_->index(current_));tree_->setRootIndex(index);items_->setRootIndex(index);}
     update_grid();
 }
@@ -368,8 +405,7 @@ void LibraryView::set_preview_command(LibraryDetails::PreviewCommand command){
         [this](const QString& source){return thumbnails_->in_flight(source);},
         [this](const QString& source){thumbnails_->reserve(source);});
     thumbnails_->configure(std::move(command),[this](const QString& source){
-        const auto suffix="*."+QFileInfo(source).suffix().toLower();
-        return (patterns(Mode::Images).contains(suffix)||patterns(Mode::Videos).contains(suffix)||patterns(Mode::Audio).contains(suffix))&&within_root(root_,source);
+        return matches_media(QFileInfo(source).fileName(),Mode::All)&&within_root(root_,source);
     });
 }
 
@@ -409,7 +445,7 @@ void LibraryView::update_selection(){
 
 void LibraryView::select_file(const QString& source){
     const QFileInfo info(source);
-    if(!info.isFile()||!within_root(root_,source))return;
+    if(!info.isFile()||info.isSymLink()||!matches_media(info.fileName(),Mode::All)||!within_root(root_,source))return;
     select_mode(Mode::All);
     navigate(info.absolutePath());
     pending_file_=info.canonicalFilePath();

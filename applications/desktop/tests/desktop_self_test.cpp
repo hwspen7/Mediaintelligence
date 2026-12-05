@@ -588,6 +588,40 @@ bool Window::self_test(){
             }
             return visible_names()==expected;
         };
+        // Exercise every registered extension in the actual presentation model,
+        // not just the registry lookup. Synthetic contents test discovery only.
+        {
+            QTemporaryDir filterFixture;
+            if(!filterFixture.isValid())return fail(__LINE__,"media filter fixture directory");
+            const auto write=[&](const QString& name){QFile file(filterFixture.filePath(name));return file.open(QIODevice::WriteOnly);};
+            QStringList allNames,imageNames,videoNames,audioNames;
+            for(const auto& format:media::media_formats){
+                const auto suffix=QString::fromUtf8(reinterpret_cast<const char*>(format.extension.data()),static_cast<qsizetype>(format.extension.size()));
+                auto& group=format.family==media::FormatFamily::image?imageNames:format.family==media::FormatFamily::video?videoNames:audioNames;
+                for(const auto& name:QStringList{"lower"+suffix,"UPPER"+suffix.toUpper()}){
+                    if(!write(name))return fail(__LINE__,"media format fixture",name);
+                    allNames<<name;group<<name;
+                }
+            }
+            for(const auto& name:QStringList{"notes.txt","report.pdf","archive.zip","photo.jpg.exe","video.mp4.txt","no-extension","image.png.bak","source.cpp"}){
+                if(!write(name)||LibraryView::matches_media(name,LibraryView::Mode::All))return fail(__LINE__,"non-media fixture",name);
+            }
+            if(!QDir(filterFixture.path()).mkdir("folder.jpg")||!QDir(filterFixture.path()).mkdir("nested")||!write("nested/hidden.png")||
+                !write(QString::fromUtf8("\xe7\x85\xa7\xe7\x89\x87.JpEg")))return fail(__LINE__,"folder and Unicode media fixtures");
+            allNames<<QString::fromUtf8("\xe7\x85\xa7\xe7\x89\x87.JpEg");imageNames<<QString::fromUtf8("\xe7\x85\xa7\xe7\x89\x87.JpEg");
+            library_view_->set_library(filterFixture.path());
+            for(const auto& entry:std::array<std::pair<LibraryView::Mode,QStringList>,4>{{
+                {LibraryView::Mode::All,allNames},{LibraryView::Mode::Images,imageNames},
+                {LibraryView::Mode::Videos,videoNames},{LibraryView::Mode::Audio,audioNames}}}){
+                library_view_->select_mode(entry.first);
+                if(!expect_names(entry.second))return fail(__LINE__,"actual media registry filtering",visible_names().join(", "));
+                const auto* grid=library_view_->findChild<QListView*>("libraryItems");
+                if(!grid||grid->model()!=browser->model()||grid->rootIndex()!=browser->rootIndex())return fail(__LINE__,"shared media filter in both arrangements");
+            }
+            library_view_->select_mode(LibraryView::Mode::FileTypes);file_types->setCurrentIndex(file_types->findText("PNG"));
+            if(!expect_names({"lower.png","UPPER.PNG"}))return fail(__LINE__,"exact case-insensitive extension filtering");
+            library_view_->set_library(temp.path());
+        }
         library_view_->select_mode(LibraryView::Mode::All);
         if(!expect_names({"sample.png","sample.mp4","sample.wav"}))return fail(__LINE__,"all media listing");
         library_view_->select_mode(LibraryView::Mode::Images);

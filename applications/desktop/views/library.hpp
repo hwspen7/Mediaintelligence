@@ -30,6 +30,7 @@ public:
     void set_indexed_location(const QString& root,const QString& count);
     Mode mode() const noexcept { return mode_; }
     static QStringList patterns(Mode mode);
+    static bool matches_media(const QString& filename,Mode mode,const QString& extension={});
     static bool within_root(const QString& root,const QString& candidate);
 private:
     void apply_filters();
