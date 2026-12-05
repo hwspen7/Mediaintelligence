@@ -1,6 +1,7 @@
 #include "../shell/main_window.hpp"
 #include "../analysis_review.hpp"
 #include <cmath>
+#include <QStandardPaths>
 
 namespace {
 struct Workflow { const char* title; const char* key; };
@@ -33,53 +34,50 @@ const QList<Workflow> audio_workflows{
     {"PCM enhancement", "enhance"}, {"Streaming restoration", "streamrestore"},
     {"Native audio similarity", "native-audio-match"}
 };
-QStringList pair_filter(int medium){
-    const auto images=LibraryView::patterns(LibraryView::Mode::Images);
-    const auto videos=LibraryView::patterns(LibraryView::Mode::Videos);
-    const auto audio=LibraryView::patterns(LibraryView::Mode::Audio);
-    if(medium==0)return {"Images ("+images.join(' ')+")"};
-    if(medium==1)return {"Videos ("+videos.join(' ')+")"};
-    return {"Audio and video ("+(audio+videos).join(' ')+")"};
-}
+
 }
 
 void Window::open_advanced_analysis(int medium){
-    if(medium<0||medium>2||process_.state()!=QProcess::NotRunning)return;
-    if(!QFileInfo(path(workspace_)).isDir()||!QFileInfo(path(library_)).isDir()){
-        QMessageBox::warning(this,"Analysis","Configure a media library and private workspace in Settings.");return;
-    }
+    if(medium<0||medium>2||process_.state()!=QProcess::NotRunning||service_active_||scan_active_||scan_worker_)return;
+    const int kind=medium==0?ImageService:medium==1?VideoService:AudioService;
+    select_service(kind);auto& view=services_[kind];
+    const auto root=library_view_->current_directory();
+    if(root.isEmpty()){service_status(kind,"Choose a folder in Library");return;}
+    view.operation->setCurrentText("Advanced analysis");
+    service_workspace(kind,root,[this,medium,root]{build_advanced_form(medium,root);});
+}
+void Window::build_advanced_form(int medium,const QString& root){
+    const int kind=medium==0?ImageService:medium==1?VideoService:AudioService;
+    auto& workspaceView=services_[kind];
+    while(workspaceView.results->count()){auto* old=workspaceView.results->widget(0);workspaceView.results->removeTab(0);delete old;}
+    workspaceView.summary->setText("Advanced analysis");
+    auto* panel=new QWidget;
+    auto* layout=new QVBoxLayout(panel);layout->setContentsMargins(8,8,8,8);
+    auto* scroll=new QScrollArea;scroll->setWidgetResizable(true);scroll->setFrameShape(QFrame::NoFrame);layout->addWidget(scroll,1);
+    auto* fields=new QWidget;scroll->setWidget(fields);
+    auto* form=new QFormLayout(fields);form->setContentsMargins(4,4,4,4);
     const auto& workflows=medium==0?image_workflows:medium==1?video_workflows:audio_workflows;
-    QDialog dialog(this);dialog.setWindowTitle(medium==0?"Image analysis":medium==1?"Video analysis":"Audio analysis");
-    dialog.resize(610,400);
-    auto* layout=new QVBoxLayout(&dialog);
-    auto* form=new QFormLayout;layout->addLayout(form);
     auto* type=new QComboBox;type->setObjectName("analysisWorkflow");
     for(const auto& item:workflows)type->addItem(QString::fromLatin1(item.title),QString::fromLatin1(item.key));
     form->addRow("Analysis",type);
-    QStringList version_files;
-    auto file_row=[&](const QString& label,const QString& filter,bool directory=false){
-        auto* row=new QWidget;auto* h=new QHBoxLayout(row);h->setContentsMargins(0,0,0,0);
-        auto* edit=new QLineEdit;edit->setReadOnly(true);h->addWidget(edit,1);
-        auto* browse=new QPushButton("Browse");h->addWidget(browse);
-        connect(browse,&QPushButton::clicked,&dialog,[this,edit,label,filter,directory,type,&version_files]{
-            if(label=="Source"&&type->currentData().toString()=="version"){
-                const auto files=QFileDialog::getOpenFileNames(this,"Select 2–16 trusted versions",path(library_),filter);
-                if(!files.isEmpty()){version_files=files;edit->setText(QString("%1 selected images").arg(files.size()));}
-                return;
-            }
-            const bool choose_directory=directory||(label=="Model or trust bundle"&&type->currentData().toString()=="semantic");
-            auto selected=choose_directory?QFileDialog::getExistingDirectory(this,label,path(library_)):
-                QFileDialog::getOpenFileName(this,label,path(library_),filter);
-            if(!selected.isEmpty())edit->setText(selected);
-        });
-        form->addRow(label,row);return qMakePair(row,edit);
+    const auto file_row=[&](const QString& label){
+        auto* edit=new QLineEdit;edit->setPlaceholderText("Local path");form->addRow(label,edit);
+        return qMakePair(static_cast<QWidget*>(edit),edit);
     };
-    const auto primary=file_row("Source",medium==2?"All files (*)":pair_filter(medium).first());
-    const auto secondary=file_row("Reference",pair_filter(medium).first());
-    const auto model=file_row("Model or trust bundle","All files (*)");
-    const auto manifest=file_row("Manifest","JSON (*.json)");
-    const auto decoder=file_row("FFmpeg executable","Executables (*.exe);;All files (*)");
-    const auto probe=file_row("FFprobe executable","Executables (*.exe);;All files (*)");
+    const auto primary=file_row("Source");
+    const auto secondary=file_row("Reference");
+    const auto model=file_row("Model or trust bundle");
+    const auto manifest=file_row("Manifest");
+    const auto decoder=file_row("FFmpeg executable");
+    const auto probe=file_row("FFprobe executable");
+    primary.second->setText(workspaceView.source->text());secondary.second->setText(workspaceView.reference->text());
+    const auto executable=[](const QString& name){
+        const QDir app(QCoreApplication::applicationDirPath());
+        for(const auto& candidate:{app.filePath(name),app.filePath("runtime/ffmpeg/"+name),app.filePath("runtime/ffmpeg/bin/"+name)})
+            if(QFileInfo(candidate).isFile())return candidate;
+        return QStandardPaths::findExecutable(name);
+    };
+    decoder.second->setText(executable("ffmpeg.exe"));probe.second->setText(executable("ffprobe.exe"));
     auto* query=new QLineEdit;form->addRow("Search phrase",query);
     auto* method=new QComboBox;form->addRow("Method",method);
     auto* period_a=new QComboBox;auto* period_b=new QComboBox;
@@ -101,9 +99,8 @@ void Window::open_advanced_analysis(int medium){
     auto* note=new QLabel;note->setWordWrap(true);layout->addWidget(note);
     auto* trusted=new QCheckBox("I selected trusted local inputs and any required model assets.");
     layout->addWidget(trusted);
-    auto* buttons=new QDialogButtonBox(QDialogButtonBox::Cancel|QDialogButtonBox::Ok);
-    buttons->button(QDialogButtonBox::Ok)->setText("Analyze");layout->addWidget(buttons);
-    connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
+    auto* analyze=new QPushButton("Analyze");analyze->setObjectName("advancedServiceRun");mark_primary(analyze);layout->addWidget(analyze);
+    workspaceView.results->addTab(panel,"Configuration");
     const auto update=[=]{
         const auto key=type->currentData().toString();
         const bool pair=QStringList{"upscale","precisionreview","qualityprecision","learned","colorprecision","edits","variable",
@@ -112,7 +109,7 @@ void Window::open_advanced_analysis(int medium){
         primary.first->setVisible(key!="semanticindex");
         if(auto* label=qobject_cast<QLabel*>(form->labelForField(primary.first))){
             label->setVisible(!primary.first->isHidden());
-            label->setText(key=="semanticsearch"?"Evidence database":key=="version"?"Versions":"Source");
+            label->setText(key=="semanticsearch"?"Evidence database":key=="version"?"Versions (separate with |)":"Source");
         }
         secondary.first->setVisible(pair);
         if(auto* label=form->labelForField(secondary.first))label->setVisible(pair);
@@ -160,39 +157,43 @@ void Window::open_advanced_analysis(int medium){
             medium==1?"Isolated native decoding. Reports are evidence for review, not deletion authority.":
             "Only select media and external assets you trust. Analysis creates new evidence in the private workspace; model results are not certified accuracy.");
     };
-    connect(type,qOverload<int>(&QComboBox::currentIndexChanged),&dialog,[update](int){update();});update();
+    connect(type,qOverload<int>(&QComboBox::currentIndexChanged),panel,[update](int){update();});update();
     for(auto* p:{source_transfer,reference_transfer})
-        connect(p,qOverload<int>(&QComboBox::currentIndexChanged),&dialog,[update](int){update();});
-    connect(buttons,&QDialogButtonBox::accepted,&dialog,[&]{
+        connect(p,qOverload<int>(&QComboBox::currentIndexChanged),panel,[update](int){update();});
+    connect(analyze,&QPushButton::clicked,panel,[=,this]{
+        if(service_active_||scan_active_||scan_worker_||process_.state()!=QProcess::NotRunning){service_status(kind,"Another operation is running");return;}
+        if(root!=library_view_->current_directory()){service_status(kind,"Library folder changed; configure again");return;}
         const auto key=type->currentData().toString();
-        const auto source=primary.second->text(),reference=secondary.second->text();
-        if(!trusted->isChecked()){QMessageBox::warning(&dialog,"Trusted inputs","Confirm the selected files are trusted local inputs.");return;}
+        const auto resolve=[&](const QString& input,bool allowWorkspace=false){
+            if(input.trimmed().isEmpty())return QString();
+            const QFileInfo info(QDir(root).absoluteFilePath(input.trimmed()));
+            const auto file=info.canonicalFilePath();
+            if(!info.isFile()||info.isSymLink()||file.isEmpty())return QString();
+            return LibraryView::within_root(root,file)||(allowWorkspace&&LibraryView::within_root(path(workspace_),file))?file:QString();
+        };
+        QStringList version_files;
+        if(key=="version"){
+            for(const auto& name:primary.second->text().split('|',Qt::SkipEmptyParts)){
+                const auto file=resolve(name);if(file.isEmpty()||version_files.contains(file)){service_status(kind,"Invalid or repeated version file");return;}version_files<<file;
+            }
+        }
+        const auto source=key=="version"||key=="semanticindex"?QString():resolve(primary.second->text(),key=="semanticsearch");
+        const auto reference=secondary.first->isHidden()?QString():resolve(secondary.second->text());
+        if(!trusted->isChecked()){service_status(kind,"Confirm trusted local inputs and assets");return;}
         if((key!="semanticindex"&&key!="version"&&source.isEmpty())||(key=="version"&&(version_files.size()<2||version_files.size()>16))||
-            (secondary.first->isVisible()&&reference.isEmpty())||
-            (model.first->isVisible()&&model.second->text().isEmpty()&&key!="separation")||
-            (manifest.first->isVisible()&&manifest.second->text().isEmpty()&&key!="separation")||
-            (decoder.first->isVisible()&&(decoder.second->text().isEmpty()||probe.second->text().isEmpty()))||
+            (!secondary.first->isHidden()&&reference.isEmpty())||
+            (!model.first->isHidden()&&model.second->text().trimmed().isEmpty()&&key!="separation")||
+            (!manifest.first->isHidden()&&manifest.second->text().trimmed().isEmpty()&&key!="separation")||
+            (!decoder.first->isHidden()&&(!QFileInfo(decoder.second->text()).isFile()||!QFileInfo(probe.second->text()).isFile()))||
             (key=="semanticsearch"&&query->text().trimmed().isEmpty())){
-            QMessageBox::warning(&dialog,"Missing input","Select every required input for this workflow.");return;
+            service_status(kind,"Complete the required local inputs");return;
         }
         if(key=="separation"&&(method->currentText()=="onnx"||method->currentText()=="hdemucs")&&model.second->text().isEmpty()){
-            QMessageBox::warning(&dialog,"Model required","This method requires an approved local checkpoint.");return;
+            service_status(kind,"Approved local checkpoint required");return;
         }
-        if(key=="separation"&&method->currentText()=="onnx"&&manifest.second->text().isEmpty()){
-            QMessageBox::warning(&dialog,"Manifest required","Select the approved model manifest.");return;
+        if(((key=="separation"&&method->currentText()=="onnx")||(key=="neural"&&method->currentText()=="waveform"))&&manifest.second->text().isEmpty()){
+            service_status(kind,"Approved model manifest required");return;
         }
-        if(key=="neural"&&method->currentText()=="waveform"&&manifest.second->text().isEmpty()){
-            QMessageBox::warning(&dialog,"Manifest required","Select the waveform model manifest.");return;
-        }
-        if(key=="semanticindex"&&manifest.second->text().isEmpty()){
-            QMessageBox::warning(&dialog,"Manifest required","Select the report catalog manifest.");return;
-        }
-        dialog.accept();
-    });
-    if(dialog.exec()!=QDialog::Accepted)return;
-    const auto key=type->currentData().toString();
-    const auto source=primary.second->text();
-    const auto reference=secondary.first->isHidden()?QString{}:secondary.second->text();
     const auto selected_model=model.first->isHidden()?QString{}:model.second->text();
     const auto selected_manifest=manifest.first->isHidden()?QString{}:manifest.second->text();
     const auto ffmpeg=decoder.first->isHidden()?QString{}:decoder.second->text();
@@ -200,7 +201,7 @@ void Window::open_advanced_analysis(int medium){
     const auto algorithm=method->currentText();
     const auto out=QDir(path(workspace_)).filePath("analysis-"+QUuid::createUuid().toString(QUuid::WithoutBraces));
     const auto digest=[this](const QString& file){return evidence_hash(file,4ll*1024*1024*1024);};
-    const auto finish=[this,key,out,source](const QByteArray& bytes){
+    const auto finish=[this,kind,key,out](const QByteArray& bytes){
         QByteArray display=bytes;
         QFile report(out+".json");
         if(QFileInfo(out+".json").isFile()&&report.size()<=8*1024*1024&&report.open(QIODevice::ReadOnly))display=report.readAll();
@@ -208,21 +209,14 @@ void Window::open_advanced_analysis(int medium){
             QFile evidence(QDir(out).filePath("evidence.json"));
             if(evidence.size()<=8*1024*1024&&evidence.open(QIODevice::ReadOnly))display=evidence.readAll();
         }
-        QDialog result(this);result.setWindowTitle("Analysis: "+key);result.resize(770,560);
-        auto* box=new QVBoxLayout(&result);
-        auto* location=new QLabel(key=="semanticsearch"?"Read-only search result":
-            "Evidence: "+(QFileInfo(out).isDir()?out:key=="semanticindex"?out+".sqlite":out+".json"));
-        location->setTextInteractionFlags(Qt::TextSelectableByMouse);location->setWordWrap(true);box->addWidget(location);
-        auto* view=new QPlainTextEdit;view->setReadOnly(true);
-        QJsonParseError error{};auto doc=QJsonDocument::fromJson(display,&error);
-        if(error.error==QJsonParseError::NoError&&doc.isObject()&&doc.object().value("segments").isArray()&&
-            QStringList{"edits","variable","crossrate","audiovideo","fixedtimeline"}.contains(key)){
-            const auto data=doc.object();
+        const auto data=json(display);
+        if(data.isEmpty()){service_status(kind,"No valid structured evidence returned");return;}
+        service_report(kind,data);
+        if(data.value("segments").isArray()&&QStringList{"edits","variable","crossrate","audiovideo","fixedtimeline"}.contains(key)){
             const auto segments=data.value("segments").toArray();
-            auto* timeline=new QTreeWidget;
-            timeline->setObjectName("videoEditTimeline");
+            auto* timeline=new QTreeWidget;timeline->setObjectName("videoEditTimeline");
             timeline->setHeaderLabels({"Source time","Target time","Speed","Similarity"});
-            timeline->setRootIsDecorated(false);
+            timeline->setRootIsDecorated(false);timeline->setEditTriggers(QAbstractItemView::NoEditTriggers);
             const int source_period=data.value("source_period_ms").toInt(data.value("left_period_ms").toInt(data.value("period_ms").toInt(1000)));
             const int target_period=data.value("target_period_ms").toInt(data.value("right_period_ms").toInt(data.value("period_ms").toInt(1000)));
             for(int i=0;i<std::min(static_cast<int>(segments.size()),512);++i){
@@ -231,29 +225,12 @@ void Window::open_advanced_analysis(int medium){
                 const auto end=row.contains("source_last")?row.value("source_last").toInt(-1)*source_period:row.value("left_end_ms").toInt(-1);
                 const auto target=row.contains("target_first")?row.value("target_first").toInt(-1)*target_period:row.value("right_start_ms").toInt(-1);
                 if(start<0||end<start||target<0)continue;
-                auto* item=new QTreeWidgetItem(timeline,{QString("%1 – %2 s").arg(start/1000.0,0,'f',2).arg(end/1000.0,0,'f',2),
-                    QString::number(target/1000.0,'f',2)+" s",
-                    QString::number(row.value("speed_ratio").toDouble(1.0),'f',2)+"×",
+                new QTreeWidgetItem(timeline,{QString("%1 – %2 s").arg(start/1000.0,0,'f',2).arg(end/1000.0,0,'f',2),
+                    QString::number(target/1000.0,'f',2)+" s",QString::number(row.value("speed_ratio").toDouble(1.0),'f',2)+"×",
                     QString::number(row.value("mean_similarity").toDouble(),'f',3)});
-                item->setData(0,Qt::UserRole,start);
             }
-            if(timeline->topLevelItemCount()){
-                box->addWidget(timeline,1);
-                auto* jump=new QPushButton("Open source frames at selected segment");
-                box->addWidget(jump);
-                connect(jump,&QPushButton::clicked,&result,[this,&result,timeline,source]{
-                    const auto* selected=timeline->currentItem();if(!selected)return;
-                    const auto second=selected->data(0,Qt::UserRole).toInt()/1000;
-                    result.accept();
-                    QTimer::singleShot(0,this,[this,source,second]{inspect_video_contact(source,(std::clamp(second/12,0,5460))*12);});
-                });
-            }else delete timeline;
+            if(timeline->topLevelItemCount()){services_[kind].results->addTab(timeline,"Timeline");services_[kind].results->setCurrentWidget(timeline);}else delete timeline;
         }
-        view->setPlainText(display.isEmpty()?"Completed. The evidence file is shown above.":
-            error.error==QJsonParseError::NoError?QString::fromUtf8(doc.toJson(QJsonDocument::Indented)):
-            QString::fromUtf8(display.left(1024*1024)));
-        box->addWidget(view);auto* close=new QDialogButtonBox(QDialogButtonBox::Close);box->addWidget(close);
-        connect(close,&QDialogButtonBox::rejected,&result,&QDialog::reject);result.exec();
     };
     if(key.startsWith("native-")){
         const bool audio=key=="native-audio-match";
@@ -264,10 +241,10 @@ void Window::open_advanced_analysis(int medium){
             return LibraryView::patterns(mode).contains(pattern)||(audio&&LibraryView::patterns(LibraryView::Mode::Videos).contains(pattern));
         };
         if(!family_ok(source)||(pair&&!family_ok(reference))){
-            QMessageBox::warning(this,"Native analysis","Select supported media for both inputs.");return;
+            service_status(kind,"Select supported media for both inputs.");return;
         }
         auto args=worker_args(audio?QString("audio.mp4"):source);
-        if(args.size()!=6){append("Native review worker unavailable");return;}
+        if(args.size()!=6){service_status(kind,"Native review worker unavailable");return;}
         args[5]=source;
         args[0]=key=="native-reference"?"image-reference-quality-appcontainer":
             key=="native-sequence"?"image-sequence-compare-appcontainer":
@@ -278,24 +255,24 @@ void Window::open_advanced_analysis(int medium){
         if(pair)args<<reference;
         const auto left=digest(source),right=pair?digest(reference):QString{};
         if(!analysis_review::digest(left)||(pair&&!analysis_review::digest(right))){
-            QMessageBox::warning(this,"Native analysis","Input identity could not be verified.");return;
+            service_status(kind,"Input identity could not be verified.");return;
         }
-        start(exe("media_cli"),args,[this,key,source,reference,left,right,pair,out](const QByteArray& bytes){
+        service_start(kind,exe("media_cli"),args,[this,kind,key,source,reference,left,right,pair,out](const QByteArray& bytes){
             if(evidence_hash(source,4ll*1024*1024*1024)!=left||
                 (pair&&evidence_hash(reference,4ll*1024*1024*1024)!=right)){
-                append("Native review inputs changed");return;
+                service_status(kind,"Native review inputs changed");return;
             }
             auto report=json(bytes);
             if(key=="native-image-match"){
                 const auto fields=QString::fromUtf8(bytes).simplified().split(' ');
                 bool score_ok=false,l_ok=false,r_ok=false,turn_ok=false,a_ok=false,b_ok=false;
-                if(fields.size()!=6){append("Invalid native image match evidence");return;}
+                if(fields.size()!=6){service_status(kind,"Invalid native image match evidence");return;}
                 const auto score=fields[0].toDouble(&score_ok);
                 const auto l=fields[1].toInt(&l_ok),r=fields[2].toInt(&r_ok),turn=fields[3].toInt(&turn_ok);
                 const auto a=fields[4].toInt(&a_ok),b=fields[5].toInt(&b_ok);
                 if(!score_ok||!std::isfinite(score)||score<0||score>1||!l_ok||!r_ok||l<0||r<0||
                     !turn_ok||turn<0||turn>3||!a_ok||!b_ok||(a!=0&&a!=1)||(b!=0&&b!=1)){
-                    append("Invalid native image match values");return;
+                    service_status(kind,"Invalid native image match values");return;
                 }
                 report=QJsonObject{{"similarity",score},{"left_region",l},{"right_region",r},
                     {"quarter_turns",turn},{"left_cache_hit",a==1},{"right_cache_hit",b==1}};
@@ -305,24 +282,24 @@ void Window::open_advanced_analysis(int medium){
                 (report.contains("source_sha256")&&report.value("source_sha256").toString()!=left)||
                 (report.contains("left_sha256")&&report.value("left_sha256").toString()!=left)||
                 (report.contains("right_sha256")&&report.value("right_sha256").toString()!=right)){
-                append("Invalid or incomplete native review evidence");return;
+                service_status(kind,"Invalid or incomplete native review evidence");return;
             }
             if(key=="native-reference"&&(!analysis_review::accepted(report,left)||!report.value("mse").isDouble()||!report.value("ssim").isDouble())){
-                append("Invalid reference quality evidence");return;
+                service_status(kind,"Invalid reference quality evidence");return;
             }
             if(key=="native-sequence"&&(!report.value("complete").toBool()||!report.value("comparable").isBool()||
                 report.value("left_sha256").toString()!=left||report.value("right_sha256").toString()!=right)){
-                append("Invalid sequence comparison evidence");return;
+                service_status(kind,"Invalid sequence comparison evidence");return;
             }
             if((key=="native-audio-match"||key=="native-video-match")&&
                 (!report.value("mean_similarity").isDouble()||!report.value("left_coverage").isDouble()||!report.value("right_coverage").isDouble())){
-                append("Invalid temporal match evidence");return;
+                service_status(kind,"Invalid temporal match evidence");return;
             }
             if(key=="native-av-quality"&&(!analysis_review::accepted(report,left)||!report.value("complete").toBool()||!report.value("audio").isObject())){
-                append("Invalid combined video and audio evidence");return;
+                service_status(kind,"Invalid combined video and audio evidence");return;
             }
             if(key=="native-video-summary"&&(!report.value("samples").isDouble()||report.value("samples").toDouble()<=0||report.value("pages").toArray().isEmpty())){
-                append("Invalid timeline summary");return;
+                service_status(kind,"Invalid timeline summary");return;
             }
             // The older comparison protocols do not carry all identity fields.
             // Record the independently checked desktop input bindings explicitly.
@@ -331,16 +308,16 @@ void Window::open_advanced_analysis(int medium){
             report.insert("review_only",true);report.insert("mutation_authorized",false);
             QFile file(out+".json");const auto raw=QJsonDocument(report).toJson(QJsonDocument::Indented);
             if(!file.open(QIODevice::WriteOnly|QIODevice::NewOnly)||file.write(raw)!=raw.size()||!file.flush()){
-                append("Unable to retain native review evidence");return;
+                service_status(kind,"Unable to retain native review evidence");return;
             }
             file.close();
-            analysis_review::show(this,QFileInfo(source).fileName(),report);
+            service_report(kind,report);
         });return;
     }
     if(medium==1&&key!="videoref"&&key!="hdrcolor"){
         auto args=worker_args(source);
         if(args.size()!=6||args[0]!="video"||!QFileInfo(exe("media_cli")).isFile()){
-            QMessageBox::warning(this,"Video analysis","The isolated video runtime is unavailable.");return;
+            service_status(kind,"The isolated video runtime is unavailable.");return;
         }
         if(key=="allframes"||key=="stream")args[0]=key=="stream"?"video-quality-all-frames-stream-appcontainer":"video-quality-all-frames-appcontainer";
         else{
@@ -356,61 +333,61 @@ void Window::open_advanced_analysis(int medium){
         if(!partial.isEmpty()){
             QFile reservation(partial);
             if(!reservation.open(QIODevice::WriteOnly|QIODevice::NewOnly)){
-                append("Unable to reserve video stream evidence");return;
+                service_status(kind,"Unable to reserve video stream evidence");return;
             }
         }
-        start(exe("media_cli"),args,[this,finish,source,reference,left,right,out,key,partial](const QByteArray& bytes){
+        service_start(kind,exe("media_cli"),args,[this,kind,finish,source,reference,left,right,out,key,partial](const QByteArray& bytes){
             if(evidence_hash(source,4ll*1024*1024*1024)!=left||(!reference.isEmpty()&&evidence_hash(reference,4ll*1024*1024*1024)!=right)){
-                QMessageBox::warning(this,"Video analysis","Input changed during review.");return;
+                service_status(kind,"Input changed during review.");return;
             }
             if(key=="stream"){
                 QJsonObject footer;
                 qint64 frames=0;bool header=false,ended=false;
                 QFile input(partial);
-                if(!input.open(QIODevice::ReadOnly)){append("Video stream evidence unavailable");return;}
+                if(!input.open(QIODevice::ReadOnly)){service_status(kind,"Video stream evidence unavailable");return;}
                 while(!input.atEnd()){
                     const auto line=input.readLine(256*1024+1);
                     if(line.isEmpty()||!line.endsWith('\n')||line.size()>256*1024){
-                        append("Truncated or oversized video stream record");return;
+                        service_status(kind,"Truncated or oversized video stream record");return;
                     }
                     if(line.trimmed().isEmpty())continue;
                     const auto row=json(line);
-                    const auto kind=row.value("kind").toString();
+                    const auto recordKind=row.value("kind").toString();
                     if(!header){
-                        if(kind!="header"||row.value("source_sha256").toString()!=left||
+                        if(recordKind!="header"||row.value("source_sha256").toString()!=left||
                             !row.value("review_only").toBool()||row.value("mutation_authorized").toBool(true)){
-                            append("Invalid video stream header");return;
+                            service_status(kind,"Invalid video stream header");return;
                         }
                         header=true;continue;
                     }
-                    if(ended){append("Data after video stream footer");return;}
-                    if(kind=="frame"&&row.value("index").toInteger(-1)==frames&&row.value("quality").isObject()){++frames;continue;}
-                    if(kind=="footer"&&analysis_review::accepted(row,left)&&row.value("complete").toBool()&&
+                    if(ended){service_status(kind,"Data after video stream footer");return;}
+                    if(recordKind=="frame"&&row.value("index").toInteger(-1)==frames&&row.value("quality").isObject()){++frames;continue;}
+                    if(recordKind=="footer"&&analysis_review::accepted(row,left)&&row.value("complete").toBool()&&
                         row.value("sample_count").toInteger(-1)==frames&&frames>0){footer=row;ended=true;continue;}
-                    append("Invalid or discontinuous video quality stream");return;
+                    service_status(kind,"Invalid or discontinuous video quality stream");return;
                 }
-                if(!header||!ended){append("Incomplete video quality stream");return;}
+                if(!header||!ended){service_status(kind,"Incomplete video quality stream");return;}
                 input.close();
                 if(!QFile::rename(partial,out+".jsonl")){
-                    append("Unable to publish complete video quality stream");return;
+                    service_status(kind,"Unable to publish complete video quality stream");return;
                 }
                 footer.insert("frame_evidence_path",out+".jsonl");
-                analysis_review::show(this,QFileInfo(source).fileName(),footer);return;
+                service_report(kind,footer);return;
             }
             QJsonParseError error{};
             const auto document=QJsonDocument::fromJson(bytes,&error);
             if(error.error!=QJsonParseError::NoError||!document.isObject()){
-                QMessageBox::warning(this,"Video analysis","Native evidence is not a valid JSON report.");return;
+                service_status(kind,"Native evidence is not a valid JSON report.");return;
             }
             QFile report(out+".json");
             if(!report.open(QIODevice::WriteOnly|QIODevice::NewOnly)||report.write(bytes)!=bytes.size()||!report.flush()){
-                QMessageBox::warning(this,"Video analysis","Could not save the analysis evidence.");return;
+                service_status(kind,"Could not save the analysis evidence.");return;
             }
             finish(bytes);
-        },{},partial);return;
+        },partial);return;
     }
     if(!QFileInfo(path(python_)).isFile()||!QFileInfo(path(repo_)).isDir()){
-        QMessageBox::warning(this,"Analysis","Configure Python and the analysis repository in Settings.");return;
+        service_status(kind,"Configure Python and the analysis repository in Settings.");return;
     }
     QString script;QStringList args;
     const auto add=[&](const QString& flag,const QString& value){args<<"--"+flag<<value;};
@@ -453,14 +430,14 @@ void Window::open_advanced_analysis(int medium){
                     add("report",out+".json");
                     QFile contract(selected_manifest);
                     if(!contract.open(QIODevice::ReadOnly)||contract.size()>65536){
-                        QMessageBox::warning(this,"Model precision","Invalid model manifest.");return;
+                        service_status(kind,"Invalid model manifest.");return;
                     }
                     const auto manifest_data=QJsonDocument::fromJson(contract.readAll()).object();
-                    const auto kind=manifest_data.value("kind").toString();
-                    if(kind!="quality"&&kind!="restoration"){
-                        QMessageBox::warning(this,"Model precision","Unsupported model contract.");return;
+                    const auto modelKind=manifest_data.value("kind").toString();
+                    if(modelKind!="quality"&&modelKind!="restoration"){
+                        service_status(kind,"Unsupported model contract.");return;
                     }
-                    if(kind=="restoration")add("output",out+".png");
+                    if(modelKind=="restoration")add("output",out+".png");
                 }
             }
             args<<"--trusted-images-and-model";
@@ -486,7 +463,7 @@ void Window::open_advanced_analysis(int medium){
             args<<"infer";add("model",selected_model);add("manifest",selected_manifest);add("manifest-sha256",digest(selected_manifest));
             add("source",source);add("output",out+".json");args<<"--trusted-pcm";
         }else if(key=="semanticindex"){
-            args<<"index";add("library",path(library_));add("manifest",selected_manifest);add("output",out+".sqlite");
+            args<<"index";add("library",root);add("manifest",selected_manifest);add("output",out+".sqlite");
         }else if(key=="semanticsearch"){
             args<<"search";add("database",source);add("query",query->text().trimmed());
         }else if(key=="separation"){
@@ -503,7 +480,7 @@ void Window::open_advanced_analysis(int medium){
             add("source",source);add("target",reference);add("output",out+".json");args<<"--trusted-pcm";
         }else if(key=="audioedit"||key=="channel"||key=="fusion"){
             const auto runtime=worker_args("audio.mp4");
-            if(runtime.size()!=6){QMessageBox::warning(this,"Audio analysis","Isolated audio worker unavailable.");return;}
+            if(runtime.size()!=6){service_status(kind,"Isolated audio worker unavailable.");return;}
             add("cli",exe("media_cli"));add("worker",runtime[2]);add("workspace",path(workspace_));
             add("left",source);add("right",reference);add("output",out+".json");
             if(key=="channel"){add("left-channel",period_a->currentText());add("right-channel",period_b->currentText());}
@@ -523,16 +500,18 @@ void Window::open_advanced_analysis(int medium){
         }
     }
     if(args.contains(QString{})){
-        QMessageBox::warning(this,"Analysis","One of the input files could not be verified.");return;
+        service_status(kind,"One of the input files could not be verified.");return;
     }
     const auto script_path=QDir(path(repo_)).filePath("intelligence/"+
         QString(medium==0?"image_forensics/":medium==1?"perceptual_quality/":"audio_intelligence/")+script);
     if(!QFileInfo(script_path).isFile()){
-        QMessageBox::warning(this,"Analysis","The analysis module is missing from the configured repository.");return;
+        service_status(kind,"The analysis module is missing from the configured repository.");return;
     }
     args.prepend(script_path);
     if(key=="version"||key=="semanticindex"){
         // These workflows verify each input and its bound manifest inside the analysis module.
     }
-    start(path(python_),args,finish);
+    service_start(kind,path(python_),args,finish);
+    });
+    service_status(kind,"Configure inputs");
 }

@@ -24,9 +24,9 @@ namespace {
 const QStringList service_names{"Compare","Image","Video","Audio","Archive","Rename","Recovery"};
 const QList<QStringList> service_operations{
     {"Compare selected pair"},
-    {"Image quality","Native pixel precision","Color analysis"},
-    {"Video quality","Dense video analysis"},
-    {"Audio quality","Audio library review"},
+    {"Image quality","Native pixel precision","Color analysis","Advanced analysis"},
+    {"Video quality","Dense video analysis","Advanced analysis"},
+    {"Audio quality","Audio library review","Advanced analysis"},
     {"Archive reviewed candidate"},
     {"Batch rename"},
     {"Operation status","Undo archive","Undo rename"}
@@ -81,17 +81,18 @@ void Window::configure_service(int kind){
     auto& v=services_[kind];const int op=v.operation->currentIndex();
     v.heading->setText(v.operation->currentText());v.approval={};
     auto* form=qobject_cast<QFormLayout*>(v.source->parentWidget()->layout());
+    const bool advanced=(kind==ImageService||kind==VideoService||kind==AudioService)&&v.operation->currentText()=="Advanced analysis";
     const auto visible=[form](QWidget* widget,bool show){
         widget->setVisible(show);if(form)if(auto* label=form->labelForField(widget))label->setVisible(show);
     };
-    visible(v.source,kind==CompareService||kind==ArchiveService||kind==ImageService||kind==VideoService||(kind==AudioService&&op==0));
+    visible(v.source,!advanced&&(kind==CompareService||kind==ArchiveService||kind==ImageService||kind==VideoService||(kind==AudioService&&op==0)));
     visible(v.reference,kind==CompareService||kind==ArchiveService);
     v.source->setReadOnly(kind==ArchiveService);v.reference->setReadOnly(kind==ArchiveService);
     visible(v.files,kind==RenameService);
     visible(v.parameter,kind==RenameService||kind==RecoveryService);
     if(kind==RenameService){v.parameter->setPlaceholderText("Filename prefix");if(v.parameter->text().isEmpty())v.parameter->setText("media_");}
     if(kind==RecoveryService)v.parameter->setPlaceholderText("32-character transaction request ID");
-    v.run->setText(kind==ArchiveService||kind==RenameService||(kind==RecoveryService&&op!=0)?"Preview":kind==RecoveryService?"Inspect":"Analyze");
+    v.run->setText(advanced?"Configure":kind==ArchiveService||kind==RenameService||(kind==RecoveryService&&op!=0)?"Preview":kind==RecoveryService?"Inspect":"Analyze");
     v.status->setText("Select inputs");refresh_service_controls();
 }
 void Window::sync_service_input(int kind){
@@ -157,7 +158,7 @@ void Window::service_report(int kind,const QJsonObject& report){
     analysis_review::add_tab(v.results,"Evidence",remaining);
     service_status(kind,report.value("complete").isBool()&&!report.value("complete").toBool()?"Partial evidence available":"Completed");
 }
-void Window::service_start(int kind,const QString& program,const QStringList& arguments,std::function<void(const QByteArray&)> done){
+void Window::service_start(int kind,const QString& program,const QStringList& arguments,std::function<void(const QByteArray&)> done,const QString& stdout_file){
     if(process_.state()!=QProcess::NotRunning||scan_active_||scan_worker_||service_active_){service_status(kind,"Another operation is running");return;}
     if(!QFileInfo(program).isFile()){service_status(kind,"Required local runtime is unavailable");return;}
     service_active_=true;service_owner_=kind;service_status(kind,"Running");refresh_service_controls();
@@ -165,7 +166,7 @@ void Window::service_start(int kind,const QString& program,const QStringList& ar
         service_active_=false;service_owner_=-1;refresh_service_controls();if(done)done(bytes);
     },[this,kind](const QString& error){
         service_active_=false;service_owner_=-1;service_status(kind,error);refresh_service_controls();
-    });
+    },stdout_file);
 }
 void Window::service_workspace(int kind,const QString& root,std::function<void()> done){
     configure_default_runtime();
@@ -211,6 +212,9 @@ void Window::service_run(int kind){
     const int op=v.operation->currentIndex();
     if(kind!=RecoveryService&&(root.isEmpty()||root!=library_view_->current_directory())){service_status(kind,"Select the current Library folder");return;}
     if((kind==ArchiveService||kind==RenameService||(kind==RecoveryService&&op!=0))&&semantic_running_){service_status(kind,"Wait for read-only classification before changing files");return;}
+    if((kind==ImageService||kind==VideoService||kind==AudioService)&&v.operation->currentText()=="Advanced analysis"){
+        open_advanced_analysis(kind==ImageService?0:kind==VideoService?1:2);return;
+    }
     if(kind==CompareService){
         const auto a=service_source(root,v.source->text()),b=service_source(root,v.reference->text());
         if(a.isEmpty()||b.isEmpty()||a==b){service_status(kind,"Select two different files within the Library folder");return;}

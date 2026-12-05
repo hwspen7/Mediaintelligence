@@ -141,7 +141,8 @@ class Window final : public QMainWindow {
     void service_status(int kind,const QString& message);
     void service_report(int kind,const QJsonObject& report);
     void service_run(int kind);
-    void service_start(int kind,const QString& program,const QStringList& arguments,std::function<void(const QByteArray&)> done);
+    void service_start(int kind,const QString& program,const QStringList& arguments,std::function<void(const QByteArray&)> done,const QString& stdout_file={});
+    void build_advanced_form(int medium,const QString& root);
     void service_workspace(int kind,const QString& root,std::function<void()> done);
     void service_approve(int kind,const QString& title,const QString& text,std::function<void()> apply);
     void open_current_review();
