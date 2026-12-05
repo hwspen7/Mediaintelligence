@@ -244,7 +244,6 @@ class Window final : public QMainWindow {
     struct MatchRow {QString kind,left,right;double score{};QJsonObject evidence;};
     static bool match_page(const QString& database,const QString& library,qint64 offset,QList<MatchRow>& rows,bool& more,QString& error);
     void show_matches();
-    void inspect_image_precision();
     void inspect_video_contact(const QString& selected=QString(),int first=0);
     void open_advanced_analysis(int medium);
     void analyze_library_file(const QString& source,const QString& kind);

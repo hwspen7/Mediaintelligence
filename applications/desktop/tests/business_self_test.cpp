@@ -178,20 +178,28 @@ bool Window::business_self_test(){
                 static_cast<unsigned char>(pixels[i+2])!=164)return fail("native raster pixel oracle");
         }
     }
-    // Exercise the actual Image page, independently of the Library scope.
+    // Keep the standalone Image workspace distinct from Library Details.
     select_service(ImageService);
-    auto& imageView=services_[ImageService];imageView.root.clear();
-    imageView.source->setText(image);
-    for(int op=0;op<3;++op){
-        imageView.operation->setCurrentIndex(op);
-        if(!imageView.run->isEnabled())return fail("Image Analyze button disabled");
-        QEventLoop loop;QTimer poll,deadline;poll.setInterval(25);deadline.setSingleShot(true);
-        connect(&poll,&QTimer::timeout,&loop,[&]{if(!service_active_&&process_.state()==QProcess::NotRunning)loop.quit();});
-        connect(&deadline,&QTimer::timeout,&loop,&QEventLoop::quit);
-        poll.start();deadline.start(30000);imageView.run->click();loop.exec();poll.stop();
-        if(service_active_||process_.state()!=QProcess::NotRunning||imageView.results->count()==0||imageView.status->text()!="Completed")
-            return fail("Image service operation "+QString::number(op)+": "+imageView.status->text());
+    auto& imageView=services_[ImageService];
+    if(imageView.operation->count()!=2||imageView.operation->itemText(0)!="Evidence heatmaps"||
+        imageView.operation->itemText(1)!="Advanced analysis")
+        return fail("Duplicate Library Details operations in Image");
+    imageView.root.clear();imageView.operation->setCurrentIndex(0);
+    imageView.source->setText(fixture.filePath("missing.png"));imageView.run->click();
+    if(service_active_||process_.state()!=QProcess::NotRunning||
+        imageView.status->text()!="Choose a supported local image")
+        return fail("Image heatmap invalid source dispatch");
+    // Quality, precision and color are still backed by the same native
+    // observation used by the automatic Library Details analysis.
+    QProcess nativeAnalysis;
+    nativeAnalysis.start(QCoreApplication::applicationFilePath(),{"--library-analysis",image,"image",path(bin_)});
+    if(!nativeAnalysis.waitForStarted(3000)||!nativeAnalysis.waitForFinished(30000)){
+        nativeAnalysis.kill();nativeAnalysis.waitForFinished(2000);return fail("Library image analysis timeout");
     }
+    const auto native=json(nativeAnalysis.readAllStandardOutput());
+    if(nativeAnalysis.exitStatus()!=QProcess::NormalExit||nativeAnalysis.exitCode()!=0||
+        !analysis_review::accepted(native,sha)||native.value("width").toInt()!=32||native.value("height").toInt()!=24)
+        return fail("Library image evidence: "+QString::fromUtf8(nativeAnalysis.readAllStandardError()));
     if(evidence_hash(image)!=sha||evidence_hash(copy)!=sha||!QDir(workspace).entryList({"*.partial"},QDir::Files).isEmpty())
         return fail("source preservation or unpublished evidence");
     std::fprintf(stdout,"Desktop business integration: PASS (inventory, exact duplicates, capabilities, native raster)\n");

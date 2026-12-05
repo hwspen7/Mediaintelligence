@@ -125,11 +125,6 @@ void Window::inspect_quality(bool video){
     if(source.isEmpty()||is_video(source)!=video)return;
     inspect_native_report(source);
 }
-void Window::inspect_image_precision(){
-    const auto source=QFileDialog::getOpenFileName(this,"Native image analysis",path(library_));
-    if(!source.isEmpty()&&!is_video(source))inspect_native_report(source);
-}
-
 void Window::inspect_video_contact(const QString& selected,int first){
     if(process_.state()!=QProcess::NotRunning||first<0||first>65524)return;
     const auto source=selected.isEmpty()?QFileDialog::getOpenFileName(this,"Video contact sheet",path(library_),
@@ -279,7 +274,6 @@ void Window::bind_media_actions(){
         });
 #endif
         connect(required_control("imageHeatmaps"),&QPushButton::clicked,this,[this]{inspect_image_maps();});
-        connect(required_control("imagePrecision"),&QPushButton::clicked,this,[this]{inspect_image_precision();});
         connect(required_control("audioQuality"),&QPushButton::clicked,this,[this]{
             if(workspace_->text().trimmed().isEmpty())return;
             const auto source=QFileDialog::getOpenFileName(this,"Audio quality review",path(library_),"Audio (*.wav *.mp3 *.m4a);;Video (*.mp4 *.mov *.m4v)");

@@ -112,7 +112,7 @@ bool Window::self_test(){
         const QList<QStringList> action_names{
             {"chooseLibrary","openSettings","openDashboardReview","overviewArchive"},
             {"openReview","comparePreviews","selectedQuality","keeperRecommendations","archiveSelected","archiveExactGroup"},
-            {"imageHeatmaps","imagePrecision","advancedImage"},
+            {"imageHeatmaps","advancedImage"},
             {"scanAudioLibrary","openAudioEvidence","audioQuality","advancedAudio"},
             {"batchRename","undoRename","undoArchive","recoveryStatus","crossVolumePlan","crossVolumeOperation"},
             {"initializeWorkspace","initializeQuarantine","openDiagnostics","settingsRefreshNativeIndex","settingsRebuildNativeIndex","settingsSemanticPrepare","settingsSemanticVerify"},
@@ -775,6 +775,13 @@ bool Window::self_test(){
         if(pages->currentIndex()!=1)return fail(__LINE__, "review navigation");
         findChild<QToolButton*>("commandImage")->click();
         if(pages->currentIndex()!=first_service_page_+ImageService)return fail(__LINE__, "image navigation");
+        {
+            auto* operations=services_[ImageService].operation;
+            if(operations->count()!=2||operations->itemText(0)!="Evidence heatmaps"||operations->itemText(1)!="Advanced analysis"||
+                folders->count()!=2||folders->item(0)->text()!="Evidence heatmaps"||folders->item(1)->text()!="Advanced analysis"||
+                findChild<QPushButton*>("imagePrecision"))
+                return fail(__LINE__,"Image workspace excludes Library Details operations");
+        }
         findChild<QToolButton*>("commandSettings")->click();
         if(pages->currentIndex()!=5)return fail(__LINE__, "settings navigation");
         pages->setCurrentIndex(0);

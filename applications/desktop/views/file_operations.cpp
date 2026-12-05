@@ -24,7 +24,7 @@ namespace {
 const QStringList service_names{"Compare","Image","Video","Audio","Archive","Rename","Recovery"};
 const QList<QStringList> service_operations{
     {"Compare selected pair"},
-    {"Image quality","Native pixel precision","Color analysis","Evidence heatmaps","Advanced analysis"},
+    {"Evidence heatmaps","Advanced analysis"},
     {"Video quality","Dense video analysis","Advanced analysis"},
     {"Audio quality","Audio library review","Advanced analysis"},
     {"Archive reviewed candidate"},
@@ -266,33 +266,32 @@ void Window::service_run(int kind){
         });
         return;
     }
-    if(kind==ImageService||kind==VideoService||(kind==AudioService&&op==0)){
-        if(kind==ImageService&&v.source->text().trimmed().isEmpty()){
+    if(kind==ImageService){
+        if(v.operation->currentText()!="Evidence heatmaps"){service_status(kind,"Select an image evidence operation");return;}
+        if(v.source->text().trimmed().isEmpty()){
             const auto selected=QFileDialog::getOpenFileName(this,"Choose image",root);
             if(selected.isEmpty()){service_status(kind,"No image selected");return;}
             v.source->setText(QDir::toNativeSeparators(selected));
         }
-        const auto source=kind==ImageService?image_service_source(root,v.source->text()):service_source(root,v.source->text());
-        const auto actual=LibraryDetails::media_kind(source);
-        const auto mode=kind==ImageService?(op==1?QString("precision"):op==2?QString("color"):QString("image")):
-            kind==VideoService?(op==1?QString("video-dense"):QString("video")):QString("audio");
-        if(source.isEmpty()||(kind==ImageService&&actual!="image")||(kind==VideoService&&actual!="video")||
-            (kind==AudioService&&actual!="audio"&&actual!="video")){service_status(kind,kind==ImageService?"Choose a supported local image":"Select supported media in the current folder");return;}
-        if(kind==ImageService&&op==3){inspect_image_maps(source);return;}
+        const auto source=image_service_source(root,v.source->text());
+        if(source.isEmpty()){service_status(kind,"Choose a supported local image");return;}
+        inspect_image_maps(source);return;
+    }
+    if(kind==VideoService||(kind==AudioService&&op==0)){
+        const auto source=service_source(root,v.source->text()),actual=LibraryDetails::media_kind(source);
+        const auto mode=kind==VideoService?(op==1?QString("video-dense"):QString("video")):QString("audio");
+        if(source.isEmpty()||(kind==VideoService&&actual!="video")||
+            (kind==AudioService&&actual!="audio"&&actual!="video")){service_status(kind,"Select supported media in the current folder");return;}
         const QFileInfo original(source);const auto size=original.size();const auto modified=original.lastModified();
         configure_default_runtime();
         service_start(kind,QCoreApplication::applicationFilePath(),{"--library-analysis",source,mode,path(bin_)},
-            [this,kind,source,size,modified,mode](const QByteArray& raw){
+            [this,kind,source,size,modified](const QByteArray& raw){
                 const auto result=json(raw);const QFileInfo after(source);
                 if(!after.isFile()||after.size()!=size||after.lastModified()!=modified||
                     !analysis_review::accepted(result,result.value("source_sha256").toString())){
                     service_status(kind,"Invalid native evidence or changed source");return;
                 }
                 service_report(kind,result);
-                if(kind==ImageService&&mode=="precision"&&!analysis_review::native_available(result))
-                    service_status(kind,"Native precision unavailable for this image; available evidence is shown");
-                if(kind==ImageService&&mode=="color"&&!analysis_review::color_available(result))
-                    service_status(kind,"Verified color evidence unavailable for this image; available evidence is shown");
             });
         return;
     }
