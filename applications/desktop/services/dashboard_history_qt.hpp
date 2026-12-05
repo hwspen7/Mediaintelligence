@@ -117,14 +117,14 @@ inline bool record(const QString& scope,const QJsonObject& report,const QJsonObj
     return settings.status()==QSettings::NoError&&load(scope)==points;
 }
 class Trend final:public QWidget{
-    QJsonArray points_;int series_{2};
+    QJsonArray points_;
 public:
     explicit Trend(const QJsonArray& points,QWidget* parent=nullptr):QWidget(parent),points_(valid_points(points)?points:QJsonArray{}){
         setObjectName("storageHistoryChart");setMinimumSize(180,75);setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Expanding);
-        setAccessibleName("Historical scanned media bytes");
-        setToolTip("Historical media bytes; complete authorized snapshots only.");
+        setAccessibleName("Historical media and used capacity");
+        setToolTip("Solid: logical media bytes. Dashed: used disk capacity. Shared byte scale, complete authorized snapshots only.");
         QStringList items;
-        for(const auto& v:points_){const auto row=v.toArray();items<<QDateTime::fromMSecsSinceEpoch(row[0].toInteger()).toString(Qt::ISODate)+": "+QString::number(row[2].toInteger())+" bytes";}
+        for(const auto& v:points_){const auto row=v.toArray();items<<QDateTime::fromMSecsSinceEpoch(row[0].toInteger()).toString(Qt::ISODate)+": "+QString::number(row[2].toInteger())+" media bytes; "+QString::number(row[4].toInteger())+" used bytes";}
         setAccessibleDescription(items.join("; "));
     }
 protected:
@@ -133,21 +133,23 @@ protected:
         if(points_.size()<2){p.drawText(rect(),Qt::AlignCenter,points_.isEmpty()?"No complete snapshots":"One complete snapshot");return;}
         const auto first=points_.first().toArray(),last=points_.last().toArray();
         const auto begin=first[0].toInteger(),end=last[0].toInteger();
-        const auto delta=last[series_].toInteger()-first[series_].toInteger();
-        const auto title=(series_==2?QString("Media bytes"):QString("Used capacity"))+"  "+(delta>0?QString("+"):QString())+QString::number(delta)+" B";
-        p.drawText(QRectF(8,0,width()-16,16),Qt::AlignLeft|Qt::AlignVCenter,p.fontMetrics().elidedText(title,Qt::ElideRight,qMax(0,width()-16)));
-        const QRectF chart=QRectF(rect()).adjusted(8,18,-8,-21);if(chart.width()<=0||chart.height()<=0)return;
+        auto small=font();small.setPixelSize(10);p.setFont(small);
+        p.drawText(QRectF(4,0,width()-8,14),Qt::AlignLeft|Qt::AlignVCenter,"Media / used");
+        const QRectF chart=QRectF(rect()).adjusted(4,15,-4,-16);if(chart.width()<=0||chart.height()<=0)return;
         qint64 maximum=0;
-        for(const auto& item:points_)maximum=std::max(maximum,item.toArray()[series_].toInteger());
-        QPolygonF poly;
-        for(const auto& item:points_){
-            const auto row=item.toArray();
-            const double x=chart.x()+chart.width()*static_cast<double>(row[0].toInteger()-begin)/static_cast<double>(end-begin);
-            const double y=chart.bottom()-chart.height()*(maximum?static_cast<double>(row[series_].toInteger())/static_cast<double>(maximum):0.0);
-            poly<<QPointF(x,y);
-        }
+        for(const auto& item:points_){const auto sample=item.toArray();maximum=std::max({maximum,sample[2].toInteger(),sample[4].toInteger()});}
         p.setPen(QPen(QColor("#e5dddd"),1));p.drawLine(chart.bottomLeft(),chart.bottomRight());
-        p.setPen(QPen(QColor("#771719"),2));p.drawPolyline(poly);p.setBrush(QColor("#771719"));for(const auto& v:poly)p.drawEllipse(v,2.5,2.5);
+        for(const int series:{4,2}){
+            QPolygonF poly;
+            for(const auto& item:points_){
+                const auto sample=item.toArray();
+                const double x=chart.x()+chart.width()*static_cast<double>(sample[0].toInteger()-begin)/static_cast<double>(end-begin);
+                const double y=chart.bottom()-chart.height()*(maximum?static_cast<double>(sample[series].toInteger())/static_cast<double>(maximum):0.);
+                poly<<QPointF(x,y);
+            }
+            p.setPen(QPen(series==2?QColor("#771719"):QColor("#aa9697"),1.5,series==2?Qt::SolidLine:Qt::DashLine));
+            p.drawPolyline(poly);
+        }
         p.setPen(QColor("#655b5c"));p.drawText(QRectF(chart.x(),chart.bottom()+3,chart.width()/2,18),Qt::AlignLeft,QDateTime::fromMSecsSinceEpoch(begin).toString("MM/dd"));
         p.drawText(QRectF(chart.center().x(),chart.bottom()+3,chart.width()/2,18),Qt::AlignRight,QDateTime::fromMSecsSinceEpoch(end).toString("MM/dd"));
     }

@@ -203,7 +203,7 @@ void clear_layout(QLayout* target){
 QFrame* dashboard_card(const QString& name,QVBoxLayout*& content_layout){
     auto* card=new QFrame;card->setObjectName(name);
     card->setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Expanding);
-    content_layout=new QVBoxLayout(card);content_layout->setContentsMargins(9,7,9,7);content_layout->setSpacing(4);
+    content_layout=new QVBoxLayout(card);content_layout->setContentsMargins(8,5,8,5);content_layout->setSpacing(3);
     return card;
 }
 void section_heading(QVBoxLayout* content_layout,const QString& title,DesktopGlyph icon){
@@ -222,11 +222,11 @@ QFrame* folder_footprint_card(const QJsonObject& observed,const dashboard_eviden
     auto* children=new QTableWidget(0,3);children->setObjectName("storageDirectoryChildren");
     children->setHorizontalHeaderLabels({"Directory","Files","Media size"});
     children->horizontalHeader()->setSectionResizeMode(0,QHeaderView::Stretch);
-    children->horizontalHeader()->setSectionResizeMode(1,QHeaderView::ResizeToContents);
+    children->horizontalHeader()->setSectionResizeMode(1,QHeaderView::Stretch);
     children->horizontalHeader()->setSectionResizeMode(2,QHeaderView::ResizeToContents);
     children->verticalHeader()->hide();children->setEditTriggers(QAbstractItemView::NoEditTriggers);
     children->setSelectionBehavior(QAbstractItemView::SelectRows);children->setSelectionMode(QAbstractItemView::SingleSelection);
-    children->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);children->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);children->setMinimumHeight(30);children->verticalHeader()->setDefaultSectionSize(15);children->horizontalHeader()->hide();
+    children->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);children->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);children->setMinimumHeight(30);children->verticalHeader()->setMinimumSectionSize(14);children->verticalHeader()->setDefaultSectionSize(16);children->horizontalHeader()->hide();
     QHash<QString,QJsonObject> values;
     for(auto it=roots.begin();it!=roots.end();++it){
         directory_footprint::Tree tree;if(!directory_footprint::parse(it.value().toObject(),tree))continue;
@@ -263,7 +263,7 @@ QFrame* folder_footprint_card(const QJsonObject& observed,const dashboard_eviden
         for(int i=0;i<limit;++i){
             const auto child=values.value(names[i]);children->insertRow(i);auto* item=new QTableWidgetItem(QFileInfo(names[i]).fileName());item->setData(Qt::UserRole,names[i]);
             children->setItem(i,0,item);
-            auto* rank_bar=new QProgressBar;rank_bar->setObjectName("dashboardFolderRank");rank_bar->setRange(0,1000);rank_bar->setTextVisible(false);
+            auto* rank_bar=new QProgressBar;rank_bar->setObjectName("dashboardFolderRank");rank_bar->setRange(0,1000);rank_bar->setTextVisible(false);rank_bar->setFixedHeight(7);
             const auto maximum=values.value(names.front()).value("bytes").toInteger();
             rank_bar->setValue(maximum>0?qRound(1000.*static_cast<double>(child.value("bytes").toInteger())/static_cast<double>(maximum)):0);
             rank_bar->setToolTip(count_text(child.value("files").toInteger())+" files");children->setCellWidget(i,1,rank_bar);
@@ -275,7 +275,14 @@ QFrame* folder_footprint_card(const QJsonObject& observed,const dashboard_eviden
     QObject::connect(folders,qOverload<int>(&QComboBox::currentIndexChanged),card,[refresh](int){refresh();});
     QObject::connect(children,&QTableWidget::cellDoubleClicked,card,[=](int row,int){auto* item=children->item(row,0);if(item)folders->setCurrentIndex(folders->findData(item->data(Qt::UserRole)));});
     QObject::connect(navigate,&QPushButton::clicked,card,[=]{if(open)open(folders->currentData().toString());});
-    const auto choice=folders->findData(selected);if(choice>=0)folders->setCurrentIndex(choice);
+    const auto choice=folders->findData(selected);
+    if(choice>=0)folders->setCurrentIndex(choice);
+    else{
+        int best=-1;qint64 largest=-1;
+        for(int i=0;i<folders->count();++i){const auto folder=values.value(folders->itemData(i).toString());
+            const auto bytes=folder.value("bytes").toInteger();if(folder.value("parent").toString().isEmpty()&&bytes>largest){best=i;largest=bytes;}}
+        if(best>=0)folders->setCurrentIndex(best);
+    }
     refresh();return card;
 }
 bool valid_types(const QJsonArray& types){
@@ -929,7 +936,7 @@ void HomePage::render(){
         auto* share=new QComboBox;share->setObjectName("storageSizeShare");share->addItems(QStringList{"By size","By count"});share->setCurrentIndex(size_by_count_?1:0);
         size_header->addWidget(share);size_layout->addLayout(size_header);
         connect(share,qOverload<int>(&QComboBox::currentIndexChanged),this,[this](int index){size_by_count_=index==1;QTimer::singleShot(0,this,[this]{render();});});
-        auto* histogram=new QGridLayout;histogram->setHorizontalSpacing(8);histogram->setVerticalSpacing(3);
+        auto* histogram=new QGridLayout;histogram->setContentsMargins(0,0,0,0);histogram->setHorizontalSpacing(4);histogram->setVerticalSpacing(1);
         histogram->setRowStretch(1,1);
         for(int i=0;i<6;++i)histogram->setColumnStretch(i,1);
         const QStringList bands{"< 1 MiB","1–10 MiB","10–100 MiB","100 MiB–1 GiB","1–10 GiB","≥ 10 GiB"};

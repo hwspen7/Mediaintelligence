@@ -21,7 +21,7 @@ inline QLabel* label(const QString& value,const char* style){
 inline QFrame* card(int id,const QString& title,QVBoxLayout*& column){
     auto* frame=new QFrame;frame->setObjectName("dashboardPanel");frame->setProperty("dashboardPanel",id);
     frame->setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Expanding);
-    column=new QVBoxLayout(frame);column->setContentsMargins(9,7,9,7);column->setSpacing(4);
+    column=new QVBoxLayout(frame);column->setContentsMargins(8,5,8,5);column->setSpacing(3);
     column->addWidget(label(title,"storageSection"));return frame;
 }
 inline QColor shade(int index){
