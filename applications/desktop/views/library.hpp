@@ -7,10 +7,8 @@
 
 class QFileSystemModel;
 class QSortFilterProxyModel;
-class LibraryCatalog;
-class QTimer;
-class QAbstractItemModel;
 class QTreeView;
+class QToolButton;
 class QListView;
 class QItemSelectionModel;
 class QLabel;
@@ -26,12 +24,6 @@ public:
     enum class Mode { All, Images, Videos, Audio, Folders, Indexed, FileTypes };
     explicit LibraryView(QWidget* parent=nullptr);
     void set_library(const QString& path);
-    void browse_disks(const QStringList& roots,bool refresh=false);
-    void select_disk(const QString& root);
-    bool automatic_mode()const noexcept{return automatic_;}
-    QString disk_scope()const{return disk_scope_;}
-    bool allows_source(const QString& source)const;
-    bool discovery_running()const;
     void select_file(const QString& source);
     void set_preview_command(LibraryDetails::PreviewCommand command);
     QWidget* footer() const noexcept {return footer_;}
@@ -43,7 +35,6 @@ public:
     static bool within_root(const QString& root,const QString& candidate);
 private:
     void apply_filters();
-    void use_model(QAbstractItemModel* model);
     void navigate(const QString& path);
     void update_selection();
     void focus_pending_file();
@@ -52,18 +43,12 @@ private:
     bool eventFilter(QObject* watched,QEvent* event) override;
     QFileSystemModel* model_=nullptr;
     QSortFilterProxyModel* proxy_=nullptr;
-    LibraryCatalog* catalog_=nullptr;
-    QSortFilterProxyModel* catalog_proxy_=nullptr;
-    bool automatic_{};
-    QString disk_scope_;
-    int sort_column_{};
-    Qt::SortOrder sort_order_=Qt::AscendingOrder;
-    QTimer* discovery_status_=nullptr;
     QTreeView* tree_=nullptr;
     QListView* items_=nullptr;
     QItemSelectionModel* selection_=nullptr;
     QWidget* footer_=nullptr;
     RibbonButton *arrangement_=nullptr,*sort_=nullptr;
+    QToolButton* up_=nullptr;
     LibraryThumbnails* thumbnails_=nullptr;
     bool thumbnail_view_=true;
     LibraryDetails* details_=nullptr;

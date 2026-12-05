@@ -469,33 +469,37 @@ bool Window::self_test(){
         });
         findChild<QToolButton*>("commandLibrary")->click();QCoreApplication::processEvents();
         if(pages->currentIndex()!=6||picker_opened)return fail(__LINE__,"Library navigation without picker");
-        if(!library_view_->automatic_mode())return fail(__LINE__,"automatic Library discovery");
-        QTemporaryDir autoFixture,secondFixture;
-        if(!autoFixture.isValid()||!secondFixture.isValid()||!QDir(autoFixture.path()).mkpath("nested/deep"))return fail(__LINE__,"recursive library fixtures");
-        for(const auto& path:QStringList{autoFixture.filePath("nested/deep/one.PNG"),autoFixture.filePath("nested/two.mp4"),autoFixture.filePath("notes.txt"),secondFixture.filePath("three.wav")}){
-            QFile file(path);if(!file.open(QIODevice::WriteOnly))return fail(__LINE__,"recursive media fixture",path);
+        // Library navigation must not recursively enumerate disks or prompt for a source.
+        QTemporaryDir navigationFixture;
+        if(!navigationFixture.isValid()||!QDir(navigationFixture.path()).mkpath("nested/deep")||!QDir(navigationFixture.path()).mkpath("Development"))return fail(__LINE__,"manual folder navigation fixtures");
+        for(const auto& path:QStringList{navigationFixture.filePath("notes.txt"),navigationFixture.filePath("nested/one.png"),navigationFixture.filePath("nested/deep/two.mp4"),navigationFixture.filePath("Development/resource.svg")}){
+            QFile file(path);if(!file.open(QIODevice::WriteOnly))return fail(__LINE__,"manual folder fixture",path);
         }
-        // Mixed personal media and installation/cache/dependency trees.
-        const QStringList excludedPaths{"Windows/System32","Program Files/App","Program Files (x86)/App","ProgramData/App",
-            "Users/Test/AppData/Local/Browser","Application_Desktop/Editor","Development/SDK","project/node_modules/pkg",
-            "Browser/Code Cache","project/build","repo/.git","repo/assets","personal/.cache","System Volume Information","$Recycle.Bin"};
-        for(const auto& folder:excludedPaths){
-            if(!QDir(autoFixture.path()).mkpath(folder))return fail(__LINE__,"excluded discovery directory fixture",folder);
-            QFile file(autoFixture.filePath(folder+"/resource.png"));if(!file.open(QIODevice::WriteOnly))return fail(__LINE__,"excluded discovery file fixture",folder);
-        }
-        if(!QDir(autoFixture.path()).mkpath("Pictures/Windows photography"))return fail(__LINE__,"personal media directory fixture");
-        {QFile svg(autoFixture.filePath("Pictures/Windows photography/illustration.svg"));if(!svg.open(QIODevice::WriteOnly))return fail(__LINE__,"personal SVG fixture");}
-        library_view_->browse_disks({autoFixture.path(),secondFixture.path()});
-        auto* autoGrid=library_view_->findChild<QListView*>("libraryItems");
-        QElapsedTimer discover;discover.start();
-        while(library_view_->discovery_running()&&discover.elapsed()<5000){QEventLoop loop;QTimer::singleShot(25,&loop,&QEventLoop::quit);loop.exec();}
-        if(!autoGrid||library_view_->discovery_running()||autoGrid->model()->rowCount()!=4)return fail(__LINE__,"recursive automatic media discovery with system exclusions");
-        library_view_->select_disk(autoFixture.path());if(autoGrid->model()->rowCount()!=3)return fail(__LINE__,"automatic disk scope");
-        library_view_->select_mode(LibraryView::Mode::Images);if(autoGrid->model()->rowCount()!=2)return fail(__LINE__,"automatic category scope");
-        library_view_->select_disk({});library_view_->select_mode(LibraryView::Mode::All);
-        if(autoGrid->model()->rowCount()!=4)return fail(__LINE__,"all disks media scope");
-        if(!library_view_->allows_source(autoFixture.filePath("Pictures/Windows photography/illustration.svg"))||library_view_->allows_source(autoFixture.filePath("Windows/System32/resource.png"))||library_view_->allows_source(autoFixture.filePath("repo/assets/resource.png")))return fail(__LINE__,"discovery scope enforcement");
-        library_view_->set_library({});
+        library_view_->set_library(navigationFixture.path());library_view_->select_mode(LibraryView::Mode::All);
+        auto* navTree=library_view_->findChild<QTreeView*>("libraryFiles");
+        auto* parentButton=findChild<QToolButton*>("libraryParentFolder");
+        if(!navTree||!parentButton)return fail(__LINE__,"manual browser controls");
+        const auto waitNames=[&](QStringList expected){
+            expected.sort();
+            QElapsedTimer deadline;deadline.start();
+            do{
+                QStringList names;const auto root=navTree->rootIndex();
+                for(int row=0;row<navTree->model()->rowCount(root);++row)names<<navTree->model()->index(row,0,root).data().toString();
+                names.sort();if(names==expected)return true;
+                QEventLoop loop;QTimer::singleShot(25,&loop,&QEventLoop::quit);loop.exec();
+            }while(deadline.elapsed()<5000);return false;
+        };
+        if(!waitNames({"Development","nested","notes.txt"})||parentButton->isEnabled())return fail(__LINE__,"unfiltered immediate directory");
+        library_view_->select_mode(LibraryView::Mode::Images);
+        if(!waitNames({"Development","nested"}))return fail(__LINE__,"folders remain visible under image filter");
+        QModelIndex nested;
+        for(int row=0;row<navTree->model()->rowCount(navTree->rootIndex());++row){const auto index=navTree->model()->index(row,0,navTree->rootIndex());if(index.data().toString()=="nested")nested=index;}
+        if(!nested.isValid())return fail(__LINE__,"nested folder present");
+        QMetaObject::invokeMethod(navTree,"doubleClicked",Qt::DirectConnection,Q_ARG(QModelIndex,nested));
+        if(!waitNames({"deep","one.png"})||!parentButton->isEnabled())return fail(__LINE__,"enter folder without recursive flattening");
+        parentButton->click();
+        if(!waitNames({"Development","nested"})||parentButton->isEnabled())return fail(__LINE__,"return to parent folder");
+        library_view_->set_library({});library_view_->select_mode(LibraryView::Mode::All);
         library_->clear();
         findChild<QToolButton*>("commandReview")->menu()->actions().first()->trigger();
         if(pages->currentIndex()!=1)return fail(__LINE__, "review navigation");
@@ -598,10 +602,12 @@ bool Window::self_test(){
             }
             for(const auto& name:QStringList{"notes.txt","report.pdf","archive.zip","photo.jpg.exe","video.mp4.txt","no-extension","image.png.bak","source.cpp"}){
                 if(!write(name)||LibraryView::matches_media(name,LibraryView::Mode::All))return fail(__LINE__,"non-media fixture",name);
+                allNames<<name;
             }
             if(!QDir(filterFixture.path()).mkdir("folder.jpg")||!QDir(filterFixture.path()).mkdir("nested")||!write("nested/hidden.png")||
                 !write(QString::fromUtf8("\xe7\x85\xa7\xe7\x89\x87.JpEg")))return fail(__LINE__,"folder and Unicode media fixtures");
             allNames<<QString::fromUtf8("\xe7\x85\xa7\xe7\x89\x87.JpEg");imageNames<<QString::fromUtf8("\xe7\x85\xa7\xe7\x89\x87.JpEg");
+            const QStringList visibleFolders{"folder.jpg","nested"};allNames+=visibleFolders;imageNames+=visibleFolders;videoNames+=visibleFolders;audioNames+=visibleFolders;
             library_view_->set_library(filterFixture.path());
             for(const auto& entry:std::array<std::pair<LibraryView::Mode,QStringList>,4>{{
                 {LibraryView::Mode::All,allNames},{LibraryView::Mode::Images,imageNames},
@@ -612,17 +618,17 @@ bool Window::self_test(){
                 if(!grid||grid->model()!=browser->model()||grid->rootIndex()!=browser->rootIndex())return fail(__LINE__,"shared media filter in both arrangements");
             }
             library_view_->select_mode(LibraryView::Mode::FileTypes);file_types->setCurrentIndex(file_types->findText("PNG"));
-            if(!expect_names({"lower.png","UPPER.PNG"}))return fail(__LINE__,"exact case-insensitive extension filtering");
+            if(!expect_names({"folder.jpg","nested","lower.png","UPPER.PNG"}))return fail(__LINE__,"exact case-insensitive extension filtering");
             library_view_->set_library(temp.path());
         }
         library_view_->select_mode(LibraryView::Mode::All);
-        if(!expect_names({"sample.png","sample.mp4","sample.wav"}))return fail(__LINE__,"all media listing");
+        if(!expect_names({"nested","notes.txt","sample.png","sample.mp4","sample.wav"}))return fail(__LINE__,"all media listing");
         library_view_->select_mode(LibraryView::Mode::Images);
-        if(!expect_names({"sample.png"}))return fail(__LINE__,"image listing");
+        if(!expect_names({"nested","sample.png"}))return fail(__LINE__,"image listing");
         library_view_->select_mode(LibraryView::Mode::Videos);
-        if(!expect_names({"sample.mp4"}))return fail(__LINE__,"video listing");
+        if(!expect_names({"nested","sample.mp4"}))return fail(__LINE__,"video listing");
         library_view_->select_mode(LibraryView::Mode::Audio);
-        if(!expect_names({"sample.wav"}))return fail(__LINE__,"audio listing");
+        if(!expect_names({"nested","sample.wav"}))return fail(__LINE__,"audio listing");
         const auto* compact_audio=library_view_->findChild<QListView*>("libraryItems");
         if(!compact_audio||compact_audio->iconSize().width()>82||
             compact_audio->gridSize().height()!=compact_audio->iconSize().height()+52)
@@ -631,9 +637,9 @@ bool Window::self_test(){
         if(!expect_names({"nested"}))return fail(__LINE__,"folder listing");
         library_view_->select_mode(LibraryView::Mode::FileTypes);
         file_types->setCurrentIndex(file_types->findText("PNG"));
-        if(!expect_names({"sample.png"}))return fail(__LINE__,"extension listing");
+        if(!expect_names({"nested","sample.png"}))return fail(__LINE__,"extension listing");
         library_view_->select_mode(LibraryView::Mode::All);
-        if(!expect_names({"sample.png","sample.mp4","sample.wav"}))return fail(__LINE__,"restore all files");
+        if(!expect_names({"nested","notes.txt","sample.png","sample.mp4","sample.wav"}))return fail(__LINE__,"restore all files");
         auto* details=library_view_->findChild<QFrame*>("libraryDetails");
         auto* arrangement=findChild<QToolButton*>("libraryArrangement");
         auto* sort_control=findChild<QToolButton*>("librarySort");
@@ -721,13 +727,12 @@ bool Window::self_test(){
         if(!details->isHidden())return fail(__LINE__,"clear selection hides details");
         pages->setCurrentIndex(6);
         arrangement->click();
-        // All media now filters out non-media extensions. Use real supported
-        // images so the geometry oracle exercises visible thumbnail rows.
+        // Use real supported images so the geometry oracle exercises thumbnails.
         for(int row=0;row<12;++row){
             const auto tilePath=temp.filePath(QString("tile-%1.png").arg(row,2,10,QChar('0')));
             if(!QFile::copy(temp.filePath("sample.png"),tilePath))return fail(__LINE__,"grid geometry PNG fixture",tilePath);
         }
-        QStringList gridNames{"sample.png","sample.mp4","sample.wav"};
+        QStringList gridNames{"nested","notes.txt","sample.png","sample.mp4","sample.wav"};
         for(int row=0;row<12;++row)gridNames<<QString("tile-%1.png").arg(row,2,10,QChar('0'));
         if(!expect_names(gridNames))return fail(__LINE__,"grid fixtures visible under All media",visible_names().join(", "));
         const auto wait_grid=[items](int columns){

@@ -27,13 +27,13 @@ void Window::connect_navigation(QListWidget* folders,QLabel* folder_title){
     folders->setProperty("libraryDiskPage",0);
     const auto syncLibrary=[this,folders]{
         if(pages_->currentIndex()!=6)return;
-        const auto path=disk_path(library_view_->automatic_mode()?library_view_->disk_scope():library_->text());
+        const auto path=disk_path(library_->text());
         for(int row=0;row<folders->count();++row){
             auto* item=folders->item(row);
             if(!item->flags().testFlag(Qt::ItemIsSelectable))continue;
             const auto root=item->data(diskRootRole).toString();
             const bool active=root.isEmpty()?item->data(Qt::UserRole+1).toInt()==static_cast<int>(library_view_->mode()):
-                path.compare(disk_path(root),Qt::CaseInsensitive)==0;
+                (path.compare(disk_path(root),Qt::CaseInsensitive)==0||path.startsWith(disk_path(root)+(disk_path(root).endsWith('/')?QString():QString("/")),Qt::CaseInsensitive));
             item->setData(libraryActiveRole,active);
         }
         folders->viewport()->update();
@@ -179,11 +179,9 @@ void Window::connect_navigation(QListWidget* folders,QLabel* folder_title){
     home_->bind_navigation([this,rebuild,previousVolumes=home_->volumes()]()mutable{
         const auto path=disk_path(library_->text());
         const auto currentVolumes=home_->volumes();
-        const auto identities=[](const QJsonArray& volumes){QHash<QString,QString> result;for(const auto& value:volumes){const auto disk=value.toObject();result.insert(disk.value("root").toString(),disk.value("volume_id").toString());}return result;};
-        const bool changed=identities(currentVolumes)!=identities(previousVolumes);
-        if(!library_view_->automatic_mode())for(const auto& previous:previousVolumes){
+        for(const auto& previous:previousVolumes){
             const auto prior=previous.toObject();const auto root=prior.value("root").toString();
-            if(root.isEmpty()||path.compare(disk_path(root),Qt::CaseInsensitive)!=0)continue;
+            if(root.isEmpty()||(path.compare(disk_path(root),Qt::CaseInsensitive)!=0&&!path.startsWith(disk_path(root)+(disk_path(root).endsWith('/')?QString():QString("/")),Qt::CaseInsensitive)))continue;
             bool same=false;
             for(const auto& value:currentVolumes){const auto disk=value.toObject();
                 if(disk.value("root").toString()==root&&disk.value("volume_id")==prior.value("volume_id")){same=true;break;}}
@@ -191,7 +189,6 @@ void Window::connect_navigation(QListWidget* folders,QLabel* folder_title){
             break;
         }
         previousVolumes=currentVolumes;
-        if(changed&&library_view_->automatic_mode()){QStringList roots;for(const auto& value:currentVolumes){const auto root=value.toObject().value("root").toString();if(!root.isEmpty())roots<<root;}library_view_->browse_disks(roots,true);}
         if(pages_->currentIndex()==6)rebuild(6);
     });
     connect(library_,&QLineEdit::textChanged,this,[syncLibrary](const QString&){syncLibrary();});
@@ -205,7 +202,6 @@ void Window::connect_navigation(QListWidget* folders,QLabel* folder_title){
         const auto* item=folders->item(row);if(!item->flags().testFlag(Qt::ItemIsSelectable))return;
         const auto root=item->data(diskRootRole).toString();
         if(!root.isEmpty()){
-            if(library_view_->automatic_mode()){library_view_->select_disk(root);syncLibrary();return;}
             if(!QFileInfo(root).isDir())return;
             library_->setText(root);library_view_->set_library(root);
         }else{
