@@ -5,6 +5,9 @@ on:
       - applications/desktop/**
       - intelligence/library_intelligence/semantic_classification.py
       - tests/library_intelligence/test_semantic_classification.py
+      - infrastructure/system_services/**
+      - tests/infrastructure/test_release_package.py
+      - validation/release_readiness/qualify_offline_scan.py
       - CMakeLists.txt
       - tests/desktop_ui/**
       - .github/workflows/qt-desktop.yml
@@ -13,6 +16,9 @@ on:
       - applications/desktop/**
       - intelligence/library_intelligence/semantic_classification.py
       - tests/library_intelligence/test_semantic_classification.py
+      - infrastructure/system_services/**
+      - tests/infrastructure/test_release_package.py
+      - validation/release_readiness/qualify_offline_scan.py
       - CMakeLists.txt
       - tests/desktop_ui/**
       - .github/workflows/qt-desktop.yml
@@ -26,10 +32,14 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - name: Qualify semantic classification contracts
+      - name: Qualify semantic classification and distribution contracts
         shell: pwsh
         run: |
           python -m unittest discover -s tests/library_intelligence -p test_semantic_classification.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m unittest discover -s tests/infrastructure -p test_release_package.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m py_compile infrastructure/system_services/build_windows_distribution.py infrastructure/system_services/prepare_semantic_bundle.py validation/release_readiness/qualify_offline_scan.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Install Qt 6.8.3
         shell: pwsh

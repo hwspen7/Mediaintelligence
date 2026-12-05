@@ -159,6 +159,7 @@ def assemble(args):
         # binaries before generating any distribution manifest.
         qualifier=REPO/"validation/release_readiness/qualify_offline_scan.py"
         shutil.copy2(qualifier,stage_root/"qualify_offline_scan.py")
+        shutil.copy2(REPO/"validation/release_readiness/qualify_windows_sandbox.ps1",stage_root/"qualify_windows_sandbox.ps1")
         evidence=run(payload/"runtime/python/python.exe",[qualifier,"--payload",payload,
                      "--scratch",stage_root/"qualification"],payload,1800)
         require(evidence["passed"] is True,"Scan qualification failed")
@@ -181,6 +182,7 @@ def assemble(args):
         shutil.rmtree(stage_root/"qualification")
         if runtime==stage_root/"portable-python":
             shutil.rmtree(runtime)
+        shutil.copy2(REPO/"infrastructure/system_services/install_windows_distribution.ps1",stage_root/"install_windows_distribution.ps1")
         stage_root.rename(output)
         return {"candidate":str(output),"manifest_sha256":package.digest(output/"manifest.json"),
                 "scan_passed":True,"release_authorized":False}

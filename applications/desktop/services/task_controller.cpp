@@ -15,7 +15,9 @@ void Window::start(const QString& program,const QStringList& args,std::function<
         append("Running "+program);
         task_clock_.restart();task_state_->setText("Working...");task_state_->show();task_timer_.start(1000);
         process_.setStandardOutputFile(stdout_file,QIODevice::Truncate);
-        process_.setProgram(program);process_.setArguments(args);process_.start();
+        QStringList arguments=args;
+        if(QFileInfo(program).fileName().startsWith("python",Qt::CaseInsensitive))arguments.prepend("-B");
+        process_.setProgram(program);process_.setArguments(arguments);process_.start();
     }
 
 QJsonObject Window::json(const QByteArray& bytes){

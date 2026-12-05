@@ -83,7 +83,7 @@ void Window::ensure_scan_environment(std::function<void()> continuation){
         workspace_->setText(QDir(parent).filePath("MediaIntelligence-Workspace"));
     }
     const auto target=QFileInfo(path(workspace_)).absoluteFilePath();
-    if(LibraryView::within_root(library,target)||library.compare(target,Qt::CaseInsensitive)==0){
+    if(LibraryView::within_root(library,target)||LibraryView::within_root(target,library)||library.compare(target,Qt::CaseInsensitive)==0){
         QMessageBox::warning(this,"Scan","The private workspace must be outside the selected media library.");return;
     }
     const auto validate=[this,target,continuation]{
