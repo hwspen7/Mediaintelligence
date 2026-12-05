@@ -9,6 +9,22 @@
 #include <QCryptographicHash>
 #include <QPointer>
 #include <QElapsedTimer>
+#include <QThread>
+#include <QLockFile>
+#include <QStandardPaths>
+#include <QProcess>
+#include <QFile>
+#include <QFileInfo>
+#include <QDir>
+#include <QJsonDocument>
+#include <QJsonArray>
+#include <QHash>
+#include <QMap>
+#include <QSet>
+#include <QUuid>
+#include <limits>
+#include <cstring>
+#include <stdexcept>
 #include <atomic>
 #include <algorithm>
 #include <array>
@@ -471,6 +487,7 @@ class Runner{
     QMap<QString,QJsonObject> journal_anchors_;
     QMap<QString,dashboard_journal_qt::Cursor> journal_starts_;
     QMap<QString,QString> journal_volumes_;
+    QMap<QString,std::shared_ptr<dashboard_journal_qt::ChangeGuard>> change_guards_;
     bool live(){
         if(stop_.load()||revoked_)return false;
         if(!grant_timer_.isValid()||grant_timer_.elapsed()>=250){
@@ -554,7 +571,7 @@ class Runner{
             }
         }
         if(e.family!=0&&!runtime.isEmpty()){
-            auto audit_cmd=command(e,"av-audit-appcontainer");
+            auto audit_cmd=cmd;audit_cmd[1]="av-audit-appcontainer";
             const auto audit_key=QString::fromLatin1(hash_bytes((runtime+":av-audit-v1:"+e.sha).toUtf8()));
             auto audit=cache_->read("proofs",audit_key);
             if(audit.value("source_sha256").toString()!=e.sha){
@@ -877,8 +894,8 @@ public:
         state_.running=true;
         try{
             const auto grant=quick_scan_authority::load();const auto approved=grant.value("roots").toObject();
-            if(grant.value("generation").toString()!=generation_||roots_.isEmpty())return;
-            for(auto it=roots_.begin();it!=roots_.end();++it)if(approved.value(it.key())!=it.value())return;
+            if(grant.value("generation").toString()!=generation_||roots_.isEmpty()){state_.error="Analysis authorization unavailable";publish("Analysis unavailable",true);return;}
+            for(auto it=roots_.begin();it!=roots_.end();++it)if(approved.value(it.key())!=it.value()){state_.error="Analysis scope changed";publish("Analysis unavailable",true);return;}
             for(auto it=roots_.begin();it!=roots_.end();++it){const auto drive=it.key().left(3).toUpper();if(!state_.scanned_drives.contains(drive))state_.scanned_drives<<drive;}
             visual_model_.load(qEnvironmentVariable("MEDIA_DASHBOARD_VISUAL_MOS_MODEL"),qEnvironmentVariable("MEDIA_DASHBOARD_VISUAL_MOS_SHA256"),false);
             audio_model_.load(qEnvironmentVariable("MEDIA_DASHBOARD_AUDIO_MOS_MODEL"),qEnvironmentVariable("MEDIA_DASHBOARD_AUDIO_MOS_SHA256"),true);
@@ -890,6 +907,7 @@ public:
                 const auto volume=quick_scan::identity_volume(it.value().toString());
                 dashboard_journal_qt::Journal journal(it.key().left(3).toUpper(),volume);
                 const auto initial=journal.cursor();dirty_directories_.reset();
+                if(!initial)change_guards_.insert(it.key(),std::make_shared<dashboard_journal_qt::ChangeGuard>(it.key()));
                 if(initial){
                     journal_starts_.insert(it.key(),*initial);journal_volumes_.insert(it.key(),volume);
                     const auto previous=dashboard_journal_qt::previous(cache_->previous_journal(it.key()),*initial);
@@ -907,7 +925,11 @@ public:
             // comparisons, not only after initial directory traversal.
             for(auto it=roots_.begin();it!=roots_.end()&&live();++it){
                 if(quick_scan::root_identity(it.key())!=it.value().toString()){++state_.errors;continue;}
-                if(!journal_starts_.contains(it.key()))continue;
+                if(!journal_starts_.contains(it.key())){
+                    const auto guard=change_guards_.value(it.key());
+                    if(!guard||!guard->unchanged())++state_.errors;
+                    continue;
+                }
                 dashboard_journal_qt::Journal journal(it.key().left(3).toUpper(),journal_volumes_.value(it.key()));
                 const auto end=journal.cursor();
                 const auto changes=end?journal.changes(journal_starts_.value(it.key()),*end,[this]{return live();}):std::nullopt;

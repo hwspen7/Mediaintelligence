@@ -22,6 +22,25 @@ inline quint64 file_reference(HANDLE handle){
     if(!GetFileInformationByHandle(handle,&info))return 0;
     return (static_cast<quint64>(info.nFileIndexHigh)<<32)|info.nFileIndexLow;
 }
+// For filesystems or permissions without an accessible USN journal, arm a
+// subtree change notification before reading the first directory. A signaled
+// or failed notification cannot certify a coherent snapshot.
+class ChangeGuard{
+    HANDLE handle_{INVALID_HANDLE_VALUE};
+public:
+    explicit ChangeGuard(const QString& root){
+        const auto path=quick_scan::extended(root).toStdWString();
+        handle_=FindFirstChangeNotificationW(path.c_str(),TRUE,
+            FILE_NOTIFY_CHANGE_FILE_NAME|FILE_NOTIFY_CHANGE_DIR_NAME|
+            FILE_NOTIFY_CHANGE_ATTRIBUTES|FILE_NOTIFY_CHANGE_SIZE|
+            FILE_NOTIFY_CHANGE_LAST_WRITE|FILE_NOTIFY_CHANGE_CREATION|
+            FILE_NOTIFY_CHANGE_SECURITY);
+    }
+    ~ChangeGuard(){if(handle_!=INVALID_HANDLE_VALUE)FindCloseChangeNotification(handle_);}
+    ChangeGuard(const ChangeGuard&)=delete;
+    ChangeGuard& operator=(const ChangeGuard&)=delete;
+    bool unchanged()const{return handle_!=INVALID_HANDLE_VALUE&&WaitForSingleObject(handle_,0)==WAIT_TIMEOUT;}
+};
 class Journal{
     std::unique_ptr<quick_scan::Handle> handle_;
     QString volume_;

@@ -143,3 +143,7 @@ Added original Windows NTFS USN journal reader, scope-bound committed directory 
 ## Source audit hardening
 
 Recheck authorization/root identity and NTFS changes after native pair comparison before publishing committed inventory, not merely after enumeration. Split mixed auto-deduction declaration, add explicit journal headers and unavailable denominators. Added EXR header attributes and PSD/PSB resource metadata. Source coverage remains bounded by native codec and parser support. No local build/runtime claim. Files: dashboard_journal_qt.hpp, dashboard_evidence_qt.hpp, dashboard_image_evidence.hpp, TASKS.md.
+
+## Final snapshot guard and local build handoff
+
+The non-USN enumeration path now arms a subtree change notification before traversing and checks it after comparisons; signaled or unavailable notifications prevent a complete inventory publication. Native audit requests reuse the already validated worker command. Explicit Qt and standard-library dependencies were added. No Windows execution performed. All 22 features now have production data paths, but scope limitations in the preceding sections remain and this is not an all-22 verification or release claim.
