@@ -428,11 +428,27 @@ bool Window::self_test(){
             if(!component)return fail(__LINE__,"rounded ribbon component type",diagnostic);
             if(button->size()!=QSize(76,66)||button->minimumSize()!=QSize(76,66)||button->maximumSize()!=QSize(76,66))return fail(__LINE__,"fixed ribbon dimensions",diagnostic);
             if(button->focusPolicy()!=Qt::StrongFocus)return fail(__LINE__,"ribbon keyboard focus",diagnostic);
-            const QFontMetrics rendered(component->command_label_font(),component);
-            if(component->command_label_font().pixelSize()!=12||!component->command_label_fits())
-                return fail(__LINE__,"full ribbon label fits actual paint rectangle",diagnostic+QString(" textWidth=%1 textHeight=%2 available=%3x%4").arg(rendered.horizontalAdvance(button->text())).arg(rendered.height()).arg(button->width()-12).arg(button->height()-button->iconSize().height()-22));
+            const auto bounds=component->command_label_bounds();
+            const auto scale=component->command_label_scale();
+            const auto actualWidth=bounds.width()*scale;
+            if(component->command_label_font().pixelSize()!=12||!component->command_label_fits()||
+                scale<=0||scale>1||actualWidth>button->width()-12+0.01||
+                (bounds.width()<=button->width()-12&&scale!=1.0)||
+                (bounds.width()>button->width()-12&&qAbs(actualWidth-(button->width()-12))>0.01))
+                return fail(__LINE__,"full ribbon label fits actual paint rectangle",diagnostic+QString(" rawWidth=%1 fittedWidth=%2 textHeight=%3 scale=%4 available=%5x%6").arg(bounds.width()).arg(actualWidth).arg(bounds.height()).arg(scale).arg(button->width()-12).arg(button->height()-button->iconSize().height()-22));
             if(i!=0&&i!=1&&i!=4&&i!=9&&i!=11&&(!button->menu()||button->menu()->actions().isEmpty()||button->popupMode()!=QToolButton::InstantPopup))return fail(__LINE__, "ribbon popup contents");
             if((i==0||i==1||i==4||i==9||i==11)&&button->menu())return fail(__LINE__,"direct command behavior");
+        }
+        // Force the fallback-fit path even on a machine with normal fonts.
+        {
+            RibbonButton wideLabel;wideLabel.setText("Complete command label");
+            const auto bounds=wideLabel.command_label_bounds();
+            const auto scale=wideLabel.command_label_scale();
+            if(bounds.width()<=64||scale<=0||scale>=1||qAbs(bounds.width()*scale-64)>0.01||
+                !wideLabel.command_label_fits()||wideLabel.size()!=QSize(76,66)||
+                wideLabel.text()!="Complete command label")return fail(__LINE__,"wide fallback label fits without elision");
+            QPixmap rendered(wideLabel.size());rendered.fill(Qt::transparent);wideLabel.render(&rendered);
+            if(rendered.isNull())return fail(__LINE__,"wide fallback label paint");
         }
         if(findChild<QPushButton*>("homeOpenLibrary"))return fail(__LINE__,"no folder picker control");
         QCoreApplication::processEvents();QList<QRect> commandGeometry;for(auto* button:commands)commandGeometry<<button->geometry();

@@ -41,11 +41,27 @@ QFont RibbonButton::command_label_font() const{
     return result;
 }
 
+QRectF RibbonButton::command_label_bounds() const{
+    const QFontMetricsF metrics(command_label_font(),this);
+    const QRectF logical(0,-metrics.ascent(),metrics.horizontalAdvance(text()),metrics.height());
+    return logical.united(metrics.boundingRect(text()));
+}
+
+qreal RibbonButton::command_label_scale() const{
+    const auto bounds=command_label_bounds();
+    // Normal desktop fonts fit at their original width. Some platform
+    // fallback fonts (including headless font engines) report much wider
+    // glyph advances. Fit the complete run without resizing the button,
+    // changing its font height, or dropping characters.
+    const qreal available=qMax(0,width()-12);
+    return bounds.width()>0?qMin(qreal(1),available/bounds.width()):qreal(1);
+}
+
 bool RibbonButton::command_label_fits() const{
-    const QFontMetrics metrics(command_label_font(),this);
-    // The painting rectangle has 6 px of inset on either side.
-    return metrics.horizontalAdvance(text())<=width()-12&&
-        metrics.height()<=height()-iconSize().height()-22;
+    const auto bounds=command_label_bounds();
+    const auto scale=command_label_scale();
+    return scale>0&&scale<=1&&bounds.width()*scale<=width()-12+0.01&&
+        bounds.height()<=height()-iconSize().height()-22+0.01;
 }
 
 void RibbonButton::animate_hover(qreal target){
@@ -139,5 +155,14 @@ void RibbonButton::paintEvent(QPaintEvent*){
     painter.setFont(command_label_font());
     painter.setPen(!enabled?QColor("#a5a1a1"):pressed?QColor("#771719"):QColor("#383333"));
     const QRectF text_rect=face.adjusted(3.0,static_cast<qreal>(icon_height)+9.0,-3.0,-3.0);
-    painter.drawText(text_rect,Qt::AlignHCenter|Qt::AlignVCenter|Qt::TextSingleLine,text());
+    const auto bounds=command_label_bounds();
+    const auto scale=command_label_scale();
+    // Position the actual ink/logical bounds, including negative bearings.
+    // The horizontal transform is a fallback only, never a layout resize.
+    painter.save();
+    painter.setClipRect(text_rect,Qt::IntersectClip);
+    painter.translate(text_rect.center());
+    painter.scale(scale,1.0);
+    painter.drawText(-bounds.center(),text());
+    painter.restore();
 }
