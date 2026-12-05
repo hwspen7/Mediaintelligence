@@ -268,3 +268,8 @@ QWidget#homePage QProgressBar#homeCapacityBar[capacityPressure="medium"]::chunk 
 QWidget#homePage QProgressBar#homeCapacityBar[capacityPressure="high"]::chunk { background: #771719; }
 QWidget#homePage QProgressBar#storageByteBar { background: #e6ebef; border: 0; border-radius: 3px; }
 QWidget#homePage QProgressBar#storageByteBar::chunk { background: #527b91; border-radius: 3px; }
+
+/* Unified Home: compact settings-compatible surfaces and analytical emphasis. */
+QWidget#homePage QFrame[dashboardPanel] { background: #ffffff; border: 1px solid #e8e3e3; border-radius: 7px; }
+QWidget#homePage QLabel#storageSection { font-size: 13px; font-weight: 600; padding: 0; }
+QWidget#homePage QLabel#homeBalanceValue { font-size: 17px; font-weight: 600; }

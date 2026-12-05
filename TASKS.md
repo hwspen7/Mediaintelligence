@@ -213,3 +213,5 @@ Both Home scopes now have eight fixed-viewport panels. Removed workspace shortcu
 ## Unified twelve-chart Home
 
 Home hides the sidebar and displays one 24-column mosaic with 12 charts and vertical spans. Added calendar hover, depth, density, allocation comparison, attributes, exceptions and restored authenticated history. Inventory is populated by the existing secure metadata pass, not content decoding. Allocation totals are paired entry-level filesystem reports, not unique physical allocation. Partial data remains partial. Updated Home layout and real-fixture assertions. Windows build and visual acceptance pending.
+
+The metadata qualification fixture now independently opens only its own generated files for attribute/AllocationSize oracles, compares all new inventory statistics, and verifies the one-page chart values. No live Windows execution available in this environment. History remains complete-snapshot-only and cannot fabricate an existing trend.

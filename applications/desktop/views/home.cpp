@@ -806,6 +806,7 @@ void HomePage::render(){
         auto* bar=new QProgressBar;bar->setObjectName("homeCapacityBar");bar->setRange(0,1000);bar->setTextVisible(false);bar->setFixedHeight(9);
         const auto fraction=static_cast<double>(bytes-available)/static_cast<double>(bytes);
         bar->setValue(qRound(fraction*1000));bar->setProperty("capacityPressure",fraction>=.9?"high":fraction>=.75?"medium":"normal");
+        bar->setProperty("volumeRoot",d.value("root").toString());bar->setProperty("capacityBytes",QVariant::fromValue(bytes));bar->setProperty("freeBytes",QVariant::fromValue(available));
         bar->setToolTip(drive_name(d)+"\nCapacity: "+bytes_text(bytes)+"\nUsed: "+bytes_text(bytes-available)+"\nFree: "+bytes_text(available));
         disks->addWidget(name,r,0);disks->addWidget(bar,r,1);disks->addWidget(plain_label(QString::number(100.*fraction,'f',1)+"%","storageLegendValue"),r,2,Qt::AlignRight);++r;
     }
@@ -928,12 +929,13 @@ bool HomePage::volume_utilization_e2e(){
             if(cap>std::numeric_limits<qint64>::max()-total_capacity||free>std::numeric_limits<qint64>::max()-total_free)return false;
             identities.insert(id);total_capacity+=cap;total_free+=free;
         }
-        select_volume(drive);QCoreApplication::processEvents();
-        if(!findChild<QWidget*>("storageCapacityPanel"))return false;
+        bool visible=false;for(const auto* bar:findChildren<QProgressBar*>("homeCapacityBar"))if(bar->property("volumeRoot").toString()==drive){
+            visible=true;if(bar->property("capacityBytes").toLongLong()!=cap||bar->property("freeBytes").toLongLong()!=free||bar->value()!=qRound(1000.*static_cast<double>(cap-free)/static_cast<double>(cap)))return false;}
+        if(!visible&&observations.size()<7)return false;
         observations.append(QJsonObject{{"root",drive},{"capacity",cap},{"free_snapshot",free},{"free_oracle",static_cast<qint64>(actual_free.QuadPart)},
-            {"volume_id_available",!id.isEmpty()},{"ui_capacity",metric("Capacity")},{"ui_used",metric("Used")},{"ui_free",metric("Free")}});
+            {"volume_id_available",!id.isEmpty()},{"visible_capacity_bar",visible}});
     }
-    select_volume({});QCoreApplication::processEvents();
+    QCoreApplication::processEvents();
     if(!total_capacity||metric("Capacity")!=bytes_text(total_capacity)||metric("Used")!=bytes_text(total_capacity-total_free)||metric("Free")!=bytes_text(total_free))return false;
     const auto destination=qEnvironmentVariable("MEDIA_DASHBOARD_EVIDENCE_DIR");
     if(destination.isEmpty()||!QDir().mkpath(destination))return false;
@@ -1025,6 +1027,24 @@ bool HomePage::metadata_dashboard_e2e(const QString& name){
     scan_authorized(false);
     if(!wait(75000)||scan_result_.isEmpty()||!scan_result_.value("complete").toBool())return fail("Real restricted scan incomplete");
     const auto report=scan_result_;
+    home_inventory_qt::Inventory measured;
+    if(!home_inventory_qt::aggregate(report,measured))return fail("Inventory validation");
+    home_inventory_qt::Inventory expected_inventory;
+    const auto midnight=measured.reference_day*home_inventory_qt::day_ticks;
+    // Use the scan day and independently observed file attributes and allocation.
+    // All fixture modifications are at least a day old.
+    quint64 root_files=0,nested_files=0;
+    for(const auto& input:inputs){
+        const auto native=QDir::toNativeSeparators(fixture.filePath(input.path)).toStdWString();
+        const quick_scan::Handle file(CreateFileW(native.c_str(),FILE_READ_ATTRIBUTES,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,nullptr,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT,nullptr));
+        FILE_STANDARD_INFO standard{};BY_HANDLE_FILE_INFORMATION info{};
+        if(file.value==INVALID_HANDLE_VALUE||!GetFileInformationByHandleEx(file.value,FileStandardInfo,&standard,sizeof(standard))||!GetFileInformationByHandle(file.value,&info))return fail("Independent inventory oracle");
+        const auto modified=(static_cast<quint64>(info.ftLastWriteTime.dwHighDateTime)<<32)|info.ftLastWriteTime.dwLowDateTime;
+        const bool nested=input.path.startsWith("nested/");if(nested)++nested_files;else ++root_files;
+        if(!expected_inventory.add(nested?1u:0u,input.size,modified,midnight,standard.AllocationSize.QuadPart,info.dwFileAttributes,true))return fail("Inventory oracle overflow");
+    }
+    expected_inventory.folder(root_files);expected_inventory.folder(nested_files);
+    if(home_inventory_qt::json(expected_inventory)!=home_inventory_qt::json(measured))return fail("Inventory calendar, depth, density, allocation, attributes or exceptions differ from independent oracle");
     if(!quick_scan::valid_volume_distributions(report)||!storage_profile_qt::valid_volumes(report)||
         !storage_profile_qt::valid_footprints(report,QStringList{root}))return fail("Published result validation");
     const auto families=report.value("size_distribution").toArray();
@@ -1036,8 +1056,7 @@ bool HomePage::metadata_dashboard_e2e(const QString& name){
                 row.value("bytes").toInteger()!=static_cast<qint64>(expected_bytes[family][band]))return fail("Real size distribution oracle mismatch");
         }
     }
-    const auto drive=root.left(3).toUpper();
-    select_volume(drive);QCoreApplication::processEvents();
+    QCoreApplication::processEvents();
     if(!findChild<QWidget*>("storageDistributionChart"))return fail("Real volume navigation");
     if(name=="02_media_composition"){
         for(std::size_t family=0;family<3;++family){
