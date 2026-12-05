@@ -178,7 +178,9 @@ void Window::service_status(int kind,const QString& message){
 }
 void Window::service_report(int kind,const QJsonObject& report){
     auto& v=services_[kind];
-    while(v.results->count()){auto* page=v.results->widget(0);v.results->removeTab(0);delete page;}
+    const int firstResult=(kind==VideoService||kind==AudioService)&&v.results->count()>0&&
+        v.results->widget(0)->findChild<QPushButton*>("advancedServiceRun")?1:0;
+    while(v.results->count()>firstResult){auto* page=v.results->widget(firstResult);v.results->removeTab(firstResult);delete page;}
     v.summary->setText(report.value("complete").isBool()&&!report.value("complete").toBool()?"Partial evidence":"Result");
     const QStringList useful{"width","height","duration_ms","sample_count","quality_scope","sample_domain","quality_precision","files","pairs","anchor_count","enrolled","requires_review"};
     auto* panel=new QWidget;auto* column=new QVBoxLayout(panel);auto* facts=new QGridLayout;
@@ -198,6 +200,7 @@ void Window::service_report(int kind,const QJsonObject& report){
         const auto value=remaining.take(key);analysis_review::add_tab(v.results,analysis_review::label(key),QJsonObject{{key,value}});
     }
     analysis_review::add_tab(v.results,"Evidence",remaining);
+    if(firstResult&&v.results->count()>firstResult)v.results->setCurrentIndex(firstResult);
     service_status(kind,report.value("complete").isBool()&&!report.value("complete").toBool()?"Partial evidence available":"Completed");
 }
 void Window::service_start(int kind,const QString& program,const QStringList& arguments,std::function<void(const QByteArray&)> done,const QString& stdout_file){
@@ -255,7 +258,7 @@ void Window::service_run(int kind){
     if(kind!=RecoveryService&&kind!=ImageService&&(root.isEmpty()||root!=library_view_->current_directory())){service_status(kind,"Select the current Library folder");return;}
     if((kind==ArchiveService||kind==RenameService||(kind==RecoveryService&&op!=0))&&semantic_running_){service_status(kind,"Wait for read-only classification before changing files");return;}
     if(kind==VideoService||kind==AudioService){
-        auto* configuration=v.results->currentWidget();
+        auto* configuration=v.results->widget(0);
         auto* action=configuration?configuration->findChild<QPushButton*>("advancedServiceRun"):nullptr;
         if(!action){
             build_advanced_form(kind==VideoService?1:2,root);

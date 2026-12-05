@@ -57,7 +57,7 @@ void Window::build_advanced_form(int medium,const QString& root){
     auto* fields=new QWidget;scroll->setWidget(fields);
     auto* form=new QFormLayout(fields);form->setContentsMargins(4,4,4,4);
     const auto& workflows=medium==0?image_workflows:medium==1?video_workflows:audio_workflows;
-    auto* type=new QComboBox;type->setObjectName("analysisWorkflow");
+    auto* type=new QComboBox(panel);type->setObjectName("analysisWorkflow");
     const auto selectedKey=workspaceView.operation->currentData().toString();
     for(const auto& item:workflows)if(QString::fromLatin1(item.key)==selectedKey)
         type->addItem(QString::fromLatin1(item.title),QString::fromLatin1(item.key));

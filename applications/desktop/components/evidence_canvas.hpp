@@ -3,6 +3,8 @@
 #include <QPainter>
 #include <QImage>
 #include <QStyle>
+#include <QSizePolicy>
+#include <QPalette>
 
 // Paint the whole evidence image within the available viewport; never use
 // the pixmap as a layout minimum. Resizing does not change the evidence.

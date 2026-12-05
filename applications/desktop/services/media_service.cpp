@@ -112,11 +112,12 @@ void Window::show_spectral_report(const QString& directory,const QString& expect
         p.drawText(QRect(x-42,spectrum.bottom()+8,84,22),Qt::AlignCenter,QString::number(double(frames)/rate*i/4,'f',1)+" s");}
     p.drawText(72,523,"Scale: -90 to 0 dB · channel-averaged spectral power");p.end();
     auto& view=services_[AudioService];
-    while(view.results->count()){auto* old=view.results->widget(0);view.results->removeTab(0);delete old;}
+    const int firstResult=view.results->count()>0&&view.results->widget(0)->findChild<QPushButton*>("advancedServiceRun")?1:0;
+    while(view.results->count()>firstResult){auto* old=view.results->widget(firstResult);view.results->removeTab(firstResult);delete old;}
     auto* panel=new QWidget;auto* layout=new QVBoxLayout(panel);layout->setContentsMargins(0,0,0,0);
     auto* caption=new QLabel(QString("%1 Hz · %2 channels · %3 s").arg(rate).arg(channels).arg(double(frames)/rate,0,'f',2));
     layout->addWidget(caption);auto* canvas=new EvidenceCanvas;canvas->setObjectName("audioSpectralPreview");canvas->set_image(plot);layout->addWidget(canvas,1);
-    view.results->addTab(panel,"Spectrum");service_status(AudioService,"Completed");
+    view.results->addTab(panel,"Spectrum");view.results->setCurrentWidget(panel);service_status(AudioService,"Completed");
 }
 
 void Window::show_audio_database(const QString& database){
