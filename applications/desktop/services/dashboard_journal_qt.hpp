@@ -5,6 +5,10 @@
 #include <memory>
 #include <optional>
 #include <cstring>
+#include <functional>
+#include <algorithm>
+#include <array>
+#include <cstddef>
 #ifdef Q_OS_WIN
 #include <winioctl.h>
 namespace dashboard_journal_qt {

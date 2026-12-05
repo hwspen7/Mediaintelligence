@@ -116,7 +116,14 @@ inline QJsonObject facts(const QJsonObject& raw,const QString& digest,unsigned f
 inline void aggregate(Summary& s,const QJsonObject& f,unsigned family){
     const QString medium=family==0?"Image":family==1?"Video":"Audio";
     const auto scope=f.value("scope").toString();
-    if(f.isEmpty()){++s.unavailable;s.add("Integrity","Decode unavailable — reason not certified");s.add("Quality",medium+" · unavailable");s.add("Metadata",medium+" · unknown");return;}
+    if(f.isEmpty()){
+        ++s.unavailable;s.add("Integrity","Decode unavailable — reason not certified");s.add("Quality",medium+" · unavailable");
+        s.add("Calibrated quality",medium+" · unavailable");s.add("Metadata",medium+" · unknown");
+        s.add("Source codec",medium+" · unknown");if(family!=2)s.add("Resolution","Unknown");
+        if(family==1){s.add("Duration estimate","Unknown");s.add("HDR transfer","Video · unknown");}
+        if(family==2){s.add("Audio rate","Unknown");s.add("Audio channels","Unknown");s.add("Source depth","Unknown");s.add("Decoded audio duration","Unknown");}
+        return;
+    }
     const bool full=f.value("complete").toBool();
     s.add("Integrity",!full?"Partial report":scope=="sampled_full_visible_frames"?"Sampled visible frames":
         scope=="native_samples_only"?"Native samples only":scope=="all_exr_parts_levels_channels"?"All EXR parts/levels/channels":
@@ -382,7 +389,8 @@ public:
         if(!q.exec()||!q.next()||q.value(0).toInt()!=0)return {};
         const auto head=read_body(q.value(1).toByteArray(),key+":0");
         if(head.value("root").toString()!=root||head.value("path").toString()!=path||head.value("id").toString()!=QString::number(id))return {};
-        const auto parts=head.value("parts").toInt(-1),count=head.value("count").toInteger(-1),excluded=head.value("excluded").toInteger(-1);
+        const auto parts=head.value("parts").toInt(-1);
+        const auto count=head.value("count").toInteger(-1),excluded=head.value("excluded").toInteger(-1);
         if(parts<0||parts>200000||count<0||count>2000000||excluded<0)return {};
         Listing result;result.excluded=static_cast<Count>(excluded);QSet<QString> seen;
         for(int i=1;i<=parts;++i){
@@ -461,6 +469,8 @@ class Runner{
     std::optional<QSet<quint64>> dirty_directories_;
     QMap<QString,QSet<quint64>> observed_ids_;
     QMap<QString,QJsonObject> journal_anchors_;
+    QMap<QString,dashboard_journal_qt::Cursor> journal_starts_;
+    QMap<QString,QString> journal_volumes_;
     bool live(){
         if(stop_.load()||revoked_)return false;
         if(!grant_timer_.isValid()||grant_timer_.elapsed()>=250){
@@ -881,28 +891,34 @@ public:
                 dashboard_journal_qt::Journal journal(it.key().left(3).toUpper(),volume);
                 const auto initial=journal.cursor();dirty_directories_.reset();
                 if(initial){
+                    journal_starts_.insert(it.key(),*initial);journal_volumes_.insert(it.key(),volume);
                     const auto previous=dashboard_journal_qt::previous(cache_->previous_journal(it.key()),*initial);
                     if(previous)dirty_directories_=journal.changes(*previous,*initial,[this]{return live();});
                 }
                 walk(it.key(),it.key(),volume,0);
-                if(initial&&live()){
-                    const auto end=journal.cursor();
-                    const auto changes=end?journal.changes(*initial,*end,[this]{return live();}):std::nullopt;
-                    if(!changes){if(dirty_directories_)++state_.errors;}
-                    else if(changes->intersects(observed_ids_.value(it.key())))++state_.errors;
-                    else journal_anchors_.insert(it.key(),end->json());
-                }
                 if(quick_scan::root_identity(it.key())!=it.value().toString())++state_.errors;
                 dirty_directories_.reset();
             }
             state_.inventory_complete=!limited_&&live()&&!state_.errors;
-            // Inventory pruning only for an explicitly complete all-roots
-            // session. A single-volume or interrupted scan cannot erase others.
-            cache_->finish(state_.inventory_complete,roots_.keys(),state_,journal_anchors_);
             state_.analysis_complete=state_.inventory_complete&&state_.overall.decoded==state_.overall.discovered;
             outliers();const auto reps=exact();publish("Verified exact content groups");
             if(live())similarities(reps);
-            publish(state_.inventory_complete&&state_.analysis_complete&&state_.similarity_complete?"Analysis complete":"Analysis incomplete / unavailable evidence",true);
+            // Recheck the journal after all potentially long-running native
+            // comparisons, not only after initial directory traversal.
+            for(auto it=roots_.begin();it!=roots_.end()&&live();++it){
+                if(quick_scan::root_identity(it.key())!=it.value().toString()){++state_.errors;continue;}
+                if(!journal_starts_.contains(it.key()))continue;
+                dashboard_journal_qt::Journal journal(it.key().left(3).toUpper(),journal_volumes_.value(it.key()));
+                const auto end=journal.cursor();
+                const auto changes=end?journal.changes(journal_starts_.value(it.key()),*end,[this]{return live();}):std::nullopt;
+                if(!changes||changes->intersects(observed_ids_.value(it.key())))++state_.errors;
+                else journal_anchors_.insert(it.key(),end->json());
+            }
+            state_.inventory_complete=state_.inventory_complete&&live()&&!state_.errors;
+            state_.analysis_complete=state_.analysis_complete&&state_.inventory_complete;
+            state_.similarity_complete=state_.similarity_complete&&state_.inventory_complete;
+            cache_->finish(state_.inventory_complete,roots_.keys(),state_,journal_anchors_);
+            publish(state_.inventory_complete&&state_.index_published&&state_.analysis_complete&&state_.similarity_complete?"Analysis complete":"Analysis incomplete / unavailable evidence",true);
         }catch(const std::exception&){state_.error="Media analysis failed";publish("Analysis failed",true);}
     }
 };
@@ -932,7 +948,8 @@ public:
 inline QWidget* panel(const State& state,const QString& drive,int tab,const std::function<void(int)>& changed,const std::function<void(const QString&)>& open_folder={}){
     auto* view=new QWidget;view->setObjectName("homeIntelligence");auto* layout=new QVBoxLayout(view);layout->setContentsMargins(0,0,0,0);
     const auto summary=drive.isEmpty()?state.overall:state.volumes.value(drive);
-    auto* scope_label=new QLabel(state.scanned_drives.isEmpty()?QString("No content analysis"):QString("Analyzed scope: ")+state.scanned_drives.join(", "));layout->addWidget(scope_label);
+    auto* scope_label=new QLabel(state.scanned_drives.isEmpty()?QString("No content analysis"):QString("Analyzed scope: ")+state.scanned_drives.join(", ")+
+        (state.running?" · in progress":state.inventory_complete?" · complete observed scope":" · partial"));layout->addWidget(scope_label);
     auto* coverage=new QLabel(QString("Indexed %1  ·  Hashed %2  ·  Decoded %3  ·  Reused %4  ·  Unavailable %5")
         .arg(count_text(summary.discovered),count_text(summary.hashed),count_text(summary.decoded),count_text(summary.reused),count_text(summary.unavailable)));
     coverage->setObjectName("intelligenceCoverage");layout->addWidget(coverage);

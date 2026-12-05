@@ -162,10 +162,73 @@ inline Evidence inspect(U length,const Reader& read){
         // Item properties may belong to thumbnails or auxiliary images.
         // Report observed declarations, never certify primary HDR by them alone.
     }else if(header.startsWith("\xff\x0a")){e.format="JPEG XL codestream";e.scope="Codestream signature";}
-    else if(header.startsWith("\x76\x2f\x31\x01")){e.format="OpenEXR";e.scope="EXR signature; native structured report supplies content";}
+    else if(header.startsWith("\x76\x2f\x31\x01")){
+        e.format="OpenEXR";e.scope="EXR header attributes";
+        U at=8;const auto flags=integer(header,4,4,true);const bool multipart=(flags&0x1000u)!=0;
+        const auto name=[&](U& offset)->QByteArray{
+            QByteArray value;
+            for(unsigned k=0;k<256;++k){
+                const auto b=get(offset,1);if(b.size()!=1)return {};
+                ++offset;if(!b[0])return value;value+=b;
+            }
+            e.limited=true;return {};
+        };
+        bool end=false;unsigned parts=0;
+        while(at<length&&!e.malformed&&!e.limited&&parts<1024){
+            const auto key=name(at);if(io_failed||e.limited)break;
+            if(key.isEmpty()){
+                ++parts;
+                if(!multipart){end=true;break;}
+                const auto next=get(at,1);if(next.size()!=1)break;
+                if(!next[0]){end=true;break;}continue;
+            }
+            const auto type=name(at);if(type.isEmpty()||io_failed||e.limited)break;
+            const auto b=get(at,4);if(b.size()!=4)break;const auto size=integer(b,0,4,true);at+=4;
+            if(size>length-at){e.malformed=true;break;}
+            if(key=="chromaticities")mark("Chromaticities");
+            else if(key=="whiteLuminance")mark("White luminance");
+            else if(key=="iccProfile"||key=="ICCProfile")mark("ICC");
+            else if(key=="exif"||key=="EXIF")mark("EXIF");
+            else if(key=="xmp"||key=="XMP")mark("XMP");
+            else if(key=="owner"||key=="comments"||key=="capDate"||key=="timeCode"||key=="keyCode")mark("Production metadata");
+            at+=size;
+        }
+        e.complete=end&&!io_failed&&!e.malformed&&!e.limited;
+    }
     else if(header.startsWith("GIF87a")||header.startsWith("GIF89a")){e.format="GIF";e.scope="GIF signature";}
     else if(header.startsWith("BM")){e.format="BMP";e.scope="BMP signature";}
-    else if(header.startsWith("8BPS")){e.format="Photoshop";e.scope="PSD signature";}
+    else if(header.startsWith("8BPS")){
+        e.format="Photoshop";e.scope="PSD/PSB image resources";
+        const auto version=integer(header,4,2);U at=26;
+        const auto color=get(at,4);if(color.size()==4){
+            const auto size=integer(color,0,4);at+=4;
+            if(size>length-at)e.malformed=true;
+            else{
+                at+=size;const auto resource=get(at,4);if(resource.size()==4){
+                    const auto amount=integer(resource,0,4);at+=4;
+                    if(amount>length-at)e.malformed=true;
+                    else{
+                        const auto end=at+amount;
+                        while(at<end&&!e.limited&&!e.malformed){
+                            if(end-at<7){e.malformed=true;break;}
+                            const auto prefix=get(at,7);if(prefix.size()!=7)break;
+                            if(prefix.left(4)!="8BIM"&&prefix.left(4)!="MeSa"){e.malformed=true;break;}
+                            const auto id=integer(prefix,4,2),n=integer(prefix,6,1);
+                            const auto name_size=(n+1)+((n+1)&1);
+                            if(name_size> end-at-6||end-at-6-name_size<4){e.malformed=true;break;}
+                            at+=6+name_size;const auto extent=get(at,4);if(extent.size()!=4)break;
+                            const auto bytes=integer(extent,0,4);at+=4;
+                            const auto padded=bytes+(bytes&1);if(padded>end-at){e.malformed=true;break;}
+                            if(id==1039)mark("ICC");else if(id==1058||id==1059)mark("EXIF");
+                            else if(id==1060)mark("XMP");else if(id==1028)mark("IPTC");
+                            at+=padded;
+                        }
+                        e.complete=(version==1||version==2)&&at==end&&!io_failed&&!e.malformed&&!e.limited;
+                    }
+                }
+            }
+        }
+    }
     else if(header.startsWith("#?RADIANCE")||header.startsWith("#?RGBE")){e.format="Radiance RGBE";e.scope="RGBE signature";e.transfer="Linear radiance encoding";}
     else if(header.startsWith("PF\n")||header.startsWith("Pf\n")){e.format="PFM";e.scope="PFM signature";e.transfer="Floating-point samples";}
     if(io_failed&&!e.format.isEmpty()){e.complete=false;if(!e.limited)e.malformed=true;}
