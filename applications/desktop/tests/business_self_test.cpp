@@ -29,8 +29,55 @@ bool Window::business_self_test(){
         if(init.state()!=QProcess::NotRunning){init.kill();init.waitForFinished(2000);}
         return fail("private workspace initialization: "+QString::fromUtf8(init.readAllStandardError()));
     }
-    // Exercise the real desktop service, asynchronous task controller and
-    // final evidence dialog, rather than substituting a direct CLI test.
+    // Exercise the actual Scan page and path toggle. A browser root containing
+    // the private workspace is deliberately different from the selected child.
+    library_->setText(fixture.path());
+    library_view_->select_file(image);
+    const auto expectedRoot=QFileInfo(source_dir).canonicalFilePath();
+    if(library_view_->current_directory()!=expectedRoot)return fail("Library child path selection");
+    auto* libraryCommand=findChild<QToolButton*>("commandLibrary");
+    auto* scanCommand=findChild<QToolButton*>("commandScan");
+    auto* sidebar=findChild<QListWidget*>("folderNavigation");
+    if(!libraryCommand||!scanCommand||!sidebar)return fail("Scan navigation");
+    libraryCommand->click();
+    auto* pathWidget=sidebar->itemWidget(sidebar->item(sidebar->count()-1));
+    auto* toggle=pathWidget?pathWidget->findChild<QPushButton*>("libraryUseCurrentPath"):nullptr;
+    if(!toggle||!toggle->isEnabled())return fail("Library path switch unavailable");
+    if(!toggle->isChecked())toggle->click();
+    scanCommand->click();
+    if(pages_->currentIndex()!=scan_page_index_||!scan_start_->isEnabled()||
+        scan_path_->toolTip()!=expectedRoot)return fail("Scan selected source");
+    const auto scan_operation=[&](int kind){
+        sidebar->setCurrentRow(kind);
+        if(scan_kind_!=kind||!scan_start_->isEnabled())return false;
+        bool completed=false;QString dialogError;
+        QEventLoop loop;QTimer poll,deadline;poll.setInterval(25);deadline.setSingleShot(true);
+        connect(&poll,&QTimer::timeout,&loop,[&]{
+            // A warning must fail the test, not block its event loop.
+            for(auto* widget:QApplication::topLevelWidgets()){
+                auto* message=qobject_cast<QMessageBox*>(widget);
+                if(message&&message->isVisible()){dialogError=message->text();message->reject();return;}
+            }
+            if(!scan_active_&&!scan_worker_&&process_.state()==QProcess::NotRunning){
+                completed=scan_status_->text()=="Completed"&&scan_evidence_->topLevelItemCount()>0;
+                loop.quit();
+            }
+        });
+        connect(&deadline,&QTimer::timeout,&loop,&QEventLoop::quit);
+        poll.start();deadline.start(20000);
+        scan_start_->click();loop.exec();poll.stop();
+        if(process_.state()!=QProcess::NotRunning){process_.kill();process_.waitForFinished(2000);}
+        if(scan_worker_){scan_worker_->wait();QCoreApplication::processEvents();}
+        if(!completed||!dialogError.isEmpty()){
+            std::fprintf(stderr,"Scan kind %d: status=%s dialog=%s\\n",kind,
+                qPrintable(scan_status_->text()),qPrintable(dialogError));
+        }
+        return completed&&dialogError.isEmpty()&&panel_->isEnabled()&&
+            pages_->currentIndex()==scan_page_index_&&scan_result_source_==expectedRoot&&
+            !scan_active_&&!scan_worker_;
+    };
+    // Other analysis features still intentionally present evidence in dialogs.
+    // Preserve those end-to-end checks separately.
     const auto operation=[this](const QString& title,const std::function<void()>& invoke){
         bool displayed=false;
         QEventLoop loop;QTimer poll,deadline;poll.setInterval(25);deadline.setSingleShot(true);
@@ -50,8 +97,7 @@ bool Window::business_self_test(){
         }
         return displayed&&process_.state()==QProcess::NotRunning;
     };
-    if(!operation("Read-only inventory",[this]{inspect_read_only_inventory();}))
-        return fail("read-only inventory dispatch");
+    if(!scan_operation(2))return fail("read-only inventory Scan page dispatch");
     const auto inventories=QDir(workspace).entryList({"inventory-*.jsonl"},QDir::Files);
     if(inventories.size()!=1)return fail("inventory publication");
     {
@@ -65,8 +111,7 @@ bool Window::business_self_test(){
         }
         if(!complete||count!=2)return fail("inventory source digest or coverage");
     }
-    if(!operation("Exact duplicate review",[this]{inspect_exact_duplicates();}))
-        return fail("exact duplicate dispatch");
+    if(!scan_operation(0))return fail("exact duplicate Scan page dispatch");
     const auto duplicates=QDir(workspace).entryList({"exact-duplicates-*.txt"},QDir::Files);
     if(duplicates.size()!=1)return fail("exact duplicate publication");
     {
@@ -74,6 +119,7 @@ bool Window::business_self_test(){
         if(!report.open(QIODevice::ReadOnly)||report.readLine().trimmed()!="Verified groups: 1"||
             report.readLine().trimmed()!="Members: 2")return fail("exact duplicate counts");
     }
+    library_->setText(source_dir);
     if(!operation("Installed image capabilities",[this]{inspect_format_capabilities();}))
         return fail("installed image capability query");
     if(!operation("Native RGB8 raster",[this,image]{export_native_evidence(0,"image-rgb-appcontainer",image);}))
