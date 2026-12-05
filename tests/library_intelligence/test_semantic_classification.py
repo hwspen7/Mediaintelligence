@@ -90,7 +90,7 @@ class SemanticTests(unittest.TestCase):
                     peak = max(peak, active)
                 try:
                     time.sleep(.02)
-                    return b"\\x00\\x00\\x00", 1, 1
+                    return bytes(3), 1, 1
                 finally:
                     with lock:
                         active -= 1

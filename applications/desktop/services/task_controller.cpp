@@ -16,7 +16,8 @@ void Window::start(const QString& program,const QStringList& args,std::function<
         if(semantic_running_){
             const auto name=QFileInfo(program).completeBaseName();
             const auto script=args.isEmpty()?QString():QFileInfo(args.first()).fileName();
-            if(name=="media_archive_review"||script=="cross_volume_archive.py"||script=="archive_exact_group.py"||
+            if((name=="media_archive_review"&&args.value(0)!="operation-status")||
+                (script=="cross_volume_archive.py"&&args.value(3)!="plan"&&args.value(3)!="status")||script=="archive_review_plan.py"||
                 (name=="media_cli"&&!args.isEmpty()&&(args.first()=="workspace-rebuild"||args.first()=="workspace-init"||args.first()=="workspace-settings-set"))){
                 const QString message="Operation unavailable while semantic classification is running.";
                 append(message);if(failed)failed(message);return;

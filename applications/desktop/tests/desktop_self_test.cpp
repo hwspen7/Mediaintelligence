@@ -509,6 +509,42 @@ bool Window::self_test(){
             if(!heartbeat||!completed||!responsive||!panel_->isEnabled())return fail(__LINE__,"responsive scan and immutable source");
         }
         {
+            QTemporaryDir fixture;
+            if(!fixture.isValid())return fail(__LINE__,"independent classification fixture");
+            const auto previousLibrary=library_->text();const auto previousScope=use_current_path_;
+            library_->setText(fixture.path());use_current_path_=true;
+            pages->setCurrentIndex(scan_page_index_);folders->setCurrentRow(3);update_scan_path();
+            const auto expectedSource=library_view_->current_directory();
+            bool navigable=false,concurrent=false,foregroundComplete=false;
+            QEventLoop loop;QTimer poll,deadline;poll.setInterval(25);deadline.setSingleShot(true);
+            connect(&deadline,&QTimer::timeout,&loop,&QEventLoop::quit);
+            connect(&poll,&QTimer::timeout,&loop,[&]{
+                if(!semantic_running_&&process_.state()==QProcess::NotRunning)loop.quit();
+            });
+            start_semantic_job(QCoreApplication::applicationFilePath(),{"--semantic-responsiveness-probe"},
+                expectedSource,fixture.filePath("unpublished.sqlite"),QString(64,'a'));
+            QTimer::singleShot(120,&loop,[&]{
+                navigable=semantic_running_&&panel_->isEnabled()&&commands[3]->isEnabled()&&commands[5]->isEnabled()&&
+                    commands[6]->isEnabled()&&commands[7]->isEnabled()&&commands[11]->isEnabled()&&
+                    !scan_start_->isEnabled()&&semantic_source_==expectedSource&&block_semantic_mutation();
+                commands[11]->click();navigable=navigable&&pages->currentIndex()==5;
+                start(QCoreApplication::applicationFilePath(),{"--scan-responsiveness-probe"},[&](const QByteArray&){
+                    foregroundComplete=true;
+                });
+                concurrent=semantic_process_&&semantic_process_->state()!=QProcess::NotRunning&&process_.state()!=QProcess::NotRunning;
+            });
+            poll.start();deadline.start(10000);loop.exec();poll.stop();
+            if(process_.state()!=QProcess::NotRunning){process_.kill();process_.waitForFinished(2000);}
+            if(semantic_process_){semantic_process_->kill();semantic_process_->waitForFinished(2000);}
+            if(semantic_validation_){semantic_validation_->wait();QCoreApplication::processEvents();}
+            const bool valid=navigable&&concurrent&&foregroundComplete&&!semantic_running_&&
+                semantic_done_==25&&semantic_total_==100&&semantic_actual_device_=="cuda"&&
+                semantic_status_=="Invalid classification evidence"&&pages->currentIndex()==5&&panel_->isEnabled();
+            library_->setText(previousLibrary);use_current_path_=previousScope;update_scan_path();
+            if(!valid)return fail(__LINE__,"independent semantic job, real progress and concurrent foreground process");
+            pages->setCurrentIndex(scan_page_index_);folders->setCurrentRow(3);
+        }
+        {
             // Exercise the actual argument builder without a model download
             // or a modal dialog. Preserve settings-driven expert capabilities.
             QStringList options;QString error;

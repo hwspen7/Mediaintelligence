@@ -21,6 +21,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from itertools import islice
 import sys
 import time
+import threading
 
 REPO = "openai/clip-vit-base-patch32"
 REVISION = "e4b57025458bf5454b0de44068e7cdce28218bc9"
@@ -379,7 +380,51 @@ def emit_progress(stage, done=0, total=None, device=None):
         separators=(",", ":")), file=sys.stderr, flush=True)
 
 
+def discover_inventory(cli, root, discovery, device):
+    # The native scanner owns file hashing and link handling. Stream its
+    # bounded records into a private temporary file while reporting actual
+    # discovery progress, not guessed percentages.
+    with tempfile.TemporaryFile() as errors:
+        with subprocess.Popen([str(cli), "review-inventory-jsonl", str(root)],
+                              stdout=subprocess.PIPE, stderr=errors) as proc:
+            timer = threading.Timer(1800, proc.kill)
+            timer.daemon = True
+            timer.start()
+            count = size = 0
+            last_report = time.monotonic()
+            try:
+                while True:
+                    raw = proc.stdout.readline(MAX_RECORD + 1)
+                    if not raw:
+                        break
+                    size += len(raw)
+                    require(len(raw) <= MAX_RECORD and raw.endswith(b"\n") and size <= 2*1024**3,
+                            "Native discovery exceeded record or output budget")
+                    row = json.loads(raw)
+                    require(isinstance(row, dict), "Invalid native discovery record")
+                    if row.get("kind") == "file":
+                        count += 1
+                        require(count <= MAX_RECORDS, "Native discovery exceeded file budget")
+                    discovery.write(raw)
+                    if time.monotonic()-last_report >= 1:
+                        emit_progress("Discovering media", count, device=device)
+                        last_report = time.monotonic()
+                require(proc.wait() == 0, "Native discovery failed or exceeded time budget")
+            finally:
+                timer.cancel()
+                if proc.poll() is None:
+                    proc.kill()
+                proc.wait()
+                timer.join()
+    discovery.seek(0)
+    total = sum(1 for _ in inventory(discovery))
+    require(total == count, "Native discovery coverage mismatch")
+    discovery.seek(0)
+    return total
+
+
 def scan(args):
+    started = time.monotonic()
     root = args.library.resolve(strict=True)
     workspace = args.workspace.resolve(strict=True)
     output = args.output.absolute()
@@ -394,6 +439,7 @@ def scan(args):
     runtime = {p: digest(p) for p in (cli, image, video)}
     emit_progress("Loading model")
     selected_device, predict = ready_predictor(manifest, args.manifest_sha256, args.device)
+    model_seconds = time.monotonic()-started
     workers = min(4, max(1, (os.cpu_count() or 2)//2))
     batch_size = 24 if selected_device == "cuda" else 8
 
@@ -407,15 +453,12 @@ def scan(args):
     os.close(fd)
     staging = Path(name)
     try:
-        with tempfile.TemporaryFile() as discovery, tempfile.TemporaryFile() as errors:
+        with tempfile.TemporaryFile() as discovery:
+            discovery_started = time.monotonic()
             emit_progress("Discovering media", device=selected_device)
-            result = subprocess.run([str(cli), "review-inventory-jsonl", str(root)],
-                                    stdout=discovery, stderr=errors, timeout=1800)
-            require(result.returncode == 0 and discovery.tell() <= 2 * 1024**3,
-                    "Native discovery failed or exceeded budget")
-            discovery.seek(0)
-            total_inventory = sum(1 for _ in inventory(discovery))
-            discovery.seek(0)
+            total_inventory = discover_inventory(cli, root, discovery, selected_device)
+            discovery_seconds = time.monotonic()-discovery_started
+            classification_started = time.monotonic()
             emit_progress("Classifying", 0, total_inventory, selected_device)
             db = sqlite3.connect(staging)
             try:
@@ -423,6 +466,7 @@ def scan(args):
                 counts = classify_rows(db, inventory(discovery), root, predict, decode,
                                        workers=workers, batch_size=batch_size,
                                        progress=lambda done, stage: emit_progress(stage, done, total_inventory, selected_device))
+                classification_seconds = time.monotonic()-classification_started
                 require(sum(counts.values()) == total_inventory, "Classification coverage mismatch")
                 emit_progress("Verifying results", total_inventory, total_inventory, selected_device)
                 verify_model(manifest, args.manifest_sha256)
@@ -443,7 +487,11 @@ def scan(args):
             staging.unlink()
         return {"complete": True, "review_only": True, "mutation_authorized": False,
                 "qualified_accuracy": False, "files": total, "counts": dict(counts),
-                "database": str(output), "model_manifest_sha256": args.manifest_sha256}
+                "database": str(output), "model_manifest_sha256": args.manifest_sha256,
+                "device": selected_device, "decode_workers": workers, "batch_size": batch_size,
+                "timings": {"model_seconds": model_seconds, "discovery_seconds": discovery_seconds,
+                            "classification_seconds": classification_seconds,
+                            "total_seconds": time.monotonic()-started}}
     finally:
         staging.unlink(missing_ok=True)
 

@@ -310,7 +310,10 @@ void Window::render_scan_report(){
     scan_evidence_->setColumnCount(static_cast<int>(headers.size()));scan_evidence_->setHeaderLabels(headers);
     for(int i=0;i<headers.size();++i)scan_evidence_->header()->setSectionResizeMode(i,i==headers.size()-1?QHeaderView::Stretch:QHeaderView::ResizeToContents);
     const auto offset=report.value("offset").toInteger(),total=report.value("row_count").toInteger();
-    if(ready){caption=QString("%1–%2 of %3").arg(total?offset+1:0).arg(offset+preview.size()).arg(total);if(scan_kind_==3)caption+=" · Relative model scores";}
+    if(ready){caption=QString("%1–%2 of %3").arg(total?offset+1:0).arg(offset+preview.size()).arg(total);if(scan_kind_==3){
+        caption+=" · Relative model scores";const auto device=report.value("device").toString();const auto seconds=report.value("timings").toObject().value("total_seconds");
+        if(!device.isEmpty())caption+=" · "+device.toUpper();if(seconds.isDouble())caption+=QString(" · %1 s").arg(seconds.toDouble(),0,'f',1);
+    }}
     scan_result_caption_->setText(caption);scan_result_caption_->setVisible(!caption.isEmpty());
     const auto reportSource=report.value("library").toString();
     scan_result_heading_->setToolTip(reportSource);
@@ -816,6 +819,7 @@ void Window::update_semantic_activity(){
         if(semantic_total_>=0){
             detail+=QString(" · %1 / %2").arg(QLocale().toString(semantic_done_),QLocale().toString(semantic_total_));
         }
+        if(semantic_total_<0&&semantic_done_>0)detail+=QString(" · %1 found").arg(QLocale().toString(semantic_done_));
         if(!semantic_actual_device_.isEmpty())detail+=" · "+semantic_actual_device_.toUpper();
         if(semantic_clock_.isValid())detail+=QString(" · %1 s").arg(semantic_clock_.elapsed()/1000);
     }
@@ -884,7 +888,8 @@ void Window::start_semantic_job(const QString& program,const QStringList& argume
     environment.insert("PYTHONNOUSERSITE","1");environment.remove("PYTHONPATH");environment.remove("PYTHONHOME");
     child->setProcessEnvironment(environment);
     child->setProgram(program);
-    child->setArguments(QStringList{"-B","-u"}+arguments);
+    // The executable probe in qualification is native; production uses Python.
+    child->setArguments(QFileInfo(program).fileName().startsWith("python",Qt::CaseInsensitive)?QStringList{"-B","-u"}+arguments:arguments);
     connect(child,&QProcess::readyReadStandardOutput,this,[this,child]{
         const auto bytes=child->readAllStandardOutput();
         if(semantic_output_.size()+bytes.size()>16*1024*1024){semantic_output_overflow_=true;child->kill();return;}
