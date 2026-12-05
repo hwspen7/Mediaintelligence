@@ -64,7 +64,7 @@ class Plot final:public QWidget{
         const U total=home_inventory_qt::sum(values);
         const qreal footer=15.,row=(height()-footer)/4.;
         if(row<10)return;
-        auto small=font();small.setPixelSize(10);p.setFont(small);
+        auto chartFont=font();chartFont.setPixelSize(10);p.setFont(chartFont);
         const qreal left=qMin(width()*.43,81.),right=qMin(width()*.28,48.),span=qMax(1.,width()-left-right-6.);
         for(std::size_t i=0;i<values.size();++i){
             const auto y=static_cast<qreal>(i)*row;const auto n=values[i];
